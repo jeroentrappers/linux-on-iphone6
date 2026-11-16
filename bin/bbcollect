@@ -1,0 +1,66 @@
+#!/bin/bash
+# bbcollect - baseband research, step 1 (re/BASEBAND.md §5): READ-ONLY observation of iOS driving the modem.
+# Phone booted into iOS via checkra1n, SSH on usbmux port 44 (same as bin/iosdisk; root password asked by ssh).
+#
+#   bin/bbcollect syslog   start right after checkra1n hands over (before iOS is up): records the host-side
+#                          syslog of the boot (BBBooter / CommCenter / Sahara) to var/baseband/syslog-boot.txt
+#   bin/bbcollect          then, once iOS is up: copies baseband_data + on-device firmware, the IORegistry
+#                          and modem logs into var/baseband/<date>/
+#
+# Nothing on the phone is written or changed. var/baseband holds per-device data (IMEI, RF calibration,
+# personalization tickets): it is git-ignored and must never be shared or uploaded.
+set -e
+cd "$(dirname "$(readlink -f "$0")")/.."
+umask 077
+B=var/baseband; mkdir -p $B; chmod 700 $B
+
+if [ "$1" = syslog ]; then
+	echo "waiting for the phone in iOS (usbmux)..."
+	until ideviceinfo -k ProductType >/dev/null 2>&1; do sleep 1; done
+	echo "recording syslog for ${2:-180}s -> $B/syslog-boot.txt"
+	timeout "${2:-180}" idevicesyslog > $B/syslog-boot.txt 2>&1 || true
+	grep -ciE 'baseband|bbboot|sahara|commcenter|hsic|qmi' $B/syslog-boot.txt | sed 's/^/modem-related lines: /'
+	exit
+fi
+
+ios() {
+	${IOS_ASKPASS:+env SSH_ASKPASS=$IOS_ASKPASS SSH_ASKPASS_REQUIRE=force} \
+	ssh -o ProxyCommand="inetcat 44" -o PreferredAuthentications=password \
+		-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@iphone "$@"
+}
+D=$B/$(date +%Y%m%d-%H%M%S); mkdir -p $D
+echo "-> $D (you will be asked for the iOS root password once per step, 4x)"
+
+# 1. one ssh for all the text output (listings, hashes, ioreg, versions)
+ios 'sh -s' > $D/info.txt 2>&1 <<'EOF' || true
+s() { echo; echo "=== $*"; }
+s sw; sw_vers 2>/dev/null || uname -a
+s baseband_data; ls -laR /private/var/wireless/baseband_data
+s wireless tree; find /private/var/wireless -maxdepth 3 2>/dev/null | head -300
+s firmware dirs; find /usr/local/standalone/firmware/Baseband /private/var/wireless/baseband_data -type f -exec shasum -a 256 {} + 2>/dev/null
+s factorydata; ls -la /System/Library/Caches/com.apple.factorydata 2>/dev/null
+s procs; ps -Ao pid,user,command | grep -iE 'commcenter|bbupdater|abm|baseband|wireless' | grep -v grep
+s devs; ls -la /dev | grep -iE 'bb|baseband|cu\.|tty\.|qmi|hsic'
+s ioreg; if command -v ioreg >/dev/null; then
+	ioreg -l -w0 -p IOUSB; echo; ioreg -l -w0 -r -c AppleBasebandN61; echo
+	ioreg -l -w0 | grep -iE -B2 -A40 'AppleUSBHSIC|AppleBaseband|usb-ehci2|hsic-baseband' | head -3000
+else echo "no ioreg on the device (install the Procursus 'iokittools' package to get it)"; fi
+EOF
+echo "info.txt: $(wc -l < $D/info.txt) lines"
+
+# 2. remote EFS + tickets (per-device - private)
+ios 'cd /private/var/wireless && tar cf - baseband_data' > $D/baseband_data.tar
+tar tvf $D/baseband_data.tar | tee $D/baseband_data.list
+
+# 3. the firmware iOS actually loads (compare with the IPSW bbfw: personalized or not?)
+ios 'cd /usr/local/standalone/firmware && tar cf - Baseband 2>/dev/null' > $D/standalone-baseband.tar || true
+tar tvf $D/standalone-baseband.tar 2>/dev/null | head -40
+
+# 4. modem/CommCenter logs and baseband crash reports
+ios 'cd / && tar cf - $(ls -d private/var/wireless/Library/Logs private/var/mobile/Library/Logs/CrashReporter \
+	private/var/logs/BBUpdater* private/var/wireless/Library/Preferences 2>/dev/null)' > $D/logs.tar || true
+tar tf $D/logs.tar 2>/dev/null | grep -ciE 'baseband|bb|commcenter' | sed 's/^/modem-related log files: /'
+
+chmod -R go-rwx $B
+sha256sum $D/*.tar > $D/SHA256SUMS
+echo "done: $D  (keep a second private copy of baseband_data.tar; never share it)"

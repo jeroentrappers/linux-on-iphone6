@@ -1,0 +1,37 @@
+#!/bin/sh
+# bbup - first baseband power-on test (re/BASEBAND.md, sequence from re/dis/bb-power.md + hsic-port.md).
+# Runs on the phone (Linux). Powers the modem the way iOS does at boot and brings up the HSIC host, then shows
+# what enumerated. Nothing is sent to the modem. usage: bbup [ehci-apple-hsic module params]   |   bbup off
+# Pins: SoC  bb_rst 114 (assert = drive low, else input), radio_on 128 (power key: low pulse), reset_det 126 (in),
+#            device_ready 56 (in), host_ready 67 (out, driven by the HSIC driver)
+#       PMU  bb_ldo 14, bb_on 2 (active-high outputs), pmu_exton 1 (in, wake from modem)
+G=/tmp/gpio; [ -x $G ] || G=gpio
+M=/lib/modules/modem
+PMU=$(for c in /sys/bus/gpio/devices/gpiochip*; do readlink -f $c | grep -q 'gpio@400\|pmic' && basename $c; done | head -1)
+PMU=${PMU#gpiochip}
+[ -n "$PMU" ] || { echo "no PMU gpiochip found"; ls -l /sys/bus/gpio/devices/; exit 1; }
+st() { echo "--- $1"; $G g 126 g 56; $G c $PMU g 1; }
+
+if [ "$1" = off ]; then
+	rmmod ehci_apple_hsic 2>/dev/null
+	$G 114=0 s 100            # hold reset
+	$G c $PMU 14=0 2=0        # bb_ldo, bb_on off
+	$G g 114; st "off"; exit
+fi
+
+st "before"
+$G g 114 g 128 g 98                 # bb_rst, radio_on, coredump: inputs (iOS defaults)
+$G c $PMU 14=1 2=1; sleep 1         # bb_ldo on (userspace sel. 8 on iOS), bb_on high (initialize)
+st "bb_ldo+bb_on"
+lsmod | grep -q ehci_apple_hsic || insmod $M/ehci-apple-hsic.ko "$@"
+sleep 1
+$G 128=0 s 500 g 128                # radioOn: radio_on low for cfg1 = 500 ms, then released
+for i in 1 2 3 4 5 6 7 8 9 10; do
+	sleep 1
+	for d in /sys/bus/usb/devices/*; do
+		[ -f $d/idVendor ] && [ "$(cat $d/idVendor)" = 05c6 ] && { echo "after ${i}s: $(basename $d) 05c6:$(cat $d/idProduct)"; break 2; }
+	done
+done
+st "after radioOn"
+dmesg | grep -iE 'ehci|hsic|usb [0-9]' | tail -25
+for d in /sys/bus/usb/devices/*; do [ -f $d/idVendor ] && echo "$(basename $d) $(cat $d/idVendor):$(cat $d/idProduct) $(cat $d/product 2>/dev/null)"; done

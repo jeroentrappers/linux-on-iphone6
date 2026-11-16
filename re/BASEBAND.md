@@ -1,0 +1,142 @@
+# iPhone 6 (N61) baseband — research, phase 0 (static, 2026-11-16)
+
+Static RE only, nothing run on the phone's modem yet. Sources: iOS 12.5.8 (16H88) IPSW for iPhone7,2 —
+`Firmware/all_flash/DeviceTree.n61ap.im4p` (unencrypted, dumped with `re/tools/adt.py`), the kernelcache
+(LZSS, kext strings), the rootfs dyld shared cache (`re/tools/dsc-strings.py`), `Firmware/Mav10-13.00.00.Release.bbfw`.
+Tags: **[V]** seen in a binary/ADT, **[A]** inferred. No Apple files are stored in this repository.
+
+## 0. Bottom line
+- Modem: Qualcomm **MDM9625** ("Mav10"), **flashless**, on **HSIC** behind a standard **EHCI** (`usb-ehci2`) [V].
+- iOS boots it at every power-up: Sahara (`Waiting for Hello`) upload of SBL1 → RPM → TZ → APPS → MBA → QDSP6SW,
+  **personalized** for this fused chip (`bbticket.der`) [V].
+- The modem's EFS (RF calibration, IMEI, NV items) is **remote**: files on the AP side in
+  `/private/var/wireless/baseband_data/` (`efs1/2/3.bin`, `efsc.bin`), served back at runtime ("REFS") [V].
+- Runtime control is **QMI** (libQMIParserDynamic, standard `QMI_ERR_*` set), data is **QMAP**
+  (`AppleUSBHSICQMAP`) [V] → Linux's `qmi_wwan`/`rmnet` + libqmi/ModemManager are plausible end points [A].
+- Hoolock already has the EHCI nodes (`ehci2` @ 0x20c500000, IRQ 186, `ps_usb2host2`) but `#if 0`'d [V].
+
+## 1. ADT (DeviceTree.n61ap)
+`arm-io/usb-complex/usb-ehci2` — `compatible "usb-ehci,t7000|usb-ehci,s5l8960x"`, reg 0x500000/0x10000 (+ usb-complex
+0x18/0x8), IRQ 0xba, bus-number 4, clock-mask 0x20.
+`.../usb-ehci2/hsic-baseband` — port 1, port-type 3, `interface-count 5`, reg 0x60/0x10 (HSIC port regs inside ehci2),
+`cfg 0x1f7`, clock-mask 0x80, IRQ 0x38 on the GPIO controller,
+`function-device_ready` GPIO 56, `function-host_ready` GPIO 67.
+
+`/baseband` — `compatible "baseband,n41"`, `region-sku syscfg/RSKU`, `device-imei` (zeroed in the template; filled by iBoot),
+`config = 0xfa 0x1f4 0x4844 0x3e8 0x64 0x64 0x83 0x25 0x14` (timings, meaning unknown) and:
+
+| function | controller | pin | flags | role [A] |
+|---|---|---|---|---|
+| bb_ldo | PMU (phandle 0x49) | 14 | 0x101 | modem supply |
+| pmu_exton | PMU | 1 | 0x100 | modem PMIC EXT_ON |
+| bb_on | PMU | 2 | 0x101 | power key |
+| bb_rst | GPIO (0x18) | 114 | 0x0 | reset (active low?) |
+| radio_on | GPIO | 128 | 0x0 | RF enable |
+| hsic_ready | GPIO | 117 | 0x101 | AP→BB link ready |
+| reset_det | GPIO | 126 (also IRQ 0x7e) | 0x0 | BB reset detect |
+| coredump | GPIO | 98 | 0x100 | BB crash/coredump (backpowering pin 0) |
+| backpowering_pin0 | GPIO | 101 | 0x101 | |
+| sim_sel | GPIO | 53 | 0x100 | SIM select |
+| bb_ap_time_sync | GPIO | 66 | 0x100 | |
+| bb_usb_mux / bb_uart_mux | dock (0x8a) | 0 / 1 | | factory USB/UART routing |
+
+Phandles: 0x18 = `arm-io/gpio` (t7000 pinctrl), 0x49 = `i2c0/pmu`, 0x8a = `dock` [V].
+Voice audio: `arm-io/mca3/audio-baseband-voice` (I2S/PCM between AP and BB) [V].
+
+## 2. iOS kernel side
+Kexts [V]: `AppleBasebandN61` (power/GPIO sequencing, `AppleBasebandPlatform`, user client), `AppleUSBHSIC`
+(`AppleUSBHSICPort`, `...CellularManager/Controller/Interface`, `...PDP`, `...QMAP`), `AppleUSBHostT7000` (EHCI).
+Next: disassemble `AppleBasebandN61` for the exact power-on order and delays (cf. ADT `config`).
+
+## 3. iOS userspace
+`libBBBooterDynamic` / `libBBUpdaterDynamic` (BBUpdater-1467) [V]:
+- "supports flashless", "supports REFS", `RemoteFSRoot`, boot modes `Normal` / `CoreDump`, "Waiting for Hello",
+  "Hello received boot mode".
+- Images (EURMav10): SBL1, RPM, APPS, MBA, QDSP6SW, TZ, EFS1–3; restore variant `restoresbl1.mbn`.
+- Personalization: `bbticket.der`, `manifest.bin`, "Attempting to load an unpersonalized image on a fused radio".
+- Data dir: `/private/var/wireless/baseband_data/` (owner `_wireless`), plus `cal.der`, `prov.der`, `act.der`,
+  `bbpac.der`, `fusingprogram.plist`; factory data in `/System/Library/Caches/com.apple.factorydata`.
+- CommCenter (`CoreTelephony.framework/Support/CommCenter`) drives the modem at runtime over QMI.
+
+## 4. Firmware bundle
+`Mav10-13.00.00.Release.bbfw` (zip): `sbl1 rpm tz apps mba qdsp6sw dsp3 acdb bbcfg wdt restoresbl1 .mbn`, `Info.plist`
+with per-image download/hash-table digests [V]. Whether the on-device copies are re-signed per device: open (§6).
+
+## 5. Roadmap
+1. **iOS observation (jailbroken, read-only):** copy `/private/var/wireless/baseband_data/` off the phone
+   (per-device: never share it); `ioreg -l` of AppleBasebandN61 / AppleUSBHSIC* (USB VID/PID + interfaces in Sahara and
+   runtime mode); CommCenter / BBUpdater logs of one boot.
+2. **Linux HSIC:** enable `ehci2` + `ps_usb2host2`; HSIC port setup (usb-complex +0x18, ehci2 +0x60, `cfg 0x1f7`);
+   GPIO/PMU power sequence from `AppleBasebandN61`; `host_ready`/`device_ready`/`hsic_ready` handshake.
+   Goal: the modem enumerates (Sahara/PBL mode).
+3. **Sahara loader:** host tool sending the personalized images + ticket in BBBooter's order (Qualcomm Sahara is
+   documented in `qdl`/`edl` tools); handle `Hello`, `Read Data`, `End of Image`, `Done`.
+4. **Remote EFS:** serve `efs*.bin` back to the modem in Apple's REFS format (RE `libBBBooter`/CommCenter);
+   keep pristine backups — losing EFS loses calibration and IMEI.
+5. **Runtime:** `qmi_wwan` (+ device ID quirk) / `rmnet` QMAP, libqmi `qmicli` → DMS/NAS/UIM/WDS/WMS;
+   ModemManager. Voice also needs the MCA3 baseband PCM path.
+
+## 5a. Phase 1 — iOS observation without jailbreak (2026-11-16)
+Host-side only: `idevicesyslog` + `idevicediagnostics ioregentry <name>` (lockdown diagnostics service, no jailbreak).
+Raw output stays in `var/baseband/` (per-device, never committed).
+- Runtime USB device [V]: **05c6:9011** "Qualcomm CDMA Technologies MSM" / "Qualcomm, Incorporated", USB 2.0 high speed,
+  1 configuration, `locationID 0x04100000`, `USBPortType 2` (HSIC). Linux `qmi_wwan` already lists 05c6:9011 (ifaces 3/4)
+  but Apple's interface numbering differs (an iface #6, class ff/01/00, 2 EPs exists) → expect a new quirk entry.
+- `AppleUSBHSICQMAP` matches the interface with class ff, **subclass 01, protocol 02** [V] → that is the QMAP data pipe.
+- `hsic-baseband` port stats [V]: 8 connects since boot, 3 remote wakes, suspended 92% of the time, 0 enumeration failures →
+  the modem re-enumerates several times per boot (PBL/Sahara → runtime), and HSIC suspend/remote-wakeup is used heavily.
+- QMI services seen in CommCenter's log [V]: standard DMS (0x02), NAS (0x03) plus **Apple/vendor 0xe2 "BSP"** and
+  **0xe7 "ELQM"** — standard libqmi should cover DMS/NAS/WDS/UIM/WMS; the vendor ones are probably not needed for basics.
+- Lockdown [V]: BasebandVersion 13.00.00, BasebandStatus BBInfoAvailable, activation ticket V2,
+  **no SIM inserted** (needed later for NAS/registration tests).
+
+### Jailbroken pass (`bin/bbcollect`, same day)
+- **On-device firmware** `/usr/local/standalone/firmware/Baseband/Mav10/` [V]: acdb apps bbcfg dsp3 mba qdsp6sw rpm tz wdt
+  are **byte-identical to the IPSW bbfw**; only **`sbl1.mbn` differs** (3382 B at 0x28c80–0x299cb, the MBN
+  signature/cert area → personalized at restore) plus the per-device `bbticket.der`. → For Linux: copy this directory as-is,
+  no re-signing problem.
+- **Remote EFS** [V]: only `baseband_data/bbfs/efs1.bin` (786432 B = 0xC0000, no zero fill, header
+  `10000000 03000000 d8010000 …`) and an empty `bbfs/backup/`. Single image, not efs1/2/3.
+- **Runtime USB layout of 05c6:9011** (config 1, 11 interfaces) [V]:
+
+| if | class/sub/proto | EPs | iOS user |
+|---|---|---|---|
+| 0 | ff/ff/ff | 2 | — (DIAG?) |
+| 1 | ff/ff/ff | 2 | CommCenter |
+| 2 | ff/ff/ff | 3 | — |
+| 3 | ff/ff/ff | 1 | CommCenter (QMI control, int EP) |
+| 4 | ff/01/02 | 2 | AppleUSBHSICQMAP (QMAP bulk data) |
+| 5,7,9 | ff/ff/ff | 1 | CommCenter (more QMI control channels) |
+| 6,8,10 | ff/01/00 | 2 | kernel (bulk data, per-PDP) |
+
+  → Apple splits QMI **control (1 interrupt EP; QMUX via CDC encapsulated cmd/resp)** from **data (2 bulk EPs)** in
+  separate interfaces — not the one-interface layout of stock `qmi_wwan` 05c6:9011 (ifaces 3/4) [A]. Linux needs either
+  a two-interface bind (control=3, data=4, like CDC-union devices) or `qmi_wwan` patched for it; QMI over if3 can be
+  tested from userspace first (libusb: SEND_ENCAPSULATED_COMMAND / GET_ENCAPSULATED_RESPONSE).
+  The iOS network interfaces are `pdp_ip0..4` (5 PDP contexts ↔ `interface-count 5`).
+- Logs: `Library/Logs/{Baseband,CrashReporter/Baseband,AppleBasebandManager}` empty (no BB crash so far).
+  Sahara boot itself was not visible in the user-space syslog (done before syslog relay attached, or not logged).
+
+## 5b. Phase 2 — HSIC + power-on under Linux: modem enumerates (2026-11-16)
+Sources: `re/dis/hsic-port.md`, `re/dis/bb-power.md` (kernelcache RE, VAs there; git-ignored).
+- Correction to §1: the `hsic-baseband` reg 0x60/0x10 and ehci2's reg 0x18/0x8 are in the usb ctl block at
+  **0x20c000000** (usb-complex `ranges`), not inside ehci2 [V].
+- Driver `drivers/usb/host/ehci-apple-hsic.c` (module, DT `apple,t7000-ehci-hsic`, power domain `ps_hsic1_phy`):
+  ctl+0x0 clear bit 1, ctl+0x4 |= 0xf, EHCI+0xb0 = 1 (HSIC port mask, rewritten after HCRESET), PHY: +0x0 |= 3,
+  +0x8 = 0x1f7, +0x0 &= ~0x26, 20 us, +0x0 &= ~1, 1 ms; then host_ready (GPIO 67) high [V on device].
+- Flags in the ADT GPIO tuples: bit 8 = active-high, low byte = default mode (1 output / 0 input) [V].
+- Power-on (`tools/bbup`): bb_rst/radio_on/coredump inputs → PMU bb_ldo (gpiochip1 line 14) + bb_on (line 2) high →
+  load ehci-apple-hsic → radio_on (GPIO 128) low 500 ms, then input [V on device].
+- **Result [V]:** ~1 s after the radio_on pulse: `usb 1-1: New USB device found, idVendor=05c6, idProduct=9008`,
+  Product `QHSUSB__BULK`, high-speed — the MDM9625 boot ROM in Sahara download mode.
+  Register dump before/after in dmesg: `phy 00000004 → 00000000`, `cfg 0x153 → 0x1f7`, `b0 0 → 1`, HCCPARAMS 0x0002a027.
+- `qmi_wwan`: new quirk `QMI_WWAN_QUIRK_SPLIT_NEXT` on 05c6:9011 iface 3 — a 1-EP (interrupt) control iface is
+  paired with the next iface when that is ff/01/02 (Apple's QMAP data iface); untested until the modem runs.
+- Not yet: device_ready (GPIO 56) stayed low while the device enumerated (driver warns; not needed for enumeration,
+  matters for suspend/remote wake). Power-off: `bbup off`.
+
+## 6. Open
+- On-device image copies vs the IPSW ones (personalized? where?).
+- Modem USB IDs in each mode; whether Apple added vendor QMI services or a non-standard QMUX framing.
+- REFS transport (dedicated USB interface? QMI service? Sahara memory ops?).
+- Exact power-on timing; meaning of `config` words.

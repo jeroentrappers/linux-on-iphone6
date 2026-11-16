@@ -33,6 +33,11 @@ rm -rf $X && mkdir -p $X
 for m in drivers/block/asp.ko sound/soc/codecs/snd-soc-cs42l67.ko; do
 	[ -f $KB/$m ] && install -D -m644 $KB/$m $X/lib/modules/$(basename $m)
 done
+# baseband research (re/BASEBAND.md): HSIC host glue + QMI/QMAP/Qualcomm serial, all insmod by hand (lib/modules/modem/)
+for m in drivers/usb/host/ehci-apple-hsic.ko drivers/net/usb/qmi_wwan.ko drivers/net/ethernet/qualcomm/rmnet/rmnet.ko \
+	drivers/usb/serial/usb_wwan.ko drivers/usb/serial/qcserial.ko drivers/usb/serial/option.ko; do
+	[ -f $KB/$m ] && install -D -m644 $KB/$m $X/lib/modules/modem/$(basename $m)
+done
 # display-pipe driver (built in-tree with the kernel; hook 48-display.sh; ADP_KO=<path> picks another build) — only
 # when its vermagic matches this kernel's (both read and non-empty: fail closed), else simpledrm stays
 ADP_KO=${ADP_KO:-$KB/drivers/gpu/drm/adp/adp-t7000.ko}

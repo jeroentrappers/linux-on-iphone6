@@ -1,5 +1,5 @@
 /* gpio - drive/read gpiochip0 lines via the v2 chardev ABI. freestanding, raw syscalls.
- * usage: gpio [g N]... [N=V]... [s MS]   g = read line as input, N=V = drive output,
+ * usage: gpio [c CHIP] [g N]... [N=V]... [s MS]   c = switch to /dev/gpiochipCHIP (default 0), g = read line as input, N=V = drive output,
  *        s = keep the requested outputs held for MS ms before exiting (lines are released on exit) */
 typedef long i64; typedef unsigned int u32; typedef unsigned long u64;
 static i64 sc(i64 n,i64 a,i64 b,i64 c){register i64 x8 asm("x8")=n,x0 asm("x0")=a,x1 asm("x1")=b,x2 asm("x2")=c;
@@ -26,6 +26,8 @@ static int request(int line, u64 flags, int val){
 void _start_c(i64*sp){int argc=sp[0];char**a=(char**)(sp+1);
   chip=sc(56,-100,(i64)"/dev/gpiochip0",2); if(chip<0){out("no gpiochip0\n");sc(93,1,0,0);}
   for(int i=1;i<argc;i++){
+    if(a[i][0]=='c'){static char path[]="/dev/gpiochip\0\0\0";const char*q=a[++i];int k=13;while(*q&&k<16)path[k++]=*q++;
+      sc(57,chip,0,0);chip=sc(56,-100,(i64)path,2);if(chip<0){out("no ");out(path);out("\n");sc(93,1,0,0);}continue;}
     if(a[i][0]=='g'){int n=dec(a[++i]),fd=request(n,FLAG_INPUT,0);struct vals v={0,1};
       out("gpio ");num(n);out(" = ");
       if(fd<0||sc(29,fd,GET_VALUES,(i64)&v)<0)out("busy/fail\n");else{num(v.bits&1);out("\n");}
