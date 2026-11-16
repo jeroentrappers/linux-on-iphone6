@@ -380,6 +380,13 @@ AppleIPAppender, 11 IOUSBHostInterfaces). Actions: fast.com (iOS reference: ~8 M
   time (likely a network-side back-off). Concurrent QMI clients (bbkeep every 2 s + qmicli polling) also gave
   "CID allocation failed: endpoint hangup".
 
+- [V] Fresh modem boot (clean hsic_ready edge, no bbkeep): searching, then **registration-denied after ~130 s**.
+  NAS system info: GSM **limited service, camped on 206/01 Proximus, roaming, forbidden, all calls barred**.
+  SIM EF_FPLMN (USIM 7FFF/6F7B, read-only check) = 206/20 BASE + 206/01 Proximus only — **Orange 206/10 is not
+  forbidden**; Orange gives no service (temporary network-side back-off after the many attach/detach cycles of
+  the session is the likely cause). Radio set to low-power to stop further attempts. Next session: verify on
+  iOS that the SIM still registers, then one clean Linux attempt with the iOS data-channel sequence.
+
 ## 6. Open
 - On-device image copies vs the IPSW ones (personalized? where?).
 - Modem USB IDs in each mode; whether Apple added vendor QMI services or a non-standard QMUX framing.
