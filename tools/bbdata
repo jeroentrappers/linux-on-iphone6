@@ -6,6 +6,9 @@
 # usage: bbdata            prints reset_det/rx_errors, the address, and pings 1.1.1.1
 W=/sys/class/net/wwan0
 st() { echo "== $1: reset_det=$(/tmp/gpio g 126 | awk '{print $4}') rx_errors=$(cat $W/statistics/rx_errors) rx=$(cat $W/statistics/rx_packets) tx=$(cat $W/statistics/tx_packets)"; }
+# uplink packets need Apple's IP metadata trailer (qmi_wwan apple_trailer, §5h)
+P=/sys/module/qmi_wwan/parameters/apple_trailer
+[ -w $P ] && echo Y > $P || echo "warning: qmi_wwan without apple_trailer, uplink will be dropped"
 for k in all default wwan0; do echo 1 > /proc/sys/net/ipv6/conf/$k/disable_ipv6; done
 ip link set wwan0 down
 echo Y > $W/qmi/raw_ip

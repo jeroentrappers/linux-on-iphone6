@@ -303,6 +303,20 @@ ICCID) in `var/baseband/frida/`.
 - `tools/bbnet`: bring-up to registered with reset_det/rx_errors checks; `tools/usbctl`: one usbfs control
   request (SET_CONTROL_LINE_STATE/DTR test; untested, the modem had already crashed).
 
+## 5h. iOS QMAP debug log: uplink packets carry a 16-byte metadata trailer (2026-11-16)
+- Method: checkra1n boot-args `-e "AppleUSBHSICQMAP-debug=0xffffffff AppleUSBHSICCellularInterface-debug=0xffffffff"`,
+  then `idevicesyslog` (kernel IOLog lines `kernel(AppleUSBHSICCellular)`); a CommCenter restart
+  (`re/tools/frida/respawn.py`) replays the data-path start-up. Logs in `var/baseband/qmapdebug-*.txt`.
+- [V] iOS steady state: QMAP v1 mux 1 both ways, 8 bulk-IN reads always pending, no QMAP commands. Uplink
+  `00 01 00 50 | 45 00 00 40 …`: QMAP length 0x50 = 80 but IPv4 total length 0x40 = 64 → **16 extra bytes per
+  packet**. CommCenter logs "AppleBasebandServices: Enabled IP metadata trailer appending".
+- [V kernelcache, AppleIPAppender 0xfffffff007f5c8f8] the trailer is written with `mbuf_copyback` at the end of
+  the IP packet, only while the global enable flag is set: `u16 type` (3; 7 when a per-packet flag is set),
+  `u8 0`, `u8 class` (from an mbuf KPI, clamped, default 0xff), `le32 value` (default 0xffffffff), 8 zero bytes.
+- Linux: qmi_wwan `apple_trailer` module parameter (patch 0141) appends `03 00 00 ff ff ff ff ff 00×8` and pads
+  to 4 bytes (pad count in QMAP byte 0), as iOS. `tools/bbstart` loads `/data/baseband/qmi_wwan.ko` if present,
+  `tools/bbdata` enables the parameter.
+
 ## 6. Open
 - On-device image copies vs the IPSW ones (personalized? where?).
 - Modem USB IDs in each mode; whether Apple added vendor QMI services or a non-standard QMUX framing.
