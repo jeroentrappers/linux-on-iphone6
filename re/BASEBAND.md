@@ -313,9 +313,23 @@ ICCID) in `var/baseband/frida/`.
 - [V kernelcache, AppleIPAppender 0xfffffff007f5c8f8] the trailer is written with `mbuf_copyback` at the end of
   the IP packet, only while the global enable flag is set: `u16 type` (3; 7 when a per-packet flag is set),
   `u8 0`, `u8 class` (from an mbuf KPI, clamped, default 0xff), `le32 value` (default 0xffffffff), 8 zero bytes.
-- Linux: qmi_wwan `apple_trailer` module parameter (patch 0141) appends `03 00 00 ff ff ff ff ff 00×8` and pads
-  to 4 bytes (pad count in QMAP byte 0), as iOS. `tools/bbstart` loads `/data/baseband/qmi_wwan.ko` if present,
-  `tools/bbdata` enables the parameter.
+- Trailer fields resolved from the mbuf KPIs (0xfffffff007bbc94c/bbcd58/bbcde4): byte 3 = **service class
+  index** (`mbuf_get_service_class` → index 0-9 via XNU MBUF_SC_*; best effort = 2; 0xff only for an invalid
+  class), bytes 4-7 = flow id (only with PKTF_FLOW_ID, else 0xffffffff), type 7 instead of 3 for keepalive
+  packets (`mbuf_get_keepalive_flag`, pkthdr bit 26). iOS log check: every uplink QMAP length = IP total
+  length + 16 + pad (e.g. `01 01 0068 | 45 00 0057`); mux 1 = internet (thousands of packets), mux 2 = IMS.
+- Linux: qmi_wwan `apple_trailer` (+ `apple_trailer_class`, default 2) module parameters (patch 0141) append
+  `03 00 00 02 ff ff ff ff 00×8` and pad to 4 bytes (pad count in QMAP byte 0), as iOS. `tools/bbstart` loads
+  `/data/baseband/qmi_wwan.ko` if present, `tools/bbdata` enables the parameter.
+- [V on device] **Uplink on the wire now matches iOS byte for byte** (`00 01 00 64 | 45 00 00 54 … + trailer`,
+  104-byte transfers, status 0), but **still no downlink**: no bulk-IN completion at all, with 60 rx URBs
+  queued (1500 B; also with wwan0 MTU 16383 → larger URBs; a multiple of 512 is refused with -EDOM).
+  The modem stays healthy. Not it either: trailer class 0xff vs 2. BSP 0xE00F (Send AP Status) with TLV
+  0x01 = 1 → error 58: layout unknown (only its response was ever captured).
+- Open: whether the modem forwards our uplink at all (no packet statistics on this firmware); which QMI
+  control channel (USB interface 1/3/5/7/9) iOS uses for its WDS clients — a data port may be tied to its
+  control channel; the 0xE00F request layout. Next iOS capture: tag each QMUX frame with its `QMux::State`
+  name (`getDebugName`) and keep the TX hook active during screen on/off for 0xE00F.
 
 ## 6. Open
 - On-device image copies vs the IPSW ones (personalized? where?).
