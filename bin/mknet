@@ -11,7 +11,8 @@ R=${R:-var/net-alpine}
 # same Alpine release as tools/wifi-user.tgz (v3.22): ssl_client links the libssl.so.3 / libcrypto.so.3 shipped there
 REPO=https://dl-cdn.alpinelinux.org/alpine/${REL:-v3.22}
 rm -rf $R; mkdir -p $R
-$APK --arch aarch64 --root $R --initdb --usermode --no-scripts --allow-untrusted \
+mkdir -p $R/etc/apk/keys && cp dl/apk/keys/*.rsa.pub $R/etc/apk/keys/
+$APK --arch aarch64 --root $R --initdb --usermode --no-scripts \
 	-X $REPO/main add ssl_client ca-certificates-bundle nftables readline ncurses-libs >/dev/null
 mkdir -p $R/etc/ssl/certs
 [ -f $R/etc/ssl/certs/ca-certificates.crt ] || { echo "no CA bundle in ca-certificates-bundle"; exit 1; }

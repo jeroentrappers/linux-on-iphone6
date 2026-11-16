@@ -67,3 +67,6 @@ ui/third_party/
 tools/sio-fw*
 re/*.macho
 re/live-adt.txt
+
+# Apple SDK stub (generated from your own Xcode: tools/ios-l2p/README) — never commit
+tools/ios-l2p/*.tbd

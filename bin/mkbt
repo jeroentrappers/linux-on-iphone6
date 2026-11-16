@@ -12,7 +12,8 @@ R=var/alpine/bt
 # and no ABI skew (v3.24 bluez-alsa plugins need snd_lib_log from alsa-lib 1.2.15). Override: REL=latest-stable bin/mkbt
 REPO=https://dl-cdn.alpinelinux.org/alpine/${REL:-v3.22}
 rm -rf $R; mkdir -p $R
-$APK --arch aarch64 --root $R --initdb --usermode --no-scripts --allow-untrusted \
+mkdir -p $R/etc/apk/keys && cp dl/apk/keys/*.rsa.pub $R/etc/apk/keys/
+$APK --arch aarch64 --root $R --initdb --usermode --no-scripts \
 	-X $REPO/main -X $REPO/community \
 	add bluez bluez-btmgmt bluez-deprecated bluez-alsa bluez-alsa-utils dbus >/dev/null
 

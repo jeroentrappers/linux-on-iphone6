@@ -9,7 +9,8 @@ APK=dl/apk/x/sbin/apk.static
 R=var/alpine/disk
 REPO=https://dl-cdn.alpinelinux.org/alpine/${REL:-v3.22}
 rm -rf $R; mkdir -p $R
-$APK --arch aarch64 --root $R --initdb --usermode --no-scripts --allow-untrusted \
+mkdir -p $R/etc/apk/keys && cp dl/apk/keys/*.rsa.pub $R/etc/apk/keys/
+$APK --arch aarch64 --root $R --initdb --usermode --no-scripts \
 	-X $REPO/main -X $REPO/community \
 	add e2fsprogs e2fsprogs-extra device-mapper >/dev/null
 

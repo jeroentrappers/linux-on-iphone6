@@ -7,4 +7,4 @@ sleep 2
 # DUMPDT=1: save iBoot's live device tree (pongoOS `dt`) to re/live-adt.txt before booting Linux
 [ -n "$DUMPDT" ] && { (printf 'dt\n'; sleep 45) | sudo timeout 60 dl/pongoterm > re/live-adt.txt 2>&1; echo "ADT: $(wc -l < re/live-adt.txt) lines"; }
 printf '/send %s\nbootm\n' "${BLOB:-$PWD/m1n1-linux.bin}" | sudo timeout 60 dl/pongoterm 2>&1 | tee var/pongo.log | grep -iE "upload|error|fail"
-for i in $(seq 1 40); do ping -c1 -W1 172.16.43.1 >/dev/null 2>&1 && { echo LINUX_UP; sleep 3; exit 0; }; sleep 2; done; echo NO_LINUX; exit 1
+for i in $(seq 1 90); do ping -c1 -W1 ${PHONE_IP:-172.16.43.1} >/dev/null 2>&1 && { echo LINUX_UP; sleep 3; exit 0; }; sleep 2; done; echo NO_LINUX; exit 1

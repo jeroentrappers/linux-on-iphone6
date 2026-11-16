@@ -11,7 +11,8 @@ R=var/alpine/wifi
 # same Alpine release as tools/alsa.tgz + tools/bt.tgz (v3.22): shared libs (libdbus, ...) stay identical
 REPO=https://dl-cdn.alpinelinux.org/alpine/${REL:-v3.22}
 rm -rf $R; mkdir -p $R
-$APK --arch aarch64 --root $R --initdb --usermode --no-scripts --allow-untrusted \
+mkdir -p $R/etc/apk/keys && cp dl/apk/keys/*.rsa.pub $R/etc/apk/keys/
+$APK --arch aarch64 --root $R --initdb --usermode --no-scripts \
 	-X $REPO/main -X $REPO/community \
 	add iw wpa_supplicant wireless-regdb >/dev/null
 
