@@ -111,10 +111,13 @@ Checks if online fails with QMI error 518 (0x206, `QMI_ERR_SECURITY_FAILURE`):
   `01 004d 01010004` (IPv4) and `01 0020 <TLVs of iOS's start-network request>` (APN in vendor TLV 0xC0;
   build it from your capture with `mkreplay.py`). `-k` keeps the client: releasing it ends the call.
 - `qmicli -d /dev/cdc-wdm0 --client-cid=N --client-no-release-cid --wds-get-current-settings` → IPv4.
-- **Not working yet:** interface 4 is QMAP. Plain 802.3/raw-IP frames are dropped; Linux QMAP
-  (`qmi_wwan add_mux`) crashes the modem on the first packet (reset_det → 0, every transfer fails with
-  -71 afterwards; recover with `/tmp/bbnet`). Apple's QMAP variant is being reverse engineered from
-  `AppleUSBHSICQMAP` (kext `com.apple.driver.usb.hsic.cellular`).
+- `/tmp/bbdata` does all of this: it disables IPv6 on the wwan interfaces **before** they come up, switches
+  wwan0 to raw-IP, creates `qmimux0` = QMAP mux 1 (= SIO port 0, Apple's pdp_ip0), starts the call and
+  routes through qmimux0.
+- **Never send anything but QMAP frames with mux 1 on interface 4**: a raw IP/IPv6 frame or a frame with
+  an unbound mux id crashes the modem (reset_det → 0, every transfer then fails with -71; recover with
+  `/tmp/bbnet`).
+- **Not working yet:** the uplink is accepted but no downlink arrives (§5g).
 
 ## 7. Pitfalls we hit
 

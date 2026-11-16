@@ -1,0 +1,34 @@
+#!/bin/sh
+# bbdata - data call over the modem's QMAP interface, after bbnet (registered radio). IPv6 is disabled on
+# the wwan interfaces before they come up: raw frames that are not QMAP (e.g. IPv6 RS/DAD in raw-IP mode)
+# must never reach interface 4 (re/BASEBAND.md §5g). Starts the call as iOS does (bbact replay of
+# /tmp/wds-call.txt: bind SIO port 0, IPv4, start network), then qmimux0 = QMAP mux 1 (= port 0 / pdp_ip0).
+# usage: bbdata            prints reset_det/rx_errors, the address, and pings 1.1.1.1
+W=/sys/class/net/wwan0
+st() { echo "== $1: reset_det=$(/tmp/gpio g 126 | awk '{print $4}') rx_errors=$(cat $W/statistics/rx_errors) rx=$(cat $W/statistics/rx_packets) tx=$(cat $W/statistics/tx_packets)"; }
+for k in all default wwan0; do echo 1 > /proc/sys/net/ipv6/conf/$k/disable_ipv6; done
+ip link set wwan0 down
+echo Y > $W/qmi/raw_ip
+[ -e /sys/class/net/qmimux0 ] || echo 1 > $W/qmi/add_mux
+[ -e /proc/sys/net/ipv6/conf/qmimux0 ] && echo 1 > /proc/sys/net/ipv6/conf/qmimux0/disable_ipv6
+st configured
+/tmp/bbact -k replay /tmp/wds-call.txt > /tmp/wds-call.log 2>&1
+grep -E 'result: status 1' /tmp/wds-call.log
+CID=$(sed -n 's/.*service 0x01 -> client \([0-9]*\).*/\1/p' /tmp/wds-call.log | head -1)
+for i in $(seq 1 15); do # the call can take several seconds to come up
+	S=$(qmicli -d /dev/cdc-wdm0 --client-cid=$CID --client-no-release-cid --wds-get-current-settings 2>/dev/null)
+	IP=$(echo "$S" | sed -n "s/.*IPv4 address: //p"); DNS=$(echo "$S" | sed -n "s/.*IPv4 primary DNS: //p")
+	[ -n "$IP" ] && break
+	sleep 2
+done
+echo "call: WDS client $CID, IPv4 $IP, DNS $DNS"
+[ -n "$IP" ] || exit 1
+printf 'nameserver %s\n' $DNS > /etc/resolv.conf
+st call-up
+ip link set wwan0 up
+ip link set qmimux0 up
+ip addr flush dev qmimux0; ip addr add $IP/32 dev qmimux0
+ip route del default 2>/dev/null; ip route add default dev qmimux0
+st links-up
+ping -c 3 -W 3 1.1.1.1 | tail -2
+st pinged

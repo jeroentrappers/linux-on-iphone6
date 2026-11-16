@@ -285,8 +285,21 @@ ICCID) in `var/baseband/frida/`.
   802.3 and raw-IP frames are accepted on bulk-OUT and silently dropped (no downlink, modem stays healthy).
   **Linux QMAP (`qmi_wwan add_mux`, mux id 1) crashes the modem on the first uplink packet**: reset_det
   (GPIO 126) 1 → 0, then every transfer (bulk-IN ~200/s, later also control) fails with -71 and the host keeps
-  the stale device (needs a full `bbstart`). Reproduced twice. → Apple's QMAP framing/mux scheme differs;
-  next: RE `AppleUSBHSICQMAP` (kernelcache, com.apple.driver.usb.hsic.cellular) for its header and mux ids.
+  the stale device (needs a full `bbstart`). Reproduced twice.
+- [V kernelcache] `AppleUSBHSICQMAP` output (0xfffffff00815ef24): plain **QMAP v1** per packet — byte 0 = pad
+  `(-len) & 3` (no command bit), byte 1 = **mux id = PDP unit + 1** (pdp_ip0 → 1), bytes 2-3 = BE len+pad,
+  IP packet padded to 4; several packets per USB transfer. Same bytes as Linux `qmimux` with mux 1.
+  `AppleIPAppender` (callPlatformFunction per packet) is a link-quality / traffic-blocking hook, no framing.
+- [V on device] **Cause of the crashes: frames with an unbound mux id.** With IPv6 disabled on wwan0 before it
+  comes up (no stray raw RS/DAD frames) and only mux 1 (= port 0 = our call), the modem stays up (`tools/bbdata`);
+  the first frame with mux 2 crashed it. The earlier crashes were raw/IPv6 frames parsed as QMAP headers.
+- [V on device] With mux 1 the uplink completes (bulk-OUT status 0) but **no downlink at all** (no bulk-IN
+  completion; ICMP, DNS to the carrier resolver and HTTP by IP all time out). Not fixed by: DTR
+  (SET_CONTROL_LINE_STATE on if 3 and 4 via `tools/usbctl` after unbinding qmi_wwan — accepted, call survives),
+  replaying iOS's 59 BSP/DMS start-up requests (AP status etc.) with the call up. WDS Get Packet Statistics
+  is not supported (0x47).
+- Next: boot iOS with checkra1n boot-arg **`AppleUSBHSICQMAP-debug=0xffffffff`** (flag read with
+  PE_parse_boot_argn, 0xfffffff00815c584) to log iOS's real QMAP transfers/commands, and compare.
 - `tools/bbnet`: bring-up to registered with reset_det/rx_errors checks; `tools/usbctl`: one usbfs control
   request (SET_CONTROL_LINE_STATE/DTR test; untested, the modem had already crashed).
 
