@@ -155,13 +155,34 @@ Sources: `re/dis/bb-sahara.md` (libBBBooterDynamic disassembly notes, git-ignore
   | 0xa4 end | DONE {5, 8} → DONE_RESP status 0x100 |
   Then one Sahara session per image, each HELLO mode 0: tz (25) → rpm (23) → efs1.bin (16, 40 B header +
   785920 B) all END_IMAGE_TX success, i.e. the personalized ticket and all signatures are accepted.
-- **Stops at** READ_DATA image 'PROV' (0x50524f56) off 0 len 40. BBBooter takes PROV/CAL/PAC from the local
-  FDR store (libFDR `AMFDRDataCopy`; for PROV it never generates scratch data). On this phone
-  `/System/Library/Caches/com.apple.factorydata/` holds `bbpv-<chip-id>` (2850 B) and `bbcl-<chip-id>` (164141 B):
-  per-device, not yet collected (`bin/bbcollect` now copies them). Container format (raw MBN vs FDR/Img4
-  wrapper) still to check — the modem wants a 40-byte MBN header first.
+- FDR images: SBL1 then requests 'PROV' and 'CAL\0'. They come from iOS's local FDR store
+  (`/System/Library/Caches/com.apple.factorydata/bbpv-<chip-id>`, `bbcl-<chip-id>`; per-device, copied by
+  `bin/bbcollect`) as IMG4 objects (bbcl wrapped in 'comb'/'fdrd' + 'secb'). [V on device] the raw IMG4 gets
+  END_IMAGE_TX status 6 (unexpected image id); **40-byte MBN header (id = FourCC, version 3, sizes = payload)
+  + the IM4P payload** is accepted. `tools/bbload/fdr2mbn.py` builds `prov-mi.bin` / `cal-mi.bin`.
+- [V on device, run t6, ~21 s] full order after EFS: PROV → CAL → 'CFG\0' (`bbcfg.mbn` as-is, its header id is
+  'CFG\0') → 29 acdb → 31 mba → **8** qdsp6sw (46 MB; DSP1, not 2) → 28 dsp3 → HELLO mode 1 → 6 apps →
+  DONE_RESP status **1 = complete**. wdt (30) is never requested. Every image authenticates.
+- **Modem OS up**: the HSIC host does not see the hand-over by itself (USB core keeps the stale 9008 device).
+  Reloading `ehci-apple-hsic` (modem power untouched) re-enumerates it: driver logs "device_ready asserted",
+  `05c6:9011` "Qualcomm CDMA Technologies MSM", 11 interfaces as on iOS. `qmi_wwan` (patch 0140) binds if 3 →
+  `/dev/cdc-wdm0` + `wwan0`. Raw QMUX works: CTL sync indication, CTL Get Client ID for DMS (ok), DMS Get
+  Revision → "13.00.00  1  [01/09/2026 01:22:14]". CTL Get Version Info answers error 0x47.
+- **Radio stays in low-power** (2026-11-16, `qmicli` 1.36 from `bin/mkqmi` → `tools/qmi-user.tgz`): DMS Get Operating
+  Mode = low-power, HW restricted no; UIM card state no-atr (no SIM); system selection = all RATs/bands, automatic.
+  `--dms-set-operating-mode=low-power` → NoEffect (handler works), **`=online` → error 518 = 0x206 =
+  `QMI_ERR_SECURITY_FAILURE`** (Apple extension; decoded from libQMIParserDynamic's error-name switch, codes
+  500..520 = FILE_NOT_SUPPORTED .. ACTIVATION_NOT_READY; 517 VINYL_NOT_READY, 520 ACTIVATION_NOT_READY).
+  Not caused by the PROV/CAL wrapping: PROV payload vs full IMG4 and CAL payload vs inner IMG4 all load (status 0)
+  and all give 518. With a SIM inserted (card present, app ready, PIN disabled; hot-plugged and on a fresh
+  modem boot) online is still 518. iOS with the same (no) SIM camps on GSM (MCC 206 MNC 10), so iOS does something first; it
+  happened before the syslog relay attached (CommCenter's QMI log starts with NAS 0x006c/0x004f, DMS 0x002f,
+  NAS 0x5556/0x5557 vendor, then BSP 0xd0xx, ELQM). Next: capture CommCenter's QMI log from the very start of a
+  boot (`bin/bbcollect syslog` immediately after checkra1n) to get the message order before online.
+- `tools/bbstart [bbload args]`: power-on + bbload + HSIC re-probe + qmi_wwan in one go (~25 s).
 - Repro: `bin/push gpio bbup` + bbload (copy tools/bbload/bbload to /tmp/bbload), `/tmp/bbup off; /tmp/bbup;
-  /tmp/bbload [-s log] [PROV=file] [CAL=file]`. Firmware from `/data/baseband/Baseband/Mav10/`, EFS copy from
+  /tmp/bbload [-s log]` (defaults: PROV/CAL from `/data/baseband/fdr/{prov,cal}-mi.bin`), then
+  `rmmod ehci_apple_hsic; insmod /lib/modules/modem/ehci-apple-hsic.ko; insmod .../qmi_wwan.ko`. Firmware from `/data/baseband/Baseband/Mav10/`, EFS copy from
   `/data/baseband/baseband_data/bbfs/efs1.bin` (read-only; nothing written back).
 - Gotcha: an open usbmon text reader (`cat .../usbmon/1u`) blocks `rmmod ehci_apple_hsic` forever (stuck in
   debugfs removal, module state "going"); kill the reader first.

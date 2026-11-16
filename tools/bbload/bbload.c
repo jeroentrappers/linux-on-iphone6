@@ -236,10 +236,13 @@ static int find_usb(char *out, int outsz, unsigned *ep_out, unsigned *ep_in, cha
 #define NIMG 64
 static const char *fwdir = "/data/baseband/Baseband/Mav10";
 static const char *defname[NIMG] = {
-	[2] = "qdsp6sw.mbn", [6] = "apps.mbn", [21] = "sbl1.mbn", [23] = "rpm.mbn", [25] = "tz.mbn",
+	[2] = "qdsp6sw.mbn", [6] = "apps.mbn", [8] = "qdsp6sw.mbn" /* DSP1: what SBL1 asks for */, [21] = "sbl1.mbn", [23] = "rpm.mbn", [25] = "tz.mbn",
 	[28] = "dsp3.mbn", [29] = "acdb.mbn", [30] = "wdt.mbn", [31] = "mba.mbn",
 	// RAMFS1 = remote EFS, per-device; a copy of iOS's baseband_data/bbfs/efs1.bin (MBN header id 0x10)
 	[16] = "/data/baseband/baseband_data/bbfs/efs1.bin",
+	// FourCC slots (see fourcc[]): FDR objects re-wrapped as MBN (40-byte header with the FourCC id + the
+	// IM4P payload; tools/bbload/fdr2mbn.py), and bbcfg.mbn whose own header id is 'CFG\0'
+	[63] = "/data/baseband/fdr/prov-mi.bin", [62] = "/data/baseband/fdr/cal-mi.bin", [60] = "bbcfg.mbn",
 };
 // FourCC ids (Apple FDR objects requested by SBL1) live in the top slots
 #define FOURCC(a, b, c, d) ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
@@ -531,7 +534,7 @@ int main(int argc, char **argv)
 		}
 
 	char firstpid[16] = "";
-	for (int s = 0; s < 12; s++) {
+	for (int s = 0; s < 32; s++) {
 		struct usb u;
 		char pid[16] = "";
 		if (open_dev(&u, wait_s, pid) < 0)

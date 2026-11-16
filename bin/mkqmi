@@ -1,0 +1,33 @@
+#!/bin/bash
+# mkqmi - build tools/qmi-user.tgz: libqmi's qmicli + qmi-network for the phone (Alpine aarch64, musl),
+# minus everything the initramfs / tools/alsa.tgz already provide. Untar at / on the phone, then e.g.
+# qmicli -d /dev/cdc-wdm0 --dms-get-revision. Verifies the result with bin/btcheck.
+# usage: bin/mkqmi   (needs network for the apk downloads; stage lives in var/alpine/qmi, gitignored)
+set -e
+cd "$(dirname "$(readlink -f "$0")")/.."
+APK=dl/apk/x/sbin/apk.static
+[ -x $APK ] || { echo "no $APK (run ui/fetch-deps.sh first)"; exit 1; }
+R=var/alpine/qmi
+# same Alpine release as tools/alsa.tgz + tools/bt.tgz (v3.22): shared libs stay identical
+REPO=https://dl-cdn.alpinelinux.org/alpine/${REL:-v3.22}
+rm -rf $R; mkdir -p $R
+mkdir -p $R/etc/apk/keys && cp dl/apk/keys/*.rsa.pub $R/etc/apk/keys/
+$APK --arch aarch64 --root $R --initdb --usermode --no-scripts \
+	-X $REPO/main -X $REPO/community \
+	add qmi-utils >/dev/null
+
+BINS="usr/bin/qmicli usr/bin/qmi-network"
+DATA=""
+
+PROV=var/alpine/provided; rm -rf $PROV; mkdir -p $PROV
+for t in tools/alsa.tgz tools/bt.tgz; do [ -f $t ] && tar xzf $t -C $PROV; done   # libs the phone already has
+mkdir -p $PROV/lib; cp -a $R/lib/ld-musl-aarch64.so.1 $R/lib/libc.musl-aarch64.so.1 $PROV/lib/   # musl is in the initramfs
+LIST=$(mktemp)
+bin/btclosure $R $PROV -- $BINS > $LIST
+for f in $DATA; do echo $f >> $LIST; done
+for f in $(cat $LIST); do [ -e $R/$f ] || [ -L $R/$f ] || { echo "missing $f"; exit 1; }; done
+sort -u $LIST -o $LIST
+tar -C $R --no-recursion --owner=0 --group=0 --numeric-owner -T $LIST -czf tools/qmi-user.tgz.new
+mv tools/qmi-user.tgz.new tools/qmi-user.tgz; rm -f $LIST
+ls -la tools/qmi-user.tgz
+bin/btcheck tools/qmi-user.tgz
