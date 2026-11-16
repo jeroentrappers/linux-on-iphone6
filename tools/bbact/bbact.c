@@ -18,6 +18,7 @@
 //                      nonce, chip id/serial, activation state, manifest status, manifest, PK hash
 //   b002               send the stored ticket (TLV 0x01)
 //   -u /dev/bus/usb/BBB/DDD:IF  speak QMUX over usbfs on control interface IF instead of /dev/cdc-wdm0
+//   keep               long-lived BSP client: 0xE002 power capping every 2 s, 0xE00F AP awake every 30 s
 //   [-k] replay FILE   send recorded requests in order: one per line "SVC MSG HEXTLVS" (hex, '-' = no TLVs,
 //                      '#' comments, 'sleep MS' lines), one client per service (allocated on first use, released at the end);
 //                      made from an iOS capture by re/tools/frida/mkreplay.py. Results are logged per line.
@@ -60,7 +61,8 @@
 #define TLV_RESULT 0x02
 
 static FILE *logf;
-#define log(...) do { fprintf(stdout, __VA_ARGS__); fflush(stdout); if (logf) { fprintf(logf, __VA_ARGS__); fflush(logf); } } while (0)
+static int quiet_log; // bbact keep: no per-request dumps
+#define log(...) do { if (!quiet_log) fprintf(stdout, __VA_ARGS__); fflush(stdout); if (logf) { fprintf(logf, __VA_ARGS__); fflush(logf); } } while (0)
 
 static double now(void)
 {
@@ -512,6 +514,29 @@ static int cmd_replay(int argc, char **argv)
 	return 0;
 }
 
+// keep: what iOS keeps telling the modem while the AP is awake, on ONE long-lived BSP client (re/BASEBAND.md
+// §5i/§5j): 0xE002 Transaction Power Capping every 2 s (TLV 0x11 = 2, 0x12 = 1) and 0xE00F Send AP Status
+// (TLV 0x10 = 1, awake) every 30 s. Runs until killed; logs only failures.
+static int cmd_keep(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	static const unsigned char cap[] = { 0x11, 0x01, 0x00, 0x02, 0x12, 0x01, 0x00, 0x01 };
+	static const unsigned char awake[] = { 0x10, 0x01, 0x00, 0x01 };
+	if (ctl_get_client(QMI_BSP, &bsp_client) < 0)
+		return 1;
+	for (unsigned n = 0, txn = 1;; n++) {
+		quiet_log = 1; // the per-request hexdumps would fill the console
+		if (n % 15 == 0)
+			bsp_txn(0xe00f, awake, sizeof awake, txn++, 5);
+		int r = bsp_txn(0xe002, cap, sizeof cap, txn++, 5);
+		quiet_log = 0;
+		if (r < 0)
+			fprintf(stderr, "bbact keep: 0xE002 got no response\n");
+		sleep(2);
+	}
+	return 0;
+}
+
 // raw SVC MSG [TLVFILE]: arbitrary service/message
 static int cmd_raw(int argc, char **argv)
 {
@@ -569,6 +594,8 @@ int main(int argc, char **argv)
 			cmd = cmd_query; ci = i + 1;
 		} else if (!strcmp(argv[i], "b002")) {
 			cmd = cmd_b002; ci = i + 1;
+		} else if (!strcmp(argv[i], "keep")) {
+			cmd = cmd_keep; ci = i + 1;
 		} else if (!strcmp(argv[i], "replay")) {
 			cmd = cmd_replay; ci = i + 1;
 		} else if (!strcmp(argv[i], "raw")) {
@@ -581,7 +608,7 @@ int main(int argc, char **argv)
 	if (!cmd) {
 		fprintf(stderr,
 			"usage: bbact [-d DEV] [-t TICKET.der] [-f DIR] [-w SEC] [-s LOG] [-k] "
-			"activate|b000|b001|b002|b003|b004|b005|b008|replay FILE|raw SVC MSG [TLVFILE]\n");
+			"activate|keep|b000|b001|b002|b003|b004|b005|b008|replay FILE|raw SVC MSG [TLVFILE]\n");
 		return 2;
 	}
 	if (!devbuf[0]) {

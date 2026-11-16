@@ -15,15 +15,27 @@ echo Y > $W/qmi/raw_ip
 [ -e /sys/class/net/qmimux0 ] || echo 1 > $W/qmi/add_mux
 [ -e /proc/sys/net/ipv6/conf/qmimux0 ] && echo 1 > /proc/sys/net/ipv6/conf/qmimux0/disable_ipv6
 st configured
-/tmp/bbact -k replay /tmp/wds-call.txt > /tmp/wds-call.log 2>&1
-grep -E 'result: status 1' /tmp/wds-call.log
+# the call, as iOS sets up its data channel (BASEBAND.md §5k): CTL Set Data Format (raw IP), QoS + WDS bind to
+# SIO port 0, event reports, BSP 0xD000/0xD005, start network (APN iphone.mobistar), then Current Settings on the
+# same client. Default file: /tmp/wds-call-ios.txt (from the iOS capture), fallback /tmp/wds-call.txt.
+CALL=${CALL:-/tmp/wds-call-ios.txt}; [ -f $CALL ] || CALL=/tmp/wds-call.txt
+/tmp/bbact -k replay $CALL > /tmp/wds-call.log 2>&1
+grep -B2 -E 'result: status 1' /tmp/wds-call.log | grep -E 'replay [0-9]|result' | sed 's/^/  /'
+# IPv4 from the Current Settings reply (TLV 0x1E, little endian) or, if the file has no 0x002D, via qmicli
+ip4() { # bytes of a 7-byte IPv4 TLV dump line "bbact:   0000: TT 04 00 b0 b1 b2 b3" (little endian) -> a.b.c.d
+	set -- $(grep -A1 'tlv (7 bytes)' /tmp/wds-call.log | grep -m1 "0000: $1 04 00")
+	[ -n "$9" ] && printf '%d.%d.%d.%d' 0x$9 0x$8 0x$7 0x$6
+}
+IP=$(ip4 1e); DNS=$(ip4 15)
 CID=$(sed -n 's/.*service 0x01 -> client \([0-9]*\).*/\1/p' /tmp/wds-call.log | head -1)
-for i in $(seq 1 15); do # the call can take several seconds to come up
-	S=$(qmicli -d /dev/cdc-wdm0 --client-cid=$CID --client-no-release-cid --wds-get-current-settings 2>/dev/null)
-	IP=$(echo "$S" | sed -n "s/.*IPv4 address: //p"); DNS=$(echo "$S" | sed -n "s/.*IPv4 primary DNS: //p")
-	[ -n "$IP" ] && break
-	sleep 2
-done
+if [ -z "$IP" ]; then
+	for i in $(seq 1 15); do # the call can take several seconds to come up
+		S=$(qmicli -d /dev/cdc-wdm0 --client-cid=$CID --client-no-release-cid --wds-get-current-settings 2>/dev/null)
+		IP=$(echo "$S" | sed -n "s/.*IPv4 address: //p"); DNS=$(echo "$S" | sed -n "s/.*IPv4 primary DNS: //p")
+		[ -n "$IP" ] && break
+		sleep 2
+	done
+fi
 echo "call: WDS client $CID, IPv4 $IP, DNS $DNS"
 [ -n "$IP" ] || exit 1
 printf 'nameserver %s\n' $DNS > /etc/resolv.conf
