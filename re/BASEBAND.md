@@ -5,6 +5,8 @@ Static RE only, nothing run on the phone's modem yet. Sources: iOS 12.5.8 (16H88
 (LZSS, kext strings), the rootfs dyld shared cache (`re/tools/dsc-strings.py`), `Firmware/Mav10-13.00.00.Release.bbfw`.
 Tags: **[V]** seen in a binary/ADT, **[A]** inferred. No Apple files are stored in this repository.
 
+Step-by-step reproduction: [`BASEBAND-REPLICATE.md`](BASEBAND-REPLICATE.md).
+
 ## 0. Bottom line
 - Modem: Qualcomm **MDM9625** ("Mav10"), **flashless**, on **HSIC** behind a standard **EHCI** (`usb-ehci2`) [V].
 - iOS boots it at every power-up: Sahara (`Waiting for Hello`) upload of SBL1 → RPM → TZ → APPS → MBA → QDSP6SW,

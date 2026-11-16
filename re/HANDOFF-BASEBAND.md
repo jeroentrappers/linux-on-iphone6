@@ -4,6 +4,8 @@ State of the iPhone 6 (N61) modem work, for whoever continues it. Background and
 (§5a iOS observation, §5b Linux bring-up). Kernelcache RE notes (local only, git-ignored): `re/dis/bb-power.md`,
 `re/dis/hsic-port.md`.
 
+How to reproduce everything from scratch: `re/BASEBAND-REPLICATE.md`.
+
 ## Ground rules
 - `var/baseband/` holds **per-device data** (IMEI/RF calibration in `efs1.bin`, personalized `sbl1.mbn`,
   `bbticket.der`). Never commit, upload or share it. Keep an offline backup of `baseband_data.tar`.
