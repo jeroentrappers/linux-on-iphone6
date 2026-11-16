@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # fdr2mbn - turn the baseband FDR objects copied from iOS (bin/bbcollect: factorydata-bb.tar with bbpv-*,
-# bbcl-*) into the images SBL1 requests over Sahara: a 40-byte MBN (MI boot image) header whose image id is
-# the FourCC ('PROV', 'CAL\0'), followed by the IM4P payload. Verified on the device (2026-11-16): SBL1
-# answers END_IMAGE_TX status 6 (unexpected image id) for the raw IMG4, status 0 for this layout.
-#   bbpv-*: IMG4 { IM4P 'bbpv' '1.0' <payload> } + IM4M            -> prov-mi.bin
-#   bbcl-*: 'comb' { 'fdrd' <IMG4 { IM4P 'bbcl' ... }>, 'secb' }    -> cal-mi.bin
+# bbcl-*) into the images SBL1 requests over Sahara, exactly as iOS's BBBooter sends them (Frida capture of
+# CommCenter's Sahara writes, re/BASEBAND.md §5e): a 40-byte header { FourCC id, 0, 0, 0, size, size, 0 x4 }
+# followed by
+#   bbpv-*: IMG4 { IM4P 'bbpv' '1.0' <payload> } + IM4M            -> prov-mi.bin: the IM4P payload
+#   bbcl-*: 'comb' { 'fdrd' <IMG4 { IM4P 'bbcl' ... }>, 'secb' }    -> cal-mi.bin: the WHOLE bbcl file
+# (The first version sent the inner bbcl payload with an MBN v3 header: SBL1 accepts it with status 0, but the
+# modem then has no RF calibration (BSP 0xE009/0xE018 report 0) and DMS online fails with 0x206.)
 # The outputs are per-device data: keep them in var/ (git-ignored) and on the phone's /data only.
 # usage: fdr2mbn.py BBPV_FILE BBCL_FILE OUTDIR
 import os
@@ -47,10 +49,9 @@ def im4p_payload(img4):
 
 
 def mbn(image_id, payload):
-	# MI boot image header v3: id, version, src, dest, image size, code size, sig ptr, sig size, cert ptr,
-	# cert size (the FDR payload carries its own signature, so none here)
+	# as BBBooter: id, version 0, 0, 0, image size, code size, then zeros
 	n = len(payload)
-	return struct.pack('<10I', image_id, 3, 0, 0, n, n, n, 0, n, 0) + payload
+	return struct.pack('<10I', image_id, 0, 0, 0, n, n, 0, 0, 0, 0) + payload
 
 
 def main():
@@ -64,8 +65,9 @@ def main():
 	assert ia5(cl, comb[0]) == 'comb', 'bbcl is not a comb object'
 	fdrd = children(cl, comb[1][1])
 	assert ia5(cl, fdrd[0]) == 'fdrd'
-	name, cal = im4p_payload(cl[fdrd[1][2]:fdrd[1][2] + fdrd[1][3]])
+	name, _ = im4p_payload(cl[fdrd[1][2]:fdrd[1][2] + fdrd[1][3]])
 	assert name == 'bbcl', name
+	cal = cl  # the whole comb object, as iOS sends it
 	os.makedirs(sys.argv[3], exist_ok=True)
 	old = os.umask(0o077)
 	for fn, fourcc, p in (('prov-mi.bin', b'PROV', prov), ('cal-mi.bin', b'CAL\0', cal)):

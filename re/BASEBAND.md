@@ -251,6 +251,26 @@ ICCID) in `var/baseband/frida/`.
   | **0xB002 Send Activation Manifest**: TLV 0x01 = the 678-byte DER ticket, identical to `kPostponementTicket.ActivationTicket` (bbact's `activation-ticket.der`) | same set as 0xB003, **0x03 = 0 (activated)**, ~70 ms |
   Request bytes of tools/bbact (`mk_qmux` + `tlv_add`) match iOS's 0xB001 and 0xB002 frames exactly.
 
+## 5f. Linux: modem online and registered (2026-11-16)
+- `tools/bbact activate` works under Linux (after fixing on the device: CTL SDU flags 0x01 = response /
+  0x02 = indication vs 0x02/0x04 for services; CTL TLVs at offset 12; Get Client ID TLV 0x01 = {svc, client}).
+  0xB003 TLV 0x03 goes 0x01020001 → 0 after 0xB002, as on iOS — but **DMS online still answered 0x206**.
+- `bbact replay` (requests from the iOS capture via `re/tools/frida/mkreplay.py`) of all 178 start-up requests
+  did not help either. Comparing every BSP/DMS response with iOS's found the real gate: **BSP 0xE009 Get RF
+  Calibration Status and 0xE018 Get Factory Calibration Status = 0 under Linux, 1 on iOS** — the modem had no
+  RF calibration, although SBL1 had accepted our 'CAL\0' image with status 0.
+- Root cause: our PROV/CAL Sahara images differed from BBBooter's. From the capture of CommCenter's Sahara
+  writes, iOS sends a 40-byte header `{FourCC, 0, 0, 0, size, size, 0, 0, 0, 0}` (version 0, not MBN v3) and
+  - PROV: the IM4P payload of `bbpv-<chip>` (801 B; same payload as before),
+  - **CAL: the whole `bbcl-<chip>` file** (the 'comb' object, 164141 B), not the inner IM4P payload.
+  `tools/bbload/fdr2mbn.py` now builds exactly these (checked against the capture).
+- [V on device] with them: 0xE009/0xE018 = 1, `bbact activate`, `qmicli --dms-set-operating-mode=online` →
+  **online**; UIM card present / app ready; after ~45 s **NAS registered, CS+PS attached, GSM/EDGE, MCC 206
+  MNC 10 "Orange B", RSSI −92 dBm**.
+- Repro: `bin/boot`; push gpio bbup bbstart bbload bbact; `fdr2mbn.py bbpv-* bbcl-* OUT` → `/data/baseband/fdr/`;
+  `/tmp/bbstart PROV=…/prov-ios.bin CAL=…/cal-ios.bin`; `/tmp/bbact activate`; `qmicli -d /dev/cdc-wdm0
+  --dms-set-operating-mode=online`.
+
 ## 6. Open
 - On-device image copies vs the IPSW ones (personalized? where?).
 - Modem USB IDs in each mode; whether Apple added vendor QMI services or a non-standard QMUX framing.

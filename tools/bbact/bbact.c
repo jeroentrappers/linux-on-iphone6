@@ -17,6 +17,9 @@
 //   b000|b001|b003|b004|b005|b008  single BSP query, no TLVs (still opens/releases a client):
 //                      nonce, chip id/serial, activation state, manifest status, manifest, PK hash
 //   b002               send the stored ticket (TLV 0x01)
+//   replay FILE        send recorded requests in order: one per line "SVC MSG HEXTLVS" (hex, '-' = no TLVs,
+//                      '#' comments), one client per service (allocated on first use, released at the end);
+//                      made from an iOS capture by re/tools/frida/mkreplay.py. Results are logged per line.
 //   raw SVC MSG [FILE] arbitrary QMI service/message, TLVs from FILE (raw binary; CTL = 0x00 has an 8-bit txn)
 // Response/indication TLVs are dumped as hex; the result TLV (0x02) is decoded.
 // Build: tools/bbact/build.sh (static aarch64 musl, like bbload). Runs against the modem's runtime USB
@@ -201,7 +204,8 @@ static int qmi_xfer(unsigned char *buf, int bufsz, int len, unsigned svc, unsign
 		} else {
 			ftxn = rbuf[7]; fmsg = get16(rbuf + 8); tlvo = 12; tlvl = get16(rbuf + 10);
 		}
-		if (fsvc == svc && fclient == client && ftxn == txn && (fflags & 0x7f) == 0x02) {
+		// SDU control flags: CTL 0x01 response / 0x02 indication; services 0x02 response / 0x04 indication
+		if (fsvc == svc && fclient == client && ftxn == txn && (fflags & (fsvc == QMI_CTL ? 0x03 : 0x06)) == (fsvc == QMI_CTL ? 0x01 : 0x02)) {
 			log("bbact: [%7.3f] response svc 0x%02x client %u txn %u msg 0x%04x\n", now() - t0, fsvc,
 				fclient, ftxn, fmsg);
 			dump_tlvs(rbuf + tlvo, tlvl);
@@ -243,17 +247,16 @@ static int ctl_get_client(unsigned svc, unsigned *client)
 {
 	unsigned txn = ++ctl_txn;
 	struct tlv t = { 0 };
-	tlv_add(&t, 0x01, &svc, 1);
-	unsigned char v = 1;
-	tlv_add(&t, 0x02, &v, 1);
+	unsigned char sv = svc;
+	tlv_add(&t, 0x01, &sv, 1); // as iOS: 01 0100 <svc>
 	int len = mk_qmux(xfer_buf, QMI_CTL, 0, txn, CTL_GET_CLIENT, t.b, t.n);
 	int r = qmi_xfer(xfer_buf, sizeof xfer_buf, len, QMI_CTL, 0, txn, 10);
 	if (r < 0)
 		return r;
-	for (int off = 13; off + 3 <= r; ) {
+	for (int off = 12; off + 3 <= r; ) { // CTL TLVs start at 12 (8-bit txn)
 		unsigned ty = xfer_buf[off], l = get16(xfer_buf + off + 1);
-		if (ty == 0x01 && l == 1) {
-			*client = xfer_buf[off + 3];
+		if (ty == 0x01 && l == 2) { // {service, client}
+			*client = xfer_buf[off + 4];
 			log("bbact: service 0x%02x -> client %u\n", svc, *client);
 			return 0;
 		}
@@ -267,8 +270,8 @@ static int ctl_release_client(unsigned svc, unsigned client)
 {
 	unsigned txn = ++ctl_txn;
 	struct tlv t = { 0 };
-	tlv_add(&t, 0x01, &svc, 1);
-	tlv_add(&t, 0x02, &client, 1);
+	unsigned char id[2] = { svc, client };
+	tlv_add(&t, 0x01, id, 2); // {service, client}
 	int len = mk_qmux(xfer_buf, QMI_CTL, 0, txn, CTL_RELEASE_CLIENT, t.b, t.n);
 	return qmi_xfer(xfer_buf, sizeof xfer_buf, len, QMI_CTL, 0, txn, 10) < 0 ? -1 : 0;
 }
@@ -395,6 +398,55 @@ static int cmd_b002(int argc, char **argv)
 	return r < 0;
 }
 
+// replay FILE: recorded requests, see the header
+static int cmd_replay(int argc, char **argv)
+{
+	if (argc < 1) {
+		fprintf(stderr, "replay needs FILE\n");
+		return 2;
+	}
+	FILE *f = fopen(argv[0], "r");
+	if (!f) {
+		log("bbact: %s: %s\n", argv[0], strerror(errno));
+		return 1;
+	}
+	static unsigned clients[256], txns[256];
+	static unsigned char tlvs[8192];
+	char line[20000];
+	int n = 0, fails = 0;
+	while (fgets(line, sizeof line, f)) {
+		unsigned svc, msg;
+		char hex[sizeof line];
+		if (line[0] == '#' || sscanf(line, "%x %x %s", &svc, &msg, hex) != 3 || svc == QMI_CTL || svc > 255)
+			continue;
+		int tlvlen = 0;
+		if (strcmp(hex, "-"))
+			for (const char *h = hex; h[0] && h[1] && tlvlen < (int)sizeof tlvs; h += 2) {
+				unsigned b;
+				sscanf(h, "%2x", &b);
+				tlvs[tlvlen++] = b;
+			}
+		if (!clients[svc] && ctl_get_client(svc, &clients[svc]) < 0) {
+			log("bbact: replay: no client for svc 0x%02x, skipping\n", svc);
+			clients[svc] = 0;
+			fails++;
+			continue;
+		}
+		unsigned txn = ++txns[svc];
+		n++; // (log() evaluates its arguments twice)
+		log("bbact: replay %d: svc 0x%02x msg 0x%04x (%d TLV bytes)\n", n, svc, msg, tlvlen);
+		int len = mk_qmux(xfer_buf, svc, clients[svc], txn, msg, tlvs, tlvlen);
+		if (qmi_xfer(xfer_buf, sizeof xfer_buf, len, svc, clients[svc], txn, 10) < 0)
+			fails++;
+	}
+	fclose(f);
+	for (unsigned s = 1; s < 256; s++)
+		if (clients[s])
+			ctl_release_client(s, clients[s]);
+	log("bbact: replay: %d requests, %d without a response\n", n, fails);
+	return 0;
+}
+
 // raw SVC MSG [TLVFILE]: arbitrary service/message
 static int cmd_raw(int argc, char **argv)
 {
@@ -428,7 +480,7 @@ int main(int argc, char **argv)
 	int (*cmd)(int, char **) = 0;
 	int ci = 0;
 
-	for (int i = 1; i < argc; i++) {
+	for (int i = 1; i < argc && !cmd; i++) { // options, then the command word; the rest are its args
 		if (!strcmp(argv[i], "-d") && i + 1 < argc)
 			snprintf(devbuf, sizeof devbuf, "%s", argv[++i]);
 		else if (!strcmp(argv[i], "-t") && i + 1 < argc)
@@ -448,6 +500,8 @@ int main(int argc, char **argv)
 			cmd = cmd_query; ci = i + 1;
 		} else if (!strcmp(argv[i], "b002")) {
 			cmd = cmd_b002; ci = i + 1;
+		} else if (!strcmp(argv[i], "replay")) {
+			cmd = cmd_replay; ci = i + 1;
 		} else if (!strcmp(argv[i], "raw")) {
 			cmd = cmd_raw; ci = i + 1;
 		} else {
@@ -458,7 +512,7 @@ int main(int argc, char **argv)
 	if (!cmd) {
 		fprintf(stderr,
 			"usage: bbact [-d DEV] [-t TICKET.der] [-f DIR] [-w SEC] [-s LOG] "
-			"activate|b000|b001|b002|b003|b004|b005|b008|raw SVC MSG [TLVFILE]\n");
+			"activate|b000|b001|b002|b003|b004|b005|b008|replay FILE|raw SVC MSG [TLVFILE]\n");
 		return 2;
 	}
 	if (!devbuf[0]) {
