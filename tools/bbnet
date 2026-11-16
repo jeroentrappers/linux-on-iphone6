@@ -6,9 +6,15 @@ F=/data/baseband/fdr
 st() { e=$(cat /sys/class/net/wwan0/statistics/rx_errors 2>/dev/null); echo "== $1: reset_det=$(/tmp/gpio g 126 | awk '{print $4}') rx_errors=${e:-?}"; }
 /tmp/bbstart PROV=$F/prov-ios.bin CAL=$F/cal-ios.bin || exit 1
 st booted
+# hsic_ready (GPIO 117, ADT 0x101 = active-high output): iOS's AppleBasebandN61 drives it high while the AP is
+# awake (selector 10 radioWakeModem). Low = AP asleep -> the modem keeps the radio in power-save and does not
+# register. Held high by a background gpio process (the tool releases the line when it exits).
+pgrep -f 'gpio 117=1' >/dev/null || (setsid /tmp/gpio 117=1 s 2000000000 > /tmp/hsic_ready.log 2>&1 &)
 /tmp/bbact activate >/tmp/bbact.log 2>&1 || { echo activate failed; tail -3 /tmp/bbact.log; exit 1; }
 st activated
 qmicli -d /dev/cdc-wdm0 --dms-set-operating-mode=online
+# keep-alive as iOS: BSP 0xE002 power capping every 2 s, 0xE00F AP awake every 30 s
+pgrep -f /tmp/bbkeep >/dev/null || { [ -x /tmp/bbkeep ] && (setsid /tmp/bbkeep > /tmp/bbkeep.log 2>&1 &); }
 st online
 for i in $(seq 1 30); do
 	qmicli -d /dev/cdc-wdm0 --nas-get-serving-system | grep -q "Registration state: 'registered'" && break

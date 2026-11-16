@@ -335,7 +335,7 @@ ICCID) in `var/baseband/frida/`.
 Contents: `frida.txt` (respawn: Sahara writes, every QMI frame tagged with its QMux::State instance, IOKit
 user-client calls), `syslog.txt` (incl. kernel QMAP debug), `frida-call.txt`/`syslog-call.txt` (top-up),
 `ioreg-frida.txt` (HSIC device/port, 5 PDP controllers + IOPDPInterfaces, QMAP, AppleBasebandN61,
-AppleIPAppender, 11 IOUSBHostInterfaces). Actions: fast.com, lock/unlock, airplane, mobile data off/on, SMS, 2 calls.
+AppleIPAppender, 11 IOUSBHostInterfaces). Actions: fast.com (iOS reference: ~8 Mbps), lock/unlock, airplane, mobile data off/on, SMS, 2 calls.
 - [V] **5 QMUX instances (control channels)**: main (BSP, DMS, UIM, NAS ind., COEX 0x22, IMS 0x28/0xE6, audio
   0xE1, ELQM, AWD 0xE4, LOC 0x06, CAT, …; 3858 frames, TX not via libUSBTransport), **WDS + QoS (0x04) + a few BSP**
   (552), NAS + DMS (489), WMS (42), CTL only (9). The last four send via `usb::transport` (interrupt-EP control
@@ -347,6 +347,24 @@ AppleIPAppender, 11 IOUSBHostInterfaces). Actions: fast.com, lock/unlock, airpla
   "CS call not active, data mode is kLTE". IMS PDN = mux 2.
 - [V] IOKit: AppleBasebandN61 selectors 13/14 (scalar 2 + 32-byte struct, periodic; time sync [A]),
   AppleIPAppender selector 9 (frequent), IOUSBHostInterface opens per control channel.
+
+## 5j. hsic_ready gates the radio; downlink still missing (2026-11-17)
+- [V on device] After a boot the modem sometimes stays **not-registered**, all RATs in **"power-save"**, although
+  online, SIM ready, calibrated (0xE009/0xE018 = 1) and activated; a NAS network scan still sees Orange B,
+  Proximus, BASE (receiver fine). `--nas-force-network-search` is not supported.
+- [V] **hsic_ready (GPIO 117) high → registered on LTE within 3 s** (first LTE registration under Linux).
+  ADT 0x101 = active-high output, default low; iOS's AppleBasebandN61 drives it via selector 10
+  (`radioWakeModem`, ref-counted vote). Linux left it low ("AP asleep"). BSP 0xE00F AP awake (TLV 0x10 = 1) alone
+  brought a short registration. `tools/bbnet` now holds GPIO 117 high and starts `tools/bbkeep` (0xE002
+  `11 0100 02 | 12 0100 01` every 2 s — answered "no effect" — and 0xE00F awake every 30 s).
+- `bbact -u /dev/bus/usb/BBB/DDD:IF` speaks QMUX over usbfs (CDC SEND/GET_ENCAPSULATED, max 4096 B per usbfs
+  control transfer) — **interfaces 5, 7 and 9 are working QMI control channels** (CTL, BSP answer); `replay`
+  takes `sleep MS` lines. A WDS call started on 5/7/9 joins the same PDN (same IPv4).
+- [V] Still **no downlink**: LTE call up (Current Settings TLV 0x1E = IPv4), uplink QMAP+trailer accepted on
+  bulk-OUT, no bulk-IN completion; same with call clients on interfaces 3, 5, 7, 9 at once. device_ready
+  (GPIO 56) stays high (no remote-wake request). Next: diff iOS's full request set (§5i capture) against ours
+  per channel, especially WDS/QoS (0x04) on the data channel and the vendor services, and RE what
+  AppleUSBHSICQMAP / AppleUSBHSICCellularController do when a PDP interface opens.
 
 ## 6. Open
 - On-device image copies vs the IPSW ones (personalized? where?).

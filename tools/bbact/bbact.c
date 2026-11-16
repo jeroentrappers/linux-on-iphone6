@@ -17,8 +17,9 @@
 //   b000|b001|b003|b004|b005|b008  single BSP query, no TLVs (still opens/releases a client):
 //                      nonce, chip id/serial, activation state, manifest status, manifest, PK hash
 //   b002               send the stored ticket (TLV 0x01)
+//   -u /dev/bus/usb/BBB/DDD:IF  speak QMUX over usbfs on control interface IF instead of /dev/cdc-wdm0
 //   [-k] replay FILE   send recorded requests in order: one per line "SVC MSG HEXTLVS" (hex, '-' = no TLVs,
-//                      '#' comments), one client per service (allocated on first use, released at the end);
+//                      '#' comments, 'sleep MS' lines), one client per service (allocated on first use, released at the end);
 //                      made from an iOS capture by re/tools/frida/mkreplay.py. Results are logged per line.
 //   raw SVC MSG [FILE] arbitrary QMI service/message, TLVs from FILE (raw binary; CTL = 0x00 has an 8-bit txn)
 // Response/indication TLVs are dumped as hex; the result TLV (0x02) is decoded.
@@ -34,6 +35,8 @@
 #include <errno.h>
 #include <poll.h>
 #include <time.h>
+#include <sys/ioctl.h>
+#include <linux/usbdevice_fs.h>
 
 // QMI services
 #define QMI_CTL 0x00
@@ -128,8 +131,38 @@ static int fd = -1;
 
 // read one QMUX frame with timeout; returns length or negative errno. cdc-wdm normally returns a whole
 // message per read, but accumulate until the QMUX length field is satisfied just in case.
+// usbfs transport (-u /dev/bus/usb/BBB/DDD:IF): QMUX on any of the modem's control interfaces (1 interrupt EP,
+// CDC SEND_ENCAPSULATED_COMMAND / GET_ENCAPSULATED_RESPONSE), not only interface 3 behind qmi_wwan/cdc-wdm.
+// iOS spreads its QMI clients over several such channels (WDS on its own, re/BASEBAND.md §5i).
+static int usb_if = -1;
+static int usb_write(const unsigned char *buf, int len)
+{
+	struct usbdevfs_ctrltransfer c = { .bRequestType = 0x21, .bRequest = 0x00, .wValue = 0, .wIndex = usb_if,
+					   .wLength = len, .timeout = 1000, .data = (void *)buf };
+	return ioctl(fd, USBDEVFS_CONTROL, &c) == len ? len : -1;
+}
+static int usb_read(unsigned char *buf, int max, double timeout)
+{
+	double end = now() + timeout;
+	while (1) {
+		struct usbdevfs_ctrltransfer c = { .bRequestType = 0xa1, .bRequest = 0x01, .wValue = 0,
+						   .wIndex = usb_if, .wLength = max > 4096 ? 4096 : max, .timeout = 200, .data = buf }; // usbfs: <= 1 page
+		int n = ioctl(fd, USBDEVFS_CONTROL, &c);
+		if (n > 0)
+			return n;
+		static int said;
+		if (!said++)
+			log("bbact: usbfs GET_ENCAPSULATED_RESPONSE -> %d (%s)\n", n, n < 0 ? strerror(errno) : "empty");
+		if (now() >= end)
+			return -ETIMEDOUT;
+		usleep(5000);
+	}
+}
+
 static int qmi_read(unsigned char *buf, int max, double timeout)
 {
+	if (usb_if >= 0)
+		return usb_read(buf, max, timeout);
 	int r = 0;
 	double end = now() + timeout;
 	while (1) {
@@ -183,7 +216,7 @@ static int qmi_xfer(unsigned char *buf, int bufsz, int len, unsigned svc, unsign
 	double timeout)
 {
 	hexdump("tx", buf, len);
-	if (write(fd, buf, len) != len)
+	if ((usb_if >= 0 ? usb_write(buf, len) : write(fd, buf, len)) != len)
 		return -errno;
 	double end = now() + timeout;
 	while (1) {
@@ -287,6 +320,19 @@ static int bsp_txn(unsigned msg, const unsigned char *tlvs, int tlvlen, unsigned
 
 static int open_wdm(void)
 {
+	const char *colon = strrchr(dev, ':');
+	if (colon) { // usbfs: /dev/bus/usb/BBB/DDD:IF
+		static char path[128];
+		snprintf(path, sizeof path, "%.*s", (int)(colon - dev), dev);
+		usb_if = atoi(colon + 1);
+		fd = open(path, O_RDWR);
+		if (fd < 0 || ioctl(fd, USBDEVFS_CLAIMINTERFACE, &usb_if) < 0) {
+			log("bbact: usbfs %s interface %d: %s\n", path, usb_if, strerror(errno));
+			return -1;
+		}
+		log("bbact: %s interface %d claimed (usbfs QMUX)\n", path, usb_if);
+		return 0;
+	}
 	fd = open(dev, O_RDWR | O_NONBLOCK);
 	if (fd < 0) {
 		log("bbact: open %s: %s\n", dev, strerror(errno));
@@ -418,6 +464,11 @@ static int cmd_replay(int argc, char **argv)
 	while (fgets(line, sizeof line, f)) {
 		unsigned svc, msg;
 		char hex[sizeof line];
+		unsigned ms;
+		if (sscanf(line, "sleep %u", &ms) == 1) { // "sleep MS": e.g. let a data call come up before querying it
+			usleep(ms * 1000);
+			continue;
+		}
 		if (line[0] == '#' || sscanf(line, "%x %x %s", &svc, &msg, hex) != 3 || svc == QMI_CTL || svc > 255)
 			continue;
 		int tlvlen = 0;
@@ -486,7 +537,9 @@ int main(int argc, char **argv)
 	int ci = 0;
 
 	for (int i = 1; i < argc && !cmd; i++) { // options, then the command word; the rest are its args
-		if (!strcmp(argv[i], "-d") && i + 1 < argc)
+		if (!strcmp(argv[i], "-u") && i + 1 < argc)
+			snprintf(devbuf, sizeof devbuf, "%s", argv[++i]); // contains ':IF' -> usbfs transport
+		else if (!strcmp(argv[i], "-d") && i + 1 < argc)
 			snprintf(devbuf, sizeof devbuf, "%s", argv[++i]);
 		else if (!strcmp(argv[i], "-t") && i + 1 < argc)
 			ticket_path = argv[++i];

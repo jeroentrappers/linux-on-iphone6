@@ -1,0 +1,14 @@
+#!/bin/sh
+# bbkeep - what iOS's CommCenter keeps telling the modem while the AP is awake (re/BASEBAND.md §5i/§5j):
+# BSP 0xE002 Transaction Power Capping every 2 s (TLV 0x11 = 2, TLV 0x12 = 1, as iOS) and BSP 0xE00F Send AP
+# Status (TLV 0x10 = 1, AP awake) every 30 s. Without them the modem drops into power-save / loses registration.
+# usage: bbkeep &        (stop: kill it; needs /tmp/bbact and /dev/cdc-wdm0)
+printf 'e2 e002 1101000212010001\n' > /tmp/bbkeep-cap.txt
+printf 'e2 e00f 10010001\n' > /tmp/bbkeep-ap.txt
+n=0
+while :; do
+	[ $((n % 15)) -eq 0 ] && /tmp/bbact replay /tmp/bbkeep-ap.txt > /tmp/bbkeep-ap.log 2>&1
+	/tmp/bbact replay /tmp/bbkeep-cap.txt > /tmp/bbkeep-cap.log 2>&1
+	n=$((n + 1))
+	sleep 2
+done
