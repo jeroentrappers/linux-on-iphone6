@@ -1,0 +1,72 @@
+#!/bin/bash
+# bbfrida - Frida on the jailbroken phone (checkra1n, iOS 12.5.8): capture CommCenter's real QMI traffic
+# (ground truth for tools/bbact, re/BASEBAND.md §5d). Phone in iOS via checkra1n, SSH on usbmux port 44
+# (same as bin/bbcollect); the root password is asked once per ssh call.
+#
+#   bin/bbfrida install        push + dpkg -i the frida deb (dl/frida/), start frida-server, verify
+#   bin/bbfrida recon          dump CommCenter's QMI-related modules/exports/ObjC methods to
+#                              var/baseband/frida-recon-<date>.txt (phase 1: find the hook points)
+#   bin/bbfrida capture [SEC]  kill CommCenter, hook its respawn before it runs (spawn gating) with
+#                              qmi-capture.js, log SEC s (default 60) of QMUX traffic to
+#                              var/baseband/frida/restart-<time>.txt. NB: the restart re-boots the modem
+#                              (Sahara) and re-runs the BSP activation (0xB001/0xB003/0xB002), see BASEBAND.md §5e
+#   bin/bbfrida SCRIPT.js      attach to CommCenter with a Frida script from re/tools/frida/
+#   bin/bbfrida SCRIPT.js -n   same, but -9 CommCenter first so launchd restarts it under the hook
+#                              (only after its boot phase - watch the modem: it stays up)
+# Use Frida's default QuickJS runtime: --runtime=v8 crashes CommCenter on iOS 12 (SIGBUS in FridaAgent).
+# Host needs frida + frida-tools (pip). The deb version must match the host frida exactly.
+set -e
+cd "$(dirname "$(readlink -f "$0")")/.."
+export PATH="$HOME/.local/bin:$PATH"
+V=$(frida --version)
+# checkra1n's Cydia system reports architecture "iphoneos-arm" (even on arm64 devices)
+DEB=dl/frida/frida_${V}_iphoneos-arm.deb
+FALLBACK=dl/frida/frida_16.7.19_iphoneos-arm.deb
+
+ssh_ios() {
+	${IOS_ASKPASS:+env SSH_ASKPASS=$IOS_ASKPASS SSH_ASKPASS_REQUIRE=force} \
+	ssh -o ProxyCommand="inetcat 44" -o PreferredAuthentications=password \
+		-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@iphone "$@"
+}
+
+case "${1:-}" in
+install)
+	[ -f $DEB ] || { echo "$DEB missing (frida $V; drop the matching _iphoneos-arm64.deb in dl/frida/)"; exit 1; }
+	echo "-> pushing $(basename $DEB)"
+	scp -o User=root -o ProxyCommand="inetcat 44" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+		-o LogLevel=ERROR $DEB iphone:/var/root/frida.deb
+	echo "-> installing on the phone (dpkg -i)"
+	ssh_ios 'dpkg -i /var/root/frida.deb && rm -f /var/root/frida.deb'
+	echo "-> starting frida-server"
+	# the deb ships a KeepAlive LaunchDaemon; also try a direct start in case it was not loaded
+	ssh_ios 'launchctl list re.frida.server 2>/dev/null || (nohup /usr/sbin/frida-server >/tmp/frida.log 2>&1 &); sleep 2; ps -A | grep -i frida | grep -v grep'
+	sleep 1
+	echo "-> frida-ps -U:"
+	frida-ps -U | head -5
+	echo "ok (host frida $V)"
+	;;
+recon)
+	mkdir -p var/baseband
+	OUT=var/baseband/frida-recon-$(date +%Y%m%d-%H%M%S).txt
+	frida -U -n CommCenter -l re/tools/frida/qmi-recon.js -q < /dev/null > $OUT 2>&1 || true
+	echo "saved $OUT ($(wc -l < $OUT) lines)"
+	grep -cE 'QMI|BSP' $OUT | sed 's/^/QMI-related lines: /'
+	;;
+capture)
+	mkdir -p var/baseband/frida
+	OUT=var/baseband/frida/restart-$(date +%Y%m%d-%H%M%S).txt
+	python3 re/tools/frida/respawn.py re/tools/frida/qmi-capture.js $OUT ${2:-60}
+	echo "saved $OUT ($(grep -c '^QMI' $OUT) QMUX frames)"
+	;;
+*)
+	SCRIPT=$1; [ -f $SCRIPT ] || SCRIPT=re/tools/frida/$1
+	[ -f $SCRIPT ] || { echo "no script $SCRIPT"; exit 1; }
+	shift
+	if [ "$1" = -n ]; then
+		shift
+		ssh_ios 'kill -9 $(pgrep -x CommCenter) || true; sleep 3'
+		echo "CommCenter restarted under the hook - modem is up, only its start-up is re-run"
+	fi
+	exec frida -U -n CommCenter -l $SCRIPT "$@"
+	;;
+esac

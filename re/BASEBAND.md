@@ -203,8 +203,8 @@ the live relay only starts after the first unlock, the persisted store has the b
   provisioned but "Baseband is not activated, delaying the card provisioned state notification", then:
   | CommCenter log | QMI |
   |---|---|
-  | "Reached steady state, querying activation status from BB" / "Asking baseband for postponement state" | BSP 0xB001 |
-  | "Reading chip id and serial number" | BSP 0xB003 |
+  | "Reached steady state, querying activation status from BB" / "Asking baseband for postponement state" | BSP 0xB003 Get Activation State |
+  | "Reading chip id and serial number" | BSP 0xB001 Get Chip ID Serial Number |
   | "Activation state kNotProvisioned → kProvisioned", "Ticket is present", "Issuing stored ticket", "issuing postponement ticket" | BSP 0xB002 |
   | "Activation state kProvisioned → kActivated", "Manifest result kNotSent → kAccepted" | BSP 0xB002 response |
   Only after that does CommCenter take the modem online. The Linux boot never does this, so the modem stays
@@ -213,8 +213,43 @@ the live relay only starts after the first unlock, the persisted store has the b
   `com.apple.commcenter.device_specific_nobackup.plist` → `kPostponementTicket.ActivationTicket` (base64 of a
   678-byte DER object, `ActivationState` = Activated). Per-device secret-ish data: never commit or share.
   `libCommCenterMCommandDrivers` builds the 0xB002 request with the ticket bytes in TLV 0x01 (60 s timeout).
-- Open: replaying this from Linux needs a raw-QMI sender for vendor service 0xe2 (qmicli only knows standard
-  services); not written in this repo yet.
+- **Public prior work**: seemoo-lab's BaseTrace (github.com/seemoo-lab/BaseTrace, 37C3 talk "What your phone
+  won't tell you") names Apple's vendor services in `libqmi-ios-ext/qmi-service-*.json` (libqmi format, message
+  names only, no TLV layouts). BSP 0xe2: 0xB000 Get Nonce, **0xB001 Get Chip ID Serial Number**, 0xB002 Send
+  Activation Manifest, **0xB003 Get Activation State**, 0xB004 Get Manifest Status, 0xB005 Get Manifest,
+  0xB008 Get PK Hash, 0xB00C Activation Register (msg + ind), 0xB00D Activation Set Ticket; also 0x8802 Release
+  Reset Detect, 0xE009 Get RF Calibration Status, 0xE018 Get Factory Calibration Status. → The first version of
+  this table had 0xB001/0xB003 swapped (matched by log order only). Also there: ELQM 0xe7, COEX, MFSE, AWD,
+  Vinyl, etc., and a Frida capture agent (`qmi-dissect/agent`) — its send hook is PCIe/iOS 14-specific
+  (libPCITransport), its receive hook `QMux::State::handleReadData` in libATCommandStudioDynamic is an export
+  worth trying on iOS 12.
+- Raw-QMI sender: `tools/bbact` (`activate`: 0xB003 → 0xB001 → 0xB002 ticket TLV 0x01 → 0xB004 → 0xB003).
+  TLV layout of 0xB002 is still an assumption (TLV 0x01 = ticket bytes, from libCommCenterMCommandDrivers);
+  untested on the modem.
+
+## 5e. Ground truth: CommCenter's QMI traffic captured with Frida (2026-11-16)
+Tools: `re/tools/frida/qmi-capture.js` (hooks below), `respawn.py` (spawn gating: hook CommCenter's launchd
+respawn before it runs), `run.py` (attach for N s), `bin/bbfrida capture`. Captures (per-device: ticket, IMEI,
+ICCID) in `var/baseband/frida/`.
+- Hooks (exported C++ symbols, iOS 12.5.8): RX `QMux::State::handleReadData(buf, len)` and TX
+  `QMux::State::getWriteData(buf, max)` (return = bytes) in libATCommandStudioDynamic; Sahara and some
+  other writes go through `usb::transport::interface::write/writeSync` in libUSBTransport. Use Frida's default
+  QuickJS runtime: **`--runtime=v8` crashes CommCenter** (SIGBUS inside FridaAgent, crash reports
+  CommCenter-*.ips), which is what restarted it during the first recon runs.
+- [V] **A CommCenter restart re-boots the modem** (corrects §5d): the respawned CommCenter re-runs Sahara
+  (HELLO_RESP `02000000 30000000 …` at ~1.8 s, then the images) and the full start-up, including activation.
+- [V] QMUX framing as standard QMI: CTL has an 8-bit txn (`01 0f00 00 00 00 | 00 txn 2200 0400 | TLVs`),
+  every other service a 16-bit txn (`01 0c00 00 e2 cl | 00 txn16 08b0 0000`). (The first bbact had the two
+  swapped and wrote TLVs without their length; both fixed and checked byte-exact against the capture.)
+- [V] Activation sequence at ~7.5 s after the restart (BSP client 4, no TLVs unless noted):
+  | request | response TLVs (besides result 0x02) |
+  |---|---|
+  | 0xB008 Get PK Hash | 0x01: 32 B |
+  | 0xB001 Get Chip ID Serial | 0x01: 8 B (chip id / serial) |
+  | 0xB004 Get Manifest Status | 0x01 u16 0xffff, 0x10 u16 0, 0x11 u16 6, 0x12 u16 0, 0x13: 32 B hash |
+  | 0xB003 Get Activation State | **0x03 u32 = 0x00020001 (not activated)**, 0x04 13 B, 0x07 32 B, 0x11/0x12/0x13 BCD ids (IMEI/MEID-like), 0x14/0x15 u8 0xff, 0x16 10 B BCD ICCID, 0x17 u32 |
+  | **0xB002 Send Activation Manifest**: TLV 0x01 = the 678-byte DER ticket, identical to `kPostponementTicket.ActivationTicket` (bbact's `activation-ticket.der`) | same set as 0xB003, **0x03 = 0 (activated)**, ~70 ms |
+  Request bytes of tools/bbact (`mk_qmux` + `tlv_add`) match iOS's 0xB001 and 0xB002 frames exactly.
 
 ## 6. Open
 - On-device image copies vs the IPSW ones (personalized? where?).

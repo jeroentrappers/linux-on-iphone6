@@ -41,8 +41,11 @@ if 3 / if 4 layout (patch 0140); `rmnet`, `cdc-wdm`, `usbmon`, `qcserial`/`optio
 2. **Remote EFS**: the running modem will ask the host for `efs1.bin` (Apple "REFS"). Transport unknown
    (one of the extra interfaces, a QMI service, or a Sahara memory op). Serve a *copy*; keep the original.
 3. **QMI / radio**: `tools/bbstart` + `qmicli` (bin/mkqmi) work; the modem stays in low-power because it is
-   not activated — iOS sends the activation ticket over Apple BSP (0xe2) 0xB001/0xB003/0xB002 right after boot
-   (BASEBAND.md §5d). Next: a raw QMI sender for service 0xe2, then DMS online, NAS scan, registration with the
+   not activated — iOS sends the activation ticket over Apple BSP (0xe2) right after boot: 0xB003 Get
+   Activation State, 0xB001 Get Chip ID Serial Number, 0xB002 Send Activation Manifest (names from
+   seemoo-lab BaseTrace, BASEBAND.md §5d). Captured on iOS with Frida (BASEBAND.md §5e): 0xB002 =
+   TLV 0x01 with the 678-byte ticket, 0xB003 TLV 0x03 goes 0x00020001 → 0. `tools/bbact` now produces the
+   same bytes (framing bugs fixed). Next: run `bbact activate` under Linux after `tools/bbstart`, then DMS online, NAS scan, registration with the
    SIM (now inserted), SMS, data (QMAP via `rmnet`).
 4. **HSIC robustness**: device_ready (GPIO 56) stayed low in boot-ROM mode; check again once the modem OS runs
    (iOS uses its edges to re-power the port after resets). Port suspend/resume differs from stock EHCI (see

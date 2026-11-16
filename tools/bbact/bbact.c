@@ -1,0 +1,476 @@
+// bbact - raw QMI sender for Apple's vendor service 0xe2 ("BSP", baseband activation), runs on the phone.
+// The MDM9625 refuses to leave low power (DMS Set Operating Mode online -> QMI_ERR_SECURITY_FAILURE 0x206)
+// until it has been activated: CommCenter reads chip id + serial (BSP 0xB001), queries the activation state
+// (0xB003) and sends the stored activation ("postponement") ticket as the activation manifest (0xB002,
+// ticket bytes in TLV 0x01) right after boot (re/BASEBAND.md §5d). Message names follow seemoo-lab's
+// BaseTrace libqmi-ios-ext/qmi-service-bsp.json (public; names only, no TLV layouts). qmicli only knows the standard services, so this speaks QMUX directly on
+// /dev/cdc-wdm0 (qmi_wwan binds Apple's split QMI control interface 3 to it).
+//
+// Ticket source (per-device, never commit or share): iOS CommCenter's
+// com.apple.commcenter.device_specific_nobackup.plist -> kPostponementTicket.ActivationTicket (base64 of a
+// 678-byte DER object); tools/bbact/ticket.py extracts it from a bin/bbcollect collection into
+// var/baseband/<date>/activation-ticket.der.
+//
+// usage: bbact [-d DEV] [-t TICKET.der] [-f DIR] [-w SEC] [-s LOG] CMD [args]
+//   activate           full sequence: CTL sync -> get BSP client -> 0xB003 -> 0xB001 -> 0xB002 -> 0xB004
+//                      -> 0xB003 -> release
+//   b000|b001|b003|b004|b005|b008  single BSP query, no TLVs (still opens/releases a client):
+//                      nonce, chip id/serial, activation state, manifest status, manifest, PK hash
+//   b002               send the stored ticket (TLV 0x01)
+//   raw SVC MSG [FILE] arbitrary QMI service/message, TLVs from FILE (raw binary; CTL = 0x00 has an 8-bit txn)
+// Response/indication TLVs are dumped as hex; the result TLV (0x02) is decoded.
+// Build: tools/bbact/build.sh (static aarch64 musl, like bbload). Runs against the modem's runtime USB
+// (05c6:9011, i.e. after tools/bbstart): everything goes over the AP-modem link; the ticket is a copy from
+// iOS, nothing is written to the EFS copies on /data.
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <poll.h>
+#include <time.h>
+
+// QMI services
+#define QMI_CTL 0x00
+#define QMI_BSP 0xe2 // Apple "BSP" (baseband service / activation), from CommCenter's QMI log
+
+// QMI CTL messages
+#define CTL_SYNC 0x0001
+#define CTL_GET_CLIENT 0x0022
+#define CTL_RELEASE_CLIENT 0x0023
+
+// BSP messages (CommCenter's startup/activation order, BASEBAND.md §5d)
+// (names from BaseTrace's qmi-service-bsp.json)
+#define BSP_GET_NONCE 0xb000
+#define BSP_CHIP_SERIAL 0xb001      // Get Chip ID Serial Number ("Reading chip id and serial number")
+#define BSP_ISSUE_TICKET 0xb002     // Send Activation Manifest ("Issuing stored ticket"), TLV 0x01, 60 s
+#define BSP_ACTIVATION_STATE 0xb003 // Get Activation State
+#define BSP_MANIFEST_STATUS 0xb004  // Get Manifest Status
+#define BSP_GET_MANIFEST 0xb005
+#define BSP_GET_PK_HASH 0xb008
+
+#define TLV_RESULT 0x02
+
+static FILE *logf;
+#define log(...) do { fprintf(stdout, __VA_ARGS__); fflush(stdout); if (logf) { fprintf(logf, __VA_ARGS__); fflush(logf); } } while (0)
+
+static double now(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec + t.tv_nsec / 1e9;
+}
+static double t0;
+
+static void hexdump(const char *what, const unsigned char *b, int n)
+{
+	log("bbact: [%7.3f] %s (%d bytes):", now() - t0, what, n);
+	for (int i = 0; i < n; i++) {
+		if (i % 24 == 0)
+			log("\nbbact:   %04x:", i);
+		log(" %02x", b[i]);
+	}
+	log("\n");
+}
+
+static void put16(unsigned char *p, unsigned v)
+{
+	p[0] = v; p[1] = v >> 8;
+}
+
+static unsigned get16(const unsigned char *p)
+{
+	return p[0] | p[1] << 8;
+}
+
+static const char *err_name(unsigned e)
+{
+	static const char *a[] = {
+		[500] = "file not supported", [517] = "vinyl not ready", [520] = "activation not ready",
+	};
+	if (e < 500)
+		return e < 15 ? (const char *[]){ "none", "malformed message", "no op in progress",
+			"internal error", "too many clients", "unsupported", "invalid version", "invalid arg",
+			"invalid handle", "invalid profile index", "invalid tx id", "device offline",
+			"not provisioned", "bad state", "pin locked" }[e] : "?";
+	return e <= 520 && a[e] ? a[e] : "?";
+}
+
+static void dump_tlvs(const unsigned char *p, int n)
+{
+	int off = 0;
+	while (off + 3 <= n) {
+		unsigned t = p[off], l = get16(p + off + 1);
+		if ((int)(off + 3 + l) > n) {
+			log("bbact:   tlv 0x%02x len %u overruns message\n", t, l);
+			return;
+		}
+		if (t == TLV_RESULT && l == 4)
+			log("bbact:   tlv 0x02 result: status %u (%s), error %u (%s)\n", get16(p + off + 3),
+				get16(p + off + 3) ? "failure" : "ok", get16(p + off + 5), err_name(get16(p + off + 5)));
+		else if (l <= 32)
+			hexdump("tlv", p + off, l + 3);
+		else {
+			log("bbact:   tlv 0x%02x len %u (first 48 of payload)", t, l);
+			hexdump("", p + off, l + 3 < 51 ? l + 3 : 51);
+		}
+		off += 3 + l;
+	}
+}
+
+static const char *dev = "/dev/cdc-wdm0";
+static int fd = -1;
+
+// read one QMUX frame with timeout; returns length or negative errno. cdc-wdm normally returns a whole
+// message per read, but accumulate until the QMUX length field is satisfied just in case.
+static int qmi_read(unsigned char *buf, int max, double timeout)
+{
+	int r = 0;
+	double end = now() + timeout;
+	while (1) {
+		if (r >= 4 && r >= (int)get16(buf + 1) + 1)
+			return r; // len field counts bytes after itself
+		double left = end - now();
+		if (left <= 0)
+			return r ? r : -ETIMEDOUT;
+		struct pollfd p = { .fd = fd, .events = POLLIN };
+		if (poll(&p, 1, (int)(left * 1000)) <= 0)
+			return r ? r : -ETIMEDOUT;
+		int s = read(fd, buf + r, max - r);
+		if (s < 0)
+			return -errno;
+		if (s == 0)
+			return -EIO;
+		r += s;
+	}
+}
+
+// build a QMUX frame. CTL uses an 8-bit transaction id, other services a 16-bit one (as on iOS, see
+// re/BASEBAND.md §5e: BSP 0xB008 request = 01 0c00 00 e2 cl | 00 txn16 08b0 0000).
+static int mk_qmux(unsigned char *out, unsigned svc, unsigned client, unsigned txn, unsigned msg,
+	const unsigned char *tlvs, int tlvlen)
+{
+	out[0] = 0x01;
+	put16(out + 1, (svc == QMI_CTL ? 11 : 12) + tlvlen);
+	out[3] = 0; // control flags
+	out[4] = svc;
+	out[5] = client;
+	out[6] = 0; // request
+	if (svc != QMI_CTL) {
+		put16(out + 7, txn);
+		put16(out + 9, msg);
+		put16(out + 11, tlvlen);
+		if (tlvlen)
+			memcpy(out + 13, tlvs, tlvlen);
+		return 13 + tlvlen;
+	}
+	out[7] = txn;
+	put16(out + 8, msg);
+	put16(out + 10, tlvlen);
+	if (tlvlen)
+		memcpy(out + 12, tlvs, tlvlen);
+	return 12 + tlvlen;
+}
+
+// send a frame and wait for its response (service/client/txn matched); other frames are logged as
+// indications. copies the response over buf and returns its length, or a negative errno.
+static int qmi_xfer(unsigned char *buf, int bufsz, int len, unsigned svc, unsigned client, unsigned txn,
+	double timeout)
+{
+	hexdump("tx", buf, len);
+	if (write(fd, buf, len) != len)
+		return -errno;
+	double end = now() + timeout;
+	while (1) {
+		double left = end - now();
+		if (left <= 0) {
+			log("bbact: timeout waiting for svc 0x%02x client %u txn %u\n", svc, client, txn);
+			return -ETIMEDOUT;
+		}
+		unsigned char rbuf[16384];
+		int r = qmi_read(rbuf, sizeof rbuf, left);
+		if (r < 0) {
+			log("bbact: read: %s\n", strerror(-r));
+			return r;
+		}
+		unsigned fsvc = rbuf[4], fclient = rbuf[5], fflags = rbuf[6], fmsg, ftxn, tlvo, tlvl;
+		if (fsvc != QMI_CTL) {
+			ftxn = get16(rbuf + 7); fmsg = get16(rbuf + 9); tlvo = 13; tlvl = get16(rbuf + 11);
+		} else {
+			ftxn = rbuf[7]; fmsg = get16(rbuf + 8); tlvo = 12; tlvl = get16(rbuf + 10);
+		}
+		if (fsvc == svc && fclient == client && ftxn == txn && (fflags & 0x7f) == 0x02) {
+			log("bbact: [%7.3f] response svc 0x%02x client %u txn %u msg 0x%04x\n", now() - t0, fsvc,
+				fclient, ftxn, fmsg);
+			dump_tlvs(rbuf + tlvo, tlvl);
+			hexdump("rx", rbuf, r);
+			if (r > bufsz)
+				r = bufsz;
+			memcpy(buf, rbuf, r);
+			return r;
+		}
+		log("bbact: [%7.3f] indication svc 0x%02x client %u flags 0x%02x msg 0x%04x\n", now() - t0, fsvc,
+			fclient, fflags, fmsg);
+		dump_tlvs(rbuf + tlvo, tlvl);
+		hexdump("rx", rbuf, r);
+	}
+}
+
+// TLV builder: fixed buffer, appends type/len/value
+struct tlv {
+	unsigned char b[8192];
+	int n;
+};
+
+static void tlv_add(struct tlv *t, unsigned type, const void *v, unsigned len)
+{
+	t->b[t->n++] = type;
+	put16(t->b + t->n, len);
+	t->n += 2;
+	memcpy(t->b + t->n, v, len);
+	t->n += len;
+}
+
+static unsigned short ctl_txn = 0;
+static unsigned bsp_client = 0;
+static unsigned char xfer_buf[16384];
+static double bsp_timeout = 60; // libCommCenterMCommandDrivers uses 60 s for 0xB002
+
+// CTL get client id for a service; sets *client out
+static int ctl_get_client(unsigned svc, unsigned *client)
+{
+	unsigned txn = ++ctl_txn;
+	struct tlv t = { 0 };
+	tlv_add(&t, 0x01, &svc, 1);
+	unsigned char v = 1;
+	tlv_add(&t, 0x02, &v, 1);
+	int len = mk_qmux(xfer_buf, QMI_CTL, 0, txn, CTL_GET_CLIENT, t.b, t.n);
+	int r = qmi_xfer(xfer_buf, sizeof xfer_buf, len, QMI_CTL, 0, txn, 10);
+	if (r < 0)
+		return r;
+	for (int off = 13; off + 3 <= r; ) {
+		unsigned ty = xfer_buf[off], l = get16(xfer_buf + off + 1);
+		if (ty == 0x01 && l == 1) {
+			*client = xfer_buf[off + 3];
+			log("bbact: service 0x%02x -> client %u\n", svc, *client);
+			return 0;
+		}
+		off += 3 + l;
+	}
+	log("bbact: no client id in GET_CLIENT response\n");
+	return -EPROTO;
+}
+
+static int ctl_release_client(unsigned svc, unsigned client)
+{
+	unsigned txn = ++ctl_txn;
+	struct tlv t = { 0 };
+	tlv_add(&t, 0x01, &svc, 1);
+	tlv_add(&t, 0x02, &client, 1);
+	int len = mk_qmux(xfer_buf, QMI_CTL, 0, txn, CTL_RELEASE_CLIENT, t.b, t.n);
+	return qmi_xfer(xfer_buf, sizeof xfer_buf, len, QMI_CTL, 0, txn, 10) < 0 ? -1 : 0;
+}
+
+// one BSP request with an optional TLV blob (already built). waits `timeout` for the response.
+static int bsp_txn(unsigned msg, const unsigned char *tlvs, int tlvlen, unsigned txn, double timeout)
+{
+	if (!bsp_client && ctl_get_client(QMI_BSP, &bsp_client) < 0)
+		return -1;
+	int len = mk_qmux(xfer_buf, QMI_BSP, bsp_client, txn, msg, tlvs, tlvlen);
+	return qmi_xfer(xfer_buf, sizeof xfer_buf, len, QMI_BSP, bsp_client, txn, timeout) < 0 ? -1 : 0;
+}
+
+static int open_wdm(void)
+{
+	fd = open(dev, O_RDWR | O_NONBLOCK);
+	if (fd < 0) {
+		log("bbact: open %s: %s\n", dev, strerror(errno));
+		return -1;
+	}
+	log("bbact: %s open\n", dev);
+	return 0;
+}
+
+// find the cdc-wdm device of the 05c6 modem (qmi_wwan binds only the QMI control interface, if 3)
+static int find_wdm(char *out, int outsz)
+{
+	for (int i = 0; i < 8; i++) {
+		char p[512], sn[32] = "";
+		snprintf(out, outsz, "/dev/cdc-wdm%d", i);
+		snprintf(p, sizeof p, "/sys/class/usbmisc/cdc-wdm%d/device/../idVendor", i);
+		FILE *f = fopen(p, "r");
+		if (!f)
+			continue;
+		if (fgets(sn, sizeof sn, f) && !strcmp(sn, "05c6\n")) {
+			fclose(f);
+			return 0;
+		}
+		fclose(f);
+	}
+	return -1;
+}
+
+static unsigned char ticket[65536];
+static const char *ticket_path, *fwdir = "/data/baseband";
+
+static int load_ticket(void)
+{
+	char p[512];
+	if (!ticket_path) {
+		snprintf(p, sizeof p, "%s/activation-ticket.der", fwdir);
+		ticket_path = p;
+	}
+	FILE *f = fopen(ticket_path, "rb");
+	if (!f) {
+		log("bbact: %s: %s\n", ticket_path, strerror(errno));
+		return -1;
+	}
+	int n = fread(ticket, 1, sizeof ticket, f);
+	fclose(f);
+	log("bbact: ticket %s: %d bytes\n", ticket_path, n);
+	return n;
+}
+
+// ---- commands (get the remaining argv, already positioned past the command word) ----
+
+static int cmd_activate(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	// CTL sync, matching qmicli's device open; answer + early indication both arrive, drain briefly
+	unsigned txn = ++ctl_txn;
+	log("bbact: CTL sync\n");
+	int slen = mk_qmux(xfer_buf, QMI_CTL, 0, txn, CTL_SYNC, 0, 0);
+	qmi_xfer(xfer_buf, sizeof xfer_buf, slen, QMI_CTL, 0, txn, 2);
+
+	if (ctl_get_client(QMI_BSP, &bsp_client) < 0)
+		return 1;
+	log("bbact: BSP 0xb003 activation state\n");
+	if (bsp_txn(BSP_ACTIVATION_STATE, 0, 0, 1, 10) < 0)
+		return 1;
+	log("bbact: BSP 0xb001 chip id / serial\n");
+	if (bsp_txn(BSP_CHIP_SERIAL, 0, 0, 2, 10) < 0)
+		return 1;
+	int n = load_ticket();
+	if (n < 0)
+		return 1;
+	struct tlv t = { 0 };
+	tlv_add(&t, 0x01, ticket, n); // ticket bytes, like libCommCenterMCommandDrivers (60 s timeout)
+	log("bbact: BSP 0xb002 send activation manifest (stored ticket)\n");
+	if (bsp_txn(BSP_ISSUE_TICKET, t.b, t.n, 3, bsp_timeout) < 0)
+		return 1;
+	log("bbact: BSP 0xb004 manifest status\n");
+	bsp_txn(BSP_MANIFEST_STATUS, 0, 0, 4, 10); // informational
+	log("bbact: BSP 0xb003 activation state (after)\n");
+	bsp_txn(BSP_ACTIVATION_STATE, 0, 0, 5, 10);
+	ctl_release_client(QMI_BSP, bsp_client);
+	bsp_client = 0;
+	log("bbact: done - try: qmicli -d %s --dms-set-operating-mode=online\n", dev);
+	return 0;
+}
+
+static unsigned query_msg; // set by the bNNN command word
+
+static int cmd_query(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	int r = bsp_txn(query_msg, 0, 0, 1, 10);
+	if (bsp_client)
+		ctl_release_client(QMI_BSP, bsp_client);
+	return r < 0;
+}
+
+static int cmd_b002(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	int n = load_ticket();
+	if (n < 0)
+		return 1;
+	struct tlv t = { 0 };
+	tlv_add(&t, 0x01, ticket, n);
+	int r = bsp_txn(BSP_ISSUE_TICKET, t.b, t.n, 1, bsp_timeout);
+	if (bsp_client)
+		ctl_release_client(QMI_BSP, bsp_client);
+	return r < 0;
+}
+
+// raw SVC MSG [TLVFILE]: arbitrary service/message
+static int cmd_raw(int argc, char **argv)
+{
+	if (argc < 2) {
+		fprintf(stderr, "raw needs SVC MSG [TLVFILE]\n");
+		return 2;
+	}
+	unsigned svc = strtoul(argv[0], 0, 0), msg = strtoul(argv[1], 0, 0);
+	unsigned char tlvs[8192];
+	int tlvlen = 0;
+	if (argc > 2) {
+		FILE *f = fopen(argv[2], "rb");
+		if (!f) {
+			log("bbact: %s: %s\n", argv[2], strerror(errno));
+			return 1;
+		}
+		tlvlen = fread(tlvs, 1, sizeof tlvs, f);
+		fclose(f);
+	}
+	unsigned txn = svc == QMI_CTL ? ++ctl_txn : 1;
+	int len = mk_qmux(xfer_buf, svc, 0, txn, msg, tlvs, tlvlen);
+	// client 0: for CTL that is the only choice; for services 0 is invalid and the caller should use
+	// the built-in commands - keep raw for probing CTL and unknown services
+	return qmi_xfer(xfer_buf, sizeof xfer_buf, len, svc, 0, txn, 10) < 0;
+}
+
+int main(int argc, char **argv)
+{
+	char devbuf[64] = "";
+	t0 = now();
+	int (*cmd)(int, char **) = 0;
+	int ci = 0;
+
+	for (int i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "-d") && i + 1 < argc)
+			snprintf(devbuf, sizeof devbuf, "%s", argv[++i]);
+		else if (!strcmp(argv[i], "-t") && i + 1 < argc)
+			ticket_path = argv[++i];
+		else if (!strcmp(argv[i], "-f") && i + 1 < argc)
+			fwdir = argv[++i];
+		else if (!strcmp(argv[i], "-w") && i + 1 < argc)
+			bsp_timeout = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-s") && i + 1 < argc) {
+			if (!(logf = fopen(argv[++i], "a")))
+				perror(argv[i]);
+		} else if (!strcmp(argv[i], "activate")) {
+			cmd = cmd_activate; ci = i + 1;
+		} else if (!strcmp(argv[i], "b000") || !strcmp(argv[i], "b001") || !strcmp(argv[i], "b003") ||
+			   !strcmp(argv[i], "b004") || !strcmp(argv[i], "b005") || !strcmp(argv[i], "b008")) {
+			query_msg = strtoul(argv[i], 0, 16);
+			cmd = cmd_query; ci = i + 1;
+		} else if (!strcmp(argv[i], "b002")) {
+			cmd = cmd_b002; ci = i + 1;
+		} else if (!strcmp(argv[i], "raw")) {
+			cmd = cmd_raw; ci = i + 1;
+		} else {
+			fprintf(stderr, "bad arg %s\n", argv[i]);
+			return 2;
+		}
+	}
+	if (!cmd) {
+		fprintf(stderr,
+			"usage: bbact [-d DEV] [-t TICKET.der] [-f DIR] [-w SEC] [-s LOG] "
+			"activate|b000|b001|b002|b003|b004|b005|b008|raw SVC MSG [TLVFILE]\n");
+		return 2;
+	}
+	if (!devbuf[0]) {
+		if (find_wdm(devbuf, sizeof devbuf) < 0) {
+			fprintf(stderr, "no 05c6 cdc-wdm device (qmi_wwan bound?)\n");
+			return 2;
+		}
+		dev = devbuf;
+	} else {
+		dev = devbuf;
+	}
+	if (open_wdm() < 0)
+		return 2;
+	return cmd(argc - ci, argv + ci);
+}
