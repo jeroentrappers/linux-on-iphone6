@@ -1,0 +1,18 @@
+#!/bin/sh
+# bbnet - modem bring-up to a registered radio, with health checks: power + Sahara (bbstart, iOS-format
+# PROV/CAL), activation (bbact), DMS online, wait for NAS registration. Prints reset_det (GPIO 126) and the
+# wwan0 rx_errors counter after every stage. usage: bbnet   (needs /tmp/{bbup,gpio,bbload,bbstart,bbact})
+F=/data/baseband/fdr
+st() { e=$(cat /sys/class/net/wwan0/statistics/rx_errors 2>/dev/null); echo "== $1: reset_det=$(/tmp/gpio g 126 | awk '{print $4}') rx_errors=${e:-?}"; }
+/tmp/bbstart PROV=$F/prov-ios.bin CAL=$F/cal-ios.bin || exit 1
+st booted
+/tmp/bbact activate >/tmp/bbact.log 2>&1 || { echo activate failed; tail -3 /tmp/bbact.log; exit 1; }
+st activated
+qmicli -d /dev/cdc-wdm0 --dms-set-operating-mode=online
+st online
+for i in $(seq 1 30); do
+	qmicli -d /dev/cdc-wdm0 --nas-get-serving-system | grep -q "Registration state: 'registered'" && break
+	sleep 3
+done
+qmicli -d /dev/cdc-wdm0 --nas-get-serving-system | grep -E "Registration state|Description"
+st registered

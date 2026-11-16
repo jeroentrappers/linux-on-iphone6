@@ -43,7 +43,8 @@ if 3 / if 4 layout (patch 0140); `rmnet`, `cdc-wdm`, `usbmon`, `qcserial`/`optio
 3. **QMI / radio — done up to registration** (BASEBAND.md §5e/§5f): with iOS-format PROV/CAL images
    (`fdr2mbn.py`, CAL = whole bbcl file) the modem has its RF calibration; `bbact activate` (BSP 0xB002 =
    activation ticket) then lets DMS go online, and it registers on GSM/EDGE (206/10). Next: make bbload use
-   the new images by default, SMS (WMS), data (WDS start network + QMAP via `rmnet`), ModemManager.
+   the new images by default; **data**: the call comes up (§5g) but the data path needs Apple's QMAP framing
+   (Linux QMAP crashes the modem) → RE `AppleUSBHSICQMAP`; then SMS (WMS), ModemManager.
 4. **HSIC robustness**: device_ready (GPIO 56) stayed low in boot-ROM mode; check again once the modem OS runs
    (iOS uses its edges to re-power the port after resets). Port suspend/resume differs from stock EHCI (see
    `re/dis/hsic-port.md`); start with `usbcore.autosuspend=-1`.

@@ -271,6 +271,23 @@ ICCID) in `var/baseband/frida/`.
   `/tmp/bbstart PROV=…/prov-ios.bin CAL=…/cal-ios.bin`; `/tmp/bbact activate`; `qmicli -d /dev/cdc-wdm0
   --dms-set-operating-mode=online`.
 
+## 5g. Data call: up, but no data path yet (2026-11-16)
+- [V iOS capture] CommCenter binds WDS clients to **SIO data ports 0-4** (WDS 0x0089 Bind Data Port, TLV 0x01 u16
+  port; `pdp_ip0..4`), sets IP family (0x004D) and starts the internet call on the port-0 client with **APN
+  `iphone.mobistar`** (Orange BE) nested in vendor TLV 0xC0 (`14 0f00 <apn> 1d 0100 00`) plus TLVs 0x35/0x30 = 1,
+  0x11 = 0; an `ims` call goes on port 1. `bbact -k replay` of exactly that (file `var/baseband/frida/wds-call.txt`)
+  → call up, IPv4 /30 from WDS Get Current Settings. qmicli's plain `--wds-start-network=apn=…` also gets an address.
+- No WDA service on this firmware (data format cannot be negotiated); WDS Get Packet Service Status / profile
+  list answer InvalidQmiCommand.
+- [V] Interface 4 (ff/01/02, ep 0x04 out / 0x86 in, `AppleUSBHSICQMAP` on iOS; all pdp_ip hang off it):
+  802.3 and raw-IP frames are accepted on bulk-OUT and silently dropped (no downlink, modem stays healthy).
+  **Linux QMAP (`qmi_wwan add_mux`, mux id 1) crashes the modem on the first uplink packet**: reset_det
+  (GPIO 126) 1 → 0, then every transfer (bulk-IN ~200/s, later also control) fails with -71 and the host keeps
+  the stale device (needs a full `bbstart`). Reproduced twice. → Apple's QMAP framing/mux scheme differs;
+  next: RE `AppleUSBHSICQMAP` (kernelcache, com.apple.driver.usb.hsic.cellular) for its header and mux ids.
+- `tools/bbnet`: bring-up to registered with reset_det/rx_errors checks; `tools/usbctl`: one usbfs control
+  request (SET_CONTROL_LINE_STATE/DTR test; untested, the modem had already crashed).
+
 ## 6. Open
 - On-device image copies vs the IPSW ones (personalized? where?).
 - Modem USB IDs in each mode; whether Apple added vendor QMI services or a non-standard QMUX framing.

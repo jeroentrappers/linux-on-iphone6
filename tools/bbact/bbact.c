@@ -17,7 +17,7 @@
 //   b000|b001|b003|b004|b005|b008  single BSP query, no TLVs (still opens/releases a client):
 //                      nonce, chip id/serial, activation state, manifest status, manifest, PK hash
 //   b002               send the stored ticket (TLV 0x01)
-//   replay FILE        send recorded requests in order: one per line "SVC MSG HEXTLVS" (hex, '-' = no TLVs,
+//   [-k] replay FILE   send recorded requests in order: one per line "SVC MSG HEXTLVS" (hex, '-' = no TLVs,
 //                      '#' comments), one client per service (allocated on first use, released at the end);
 //                      made from an iOS capture by re/tools/frida/mkreplay.py. Results are logged per line.
 //   raw SVC MSG [FILE] arbitrary QMI service/message, TLVs from FILE (raw binary; CTL = 0x00 has an 8-bit txn)
@@ -399,6 +399,7 @@ static int cmd_b002(int argc, char **argv)
 }
 
 // replay FILE: recorded requests, see the header
+static int keep_clients; // -k: leave the clients allocated (a WDS call ends when its client is released)
 static int cmd_replay(int argc, char **argv)
 {
 	if (argc < 1) {
@@ -441,8 +442,12 @@ static int cmd_replay(int argc, char **argv)
 	}
 	fclose(f);
 	for (unsigned s = 1; s < 256; s++)
-		if (clients[s])
-			ctl_release_client(s, clients[s]);
+		if (clients[s]) {
+			if (keep_clients)
+				log("bbact: replay: keeping svc 0x%02x client %u\n", s, clients[s]);
+			else
+				ctl_release_client(s, clients[s]);
+		}
 	log("bbact: replay: %d requests, %d without a response\n", n, fails);
 	return 0;
 }
@@ -487,6 +492,8 @@ int main(int argc, char **argv)
 			ticket_path = argv[++i];
 		else if (!strcmp(argv[i], "-f") && i + 1 < argc)
 			fwdir = argv[++i];
+		else if (!strcmp(argv[i], "-k"))
+			keep_clients = 1;
 		else if (!strcmp(argv[i], "-w") && i + 1 < argc)
 			bsp_timeout = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-s") && i + 1 < argc) {
@@ -511,7 +518,7 @@ int main(int argc, char **argv)
 	}
 	if (!cmd) {
 		fprintf(stderr,
-			"usage: bbact [-d DEV] [-t TICKET.der] [-f DIR] [-w SEC] [-s LOG] "
+			"usage: bbact [-d DEV] [-t TICKET.der] [-f DIR] [-w SEC] [-s LOG] [-k] "
 			"activate|b000|b001|b002|b003|b004|b005|b008|replay FILE|raw SVC MSG [TLVFILE]\n");
 		return 2;
 	}
