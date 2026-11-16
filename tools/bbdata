@@ -28,6 +28,9 @@ echo "call: WDS client $CID, IPv4 $IP, DNS $DNS"
 [ -n "$IP" ] || exit 1
 printf 'nameserver %s\n' $DNS > /etc/resolv.conf
 st call-up
+# tell the modem the AP is awake (BSP 0xE00F Send AP Status, TLV 0x10 = 1; iOS sends it on screen on, 0 on lock)
+printf 'e2 e00f 10010001\n' > /tmp/ap-awake.txt
+/tmp/bbact replay /tmp/ap-awake.txt 2>&1 | grep -E 'result: status 1' && echo "AP status not accepted"
 ip link set wwan0 up
 ip link set qmimux0 up
 ip addr flush dev qmimux0; ip addr add $IP/32 dev qmimux0

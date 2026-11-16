@@ -331,6 +331,23 @@ ICCID) in `var/baseband/frida/`.
   control channel; the 0xE00F request layout. Next iOS capture: tag each QMUX frame with its `QMux::State`
   name (`getDebugName`) and keep the TX hook active during screen on/off for 0xE00F.
 
+## 5i. Full iOS capture (2026-11-16, `var/baseband/fullcap-20261116-234833/`)
+Contents: `frida.txt` (respawn: Sahara writes, every QMI frame tagged with its QMux::State instance, IOKit
+user-client calls), `syslog.txt` (incl. kernel QMAP debug), `frida-call.txt`/`syslog-call.txt` (top-up),
+`ioreg-frida.txt` (HSIC device/port, 5 PDP controllers + IOPDPInterfaces, QMAP, AppleBasebandN61,
+AppleIPAppender, 11 IOUSBHostInterfaces). Actions: fast.com, lock/unlock, airplane, mobile data off/on, SMS, 2 calls.
+- [V] **5 QMUX instances (control channels)**: main (BSP, DMS, UIM, NAS ind., COEX 0x22, IMS 0x28/0xE6, audio
+  0xE1, ELQM, AWD 0xE4, LOC 0x06, CAT, …; 3858 frames, TX not via libUSBTransport), **WDS + QoS (0x04) + a few BSP**
+  (552), NAS + DMS (489), WMS (42), CTL only (9). The last four send via `usb::transport` (interrupt-EP control
+  interfaces 3/5/7/9 [A]); the main one via another transport (interface 1, bulk [A]). Linux runs everything on
+  interface 3.
+- [V] **BSP 0xE00F Send AP Status: TLV 0x10 u8** — 1 at screen on (t=36 s, 86 s), 0 at lock (67 s).
+- [V] Voice on LTE is the modem's IMS ("5WI"): services **0x28** (BaseTrace "5WI 787") and **0xE6** (MavIMS) are
+  busy during the calls, **0xE1 Audio** sets up the audio path; classic VOICE 0x09 only registers indications.
+  "CS call not active, data mode is kLTE". IMS PDN = mux 2.
+- [V] IOKit: AppleBasebandN61 selectors 13/14 (scalar 2 + 32-byte struct, periodic; time sync [A]),
+  AppleIPAppender selector 9 (frequent), IOUSBHostInterface opens per control channel.
+
 ## 6. Open
 - On-device image copies vs the IPSW ones (personalized? where?).
 - Modem USB IDs in each mode; whether Apple added vendor QMI services or a non-standard QMUX framing.
