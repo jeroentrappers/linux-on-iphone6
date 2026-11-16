@@ -40,9 +40,10 @@ if 3 / if 4 layout (patch 0140); `rmnet`, `cdc-wdm`, `usbmon`, `qcserial`/`optio
    re-enumerate on its own (watch device_ready / port status in `ehci-apple-hsic` instead of a module reload).
 2. **Remote EFS**: the running modem will ask the host for `efs1.bin` (Apple "REFS"). Transport unknown
    (one of the extra interfaces, a QMI service, or a Sahara memory op). Serve a *copy*; keep the original.
-3. **QMI**: load `qmi_wwan` (+ `rmnet` for QMAP), check `/dev/cdc-wdm0`, then libqmi `qmicli -d /dev/cdc-wdm0
-   --dms-get-ids / --dms-get-revision / --nas-get-signal-strength`. No SIM is inserted: registration, SMS, data
-   and calls need one.
+3. **QMI / radio**: `tools/bbstart` + `qmicli` (bin/mkqmi) work; the modem stays in low-power because it is
+   not activated — iOS sends the activation ticket over Apple BSP (0xe2) 0xB001/0xB003/0xB002 right after boot
+   (BASEBAND.md §5d). Next: a raw QMI sender for service 0xe2, then DMS online, NAS scan, registration with the
+   SIM (now inserted), SMS, data (QMAP via `rmnet`).
 4. **HSIC robustness**: device_ready (GPIO 56) stayed low in boot-ROM mode; check again once the modem OS runs
    (iOS uses its edges to re-power the port after resets). Port suspend/resume differs from stock EHCI (see
    `re/dis/hsic-port.md`); start with `usbcore.autosuspend=-1`.

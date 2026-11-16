@@ -177,8 +177,7 @@ Sources: `re/dis/bb-sahara.md` (libBBBooterDynamic disassembly notes, git-ignore
   and all give 518. With a SIM inserted (card present, app ready, PIN disabled; hot-plugged and on a fresh
   modem boot) online is still 518. iOS with the same (no) SIM camps on GSM (MCC 206 MNC 10), so iOS does something first; it
   happened before the syslog relay attached (CommCenter's QMI log starts with NAS 0x006c/0x004f, DMS 0x002f,
-  NAS 0x5556/0x5557 vendor, then BSP 0xd0xx, ELQM). Next: capture CommCenter's QMI log from the very start of a
-  boot (`bin/bbcollect syslog` immediately after checkra1n) to get the message order before online.
+  NAS 0x5556/0x5557 vendor, then BSP 0xd0xx, ELQM). Cause found on iOS, see §5d.
 - `tools/bbstart [bbload args]`: power-on + bbload + HSIC re-probe + qmi_wwan in one go (~25 s).
 - Repro: `bin/push gpio bbup` + bbload (copy tools/bbload/bbload to /tmp/bbload), `/tmp/bbup off; /tmp/bbup;
   /tmp/bbload [-s log]` (defaults: PROV/CAL from `/data/baseband/fdr/{prov,cal}-mi.bin`), then
@@ -186,6 +185,36 @@ Sources: `re/dis/bb-sahara.md` (libBBBooterDynamic disassembly notes, git-ignore
   `/data/baseband/baseband_data/bbfs/efs1.bin` (read-only; nothing written back).
 - Gotcha: an open usbmon text reader (`cat .../usbmon/1u`) blocks `rmmod ehci_apple_hsic` forever (stuck in
   debugfs removal, module state "going"); kill the reader first.
+
+## 5d. Why online fails: iOS activates the baseband first (2026-11-16)
+Sources (per-device, git-ignored): `var/baseband/20261116-airplane/` — live syslogs of an airplane-mode toggle
+and a CommCenter restart, and the on-disk unified log store (`/private/var/db/{diagnostics,uuidtext}`, copied
+read-only) decoded with Mandiant's macos-UnifiedLogs (`unifiedlog_iterator --mode log-archive`, built locally;
+the live relay only starts after the first unlock, the persisted store has the boot before it).
+- [V] **Airplane mode off** on iOS is a plain DMS 0x002E (Set Operating Mode, online) → success in ~1 s
+  ("Setting operating mode = kOnline_Mode, succeeded", "Baseband is Online!"). Nothing extra at that point:
+  the gate is cleared earlier.
+- [V] **CommCenter restart** (`killall CommCenter`) re-attaches to the running modem ("Booted baseband assertion
+  is granted"), it does not re-boot it. Its start-up order: CTL 0x27/0x26/0x2a/0x22 → BSP (0xe2) 0x000a, 0x0012,
+  0xe010, COEX (0x22) 0x20/0x26/0x2e/0x22/0x2c, BSP 0x8802, 0xe018, 0xe009, 0xb008, 0xb001, MFSE (0x2c) 0x800,
+  DMS 0x01/0x23/0x2d, PBM, NAS 0x5557, AWD (0xe4), DMS 0x25/0x53/0x24, UIM, CAT, BSP 0xe000/0xe001/0xb004, …
+- [V] **Boot sequence** (persisted log, CommCenter category `pp`/`pp.qmi`/`pp.mdl`, after "Baseband bootup
+  succeeded"): DMS Get Operating Mode → LOW_POWER ("Operator name change aborted: not activated"), card
+  provisioned but "Baseband is not activated, delaying the card provisioned state notification", then:
+  | CommCenter log | QMI |
+  |---|---|
+  | "Reached steady state, querying activation status from BB" / "Asking baseband for postponement state" | BSP 0xB001 |
+  | "Reading chip id and serial number" | BSP 0xB003 |
+  | "Activation state kNotProvisioned → kProvisioned", "Ticket is present", "Issuing stored ticket", "issuing postponement ticket" | BSP 0xB002 |
+  | "Activation state kProvisioned → kActivated", "Manifest result kNotSent → kAccepted" | BSP 0xB002 response |
+  Only after that does CommCenter take the modem online. The Linux boot never does this, so the modem stays
+  "not activated" and DMS online answers 0x206 QMI_ERR_SECURITY_FAILURE.
+- The ticket is the phone's **activation ("postponement") ticket**: CommCenter's
+  `com.apple.commcenter.device_specific_nobackup.plist` → `kPostponementTicket.ActivationTicket` (base64 of a
+  678-byte DER object, `ActivationState` = Activated). Per-device secret-ish data: never commit or share.
+  `libCommCenterMCommandDrivers` builds the 0xB002 request with the ticket bytes in TLV 0x01 (60 s timeout).
+- Open: replaying this from Linux needs a raw-QMI sender for vendor service 0xe2 (qmicli only knows standard
+  services); not written in this repo yet.
 
 ## 6. Open
 - On-device image copies vs the IPSW ones (personalized? where?).
