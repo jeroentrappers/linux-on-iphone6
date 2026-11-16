@@ -11,7 +11,7 @@ for line in open(cap):
     f = line.split()
     if len(f) < 9 or f[0] != 'QMI' or f[1] != 'qtx':
         continue
-    b = bytes.fromhex(line.split(' : ')[1].strip())
+    b = bytes.fromhex(line.split(' : ')[1].split()[0])  # (a trailing ' q=<qmux>' tag is ignored)
     if len(b) < 6 or b[0] != 1:
         continue
     svc = b[4]

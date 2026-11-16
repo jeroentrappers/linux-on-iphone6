@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # respawn.py - kill CommCenter, catch its launchd respawn with spawn gating, load SCRIPT before it runs,
 # capture SEC seconds of console output to OUT. The modem keeps running (CommCenter re-attaches to it).
+# SCRIPT may be a comma-separated list (loaded as one script).
 # usage: re/tools/frida/respawn.py SCRIPT.js OUT SEC
 import sys, time, threading, frida
 script_path, out, sec = sys.argv[1], sys.argv[2], float(sys.argv[3])
@@ -14,7 +15,7 @@ def on_spawn(sp):
     if sp.identifier and sp.identifier.endswith('CommCenter'):
         s = dev.attach(sp.pid)
         s.on('detached', lambda reason, crash: f.write('DETACHED %s\n' % reason))
-        sc = s.create_script(open(script_path).read())
+        sc = s.create_script('\n'.join(open(x).read() for x in script_path.split(',')))
         sc.set_log_handler(lambda level, text: f.write(text + '\n'))
         sc.on('message', lambda m, d: f.write('MSG %r\n' % m))
         sc.load()
@@ -35,8 +36,14 @@ try:
     if not got.wait(60):
         print('no respawn seen in 60 s', flush=True)
     else:
-        print('hooked respawned CommCenter, capturing %gs -> %s' % (sec, out), flush=True)
-        time.sleep(sec)
+        dev.disable_spawn_gating()  # only CommCenter's respawn needs it
+        for p in dev.enumerate_pending_spawn():
+            dev.resume(p.pid)
+        print('hooked respawned CommCenter, capturing %gs -> %s (Ctrl-C/SIGINT stops)' % (sec, out), flush=True)
+        try:
+            time.sleep(sec)
+        except KeyboardInterrupt:
+            pass
 finally:
     dev.disable_spawn_gating()
     for p in dev.enumerate_pending_spawn():

@@ -59,6 +59,13 @@ solved (§5e). Phone in iOS (checkra1n), Cydia/Sileo frida deb in `dl/frida/`.
      (libATCommandStudioDynamic), raw USB writes `usb::transport::interface::write/writeSync`
      (libUSBTransport).
    - Use Frida's default QuickJS runtime. **`--runtime=v8` crashes CommCenter** on iOS 12.
+   **Full capture (what `var/baseband/fullcap-*` holds):** boot with
+   `dl/checkra1n -c -e "AppleUSBHSICQMAP-debug=0xffffffff AppleUSBHSICCellularInterface-debug=0xffffffff"`, start
+   `idevicesyslog > syslog.txt`, then `re/tools/frida/respawn.py re/tools/frida/qmi-capture.js,re/tools/frida/iokit-capture.js
+   frida.txt 3600` (QMI tagged per QMUX instance, raw USB writes, every IOServiceOpen/IOConnectCall*Method), and
+   exercise the phone: fast.com, lock/unlock, airplane on/off, mobile data off/on, SMS (iMessage off), a call.
+   Afterwards `re/tools/frida/run.py re/tools/frida/ioreg-dump.js ioreg-frida.txt 10` dumps the IORegistry of
+   the HSIC/PDP/QMAP objects. Stop respawn.py with SIGINT, then SIGTERM.
 3. Useful views: `grep 'svc=BSP' …` for the activation exchange; `re/tools/frida/mkreplay.py CAPTURE
    [SVC,…]` turns the captured requests into a `bbact replay` file.
 4. Public prior work used for names: seemoo-lab BaseTrace (`libqmi-ios-ext/qmi-service-*.json`) names
