@@ -72,6 +72,15 @@ solved (§5e). Phone in iOS (checkra1n), Cydia/Sileo frida deb in `dl/frida/`.
    Apple's vendor QMI services (BSP 0xe2: 0xB001 Get Chip ID Serial, 0xB002 Send Activation Manifest,
    0xB003 Get Activation State, …).
 
+## 3b. Before every Linux session: refresh the EFS copy
+
+The modem's remote EFS (`efs1.bin`) holds its network state (security contexts, temporary identities,
+counters) and iOS updates it continuously. A stale copy gets the phone refused by the network
+("registration-denied", camped on a foreign network) although the SIM and IMEI are fine. With the phone in
+jailbroken iOS: `re/tools/frida/pull.py var/baseband/<date>-efs /private/var/wireless/baseband_data/bbfs/efs1.bin`
+(reads it from inside CommCenter, no SSH), then put that copy on the phone's
+`/data/baseband/baseband_data/bbfs/efs1.bin` once Linux is up.
+
 ## 4. Boot Linux and stage the files on the phone
 
 1. Phone in DFU, then `bin/boot` (pongoOS → m1n1 → Linux; waits for USB networking at 172.16.43.1).

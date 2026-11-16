@@ -387,6 +387,15 @@ AppleIPAppender, 11 IOUSBHostInterfaces). Actions: fast.com (iOS reference: ~8 M
   the session is the likely cause). Radio set to low-power to stop further attempts. Next session: verify on
   iOS that the SIM still registers, then one clean Linux attempt with the iOS data-channel sequence.
 
+- [V] **Cause found: stale remote EFS.** The SIM registers at once in another phone, and **iOS on this iPhone
+  attaches to Orange immediately** (IMEI under Linux = the engraved IMEI). Linux serves the modem the
+  `efs1.bin` snapshot from the morning collection; iOS updates its EFS as it runs (security contexts,
+  GUTI/P-TMSI, NAS counters). Linux registered fine until iOS attached on LTE during the captures; every Linux
+  attempt afterwards was refused. A fresh copy pulled from CommCenter (`re/tools/frida/pull.py`, read-only,
+  `var/baseband/20261117-004417-efs/`) differs from the snapshot in 782715 of 786432 bytes.
+  → **Refresh `/data/baseband/baseband_data/bbfs/efs1.bin` from iOS before each Linux session** (until Linux
+  serves REFS writes and the two OSes hand the EFS back and forth).
+
 ## 6. Open
 - On-device image copies vs the IPSW ones (personalized? where?).
 - Modem USB IDs in each mode; whether Apple added vendor QMI services or a non-standard QMUX framing.
