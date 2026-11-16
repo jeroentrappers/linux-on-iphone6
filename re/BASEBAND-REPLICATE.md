@@ -75,7 +75,7 @@ solved (§5e). Phone in iOS (checkra1n), Cydia/Sileo frida deb in `dl/frida/`.
 ## 4. Boot Linux and stage the files on the phone
 
 1. Phone in DFU, then `bin/boot` (pongoOS → m1n1 → Linux; waits for USB networking at 172.16.43.1).
-2. Push the tools to `/tmp` (served over the USB link only, e.g.
+2. Push the tools to `/tmp` (also `tools/bbkeep`, `tools/bbdata`, `tools/usbctl/usbctl`) (served over the USB link only, e.g.
    `python3 -m http.server PORT --bind 172.16.43.2` from the repo, then `wget` on the phone via `bin/ph`;
    `bin/push` does this for files directly under `tools/`):
    `tools/gpio`, `tools/bbup`, `tools/bbstart`, `tools/bbnet`, `tools/bbload/bbload`, `tools/bbact/bbact`
@@ -100,7 +100,10 @@ and the wwan0 `rx_errors` counter after every stage:
    `qmi_wwan` → `/dev/cdc-wdm0`.
 2. `bbact activate`: QMI BSP (0xe2) 0xB003 → 0xB001 → **0xB002 with the activation ticket in TLV 0x01**
    → 0xB004 → 0xB003; activation state TLV 0x03 goes to 0.
-3. `qmicli -d /dev/cdc-wdm0 --dms-set-operating-mode=online` → online.
+3. **hsic_ready (GPIO 117) high**, held by a background `gpio 117=1 s …` process: it is the AP's "awake"
+   line; while it is low the modem keeps the radio in power-save and never registers (§5j).
+   Then `qmicli -d /dev/cdc-wdm0 --dms-set-operating-mode=online` → online, and `bbkeep` in the background
+   (BSP 0xE002 power capping every 2 s, 0xE00F "AP awake" every 30 s, as iOS).
 4. Wait for `qmicli --nas-get-serving-system` → `registered`.
 
 Expected: `Operating mode set successfully`, then within ~45 s `Registration state: 'registered'`,
