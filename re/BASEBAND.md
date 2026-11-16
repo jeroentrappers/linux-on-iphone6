@@ -396,6 +396,21 @@ AppleIPAppender, 11 IOUSBHostInterfaces). Actions: fast.com (iOS reference: ~8 M
   → **Refresh `/data/baseband/baseband_data/bbfs/efs1.bin` from iOS before each Linux session** (until Linux
   serves REFS writes and the two OSes hand the EFS back and forth).
 
+## 5l. Mobile data works under Linux (2026-11-17)
+- With the **refreshed EFS** (§5k) the modem registered on **LTE, Orange B** at the first attempt.
+- `tools/bbdata` (iOS data-channel sequence: CTL Set Data Format raw IP, QoS + WDS bind SIO port 0, event
+  reports, BSP 0xD000/0xD005, start network `iphone.mobistar`; qmimux0 = QMAP mux 1 with the Apple trailer;
+  hsic_ready high + bbkeep running) → **ping 3/3, 44-67 ms; DNS and HTTP work**.
+  Which of the earlier missing pieces was decisive (stale EFS, CTL Set Data Format, QoS binds, AP status /
+  hsic_ready) is not isolated yet.
+- Downlink QMAP is aggregated: with 1500-byte rx URBs `rx_errors` climbed and TCP ran at ~1.4 Mbit/s;
+  **wwan0 MTU 16383** (→ rx_urb_size; multiples of 512 give -EDOM) fixed it. wwan0 `rx_dropped` counts the
+  already-demuxed aggregates (harmless); qmimux0 0 errors, TCP 13 retransmits.
+- **Speed: 10 MB from proof.ovh.net in 12.7 s / 11.7 s = 6.6 / 7.2 Mbit/s** (LTE; iOS fast.com ~8 Mbit/s).
+  speedtest.tele2.net (90.130.70.73) is not reachable from this APN. Upload not measured yet.
+- EFS: Linux serves a read-only copy at boot; the modem's runtime EFS changes are lost (REFS write-back not
+  implemented). Refresh the copy from iOS (`re/tools/frida/pull.py`) before each Linux session.
+
 ## 6. Open
 - On-device image copies vs the IPSW ones (personalized? where?).
 - Modem USB IDs in each mode; whether Apple added vendor QMI services or a non-standard QMUX framing.

@@ -36,6 +36,12 @@ if 3 / if 4 layout (patch 0140); `rmnet`, `cdc-wdm`, `usbmon`, `qcserial`/`optio
 4. Get the firmware images onto the phone's `/data` from `var/baseband/<date>/standalone-baseband.tar`
    (54 MB; e.g. serve with `python3 -m http.server` bound to 172.16.43.2 and `wget` from the phone, as `bin/push` does).
 
+## Status 2026-11-17
+**Mobile data works under Linux**: LTE registration, data call, 6.6-7.2 Mbit/s download (BASEBAND.md §5l).
+Recipe: refresh EFS from iOS (`re/tools/frida/pull.py`) → `bin/boot` → push tools → `/tmp/bbnet` → `/tmp/bbdata`.
+Open: isolate which set-up steps are required, upload test, REFS write-back (EFS stays read-only),
+ModemManager/libqmi integration, SMS (WMS on its own QMUX channel on iOS), voice (IMS 0x28/0xE6 + audio 0xE1 + MCA3 PCM).
+
 ## Next steps (open)
 1. **Firmware upload over Sahara** — done (`tools/bbload`, BASEBAND.md §5c): all images load, modem OS runs,
    re-enumerates as `05c6:9011` after an HSIC host reload, QMI answers on `/dev/cdc-wdm0`. Open: make the host

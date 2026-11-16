@@ -11,6 +11,9 @@ P=/sys/module/qmi_wwan/parameters/apple_trailer
 [ -w $P ] && echo Y > $P || echo "warning: qmi_wwan without apple_trailer, uplink will be dropped"
 for k in all default wwan0; do echo 1 > /proc/sys/net/ipv6/conf/$k/disable_ipv6; done
 ip link set wwan0 down
+# the modem aggregates several QMAP packets per bulk-IN transfer: 1500-byte rx URBs overflow (-EOVERFLOW,
+# rx_errors, TCP crawls at ~1.4 Mbit/s). The MTU sets usbnet's rx_urb_size; a multiple of 512 is refused.
+ip link set wwan0 mtu 16383
 echo Y > $W/qmi/raw_ip
 [ -e /sys/class/net/qmimux0 ] || echo 1 > $W/qmi/add_mux
 [ -e /proc/sys/net/ipv6/conf/qmimux0 ] && echo 1 > /proc/sys/net/ipv6/conf/qmimux0/disable_ipv6
