@@ -5,8 +5,8 @@ Step-by-step guide to reproduce the baseband results in this repository: booting
 with the evidence behind every step is [`BASEBAND.md`](BASEBAND.md) (sections referenced as §5x); the
 current status and open items are in [`HANDOFF-BASEBAND.md`](HANDOFF-BASEBAND.md).
 
-Status (2026-11-16): **modem boots, activates, goes online and registers (GSM/EDGE); a data call gets an IP
-address, but the data path does not work yet** (Apple's QMAP framing, §5g).
+Status (2026-11-17): **modem boots, activates, registers on LTE and carries mobile data: 6.6-7.2 Mbit/s
+download** (§5l). Not yet: upload measurement, EFS write-back, SMS, voice.
 
 ## 0. Read this first: per-device data
 
@@ -123,20 +123,22 @@ Checks if online fails with QMI error 518 (0x206, `QMI_ERR_SECURITY_FAILURE`):
 - no RF calibration: `bbact replay` a file with `e2 e009 -` and `e2 e018 -`; TLV 0x01 must be `01`.
   0 means the CAL image is wrong: it must be the whole bbcl file behind a version-0 header (step 2.4).
 
-## 6. Data call (partial, §5g)
+## 6. Data call (§5g-§5l)
 
-- Bind a WDS client to SIO data port 0 and start the call like iOS:
-  `bbact -k replay wds-call.txt` with the lines `01 0089 0102000000` (Bind Data Port 0),
-  `01 004d 01010004` (IPv4) and `01 0020 <TLVs of iOS's start-network request>` (APN in vendor TLV 0xC0;
-  build it from your capture with `mkreplay.py`). `-k` keeps the client: releasing it ends the call.
-- `qmicli -d /dev/cdc-wdm0 --client-cid=N --client-no-release-cid --wds-get-current-settings` → IPv4.
-- `/tmp/bbdata` does all of this: it disables IPv6 on the wwan interfaces **before** they come up, switches
-  wwan0 to raw-IP, creates `qmimux0` = QMAP mux 1 (= SIO port 0, Apple's pdp_ip0), starts the call and
-  routes through qmimux0.
-- **Never send anything but QMAP frames with mux 1 on interface 4**: a raw IP/IPv6 frame or a frame with
-  an unbound mux id crashes the modem (reset_det → 0, every transfer then fails with -71; recover with
-  `/tmp/bbnet`).
-- **Not working yet:** the uplink is accepted but no downlink arrives (§5g).
+`/tmp/bbdata` (after `bbnet`, with `hsic_ready` high and `bbkeep` running):
+1. IPv6 off on the wwan interfaces before they come up, wwan0 MTU 16383 (large rx URBs: the modem aggregates
+   downlink QMAP packets), raw-IP, `qmimux0` = QMAP mux 1 (= SIO port 0, Apple's pdp_ip0), qmi_wwan
+   `apple_trailer=Y` (16-byte IP metadata trailer on every uplink packet, patch 0141).
+2. `bbact -k replay /tmp/wds-call-ios.txt`: iOS's data-channel sequence, built from the capture: CTL Set Data
+   Format (raw IP), QoS + WDS bind SIO port 0, event reports, BSP 0xD000/0xD005, WDS start network (APN
+   `iphone.mobistar` in vendor TLV 0xC0), Current Settings → IPv4/DNS. `-k` keeps the client (releasing it ends
+   the call).
+3. Address + default route on qmimux0, carrier DNS in /etc/resolv.conf, ping.
+
+Expected: ping replies (~50 ms), `wget http://proof.ovh.net/files/10Mb.dat` in ~12 s (≈7 Mbit/s on LTE).
+- **Never send anything but QMAP frames with mux 1 on interface 4**: a raw IP/IPv6 frame or an unbound mux id
+  crashes the modem (reset_det → 0, every transfer fails with -71; recover with `/tmp/bbnet`).
+- "registration-denied" / camped on a foreign network with a valid SIM and IMEI = stale EFS: refresh it (§3b).
 
 ## 7. Pitfalls we hit
 
