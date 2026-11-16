@@ -135,6 +135,37 @@ Sources: `re/dis/hsic-port.md`, `re/dis/bb-power.md` (kernelcache RE, VAs there;
 - Not yet: device_ready (GPIO 56) stayed low while the device enumerated (driver warns; not needed for enumeration,
   matters for suspend/remote wake). Power-off: `bbup off`.
 
+## 5c. Phase 3 — Sahara loader (tools/bbload): SBL1, TZ, RPM and remote EFS load (2026-11-16)
+Sources: `re/dis/bb-sahara.md` (libBBBooterDynamic disassembly notes, git-ignored), logs in
+`var/baseband/20261116-sahara/`.
+- The boot ROM speaks **standard little-endian Qualcomm Sahara**: HELLO {1, 48, version 2, compat 1,
+  max_packet 1024, mode 0}. Host HELLO_RESP is cmd **2** {version 2, compat 1, status 0, mode}. (The first
+  bbload sent cmd 3; the ROM's `{4, 16, 21, 1}` was END_IMAGE_TX image 21 status 1 = "invalid command".)
+- Image ids are Qualcomm MBN types: 21 sbl1, 25 tz, 23 rpm, 16 RAMFS1 = `efs1.bin` (its own MBN header has id
+  0x10), expected later 2 qdsp6sw, 6 apps, 28 dsp3, 29 acdb, 30 wdt, 31 mba. Apple adds FourCC ids for FDR
+  objects: 'PROV', 'CAL\0', 'PAC\0' (and 'CFG\0' for bbcfg, unconfirmed).
+- [V on device] Sequence (run 5, ~6 s): ROM session: sbl1 in 44 READ_DATA (80 B header, then 4 KiB) →
+  END_IMAGE_TX ok → DONE → DONE_RESP 0. SBL1 re-opens Sahara on the same USB device (no re-enumeration),
+  HELLO max_packet 1536, **mode 0x100** + reserved word 6, and runs Apple's **Maverick protocol**:
+  | modem → host | host → modem |
+  |---|---|
+  | 0xa0 erase request {0} | 0xa1 {12, erase_efs 0} |
+  | 0xa2 manifest request (64 B: max size 0x5f8, chip info) | 0xa3 {8+n, bbticket.der} |
+  | 0xa5 hash query results (320 B) | 0xa6 {12, success 1} (BBBooter compares with the ticket host-side) |
+  | 0xa4 end | DONE {5, 8} → DONE_RESP status 0x100 |
+  Then one Sahara session per image, each HELLO mode 0: tz (25) → rpm (23) → efs1.bin (16, 40 B header +
+  785920 B) all END_IMAGE_TX success, i.e. the personalized ticket and all signatures are accepted.
+- **Stops at** READ_DATA image 'PROV' (0x50524f56) off 0 len 40. BBBooter takes PROV/CAL/PAC from the local
+  FDR store (libFDR `AMFDRDataCopy`; for PROV it never generates scratch data). On this phone
+  `/System/Library/Caches/com.apple.factorydata/` holds `bbpv-<chip-id>` (2850 B) and `bbcl-<chip-id>` (164141 B):
+  per-device, not yet collected (`bin/bbcollect` now copies them). Container format (raw MBN vs FDR/Img4
+  wrapper) still to check — the modem wants a 40-byte MBN header first.
+- Repro: `bin/push gpio bbup` + bbload (copy tools/bbload/bbload to /tmp/bbload), `/tmp/bbup off; /tmp/bbup;
+  /tmp/bbload [-s log] [PROV=file] [CAL=file]`. Firmware from `/data/baseband/Baseband/Mav10/`, EFS copy from
+  `/data/baseband/baseband_data/bbfs/efs1.bin` (read-only; nothing written back).
+- Gotcha: an open usbmon text reader (`cat .../usbmon/1u`) blocks `rmmod ehci_apple_hsic` forever (stuck in
+  debugfs removal, module state "going"); kill the reader first.
+
 ## 6. Open
 - On-device image copies vs the IPSW ones (personalized? where?).
 - Modem USB IDs in each mode; whether Apple added vendor QMI services or a non-standard QMUX framing.

@@ -49,6 +49,7 @@ tools/tone
 tools/volkeys
 tools/nfcpoll
 tools/hdqtest
+tools/bbload/bbload
 tools/*.c~
 tools/disp/disp
 tools/disp/flipt

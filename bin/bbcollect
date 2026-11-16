@@ -56,6 +56,11 @@ tar tvf $D/baseband_data.tar | tee $D/baseband_data.list
 ios 'cd /usr/local/standalone/firmware && tar cf - Baseband 2>/dev/null' > $D/standalone-baseband.tar || true
 tar tvf $D/standalone-baseband.tar 2>/dev/null | head -40
 
+# 3b. baseband FDR objects (local FDR store): bbpv-* = PROV (provisioning), bbcl-* = CAL (RF calibration).
+#     SBL1 requests PROV (image id 'PROV') after the remote EFS; BBBooter serves them from here.
+ios 'cd /System/Library/Caches/com.apple.factorydata && tar cf - bbpv-* bbcl-* 2>/dev/null' > $D/factorydata-bb.tar || true
+tar tvf $D/factorydata-bb.tar 2>/dev/null
+
 # 4. modem/CommCenter logs and baseband crash reports
 ios 'cd / && tar cf - $(ls -d private/var/wireless/Library/Logs private/var/mobile/Library/Logs/CrashReporter \
 	private/var/logs/BBUpdater* private/var/wireless/Library/Preferences 2>/dev/null)' > $D/logs.tar || true

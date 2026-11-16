@@ -35,12 +35,11 @@ if 3 / if 4 layout (patch 0140); `rmnet`, `cdc-wdm`, `usbmon`, `qcserial`/`optio
    (54 MB; e.g. serve with `python3 -m http.server` bound to 172.16.43.2 and `wget` from the phone, as `bin/push` does).
 
 ## Next steps (open)
-1. **Firmware upload over Sahara** (boot ROM → SBL1 → … → modem OS). Not started in this repo. Unknown:
-   Apple's image-ID → file mapping, where `bbticket.der` goes, and the order (BBBooter in iOS's
-   `libBBBooterDynamic` is the reference: strings already in `ipsw/fw/bbbooter-strings.txt`). Expect the device to
-   re-enumerate (possibly several times; iOS saw 8 connects per boot) and finally appear as `05c6:9011`.
-   Capture: the loader's own log of requested IDs, `dmesg`, and usbmon text (`mount -t debugfs none
-   /sys/kernel/debug; cat /sys/kernel/debug/usb/usbmon/1u`).
+1. **Firmware upload over Sahara** — mostly done (`tools/bbload`, BASEBAND.md §5c): boot ROM → SBL1 →
+   Maverick (ticket accepted) → TZ → RPM → remote EFS all load. **Blocked on 'PROV'**: collect
+   `bbpv-*`/`bbcl-*` from iOS (`bin/bbcollect`, writes `factorydata-bb.tar`), check their container format,
+   then `bbload PROV=<file> [CAL=<file>]`. Remaining images after that are expected to be mba/qdsp6sw/apps/
+   dsp3/acdb/wdt (+ maybe bbcfg), then re-enumeration as `05c6:9011`.
 2. **Remote EFS**: the running modem will ask the host for `efs1.bin` (Apple "REFS"). Transport unknown
    (one of the extra interfaces, a QMI service, or a Sahara memory op). Serve a *copy*; keep the original.
 3. **QMI**: load `qmi_wwan` (+ `rmnet` for QMAP), check `/dev/cdc-wdm0`, then libqmi `qmicli -d /dev/cdc-wdm0
