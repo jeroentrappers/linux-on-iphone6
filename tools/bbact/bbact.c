@@ -469,7 +469,7 @@ static int cmd_replay(int argc, char **argv)
 			usleep(ms * 1000);
 			continue;
 		}
-		if (line[0] == '#' || sscanf(line, "%x %x %s", &svc, &msg, hex) != 3 || svc == QMI_CTL || svc > 255)
+		if (line[0] == '#' || sscanf(line, "%x %x %s", &svc, &msg, hex) != 3 || svc > 255)
 			continue;
 		int tlvlen = 0;
 		if (strcmp(hex, "-"))
@@ -478,6 +478,15 @@ static int cmd_replay(int argc, char **argv)
 				sscanf(h, "%2x", &b);
 				tlvs[tlvlen++] = b;
 			}
+		if (svc == QMI_CTL) { // CTL request (client 0, 8-bit txn), e.g. 0x0026 Set Data Format
+			unsigned txn = ++ctl_txn & 0xff;
+			n++;
+			log("bbact: replay %d: CTL msg 0x%04x (%d TLV bytes)\n", n, msg, tlvlen);
+			int len = mk_qmux(xfer_buf, QMI_CTL, 0, txn, msg, tlvs, tlvlen);
+			if (qmi_xfer(xfer_buf, sizeof xfer_buf, len, QMI_CTL, 0, txn, 10) < 0)
+				fails++;
+			continue;
+		}
 		if (!clients[svc] && ctl_get_client(svc, &clients[svc]) < 0) {
 			log("bbact: replay: no client for svc 0x%02x, skipping\n", svc);
 			clients[svc] = 0;

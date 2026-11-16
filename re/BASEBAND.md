@@ -366,6 +366,20 @@ AppleIPAppender, 11 IOUSBHostInterfaces). Actions: fast.com (iOS reference: ~8 M
   per channel, especially WDS/QoS (0x04) on the data channel and the vendor services, and RE what
   AppleUSBHSICQMAP / AppleUSBHSICCellularController do when a PDP interface opens.
 
+## 5k. Request diff, iOS data channel vs Linux (2026-11-17)
+- [V §5i capture, QMUX 0x14dfc6920] before any call iOS sends on the data channel: **CTL 0x0026 Set Data Format**
+  (`01 0100 00` no QoS header, `10 0200 0200` link protocol **raw IP**), CTL 0x002A (`01 0400 00000000`),
+  **QoS 0x002B per client with TLV 0x12 = its SIO port** (mirrors WDS 0x0089), QoS 0x002A (IP family), QoS 0x0001
+  event report, WDS 0x004D/0x0003/0x0001, BSP 0xD000 (long table) + 0xD005, then WDS 0x0020 start network.
+- [V on device] CTL 0x0026/0x002A are accepted on all four control channels (3 via cdc-wdm, 5/7/9 via usbfs);
+  sent while a call was already up they did not bring a downlink. `bbact replay` now also sends CTL lines
+  (service 00). The full sequence in iOS order is `var/baseband/frida/wds-call-ios.txt` (built from the capture);
+  not yet tested on a fresh modem: registration failed in that session.
+- [V] Registration got flaky: LTE once, then "not-registered-searching" for minutes despite hsic_ready
+  edges and AP status 0 → 1, finally **"registration-denied"** on GSM after many attach attempts in a short
+  time (likely a network-side back-off). Concurrent QMI clients (bbkeep every 2 s + qmicli polling) also gave
+  "CID allocation failed: endpoint hangup".
+
 ## 6. Open
 - On-device image copies vs the IPSW ones (personalized? where?).
 - Modem USB IDs in each mode; whether Apple added vendor QMI services or a non-standard QMUX framing.
