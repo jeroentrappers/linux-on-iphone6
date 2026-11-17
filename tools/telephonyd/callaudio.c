@@ -30,11 +30,11 @@ static int rate = 16000;	/* the modem clocks the link at 16 kHz (measured), also
 const char *callaudio_route(void) { return route; }
 int callaudio_muted(void) { return muted; }
 
-static void audio_msg(unsigned msg, const char *hex)
+static int audio_msg_r(unsigned msg, const char *hex, frame_t *out)
 {
 	if (!audio_cid && get_client(SVC_AUDIO, &audio_cid)) {
 		LOG("audio: no audio service client");
-		return;
+		return -1;
 	}
 	tlvbuf_t t = { .n = 0 };
 	for (const char *h = hex; h[0] && h[1]; h += 2) {
@@ -49,6 +49,41 @@ static void audio_msg(unsigned msg, const char *hex)
 		for (int i = 0; i < f.tl && i < 90; i++)
 			snprintf(hx + 2 * i, 3, "%02x", f.tlv[i]);
 	LOG("audio: message 0x%04x -> %d %s", msg, e, hx);
+	if (out && e >= 0)
+		*out = f;
+	return e;
+}
+
+static void audio_msg(unsigned msg, const char *hex)
+{
+	audio_msg_r(msg, hex, NULL);
+}
+
+/* Audio Interface Config (0x0031) as iOS sends it: TLV 01 (vocoder, rate) and TLV 10 copied from the Get Vocoder Type
+ * reply (0x002f; iOS: 01=14 10, 10=10 in a wideband call), plus TLV 11 = 08 08. An earlier hand-typed TLV 10 of 01
+ * instead of 10 got QMI error 10 (invalid argument) for every call. */
+static void audio_config(void)
+{
+	frame_t f;
+	char cfg[64] = "";
+	unsigned voc = 0x13, rt = 0x08, t10 = 0x10;	/* AMR-NB, 8 kHz: what the GSM calls report */
+	if (audio_msg_r(0x002f, "", &f) == 0) {
+		for (int i = 0; i + 3 <= f.tl;) {
+			int ty = f.tlv[i], ln = f.tlv[i + 1] | f.tlv[i + 2] << 8;
+			const unsigned char *v = f.tlv + i + 3;
+			if (i + 3 + ln > f.tl)
+				break;
+			if (ty == 0x01 && ln == 2) {
+				voc = v[0];
+				rt = v[1];
+			} else if (ty == 0x10 && ln == 1) {
+				t10 = v[0];
+			}
+			i += 3 + ln;
+		}
+	}
+	snprintf(cfg, sizeof cfg, "010200%02x%02x100100%02x1102000808", voc, rt, t10);
+	audio_msg(0x0031, cfg);
 }
 
 #define REF_FIFO "/tmp/telephony/ref.fifo"	/* downlink copy = callfx's echo reference */
@@ -130,9 +165,8 @@ void callaudio_state(int connected)
 		return;
 	active = connected;
 	if (connected) {
-		audio_msg(0x002f, "");	/* Get Vocoder Type: what iOS asks before the interface config */
 		audio_msg(0x0033, "010300000200");	/* call event: starts (TLV 01 = 00 02 00) */
-		audio_msg(0x0031, "0102001410100100011102000808");	/* interface config, as iOS in a call: 16 kHz */
+		audio_config();	/* Get Vocoder Type, then the interface config built from it, as iOS */
 		bridge();
 	} else {
 		stop_pid(&dl_pid);
