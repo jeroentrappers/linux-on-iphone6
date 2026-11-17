@@ -1,0 +1,64 @@
+#!/bin/bash
+# bbfullcap - one complete iOS ground-truth capture of the cellular stack (phone in jailbroken iOS via checkra1n, ideally
+# booted with -e "AppleUSBHSICQMAP-debug=0xffffffff AppleUSBHSICCellularInterface-debug=0xffffffff", frida-server
+# running: bin/bbfrida install). Every layer at once, so a later Linux bug never lacks the iOS side:
+#   packets.pcapng   IP packets on every interface (iOS pcapd via pymobiledevice3 in var/pmd3): pdp_ip0 internet,
+#                    pdp_ip1 IMS (SIP over TCP, then ESP), en0 ...
+#   frida.txt        CommCenter's QMI (qmi-capture.js), IOKit calls (iokit-capture.js), PF_KEY writes = the IMS IPsec
+#                    SAs with their keys (pfkey-capture.js), from CommCenter's restart on (the full bring-up)
+#   syslog.txt       device syslog: CommCenter / libIPTelephony SIP dumps, QMAP debug (with the boot-args)
+#   ioreg-*.plist    IORegistry of the baseband / HSIC / QMAP / PDP drivers
+#   marks.txt        what was done when (bin/bbfullcap mark TEXT)
+#   MANIFEST.txt     the list above + each file's size; files that came out empty are flagged
+# usage: bin/bbfullcap start | mark TEXT | stop
+# Per-device / per-session secrets inside (IMSI, keys): everything stays in var/baseband/ (gitignored).
+set -e
+cd "$(dirname "$(readlink -f "$0")")/.."
+export PATH="$HOME/.local/bin:$PATH"
+CUR=var/baseband/fullcap-current
+F=re/tools/frida
+case "${1:-}" in
+start)
+	D=var/baseband/fullcap-$(date +%Y%m%d-%H%M%S)
+	mkdir -p $D
+	echo $D > $CUR
+	date -u +%FT%TZ > $D/start-utc.txt
+	idevicesyslog > $D/syslog.txt 2>&1 & echo $! > $D/syslog.pid
+	var/pmd3/bin/pymobiledevice3 pcap --out $D/packets.pcapng > $D/pcap.log 2>&1 & echo $! > $D/pcap.pid
+	sleep 3
+	# restart CommCenter under the hooks: the whole bring-up (modem boot, activation, data + IMS PDN, SIP REGISTER)
+	python3 $F/respawn.py $F/qmi-capture.js,$F/iokit-capture.js,$F/pfkey-capture.js $D/frida.txt 7200 \
+		> $D/respawn.log 2>&1 & echo $! > $D/respawn.pid
+	echo "capturing into $D (bin/bbfullcap mark TEXT, bin/bbfullcap stop)"
+	;;
+mark)
+	D=$(cat $CUR)
+	echo "$(date -u +%FT%T.%3NZ) $2" | tee -a $D/marks.txt
+	;;
+stop)
+	D=$(cat $CUR)
+	for p in respawn pcap syslog; do [ -f $D/$p.pid ] && kill -INT $(cat $D/$p.pid) 2>/dev/null || true; done
+	sleep 3
+	for p in respawn pcap syslog; do [ -f $D/$p.pid ] && kill $(cat $D/$p.pid) 2>/dev/null || true; rm -f $D/$p.pid; done
+	date -u +%FT%TZ > $D/stop-utc.txt
+	# IORegistry (CF-based dump inside CommCenter; ioreg itself is not on the phone)
+	timeout 60 python3 $F/run.py $F/ioreg-dump.js $D/ioreg-frida.txt 20 > /dev/null 2>&1 || true
+	{
+		echo "bbfullcap $(cat $D/start-utc.txt) .. $(cat $D/stop-utc.txt)"
+		echo "packets.pcapng  IP packets, all interfaces (pdp_ip1 = IMS)"
+		echo "frida.txt       QMI (QMI tx/rx), IOKit (IOK), PF_KEY / IPsec SAs (PFK)"
+		echo "syslog.txt      device syslog (SIP dumps, QMAP debug)"
+		echo "ioreg-frida.txt IORegistry dump"
+		echo "marks.txt       actions"
+		echo
+		for f in packets.pcapng frida.txt syslog.txt ioreg-frida.txt marks.txt; do
+			s=$(stat -c %s $D/$f 2>/dev/null || echo 0)
+			printf '%-16s %10s bytes%s\n' $f $s "$([ "$s" -gt 0 ] || echo '   <-- EMPTY')"
+		done
+		echo
+		echo "QMI frames: $(grep -c '^QMI ' $D/frida.txt 2>/dev/null || echo 0), IOKit: $(grep -c '^IOK ' $D/frida.txt 2>/dev/null || echo 0), PF_KEY: $(grep -c '^PFK .* type ' $D/frida.txt 2>/dev/null || echo 0)"
+	} > $D/MANIFEST.txt
+	cat $D/MANIFEST.txt
+	;;
+*) sed -n '2,17s/^# //p' "$0"; exit 2 ;;
+esac

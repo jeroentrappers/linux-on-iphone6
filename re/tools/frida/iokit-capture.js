@@ -5,6 +5,7 @@
 // (re/tools/frida/respawn.py SCRIPT1.js,SCRIPT2.js ...). Output lines start with "IOK".
 // Per-device data may appear in struct inputs: keep the output under var/baseband/ only.
 
+(function () {	// own scope (scripts are concatenated)
 var iok = Process.getModuleByName('IOKit');
 function f(name) { return iok.findExportByName(name); }
 var getClass = new NativeFunction(f('IOObjectGetClass'), 'int', ['uint', 'pointer']);
@@ -67,3 +68,4 @@ function hookCall(name, async) {
 hookCall('IOConnectCallMethod', false);
 hookCall('IOConnectCallAsyncMethod', true);
 console.log('IOK ' + ts() + ' wallclock ' + new Date().toISOString() + ' iokit-capture loaded');
+})();
