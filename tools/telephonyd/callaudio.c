@@ -42,9 +42,13 @@ static void audio_msg(unsigned msg, const char *hex)
 		sscanf(h, "%2x", &v);
 		t.b[t.n++] = v;
 	}
-	int e = request(SVC_AUDIO, audio_cid, msg, &t, 5, NULL);
-	if (e)
-		LOG("audio: message 0x%04x: QMI error %d", msg, e);
+	frame_t f;
+	int e = request(SVC_AUDIO, audio_cid, msg, &t, 5, &f);
+	char hx[200] = "";
+	if (e >= 0)
+		for (int i = 0; i < f.tl && i < 90; i++)
+			snprintf(hx + 2 * i, 3, "%02x", f.tlv[i]);
+	LOG("audio: message 0x%04x -> %d %s", msg, e, hx);
 }
 
 static pid_t loop(const char *cap, const char *play, const char *tap)
@@ -84,10 +88,10 @@ static void bridge(void)
 		return;
 	if (!strcmp(route, "speaker"))
 		system("amixer -q -c 0 sset 'Speaker SPK Amp' 7 2>/dev/null");
-	/* mic gain for calls: the default +20 dB (52) lets the loudspeaker's echo overflow the 16-bit samples (they
-	 * wrap: harsh noise at the far end); +4 dB (20) keeps loud passages in range. No echo canceller yet. */
+	/* mic gain for calls: +20 dB (52) let the loudspeaker's echo overflow the 16-bit samples (they wrap); +4 dB (20)
+	 * left the voice so faint that the modem's uplink gain control amplified its own noise: +14 dB (40). */
 	system("for c in 'ADC1A Capture Volume' 'ADC1B Capture Volume' 'ADC2A Capture Volume' 'ADC2B Capture Volume'; "
-	       "do amixer -q -c 0 cset name=\"$c\" 20; done 2>/dev/null");
+	       "do amixer -q -c 0 cset name=\"$c\" 40; done 2>/dev/null");	/* +14 dB */
 	/* the raw streams are kept (/tmp/telephony/dl.raw, ul.raw: S16_LE mono at the link rate) for debugging */
 	dl_pid = loop(MODEM_PCM, !strcmp(route, "speaker") ? SPEAKER_PCM : EARPIECE_PCM, "/tmp/telephony/dl.raw");
 	if (!muted)
@@ -113,8 +117,9 @@ void callaudio_state(int connected)
 		return;
 	active = connected;
 	if (connected) {
+		audio_msg(0x002f, "");	/* Get Vocoder Type: what iOS asks before the interface config */
 		audio_msg(0x0033, "010300000200");	/* call event: starts (TLV 01 = 00 02 00) */
-		audio_msg(0x0031, "0102001308100100011102000808");	/* interface config, as iOS: 8 kHz */
+		audio_msg(0x0031, "0102001410100100011102000808");	/* interface config, as iOS in a call: 16 kHz */
 		bridge();
 	} else {
 		stop_pid(&dl_pid);
