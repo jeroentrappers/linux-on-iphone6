@@ -1,6 +1,6 @@
 // callaudio.c - telephonyd's call audio: the modem's voice PCM is an I2S link on MCA3 (ALSA hw:0,3, mono S16 at 8 or
 // 16 kHz, the modem clocks it; kernel: mca-t7000 slave mode + the "baseband voice" link in t7000-n61.dts). While a call
-// is connected two alsaloop processes bridge it, rate-converted by ALSA's plug layer:
+// is connected two arecord | aplay pipelines bridge it, rate-converted by ALSA's plug layer:
 //   downlink  hw:0,3 (modem) -> hw:0,0 (loudspeaker amp)  [earpiece: the codec's aout1, not driven by Linux yet]
 //   uplink    hw:0,2 (the codec's ASP: bottom + rear mics) -> hw:0,3 (modem)
 // The modem side gets what iOS sends on the audio service (0xE1): Audio Interface Config 0x0031 (iOS bytes, 8 kHz)
@@ -25,6 +25,7 @@ static unsigned audio_cid;
 static pid_t dl_pid, ul_pid;
 static int active, muted;
 static char route[16] = "speaker";	/* the earpiece path (codec aout1) is not there yet */
+static int rate = 16000;	/* the modem clocks the link at 16 kHz (measured), also on GSM; TELEPHONYD_PCM_RATE overrides */
 
 const char *callaudio_route(void) { return route; }
 int callaudio_muted(void) { return muted; }
@@ -46,7 +47,7 @@ static void audio_msg(unsigned msg, const char *hex)
 		LOG("audio: message 0x%04x: QMI error %d", msg, e);
 }
 
-static pid_t loop(const char *cap, const char *play)
+static pid_t loop(const char *cap, const char *play, const char *tap)
 {
 	pid_t p = fork();
 	if (p == 0) {
@@ -54,8 +55,12 @@ static pid_t loop(const char *cap, const char *play)
 		int fd = open("/tmp/telephony/audio.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
 		if (fd >= 0)
 			dup2(fd, 1), dup2(fd, 2);
-		execl("/usr/bin/alsaloop", "alsaloop", "-C", cap, "-P", play, "-r", "8000", "-c", "1", "-f", "S16_LE",
-		      "-t", "60000", (char *)NULL);
+		/* arecord | aplay: each side's plug layer converts to 8 kHz mono (Alpine's alsaloop has no resampler) */
+		char cmd[400];
+		snprintf(cmd, sizeof cmd,
+			 "/usr/bin/arecord -q -D %s -r %d -c 1 -f S16_LE -t raw -B 60000 -F 20000 | tee %s | "
+			 "/usr/bin/aplay -q -D %s -r %d -c 1 -f S16_LE -t raw -B 60000 -F 20000", cap, rate, tap, play, rate);
+		execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
 		_exit(127);
 	}
 	return p > 0 ? p : 0;
@@ -79,14 +84,31 @@ static void bridge(void)
 		return;
 	if (!strcmp(route, "speaker"))
 		system("amixer -q -c 0 sset 'Speaker SPK Amp' 7 2>/dev/null");
-	dl_pid = loop(MODEM_PCM, !strcmp(route, "speaker") ? SPEAKER_PCM : EARPIECE_PCM);
+	/* mic gain for calls: the default +20 dB (52) lets the loudspeaker's echo overflow the 16-bit samples (they
+	 * wrap: harsh noise at the far end); +4 dB (20) keeps loud passages in range. No echo canceller yet. */
+	system("for c in 'ADC1A Capture Volume' 'ADC1B Capture Volume' 'ADC2A Capture Volume' 'ADC2B Capture Volume'; "
+	       "do amixer -q -c 0 cset name=\"$c\" 20; done 2>/dev/null");
+	/* the raw streams are kept (/tmp/telephony/dl.raw, ul.raw: S16_LE mono at the link rate) for debugging */
+	dl_pid = loop(MODEM_PCM, !strcmp(route, "speaker") ? SPEAKER_PCM : EARPIECE_PCM, "/tmp/telephony/dl.raw");
 	if (!muted)
-		ul_pid = loop(MIC_PCM, MODEM_PCM);
+		ul_pid = loop(MIC_PCM, MODEM_PCM, "/tmp/telephony/ul.raw");
+	/* how fast the modem really clocks the link: hw_ptr of hw:0,3 capture once a second */
+	if (fork() == 0) {
+		setsid();
+		execl("/bin/sh", "sh", "-c", "for i in $(seq 1 60); do echo $(cut -d' ' -f1 /proc/uptime) "
+		      "$(grep hw_ptr /proc/asound/card0/pcm3c/sub0/status) "
+		      "$(grep hw_ptr /proc/asound/card0/pcm3p/sub0/status); sleep 1; done > /tmp/telephony/rate.log 2>&1",
+		      (char *)NULL);
+		_exit(0);
+	}
 	LOG("audio: bridge up (%s%s)", route, muted ? ", muted" : "");
 }
 
 void callaudio_state(int connected)
 {
+	const char *r = getenv("TELEPHONYD_PCM_RATE");
+	if (r && atoi(r) > 0)
+		rate = atoi(r);
 	if (connected == active)
 		return;
 	active = connected;
