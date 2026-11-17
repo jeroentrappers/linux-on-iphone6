@@ -40,7 +40,7 @@ if [ ! -x $B/src/curl ]; then
 	tar xJf $T -C $B --strip-components=1
 	CC="clang --target=aarch64-linux-musl --sysroot=$R -resource-dir=$RES"
 	(cd $B && CC="$CC" CFLAGS="-Os -mcpu=apple-a8 -ffunction-sections -fdata-sections" \
-		LDFLAGS="-static -fuse-ld=lld -rtlib=compiler-rt -Wl,--gc-sections" \
+		LDFLAGS="-static -fuse-ld=lld -rtlib=compiler-rt --unwindlib=none -Wl,--gc-sections" \
 		PKG_CONFIG_LIBDIR=$R/usr/lib/pkgconfig PKG_CONFIG_SYSROOT_DIR=$R \
 		./configure --host=aarch64-linux-musl --build=x86_64-pc-linux-gnu \
 		--disable-shared --enable-static --with-openssl=$R/usr --with-zlib=$R/usr \
