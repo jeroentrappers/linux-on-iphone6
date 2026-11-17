@@ -361,9 +361,12 @@ static void msgs_clear(void)
 
 static void banner_for(const tel_msg_t *t)
 {
-	if (viewing[0] && tel_same_number(viewing, t->number) && shell_current_app() == &app_messages)
-		return;	/* the conversation is open: it just appears */
+	if (viewing[0] && tel_same_number(viewing, t->number) && shell_current_app() == &app_messages) {
+		sound_play(SND_MESSAGE);	/* the conversation is open: it just appears, with the chime */
+		return;
+	}
 	shell_banner(&app_messages, tel_display_name(t->number), t->text);
+	sound_play(SND_MESSAGE);
 }
 
 static void read_messages(void)
@@ -494,9 +497,14 @@ static void read_call(void)
 	if (n.state != CALL_IDLE)
 		dial_at = 0;
 	bool rang = n.state == CALL_INCOMING && call.state != CALL_INCOMING;
+	bool stopped = n.state != CALL_INCOMING && call.state == CALL_INCOMING;
 	call = n;
-	if (rang)
+	if (rang) {
 		shell_wake();
+		sound_play(SND_RING);
+	} else if (stopped) {
+		sound_stop();
+	}
 	cs_update();
 }
 
@@ -577,6 +585,7 @@ void tel_send(const char *number, const char *text)
 	npend++;
 	view_build();
 	notify();
+	sound_play(SND_SENT);
 	if (fake) {
 		lv_timer_t *t = lv_timer_create(fake_sent, 1200, NULL);
 		lv_timer_set_repeat_count(t, 1);
@@ -628,6 +637,7 @@ void tel_answer(void)
 {
 	if (call.state != CALL_INCOMING)
 		return;
+	sound_stop();
 	if (fake) {
 		call.state = CALL_ACTIVE;
 		call.connected = time(NULL);
@@ -641,6 +651,7 @@ void tel_hangup(void)
 {
 	if (call.state == CALL_IDLE)
 		return;
+	sound_stop();
 	dial_at = 0;
 	if (fake) {
 		fake_log(call.mt ? (call.connected ? TC_IN : TC_MISSED) : TC_OUT);

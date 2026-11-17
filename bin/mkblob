@@ -98,8 +98,9 @@ for t in celld cellular telephony telephonyd/telephonyd bbstart bbup gpio bbload
 	[ -f tools/$t ] && install -D -m755 tools/$t $X/usr/sbin/$(basename $t) || echo "no tools/$t: cellular incomplete"
 done
 if [ -f tools/qmi-user.tgz ]; then tar -xzf tools/qmi-user.tgz -C $X --no-same-owner; else echo "no tools/qmi-user.tgz (bin/mkqmi): no qmicli, no cellular"; fi
-# amixer from tools/alsa.tgz (the base rd has aplay + libasound but no amixer; Voice Memos switches mics with it)
-[ -f tools/alsa.tgz ] && tar -xzf tools/alsa.tgz -C $X --no-same-owner usr/bin/amixer
+# ALSA userspace from tools/alsa.tgz (bin/mkalsa): aplay / arecord / amixer / mpg123 + libasound's configuration
+# (Orchard's system sounds, Voice Memos, Music; without alsa.conf there is no "default" PCM)
+if [ -f tools/alsa.tgz ]; then tar -xzf tools/alsa.tgz -C $X --no-same-owner; else echo "no tools/alsa.tgz (bin/mkalsa): no sound"; fi
 # writable data area tools (bin/mkdisk: e2fsprogs + dmsetup) + tools/flashdata; config comes from var/extra-rd/etc
 [ -f tools/disk.tgz ] && tar -xzf tools/disk.tgz -C $X && install -D -m755 tools/flashdata $X/usr/sbin/flashdata
 if [ -z "$NO_ORCHARD" ]; then

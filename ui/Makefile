@@ -20,7 +20,7 @@ COMMON  := src/main.c src/shell.c src/home.c src/lock.c src/cc.c src/switcher.c 
            src/web_icon.c src/power.c \
            src/app_camera.c src/cam_conv.c src/cam_src.c src/cam_dev.c src/cam_save.c src/cam_lut.c src/cam_focus.c \
            src/app_memos.c src/memo.c \
-           src/telephony.c src/contacts.c src/app_phone.c src/app_messages.c src/app_contacts.c
+           src/telephony.c src/sound.c src/contacts.c src/app_phone.c src/app_messages.c src/app_contacts.c
 ICONS   := clock notes calculator web weather camera terminal music files settings voicememos phone messages contacts
 ICON_RAW := $(foreach i,$(ICONS),assets/icons/raw/$(i)-120.bgra assets/icons/raw/$(i)-64.bgra)
 ASSETS  := $(wildcard assets/*.ttf assets/*.txt) $(ICON_RAW)

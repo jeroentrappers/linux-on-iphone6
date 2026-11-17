@@ -557,6 +557,12 @@ extern const app_t app_phone, app_messages, app_contacts;
 void messages_open_thread(const char *number);	/* launch Messages at this conversation */
 void phone_call(const char *number);	/* dial from anywhere (Contacts, Messages) */
 
+/* ---- system sounds (sound.c): synthesized, played with aplay in a child; DND (pref dnd) / pref sounds=0 silence them,
+ * the ring's vibration stays. Previews are silent unless ORCHARD_SOUNDS is set. ---- */
+enum snd { SND_MESSAGE, SND_SENT, SND_RING };
+void sound_play(enum snd kind);	/* SND_RING repeats (+ vibrates) until sound_stop() */
+void sound_stop(void);
+
 /* ---- Contacts (contacts.c): data_dir()/contacts.vcf (vCard 3.0), sorted by name; shared by Contacts, Phone and
  * Messages. Number lookups go through tel_same_number. ---- */
 #define CT_PHONES 4

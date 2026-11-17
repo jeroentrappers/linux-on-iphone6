@@ -243,9 +243,9 @@ the host from Alpine aarch64 packages): `bin/mkwifi` → `tools/wifi-user.tgz`
 (iw, wpa_supplicant), `bin/mknet` → `tools/net-user.tgz` (TLS client, CA
 bundle, `nft` for the firewall), `bin/mkcurl` → `tools/net.tgz` (static curl
 for Web and Weather), `bin/mkdisk` → `tools/disk.tgz` (e2fsprogs, dmsetup) and
-`bin/mkbt` → `tools/bt.tgz` (BlueZ, BlueALSA). Several of them, and
-`bin/audioboot`, also expect a `tools/alsa.tgz` (ALSA utilities, mpg123);
-how to build that one is not yet documented.
+`bin/mkbt` → `tools/bt.tgz` (BlueZ, BlueALSA) and `bin/mkalsa` →
+`tools/alsa.tgz` (aplay, arecord, amixer, mpg123, libasound + its
+configuration; build it before `bin/mkbt`, which builds on top of it).
 
 ### 6. Build the boot image
 

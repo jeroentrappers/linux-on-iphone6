@@ -1,0 +1,35 @@
+#!/bin/bash
+# mkalsa - build tools/alsa.tgz: ALSA userspace for the phone (Alpine aarch64, musl): libasound + its configuration,
+# aplay / arecord / amixer (alsa-utils) and mpg123 with libmpg123. Orchard plays its system sounds, Voice Memos and
+# Music through these; tools/bt.tgz (bin/mkbt) builds on top of this bundle (it leaves libasound / libmpg123 out).
+# Untar at / on the phone (bin/mkblob bakes it into the image; bin/audioboot pushes it to a running phone).
+# usage: bin/mkalsa   (needs network for the apk downloads; stage lives in var/alpine/alsa, gitignored)
+set -e
+cd "$(dirname "$(readlink -f "$0")")/.."
+APK=dl/apk/x/sbin/apk.static
+[ -x $APK ] || { echo "no $APK (run ui/fetch-deps.sh first)"; exit 1; }
+R=var/alpine/alsa
+# Alpine v3.22 = alsa-lib 1.2.14, mpg123 1.32.10: the release bin/mkbt's BlueALSA plugins are built against
+REPO=https://dl-cdn.alpinelinux.org/alpine/${REL:-v3.22}
+rm -rf $R; mkdir -p $R/etc/apk/keys
+cp dl/apk/keys/*.rsa.pub $R/etc/apk/keys/
+$APK --arch aarch64 --root $R --initdb --usermode --no-scripts \
+	-X $REPO/main -X $REPO/community \
+	add alsa-lib alsa-utils mpg123 >/dev/null
+
+BINS="usr/bin/aplay usr/bin/arecord usr/bin/amixer usr/bin/mpg123 usr/lib/libasound.so.2 usr/lib/libmpg123.so.0"
+# libasound's configuration: without alsa.conf there is no "default" PCM
+DATA=$(cd $R && find usr/share/alsa \( -path "*/ucm*" -prune \) -o \( -type f -o -type l \) -print | sort)	# minus the UCM profiles (not used)
+
+# libs = DT_NEEDED closure minus musl (the initramfs has it)
+PROV=var/alpine/provided-alsa; rm -rf $PROV; mkdir -p $PROV/lib
+cp -a $R/lib/ld-musl-aarch64.so.1 $R/lib/libc.musl-aarch64.so.1 $PROV/lib/
+LIST=$(mktemp)
+bin/btclosure $R $PROV -- $BINS > $LIST
+for f in $DATA; do echo $f >> $LIST; done
+for f in $(cat $LIST); do [ -e $R/$f ] || [ -L $R/$f ] || { echo "missing $f"; exit 1; }; done
+sort -u $LIST -o $LIST
+tar -C $R --no-recursion --owner=0 --group=0 --numeric-owner -T $LIST -czf tools/alsa.tgz.new
+mv tools/alsa.tgz.new tools/alsa.tgz; rm -f $LIST
+ls -la tools/alsa.tgz
+tar tzf tools/alsa.tgz | grep -E 'bin/|\.so' | sed 's/^/  /'

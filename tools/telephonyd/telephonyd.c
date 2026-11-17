@@ -872,9 +872,20 @@ static void indication(unsigned svc, unsigned msg, const uint8_t *tlv, int tl)
 		if (tr && l >= 8) {
 			unsigned ack = tr[0], fmt = tr[5], dl = get16(tr + 6);
 			uint32_t tid = get32(tr + 1);
-			int ok = fmt == 6 && dl <= l - 8 && !deliver_pdu(tr + 8, dl);
-			if (!ok)
-				LOG("sms: transfer-route message (format %u, %u bytes) not decoded", fmt, dl);
+			int ok = 0;
+			if (fmt == 6 && dl <= l - 8 && dl < 300) {
+				/* transfer-route data is the bare TPDU (no SMSC field, unlike a stored message's) */
+				uint8_t pdu[301];
+				pdu[0] = 0;
+				memcpy(pdu + 1, tr + 8, dl);
+				ok = !deliver_pdu(pdu, dl + 1) || !deliver_pdu(tr + 8, dl);
+			}
+			if (!ok) {
+				char hx[620] = "";
+				for (unsigned i = 0; i < dl && i < 300 && 8 + i < l; i++)
+					snprintf(hx + 2 * i, 3, "%02x", tr[8 + i]);
+				LOG("sms: transfer-route message (format %u, %u bytes) not decoded: %s", fmt, dl, hx);
+			}
 			if (ack == 0) {	/* the network waits for our RP-ACK (else it retries, then gives up) */
 				tlvbuf_t a = { .n = 0 };
 				uint8_t info[6] = { tid, tid >> 8, tid >> 16, tid >> 24, 1 /* GW */, ok };
