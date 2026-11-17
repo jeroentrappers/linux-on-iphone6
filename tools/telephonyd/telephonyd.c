@@ -866,9 +866,24 @@ static void indication(unsigned svc, unsigned msg, const uint8_t *tlv, int tl)
 		const uint8_t *v = tlv_find(tlv, tl, 0x10, &l);
 		if (v && l >= 5)
 			read_and_delete(v[0], get32(v + 1));
-		const uint8_t *tr = tlv_find(tlv, tl, 0x11, &l);	/* transfer-route MT message (not stored) */
-		if (tr && l >= 4)
-			LOG("sms: transfer-route message (%u bytes) ignored", get16(tr + 2));
+		/* transfer-route MT message (routes left at "transfer only", as iOS sets them: not stored on the SIM):
+		 * ack indicator u8, transaction id u32, format u8, length u16, data (SMSC + TPDU) */
+		const uint8_t *tr = tlv_find(tlv, tl, 0x11, &l);
+		if (tr && l >= 8) {
+			unsigned ack = tr[0], fmt = tr[5], dl = get16(tr + 6);
+			uint32_t tid = get32(tr + 1);
+			int ok = fmt == 6 && dl <= l - 8 && !deliver_pdu(tr + 8, dl);
+			if (!ok)
+				LOG("sms: transfer-route message (format %u, %u bytes) not decoded", fmt, dl);
+			if (ack == 0) {	/* the network waits for our RP-ACK (else it retries, then gives up) */
+				tlvbuf_t a = { .n = 0 };
+				uint8_t info[6] = { tid, tid >> 8, tid >> 16, tid >> 24, 1 /* GW */, ok };
+				tlv_add(&a, 0x01, info, 6);
+				int e = request(SVC_WMS, wms_cid, 0x0037, &a, 5, NULL);
+				if (e)
+					LOG("sms: ack failed (QMI error %d)", e);
+			}
+		}
 	} else if (svc == SVC_VOICE && msg == 0x002e) {
 		all_call_status(tlv, tl);
 	} else {
