@@ -1,0 +1,348 @@
+# A8 GPU (PowerVR "G4P", GX6450 class): power-up, core ID, firmware, host interface
+
+Static analysis only. Nothing was run on the phone. Sources: `ipsw/kernelcache.macho` (iOS 12.5.8, the one in
+`../ipsw`), ADT `ipsw/Firmware/all_flash/DeviceTree.n61ap.im4p` (`re/tools/adt.py`, `re/dis/adtlib.py`), and the
+upstream `drivers/gpu/drm/imagination` tree in `hoolock-linux/` (register names, META LDR format).
+
+Kext ranges in this kernelcache (from `__PRELINK_INFO` ModuleIndex → `__kmod_start`):
+
+| kext | ModuleIndex | text range |
+|---|---|---|
+| `com.apple.AGXG4P` (AGXAccelerator, AGXAcceleratorG4P_B0, AGXMetaFirmware, G4P_B0::AGXFenderCommon) | 0x73 | `0x…84db9d0..0x…851fb88` |
+| `com.apple.AGXFirmwareKextG4P` (payload only) | 0x82 | `0x…85f79d8..0x…85f7c18` |
+| `com.apple.driver.ApplePMGR` | 0x75 | `0x…8520b18..0x…853bd20` |
+| `com.apple.driver.AppleT7000PMGR` | 0x76 | `0x…853bd20..0x…853d750` |
+| AppleARMIODevice (AppleARMPlatform) | – | vtable `0x…74d49a0`, gate methods `0x…7e714a8..0x…7e71740` |
+
+`0x…` = `0xfffffff00`. Tags: **[C]** read from code/ADT bytes, **[M]** meaning inferred from code, **[G]** guess.
+Register names: `RGX_CR_*` = upstream `ROGUE_CR_*` (`pvr_rogue_cr_defs.h`); `AGX_CR_FNDR_*` = Apple's names (strings
+in the kext). Disassembly lives in `re/dis/agx.s`, `re/dis/pmgr.s` (gitignored, regenerate from `re/dis/all.raw`).
+
+Public prior work: a web search found no Linux or RE work on the A8 GPU or on the AGXG4P/META firmware. Asahi's
+M1 AGX work is the nearest relative (see §4). Mesa/upstream know BVNC 4.40.2.51 (GX6250) and some 3x.x cores. There
+is no GX6450 entry.
+
+---
+
+## TL;DR
+
+1. **Two power steps were missing before our hang.** iOS does not stop at the PMGR `ps_gfx` write:
+   - (a) **PMGR "bridges" 10 and 11.** On every GFX power-on, ApplePMGR writes the ADT `bridge-settings-10/11`
+     into two fabric bridges next to the GPU: `0x201f00018 = 0x80010004` and 32 words at `0x201f80000..0x201f8007c`.
+     Linux has no bridge support at all **[C]**.
+   - (b) **The "Fender" (Apple's GPU power controller, `AGX_CR_FNDR_*`, ADT `reg[1]` = `0x201e00000`).** It must
+     be woken before any RGX access: `+0x10000 = 0xffff0000`, `+0x0 = 0x40000000`, `+0x1000 = 0x11`, then poll
+     `+0x1000` bit 4 → 0 **[C]**.
+
+   The likeliest cause of the hang is that the Rogue core was still asleep or unclocked behind the Fender. A missing
+   bridge setup comes second **[M]**.
+2. **Core ID:** iOS reads `RGX_CR_CORE_REVISION` (`0x201000020`) and `RGX_CR_CORE_ID` (`0x201000018`). It accepts
+   only `MAJOR == 3` with `MINOR == 8` ("G4P B0") or `MINOR == 10` ("G4P B1"). The cluster count is
+   `CORE_ID[15:8]`. This is the same "old method" upstream `pvr_gpuid_decode_reg()` uses, giving B=3, V=8 **[C]**.
+   No full BVNC constant appears in the kext.
+3. **Firmware:** the payload is an Imagination **META LDR image**, 0x1c350 bytes at `0x…713ec80` (file offset
+   0x13ac80). It is the same container upstream `pvr_fw_meta.c` parses. It holds two META threads (t0 PC
+   0x10000000, t1 PC 0x20000000), a 0x38-byte boot stub at 0xc0000000 and 27 CONFIG register writes.
+   `re/tools/agxfw.py` extracts it into `var/agxfw/`, including a loadable ELF **[C]**.
+4. **Host↔firmware:** the hardware side and the boot path are pure IMG DDK lineage: the same RGX register offsets,
+   META slave port, LDR, segment-MMU boot config at +0x200, SOFT_RESET sequence, `META_BOOT=1`, `BIF_CAT_BASE0` and
+   the `MTS_SCHEDULE=0x10` kick **[C]**. The firmware itself and the shared-memory interface are **Apple's own**
+   ("AGF…" strings, TA/3D/CL channels, stamps, event, log and trace rings, device-control ring). They are not
+   `rogue_fwif` (KCCB/FWCCB/CCCB) **[C strings, M structure]**. The upstream powervr kernel driver cannot drive
+   Apple's firmware. Feasible paths are to re-implement Apple's protocol (Asahi-style) or to run IMG firmware on this
+   core (no IMG firmware exists for B=3). See §4.4.
+
+---
+
+## 1. Power-up sequence before the first GPU register access
+
+### 1.1 ADT facts **[C]**
+- `arm-io/sgx`: `reg = <0x1000000 0x100000>, <0x1e00000 0x100000>`. That is RGX at `0x201000000` and Fender at
+  `0x201e00000`. Also `clock-gates = power-gates = 0x7c`, `interrupts = 0x86..0x8a`. There is no `has-kf`, `no-gpc` or
+  `model-slow`.
+- PMGR `devices` entry `GFX` (48 bytes): `id 0x7c`, flags 0, no parents, psreg group 3, offset 4 → **PS register
+  `0x20e020320`**. Byte 0xf (auto-min level) = 0. **Bridge count (byte 0x18) = 2, bridge ids (bytes 0x1c..) = 0x0a,
+  0x0b.**
+- PMGR `bridge-reg-index = 2`: bridge *n* is mapped from pmgr `reg[2+n]` (code below). `reg[12] = 0x201f00000`
+  (0x1000) and `reg[13] = 0x201f80000` (0x1000).
+- Device → bridge map (same decode): USB→12 (`0x20cb00000`), DISP_BUSMUX→7, MEDIA→1, ANS→0, ISP→6, MSR→2, JPG→3,
+  VENC→4, DISP0→8, DISP1→9, PCIE→13, VDEC→5, **GFX→10, 11**.
+- `bridge-settings-10` = `{0x18: 0x80010004}`. `bridge-settings-11` = 32 pairs:
+
+  ```
+  +00 007c7c01  +04 007c7c01  +08 007c7c01  +0c 007c7901  +10 007c7901  +14 007c7c01  +18 007c7c01  +1c 007c7c01
+  +20 007c7c01  +24 007c7c01  +28 007c7c01  +2c 007c7c01  +30 006c6901  +34 007c7901  +38 007c7c01  +3c 007c7c01
+  +40 00747201  +44 00747201  +48 00747201  +4c 00747201  +50 007c7c01  +54 007c7c01  +58 007c7c01  +5c 006c6901
+  +60 007c7c01  +64 00797901  +68 00797901  +6c 007c7c01  +70 006c6901  +74 00797901  +78 00797901  +7c 00797901
+  ```
+  These are offsets from `0x201f80000`. The pattern `0x80010004` at +0x14/+0x18/+0x1c appears in most bridges
+  (enable-type word **[G]**). Bridge 11 looks like QoS/credit values **[G]**.
+
+### 1.2 AGX ProbeConfig (global object `0x…8a89e58`) **[C]**
+`AGXAccelerator` probe `0x…84f3bf8` → `ProbeConfig::init` `0x…84e8024`. That runs `readDeviceTree` `0x…84e83d0`,
+`synthetizeConfig` `0x…84e8694`, `map` `0x…84e8a60` and **`powerOn` `0x…84e8ce4`**. Only then does
+`probe` `0x…84f433c` read the core ID.
+- `readDeviceTree`: 2 reg ranges → GPU index 0, **Fender index 1** (jump table at `0x…84e8684`, case 2 stores 0x0100
+  at +0xc). `has-kf` absent → flag bit 3 = 0 (the Fender init writes happen). `no-gpc` absent → use GPC/Fender.
+- `startFender` = 1 for G4P_B0 (`AGXAcceleratorG4P_B0` vtable `0x…75f8c88` slot 0xad0 → `0x…850b8c8` returns 1).
+- `powerOn` `0x…84e8ce4`, in order:
+  1. `provider->vt0x560(1, 0)` → AppleARMIODevice `0x…7e715f4`. This is a clock-gate on for clock-gates[0] = 0x7c,
+     forwarded to the platform PMGR object's vt 0x558.
+  2. `provider->vt0x568(1, &out, 0)` → `0x…7e71694`. This is a power-gate on for power-gates[0] = 0x7c, forwarded
+     to PMGR vt 0x560. Both end in PMGR device 0x7c = `ps_gfx` **[M: exact PMGR callee not traced]**.
+  3. Fender, mapped from ADT reg[1]. Skipped only if `has-kf`:
+     `W32 0x201e10000 = 0xffff0000`; `W32 0x201e00000 = 0x40000000`.
+  4. `W32 0x201e01000 = 0x11`, then spin until `R32 0x201e01000 & 0x10 == 0` (no timeout in iOS).
+  5. Delay 10 µs (`0x…7cfc584`), set "powered".
+- The power-off mirror is `0x…84e7f58`: `0x201e01000 = 0x10`, poll bit 4, power-gate off, clock-gate off.
+
+### 1.3 What PMGR does when GFX goes on (`_enableDeviceGated`, around `0x…8534e0c`) **[C]**
+1. `_setPSAutoMinLevel` `0x…8529e34`: PS[19:16] = device byte 0xf (= 0 for GFX). Skipped if device flag bit 2.
+2. `_setPSLevel` `0x…8529fa8`: writes `(old & ~0x30f) | 0xf` (bits 9:8 written as 0 for level 0xf), polls
+   PS[7:4] == 0xf, then sets **bit 28 (AUTO_PM_EN)** because the GFX flags lack bit 2.
+3. **For each bridge id listed in the device entry: `_configureBridge` `0x…8532b20`**. This writes every
+   (offset, value) pair of `bridge-settings-N` to the bridge mapping (`base + off = value`). The same thing runs
+   after a device reset (`_resetDeviceGated`, `0x…85353d0`) and for boot-time-on devices (`0x…852e298`).
+4. Bridge mapping set-up in `initDriver`: `mapDeviceMemoryWithIndex(bridge-reg-index + i)` at `0x…8525a2c` and
+   `bridge-settings-%d` parsing at `0x…8525be8`.
+
+### 1.4 Fender register map (from the dump routine `0x…850b960` and AGXFenderCommon, vtable `0x…75f9790`) **[C names, M meaning]**
+
+| Fender offset | Apple name | use |
+|---|---|---|
+| +0x0000 | `AGX_CR_FNDR_TIMER_SLEEP_CONTROL` | `0x40000000` written at power-on and before boot (`0x…850bff8`). State in [31:30]: "powered" = (reg>>30)==1 (`0x…850c28c`) |
+| +0x0008 | `AGX_CR_FNDR_TIMER_KICK_STATUS` | |
+| +0x0010 | `AGX_CR_FNDR_TIMER_POWER_INT_ENABLE` | bits 0..2 = host IRQ types (`enableGPCHostInterrupts` `0x…8508c08`) |
+| +0x0014 | `AGX_CR_FNDR_TIMER_POWER_INT_STATUS` | write-back clears (`0x…8508cf8`) |
+| +0x1000 | `AGX_CR_FNDR_VCM_PERF_STATE_CONTROL` | `setGPCPerformanceState(s)` `0x…8508a28`: wait bit4=0, write `s|0x10`. Power-on uses s=1 |
+| +0x1004 | `AGX_CR_FNDR_VCM_PERFORMANCE_NEXT_STATE` | |
+| +0x10000.. | power-up register script | see 1.5 |
+| +0x20000 | `AGX_CR_FNDR_VCM_PERF_STATE_OVERRIDE` | write `n<<5`, poll bit 5 (`0x…850c00c`) |
+
+### 1.5 The Fender "register script" (how iOS boots the GPU) **[C mechanism, M interpretation]**
+In GPC mode, the AGXMetaFirmware register-write helpers (`0x…850180c` 32-bit, `0x…850184c` 64-bit) do **not**
+touch RGX. They append records to Fender+0x10000 (`begin` `0x…850c3ec`, 32-bit record `0x…850c420`, 64-bit record
+`0x…850c47c`, `end` = `0xffff0000` at `0x…850c408`):
+`{u32 (flags<<16)|rgx_offset, u32 value}`. A 64-bit write is two records: `off+4` (flags 0) = high word, then
+`off` (flags 0xff) = low word. Fender then replays the script into the Rogue core on every GPU power-up. That is why
+ProbeConfig writes `0xffff0000` (empty script) before the first power-up. It is also why no direct host writes to
+SOFT_RESET or META_BOOT exist in the kext. The boot script (§4.1) is recorded this way.
+
+### 1.6 Which step our hang missed
+Linux wrote `0x30f` to `0x20e020320` and read back `0x1ff` (PS on, WAS_PWRGATED set), then read `0x201000000`.
+Missing compared with iOS:
+- bridges 10/11 (`0x201f00018`, `0x201f80000..7c`) **[C that iOS does it]**;
+- the Fender wake + perf-state request (`0x201e00000`, `0x201e01000`) **[C that iOS does it before the first RGX
+  read]**.
+
+I rate the Fender as the more likely culprit. The name "TIMER_SLEEP" and the perf-state/VCM registers suggest the
+Rogue core stays power- or clock-gated until the GPC is told to wake it, and a read into a gated block stalls the
+fabric **[M]**. The bridges may be needed even to reach the Fender **[G]**. The safe order is the iOS order (§5).
+
+### 1.7 Interrupts / AIC SW interrupt **[C]**
+ADT `meta-sw-interrupt` is 11 words. The AGX uses the second set (length > 0x27, `0x…84e50d8`):
+`{0x20e104010, 0x20e104090, 0x400}`. That is AIC SW_SET / SW_CLR word 4 and bit 10 → **AIC IRQ 0x8a**. The
+first set (`bit 0x40` → IRQ 0x86) belongs to the older layout. This page and the AIC timer page are handed to the
+firmware in its register map ("AICSWIntRegs", "AICTimerRegs", built in `configureDevice` `0x…84e53fc..`), so the
+firmware can raise IRQ 0x8a itself **[M]**. The firmware register map also carries "FenderRegs" (size 0x5000),
+"RGXRegs" (size 0x20000) and "UVDRegs".
+
+---
+
+## 2. Core ID (BVNC)
+
+`AGXAcceleratorG4P_B0` vtable slot 0xae8 → **`0x…850b8dc`** **[C]**:
+
+```
+rev = R32(RGX + 0x20)   // RGX_CR_CORE_REVISION: DESIGNER[31:24] MAJOR[23:16] MINOR[15:8] MAINT[7:0]
+id  = R32(RGX + 0x18)   // RGX_CR_CORE_ID: ID[31:16] CONFIG[15:0]
+if ((rev & 0xff0000) != 0x30000) -> unknown
+minor = (rev >> 8) & 0xff:  8 -> rev "B0",  10 -> rev "B1"
+gen = 2 ("G4P"); cores = (id >> 8) & 0xff; frags = (cores + 3) / 4
+```
+- Name tables: gen `0x…75f7570` = {UnknownCore, G3, **G4P**, G4G, G5P, …}, rev `0x…75f75d0` =
+  {UnknownRev, A0, A1, **B0**, **B1**, …}. Supported list `0x…7135c00` = {G4P B1}, {G4P B0} **[C]**.
+- Log string: "AGXk: Probing - Detected %s" with "%uMGPUs %uCores %uFrags …" (`0x…84f46e8`).
+- In upstream terms (`pvr_gpuid_decode_reg()`, legacy branch: `CORE_ID__PBVNC` at 0x20 read as 64-bit, B==0 →
+  fallback): B = MAJOR = **3**, V = MINOR = **8** (B0 kext), N = CONFIG[15:8], C = CONFIG[7:0] **[C for the field
+  mapping]**. Note that upstream first reads 0x20 as a 64-bit PBVNC. On this core the upper half of that 64-bit read
+  is unknown, so read 0x18 and 0x20 as 32-bit **[G]**. With the A8's 4 clusters we expect N = 4 **[G]**. No IMG
+  device-info table exists for B=3.
+- No constant BVNC string or number appears in the kext. The firmware has no BVNC string either **[C, strings
+  only]**.
+
+---
+
+## 3. Firmware payload
+
+### 3.1 Location **[C]**
+`AGXFirmwareKextG4P` has no real code. Its getter `0x…85f7b50` stores `ptr = 0x…713ec80` (in `__TEXT.__const`, file
+offset **0x13ac80**) and `size = 0x1c350` (115536 bytes). AGXAccelerator::start fetches the payload kext by name
+("Cannot find firmware %s payload kext '%s'", `0x…84e2f70`). There is no `\x7fELF` because the build ELFs
+(`g4p_b0_t0.elf`, `g4p_b0_t1.elf`) were converted to LDR. Their paths survive as LDR comment blocks.
+
+### 3.2 Format: Imagination META LDR (same structs as upstream `pvr_rogue_meta.h`) **[C]**
+- Header `rogue_meta_ldr_block_hdr`: `dev_id 0x01aa5500`, `sl_code 0x10`, `sl_data 0x1190`, `pc_ctrl 0`, `crc 0x0caf`.
+  0x10..0x1190 is the "Secondary loader stub 1.0.0.5" (META code, not used by Apple's host loader).
+- 91 L1 blocks (`cmd,len,next,data[4]`), L2 blocks `tag,len,data…,crc` (payload = len-6):
+  - CONFIG (0x1190): `0x04800070/0x04801070/0x04802070/0x04803070 = 0xf0f0` (per-thread META ctrl reg 0x70).
+  - Comment "ldlkgbl", then LOADMEM/ZEROMEM to 0xe0001000..0xe0001fff (global, "ldlk" linker data).
+  - Comment "_l0_0", ZEROMEM 0x60000000 (0x640); comment **t1.elf** → 0x20000000.. (code+data, 0x1518) + stack
+    0x20001518 (0x1000).
+  - Comment "_gbl0", LOADMEM **0xc0000000 (0x38 bytes)**. That is region 2 = the 0x40000000 bootloader segment
+    (bit 31 = global alias).
+  - Comment **t0.elf** → 0x10000000..0x1001c0f0 (main firmware ~112 KB) + stack 0x1001c0f0 (0x1000).
+  - CONFIG (0x1c1ec), 27 writes: MMCU `0x4830010=0`, `0x4830028=6`, `LOCAL_EBCTRL 0x4830600=0xc0c0`,
+    `0x4830038=1`, `0x4830040=1`, `0x4700000=0`, `0x3000000/08/10/18=0x33ff`, DCPART0..3
+    `0x80000007, 0x80080007, 0x80000000, 0x80000000`, `DCACHE_CTRL=1`, ICPART0..3 `7, 0x80007, 0, 0`,
+    `ICACHE_CTRL=1`, `0x40000c0=0`, `T1/T0 PRIVEXT (0x48010e8/0x48000e8) = 0x80`. This is the upstream
+    `configure_meta_caches()` list plus Apple extras.
+  - START_THREADS (0x1c1fc): **t1 SP 0x20001518 PC 0x20000000; t0 SP 0x1001c0f0 PC 0x10000000**. META stacks grow
+    upward, which is why SP sits at the base of the ZEROMEM area.
+- No coremem (0x80000000/0x82000000) addresses are used.
+
+### 3.3 How AGX loads it (`AGXMetaFirmware`, vtable `0x…75f7de8`) **[C]**
+- Sizing pass `0x…8504390`: walks L1, buckets each address by bits[30:29] into 4 regions (r0 0x1…, r1 0x2…,
+  r2 0x4…/0xc…, r3 0x6…/0xe…) and computes min/max per region. One allocation holds them laid out as r2 | r0 | r1 |
+  r3 (r2 at offset 0).
+- Segment MMU boot args `0x…85036d4` (vt 0x390), for r0, r1, r3 only. r2 = the bootloader segment, configured by
+  hardware, which matches upstream's comment. It appends `MMCU_SEGMENT_N_BASE = base|0xf02`, `LIMIT = size-1
+  (≥0xfff)`, `OUTA0 = devaddr lo`, `OUTA1 = (pc<<8)|devaddr hi` to a boot-arg list at **allocation + 0x200** (=
+  upstream `ROGUE_FW_BOOTLDR_CONF_OFFSET` 0x80 dwords). This is upstream `configure_seg_id()`.
+- Load pass `0x…85045c8` (jump table `0x…850488c`): LOADMEM = copy + verify, ZEROMEM = memset, CONFIG(type 2 WRITE)
+  = append (reg,val) to the boot-arg list (= upstream `meta_ldr_cmd_config`), START_THREADS = keep thread 1 PC/SP
+  (stored into the firmware init struct at +0x4a0 by `0x…8500360`; t0 then starts t1), LOADCORE/LOADMMREG = error.
+- After the list, AGX writes a 0 terminator and the firmware addresses of its init structures (`0x…850426c..`).
+
+### 3.4 Extractor
+`re/tools/agxfw.py <kernelcache> [outdir=var/agxfw]` finds the kext via `__PRELINK_INFO`, decodes the getter (or
+falls back to scanning for the LDR header), and writes `payload.ldr`, `sl_code.bin`, `seg_XXXXXXXX.bin`, `fw.elf`
+(ELF32 EM_METAG, 5 PT_LOAD, entry 0x10000000) and `manifest.json`. Verified run:
+
+```
+payload getter at 0xfffffff0085f7b50 -> blob 0xfffffff00713ec80 (file off 0x13ac80), size 0x1c350
+segments: 0x10000000/0x1d0f0  0x20000000/0x2518  0x60000000/0x640  0xc0000000/0x38  0xe0001000/0x1000
+```
+`var/` is gitignored, so the output stays out of git.
+
+---
+
+## 4. Host ↔ firmware interface (AGXG4P, `agxk_firmware.cpp`, `FWController/agxk_fwc_meta.cpp`, `agxk_fender.h`)
+
+### 4.1 Boot (`AGXMetaFirmware` slot 0xd8 `0x…8500c0c`, called from `bootFirmware` `0x…85006d8`) **[C]**
+With GPC, every write below is recorded into the Fender script (§1.5):
+1. GPC: `enableGPCHostInterrupts(3)`, `TIMER_SLEEP_CONTROL = 0x40000000`, begin script.
+2. `SOFT_RESET (0x100) = 0x00e7fffffffffc1d` (64-bit). Upstream MASKFULL is `0x00e7fffffffffc3d`.
+3. `SOFT_RESET = 0x00e7fe071ffffc1d` (Rascal + Dusts out of reset).
+4. `SOFT_RESET = 0x0000000100000000` (all out except GARTEN/META).
+5. `META_BOOT (0xbf8) = 1`.
+6. `BIF_CAT_BASE0 (0x1200) = page-catalogue phys` (accelerator vt 0x870 `0x…8509a54`), then
+   `SLC_CTRL_MISC (0x3800) = 0x00200001`, `0x3808 = 1` (vt 0x878 `0x…8509a78`).
+7. `SOFT_RESET = 0` (64-bit), end script (`0xffff0000`).
+8. `setGPCPerformanceState(1)` (after a perf override of 0) → Fender powers up, replays the script, and META boots
+   from the bootloader segment **[M]**.
+9. `waitForFWAlive` `0x…8503cd0`: up to 10 × 1 s for flag +0xaf1. The flag is set by firmware event type 0 in the
+   event handler `0x…8502e34` ("GPU firmware booted successfully", firmware prints "META FW started!").
+
+Without GPC (`gpu_gpc=0` / `no-gpc`), the same writes go straight to RGX and `bootFirmware` writes `SOFT_RESET = 0`
+directly (`0x…8500708`). So direct programming is a supported path **[C that the code path exists]**.
+
+Steps 2–7 are, value for value, upstream `pvr_fw_start()` (soft-reset mask → `^ RASCALDUSTS` → `GARTEN_EN` →
+`wrapper_init` META_BOOT → SLC/BIF set-up → release) **[C]**.
+
+### 4.2 Run-time hardware interface **[C]**
+Every RGX register AGX touches has the upstream offset and name: `CLK_CTRL 0x0`, `CLK_STATUS 0x8`, `CORE_ID 0x18`,
+`CORE_REVISION 0x20`, `SOFT_RESET 0x100`, `EVENT_STATUS 0x130`, `SIDEKICK_IDLE 0x3c8`, `META_SP_MSLVDATAX/T,
+CTRL0/1 0xa00..0xa18`, `MSLVIRQSTATUS 0xac8`, `MTS_SCHEDULE 0xb00`, `META_BOOT 0xbf8`, `BIF_CAT_BASE0 0x1200`,
+`BIF_MMU_ENTRY(_STATUS) 0x1290/0x1288`, `BIF_CTRL 0x12a8`, `BIF_FAULT_BANK0/1 0x12b0..0x12c8`, `BIF*_STATUS 0x1320..0x1358`,
+`SLC_CTRL_MISC 0x3800`, `SLC_CTRL_BYPASS 0x3828`, `SLC_IDLE 0x3898` (list from `re/dis/rgxw.py`).
+- META slave port: poll `MSLVCTRL1` for `0x05000000` (READY|GBLPORT_IDLE), then `MSLVCTRL0 = addr`,
+  `MSLVDATAT = val` (`0x…850374c`). This is the upstream protocol.
+- Kick: **`MTS_SCHEDULE = 0x10`** (COUNTED, DM0) (`0x…8500e60` and 4 more). Stop: T0/T1 ENABLE via the slave port
+  (`0x04800000/0x04801000`), `0x1340 = 1`, `BIF_CTRL = 8`, `SOFT_RESET = 0x08000000` (`0x…8502fa4`).
+- Host IRQ: firmware → AIC SW IRQ 0x8a (§1.7) plus `MSLVIRQSTATUS` **[M]**.
+
+### 4.3 Shared memory / message model (Apple's) **[C strings, M structure]**
+Allocations named "Firmware/Driver Shared", "Cached Firmware Private", "Firware Channel State Pool", "Firware
+Timestamp Queue Pool", "Firware (uncached) channel Pool", "Firmware VDM/PDM/PDM Blit/CDM Command Pool",
+"Firmware Barrier Pool", "Firmware PM Grow/Rebuild Pool" (`AGXFirmware` vt 0x248 `0x…84fba7c`).
+Queues: per-DM **channels** (`submitTAChannel`, `submit3DChannel`, `submitCLChannel`), a **device control ring**
+(`submitDeviceControl(AGFIAcceleratorRingEntry*)`), a **firmware event ring** (event types: 0 = alive, 6 = power-off
+request …, `0x…8502e34`), a **firmware log ring** ("GPUFWLOG<…>"), a **trace ring** ("FWTRACE[%d]"), **stamps**
+("LastSubmittedStamp/stampsPtr/FWStampsPtr", `AGXTimeStampQueue`). The power and perf state live in the shared area
+("fw_power_state/substate"). The firmware itself is Apple-written: "AGFAcceleratorCheckGPUProgress",
+"agfPollFenderReg", Apple build paths `METAFW_G4P.build`.
+
+### 4.4 Comparison with upstream drm/imagination (`rogue_fwif*.h`)
+| aspect | upstream powervr | AGXG4P | verdict |
+|---|---|---|---|
+| GPU registers, BIF/MMU, SLC, soft reset | `ROGUE_CR_*` | same offsets and values | **same IP** [C] |
+| FW processor + container | META, LDR (+IMG header/layout table) | META, bare LDR | **same lineage** [C] |
+| Boot | bootloader conf @+0x200, seg-MMU args, META_BOOT, soft-reset sequence | identical, but replayed via Fender script | **same**, plus Apple Fender [C] |
+| Power/clock | SoC clk + `pvr_power` | PMGR PS + bridges + **Fender GPC** (sleep timer, VCM perf states) | **Apple-specific** [C] |
+| Host↔FW protocol | KCCB/FWCCB/CCCB, `rogue_fwif_*` structs, sysinit/osinit, FW trace buffer | channels TA/3D/CL, device-control ring, event/log/trace rings, stamps, AGF* structs | **different** [C names, M layout] |
+| Firmware binary | IMG-built `rogue_B.V.N.C_v1.fw` | Apple-built `g4p_b0_t0/t1` | not interchangeable [M] |
+
+The interface is substantially different above the hardware. Its names (TA/3D/CL channels, device-control, event
+ring, FW log, stamps) look like the direct ancestor of the M1 AGX firmware interface that Asahi reverse-engineered
+**[G, from memory of Asahi's driver; not re-checked here]**.
+
+Feasibility:
+- (a) **Reuse upstream powervr as-is: no.** Apple's firmware does not speak `rogue_fwif`, and IMG ships no firmware
+  for B=3.
+- (b) **New driver with Apple's firmware:** the hardware bring-up can borrow upstream code nearly verbatim (soft
+  reset, META slave port, LDR loader, seg-MMU boot args, MMU page tables). The protocol (§4.3) must be reverse-engineered
+  from AGXG4P, plus the userspace command formats from the GL/Metal driver (Rogue USC ISA, which Mesa's
+  `src/imagination` compiler partly knows).
+- (c) **Write our own META firmware:** possible in principle (the toolchain is the META LDR flow), but a large job.
+
+(b) is the realistic route. Step one is to get "META FW started!" and the alive event, which needs only §5 + §4.1
+plus the firmware init struct (not yet decoded).
+
+---
+
+## 5. Recommended safe on-device power-up test (for later; not run)
+
+Do this with `devmem` as root, one step at a time, with a serial/USB console attached to observe hangs. **Read the
+Fender before touching RGX. Bound every poll** (iOS's poll at step 4 has no timeout).
+
+```
+# 0. baseline (should be safe: PMGR)
+R32 0x20e020320                      # expect ps_gfx off (actual [7:4] = 0)
+# 1. PMGR power on (iOS value for level 0xf; do NOT set bit28 AUTO_PM_EN for the test)
+W32 0x20e020320 = (old & ~0x30f) | 0xf
+poll R32 0x20e020320 [7:4] == 0xf    (≤ 200 ms)
+# 2. bridges, exactly as ApplePMGR::_configureBridge (bridge 10, then 11)
+W32 0x201f00018 = 0x80010004
+W32 0x201f80000 + off = val          # the 32 pairs of bridge-settings-11, §1.1, in order
+# 3. first Fender reads (if this hangs, the problem is upstream of the GPU)
+R32 0x201e00000 ; R32 0x201e01000 ; R32 0x201e00014
+# 4. Fender wake, exactly as ProbeConfig::powerOn
+W32 0x201e10000 = 0xffff0000         # empty power-up script
+W32 0x201e00000 = 0x40000000         # TIMER_SLEEP_CONTROL
+W32 0x201e01000 = 0x00000011         # VCM_PERF_STATE_CONTROL: request state 1
+poll R32 0x201e01000 & 0x10 == 0     (≤ 30 s in iOS's other polls; use ~100 ms here)
+udelay(10)
+# 5. GPU ID
+R32 0x201000020   # CORE_REVISION, expect (v & 0x00ff0000) == 0x00030000, (v>>8 & 0xff) == 0x08
+R32 0x201000018   # CORE_ID, cores = (v>>8) & 0xff
+# power off again (ProbeConfig 0x…84e7f58): W32 0x201e01000 = 0x10; poll bit4==0; then PMGR PS = 0
+```
+If step 3 already hangs, try steps 1–2 with bridge 10 only. If step 5 hangs, compare `R32 0x201e00000` [31:30]
+(1 = powered) and `0x201e01000`, then record `0x201e01004` (NEXT_STATE).
+
+For the Linux pmgr driver this means GFX needs `bridge-settings` support (a generic quirk would also help other
+domains that Linux power-cycles: USB→bridge 12, PCIe→13, ISP, media…). The GPU driver needs a Fender block.
+
+---
+
+## 6. Open items
+- Exact PMGR callee of AppleARMIODevice slots 0x560/0x568 (the object at ARMIODevice+0x88). Its vtable slot numbers
+  do not match `ApplePMGR`'s vt 0x558/0x560, so it is probably a platform wrapper **[M]**.
+- Fender script record flags byte (0 vs 0xff) meaning; perf-state table format (ADT `perf-states`,
+  `perf-states-sram` are zero in the IPSW ADT and filled by iBoot, so read them from the live ADT).
+- Firmware init structure (fields +0x4a0.. +0x4bc in the "Firmware/Driver Shared" object) and the channel/ring entry
+  layouts.
+- Page-table format for `BIF_CAT_BASE0` ("Gart" G3ThruG9 classes); upstream Rogue MMU is a candidate **[G]**.
+- The 0x38-byte boot stub at 0xc0000000 and `sl_code` are META code (not disassembled; no META disassembler on this
+  machine).
