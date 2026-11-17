@@ -798,3 +798,94 @@ or if anything rewrote it, the M8 gets no 32 kHz.
   So the PMU's GPIO 11 32 kHz setup is the same as on iOS.
 - Next: an iOS reference capture of the M8 UART session (boot to first accel sample), to compare the
   exact host sequence and the 0xc5 values iOS sees, instead of more guesses.
+
+### 7.9 The 0xc5 value, iOS's full sequence, and the stopped clock (code answer to 7.8)
+
+**1. What the 0xc5 payload is [C].** Firmware: the timesync service's GPIO event object (fw 0x1ffcdee0,
+object at +0x28, its +0x20 timestamp = service+0x48) is filled by the generic edge handler fw 0x1ffc6ad0
+with `t_int = now() - (TC - CR)` (fw 0x1ffc6016: CTimer TC at base+8, CR = the capture register latched by
+the GPIO 81 edge). The report handler fw 0x1ffcdfe0 copies that u64 into the payload (service+0x1f..0x26
+-> payload bytes 2..9) and queues the 0xc5. Kext: the 0xc5 handler kc 0x84a0664 clears the pending flag,
+drives the time-sync GPIO low (CPU slot 0x588), stores `payload u64 x 1000` at +0xd8 (`ldr x8, [x20,
+#0x10]` = packet+16 = payload+2, `mul` by 1000, kc 0x84a06a4..0x84a06b0) and the AP's
+`absolutetime_to_nanoseconds(mach_absolute_time())` at +0xe0 (kc 0x84a0698..0x84a06a0). The sample
+parsers convert record times with exactly this pair (kc 0x84a85cc..0x84a85d4: `rec_ns - [+0xe0] + [+0xd8]`
+form). So the u64 is the **M8's absolute µs time of the sync edge**; iOS expects values ≈ M8 uptime that
+grow by ≈ 10⁶ per second between syncs. A constant -19/-20 means `now()` ≈ 0 and does not advance; the
+-19/-20 is just `-(TC - CR)`, the edge-to-handler latency.
+
+Cross-check with the sensor numbers (7.7 formula `ts_first = t_int - (N-1) x period`, `t_int` = the same
+`now() - (TC - CR)` for the sensor's interrupt): gyro ts = -10015 = -15 µs latency - 1 x 10 000 µs
+(100 Hz sample rate, 20 ms report -> N = 2); accel -11310 ≈ -20 - 11 290 (BMA280 period
+[0x160] x [0x164] / 100 with the default interrupt calibration). The arithmetic only works with
+`now()` ≈ 0. It also shows that `period` is not 0 without AICl/GICl: missing calibration is not the cause.
+Nothing else observed contradicts a frozen `now()`: 0xd0 log packets carry no time (payload = kind +
+text), boot and UART run on the 12 MHz IRC and the CTimers, not on the 32 kHz counter.
+
+**2. iOS sequence from the 0xc0 to the first accel sample, and the diff [C order].**
+
+| step | iOS (citation) | we send |
+|---|---|---|
+| ready | WaitForOscarReady (kc 0x84a2260) | same |
+| Set(3,0x25, extpanic=0) | kc 0x84a30e4 | no (debug, harmless) |
+| Set(0/1/2,0x28,1) only with fwdebug bits | kc 0x84a3398..0x84a3128 | no |
+| Set(3,0x2a, fwdebug>>16 = 0) | kc 0x84a312c | no (debug monitor) |
+| Set(3,0x40,1) | kc 0x84a314c | yes |
+| time sync: GPIO 81 high, wait 0xc5, low; timer every 5 s | kc 0x84a31b4..0x84a321c, 0x84a0664 | yes (one-shot) |
+| Set(3,0x1d,1) after the first 0xc5 (and on every power-on) | kc 0x84a06e4 -> 0x84a09b0 | yes |
+| heartbeat ping every 60 s | kc 0x84a3298 | no (not needed) |
+| GetProperty(3,0x29), (3,0x14); **cmd 0x3c** IRC measurement -> CenterBaudRate | kc 0x84a2a58..0x84a2cac | no |
+| power state on/off: Set(3,0x1d,1/0) + timesync request; the firmware's 0x17 only cancels a scheduled AP wake (fw 0x1ffcebaa -> 0x1ffc3846(0)), 0x05 only acks (fw 0x1ffce8a6) | kc 0x84a19f8 | n/a |
+| HID service start: calibration blobs as SetProperty (accel 0x0b ASCl, 0x18 ARot, 0x19 AICl, 0x1a LTAO; gyro GSCl/GICl/GRot; pressure SPPO) before any client | §3.4 | no |
+| client: Set(dev,0x16,batch=0), Set(dev,0,interval) | kc 0x84a8a40..0x84a8b3c | yes |
+
+None of the steps we skip touches a clock in the firmware: the only writers of the 32 kHz counter block
+(0x40040000..0x40040fff) and of 0x40043104/0x4004312c are the boot-time RTC init (fw 0x1ffc4538,
+0x1ffc5c96, 0x1ffc5cf6, 0x1ffc4588) and the PLL start paths (fw 0x1ffc44e2, 0x1ffc4dd2..0x1ffc4e94); no
+command or property handler reaches them [C, register scan of the whole image]. The calibration blobs
+change gains/rotation/period trim only.
+
+**3. What stops the counter [C what, M why].** After init the counter is only read (fw 0x1ffc4ae8 from
+`now()`, 0x1ffc7434 for 0x3c, the idle/WFI check fw 0x1ffc49e4..0x1ffc4a32 that panics "The RTC clock is
+broken" if it does not move across a sleep — which has not fired, so that sleep mode was not entered).
+The firmware never stops it on purpose; a counter that stops right after init means its 32 kHz input
+stops being clocked once init has switched the source (0x40043104[3:0] = 0xa, fw 0x1ffc4524). On iOS the
+same firmware runs `0x3c` at every boot, and its measurement loop waits for 10 and then 337 counter ticks
+with no timeout (fw 0x1ffc74ec..0x1ffc7512): **on iOS the 32 kHz counter demonstrably runs**. The kext
+does nothing for it on n61 (`function-oscar1_clock` absent, kc 0x84abaac/0x84abbe0), so on iOS the clock
+comes from hardware state set outside the Oscar driver (PMU / board).
+
+**Conclusion.** No host packet is missing from the code's point of view: iOS sends nothing that starts
+or keeps the M8's clock, and every step we skip is debug, informational or calibration. The single
+decisive host-side action is the one iOS always performs and we do not: the 0x3c clock measurement. It
+is a test, not a fix: with a running 32 kHz clock it answers within ~10 ms; with the clock stopped it
+hangs the M8 (reset needed), which settles "frozen clock vs. something else" in one command.
+
+```
+0x3c (seq 0x21)  49 43 50 41 3c 0e 00 00 00 00 09 6d 21 00     as a 320-byte 0xff frame, alone
+expected         49 43 50 41 bc 1a ... 21 00 | 00 00 00 00 | u32 expected (= 12 000 000) | u32 measured
+                 (data order from fw 0x1ffcee66..0x1ffcee8a / 0x1ffc753a..0x1ffc754a)
+```
+
+If it hangs, the remaining difference is outside the M8 protocol: the 32.768 kHz source. Next to the
+registers already compared, PMU 0x0028 differs (LLB 0x23, Linux 0x73, bit 6): find what that bit is
+(a status or a 32 kHz/RTC-oscillator flag) and probe PMU GPIO 11 for 32.768 kHz under Linux and under iOS.
+
+**PMU register 0x0028 (follow-up, from LLB/iBoot/kernel code) [C].** LLB writes its PMU init tables
+with `pmu_write(bus 0, reg, val, 1)` (fw-LLB 0xb710 walks 8-byte entries `{u32 0, u16 reg, u8 val, u8 0}`;
+GPIO table at file offset 0x2694c, 46 entries; rail/trim table at 0x26ac0, 27 entries). 0x0028 = 0x23
+sits in the second table **inside a PMU test-mode window**: `0x7000 = 0x1d` (unlock) ... 0x0127, 0x012c,
+0x00c1, **0x0028**, 0x010c, 0x0128, 0x014c, 0x016c, 0x018c, 0x01ac, 0x0442, 0x0443 ... `0x7000 = 0x00`
+(lock), i.e. a trim register, not a GPIO/clock-output control. A later LLB function (LLB 0x139f4..0x13af8)
+enters test mode again (`0x7000 = 0x1d`), optionally rewrites 0x0028 = 0x23 (only on a board/revision
+check, LLB 0x13a54..0x13a78), then reads 0x0028 and writes **`0x70 | (val & 0x0f)`** (LLB 0x13a7c..0x13aa4:
+`orr w2, wzr, #0x70; bfxil w2, w8, #0, #4`), and leaves test mode. So LLB itself ends with 0x0028 =
+**0x73**: the value read under Linux *is* the iOS value; bits 4..6 are set on purpose by LLB, not a sticky
+status. iBoot has no PMU access to 0x28 (its only `0x28` constant goes to a different device index,
+iBoot 0x1f368, w0 = 5). The kernel's AppleD2186PMU has no hard-coded access to 0x0028, 0x0416/0x0417 or
+0x7000; its GPIO setup is driven by the optional ADT properties `gpio-pin-config`, `gpio-activate-defaults`,
+`gpio-suspend-defaults`, `gpio-quiesce-defaults` (kc 0x7ff5144..0x7ff51e0, each skipped if absent), and
+the n61 ADT has none of them; its test-mode use (kc 0x7ffb57c..0x7ffb6b8) is the generic ADT
+register-access platform function. So on iOS nothing after LLB touches GPIO 11 (cfg 0x0416 = 0x08,
+0x0417 = 0x72) or 0x0028. **No PMU write to try: 0x0028 = 0x73 and GPIO 11 already match iOS.** The 32 kHz
+question stays open (probe the pad; or capture the M8 UART on iOS, 7.8).

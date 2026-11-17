@@ -301,7 +301,7 @@ plus the firmware init struct (not yet decoded).
 
 ---
 
-## 5. Recommended safe on-device power-up test (for later; not run)
+## 5. Recommended safe on-device power-up test (run once, see §7; follow-up in §8)
 
 Do this with `devmem` as root, one step at a time, with a serial/USB console attached to observe hangs. **Read the
 Fender before touching RGX. Bound every poll** (iOS's poll at step 4 has no timeout).
@@ -362,3 +362,98 @@ request completed in 0 ms with NEXT_STATE 0, so most likely no real power-up tra
 power domain of ps_gfx that iOS turns on first (PMGR device 0x7c's parents in the ADT pmgr tables), a clock
 gate separate from the power state, or a non-empty Fender power-up script / perf-state table (iBoot fills
 perf-states in the live ADT; the IPSW copy is zero).
+
+## 8. Follow-up analysis after the first run (offline)
+
+**(a) Parent power domains [C].** The ADT pmgr `devices` entry for GFX (id 0x7c) has no parents. It is in none of the
+three pmgr `power-domains` (SEP, ACS, AMC). Its auto-min level is 0 and its flags are 0. PMGR does nothing for GFX
+beyond the PS write and bridges 10/11, and both are already done. So a missing PMGR parent domain is not the cause.
+
+**(b) Clock gate vs power gate [M].** AppleARMIODevice clock-gates[0] and power-gates[0] both resolve to device 0x7c,
+and PMGR device gating on t7000 goes through the single PS register `0x20e020320`. I found no second register for
+the GFX clock gate. The exact PMGR callee of the ARMIODevice slots is still untraced (§6).
+
+**(c) GPU clock: the PMGR GFX perf-state table [C location, M consequence].** This is the strongest lead. In the
+decrypted iBoot (iBoot-4513.270.14; kept only in the scratchpad, not in the repo), the routine that fills
+`arm-io/sgx perf-states`, `perf-state-count` and `gpu-num-perf-states` reads the GPU frequency table from PMGR:
+- 16 entries at **`0x20e01c000 + 0x10*i`**;
+- field layout of each entry word: voltage index [31:24], feedback divider [20:12], pre-divider [8:4], post-divider [3:0];
+- `f = 24 MHz * fb / pre / (post + 1)`;
+- a repeated entry ends the list.
+
+LLB is the stage that writes this table (7 states, then padded to 16). It then sets bit 31 of **`0x20e01c200`**
+[C for the write, M that it enables GFX DVFM]. The Fender's VCM perf-state request (`+0x1000 = 0x11`, "state 1")
+selects an entry from this table [M]. If LLB never ran on our boot path, the table is empty: the state request
+"completes" at once (matching `0x01`, NEXT_STATE 0) and the GPU is left with no clock, so the first RGX read stalls
+[M]. Our checkra1n/pongo DFU boot path skips the normal LLB, which is consistent with this [G].
+
+**(d) RGX itself [C].** iOS performs no RGX writes before `CORE_REVISION`. The first RGX access in iOS is the ID read
+(§2), so nothing on the RGX side is missing.
+
+### 8.1 What LLB writes for the GPU (iBoot-4513.270.14 LLB, decrypted; values only)
+**Perf-state table [C]**, written as `(vidx<<24) | (fb!=0)<<21 | fb<<12 | pre<<4 | post` to `0x20e01c000 + 0x10*i`:
+
+| i | f (24 MHz·fb/pre/(post+1)) | fb, pre, post | default mV | vidx | word (default voltages) |
+|---|---|---|---|---|---|
+| 0 | off | 0,0,0 | – | 0 | `0x00000000` |
+| 1 | 365 MHz | 0x16d,6,3 | 900 | 0x60 | `0x6036d063` |
+| 2 | 450 MHz | 0x4b,2,1 | 950 | 0x70 | `0x7024b021` |
+| 3 | 500 MHz | 0x7d,3,1 | 1050 | 0x90 | `0x9027d031` |
+| 4 | 182.5 MHz | 0x16d,6,7 | 900 | 0x60 | `0x6036d067` |
+| 5 | 225 MHz | 0x4b,2,3 | 950 | 0x70 | `0x7024b023` |
+| 6 | 250 MHz | 0x7d,3,3 | 1050 | 0x90 | `0x9027d033` |
+| 7..15 | copies of entry 0 | | | | `0x00000000` |
+
+- **Voltage index [C].** `vidx = (mV*1000 - 600000) / 3125`, i.e. 3.125 mV steps above 600 mV, for "rail 1".
+  iBoot uses the inverse when it fills the ADT `perf-states`.
+- **Where the mV values come from [C].** The table above uses the static defaults. LLB uses them only when the
+  chip-revision field `0x20e02a010[5:0]` is ≤ 8, or when the per-state fuse field is 0. Otherwise:
+  - `mV = 25*0x2022200b0[28:24] (+25 if that revision field == 9) + 5*fuse`;
+  - the fuse field comes per state from `0x20e02a01c[20:14]`, `0x20e02a018[31:25]` or `0x20e02a020[9:3]`, as
+    selected by the state's selector (1..3);
+  - states 2..6 are then clamped to at least the state-1 voltage.
+
+  So the real voltages are chip-specific. Read them from the fuses, or simply read the table back.
+- **Order in LLB [C]:**
+  1. table entries 0..6, then 7..15;
+  2. poll `0x20e005000` bit 25 → 0;
+  3. `0x20e005004 &= ~1`;
+  4. `0x20e005008 |= 0x01000000`;
+  5. **`0x20e01c200 |= 0x80000000`**;
+  6. then the generic PLL set-up (PLLs at `0x20e000000 + 0x1000*n`).
+
+  Separately, a SoC tuning routine writes **`0x20e01c300 = 0x40000001`**.
+- **Meanings [M].** `0x20e005000` is PLL 5, probably the GPU PLL driven by the table. `0x20e01c200` bit 31 enables
+  GPU DVFM. The meaning of `0x20e01c300` is unknown. Which PMU buck "rail 1" is, and how PMGR hands the voltage
+  index to the PMU, was not traced. Since the LLB PMU table already matches Linux's live state, the rail is
+  probably configured.
+
+### Next on-device step (read-only first)
+```
+R32 0x20e01c000 .. 0x20e01c0f0 (step 0x10)   # GPU perf table; nonzero => LLB-like init already ran
+R32 0x20e01c200 ; R32 0x20e01c300             # expect bit31 set / 0x40000001 if LLB ran
+R32 0x20e005000 ; R32 0x20e005004 ; R32 0x20e005008
+R32 0x20e02a010                               # [5:0] <= 8 => the default voltages above apply
+```
+If the table reads zero, run these before the Fender wake:
+```
+W32 0x20e01c000 + 0x10*i = word[i]            # i = 0..15, table above (voltages per fuses if [5:0] > 8)
+poll R32 0x20e005000 & (1<<25) == 0           (<= 10 ms)
+W32 0x20e005004 = R32(0x20e005004) & ~1
+W32 0x20e005008 = R32(0x20e005008) | 0x01000000
+W32 0x20e01c200 = R32(0x20e01c200) | 0x80000000
+W32 0x20e01c300 = 0x40000001                  # only if it does not already read so
+```
+Then run §5 steps 4–5 (Fender wake, CORE_REVISION).
+
+If the table is already populated, the GPU clock path is not the gap. The remaining candidates are then the rail
+itself (PMU buck for rail 1) and a non-empty Fender power-up script.
+
+### 7.1 Second run (2026-11-17 night): reading the PMGR GPU perf table hangs too
+
+With a fresh boot (ps_gfx off, nothing GPU-related touched), `R32 0x20e01c000` (the PMGR GPU perf-state table
+iBoot reads, §8) hung the SoC on the very first read. So that PMGR block is not readable in this state either
+(clock- or power-gated, or not decoded until something else is enabled); "read-only" is not "safe" for any
+block we have not seen iOS access in the same state. Before the next on-device step: find from LLB/iBoot what
+is enabled before the first access to 0x20e01c000 (iBoot reads it at a point where LLB has already programmed
+it).
