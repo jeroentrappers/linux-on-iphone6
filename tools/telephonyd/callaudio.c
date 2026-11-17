@@ -18,7 +18,7 @@
 #define SVC_AUDIO 0xe1
 #define MODEM_PCM "plughw:0,3"
 #define SPEAKER_PCM "plughw:0,0"
-#define EARPIECE_PCM "plughw:0,1"	/* codec XSP: reaches the headphone output for now, not the earpiece */
+#define EARPIECE_PCM "plughw:0,1"	/* codec XSP -> output C (kernel: cs42l67 "Earpiece" switch, patch 0144) */
 #define MIC_PCM "plughw:0,2"
 
 static unsigned audio_cid;
@@ -92,6 +92,9 @@ static void bridge(void)
 		return;
 	if (!strcmp(route, "speaker"))
 		system("amixer -q -c 0 sset 'Speaker SPK Amp' 7 2>/dev/null");
+	else	/* the codec's playback to output C (the earpiece) instead of output A (headphones) */
+		system("amixer -q -c 0 cset name='Headphone Switch' off 2>/dev/null; "
+		       "amixer -q -c 0 cset name='Earpiece Switch' on 2>/dev/null");
 	/* mic gain for calls: +20 dB (52) let the loudspeaker's echo overflow the 16-bit samples (they wrap); +4 dB (20)
 	 * left the voice so faint that the modem's uplink gain control amplified its own noise: +14 dB (40). */
 	system("for c in 'ADC1A Capture Volume' 'ADC1B Capture Volume' 'ADC2A Capture Volume' 'ADC2B Capture Volume'; "
@@ -136,6 +139,9 @@ void callaudio_state(int connected)
 		stop_pid(&ul_pid);
 		audio_msg(0x0033, "010300030200");	/* call event: ends (TLV 01 = 03 02 00) */
 		muted = 0;
+		/* the codec's playback back to the headphone output (Music / other apps) */
+		system("amixer -q -c 0 cset name='Earpiece Switch' off 2>/dev/null; "
+		       "amixer -q -c 0 cset name='Headphone Switch' on 2>/dev/null");
 		LOG("audio: bridge down");
 	}
 }
