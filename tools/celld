@@ -1,0 +1,291 @@
+#!/bin/sh
+# celld - the cellular daemon: owns the iPhone 6 modem (MDM9625) from boot to power-off (re/BASEBAND.md §5, guide
+# re/BASEBAND-REPLICATE.md). Started in the background by rd/etc/hl-rd.d/49-cell.sh; Orchard (ui/src/cell.c) reads
+# its status file and changes the wanted state through `cellular` (tools/cellular), which pokes it with SIGHUP.
+#
+#   wanted state (persistent, /data/cell):  radio-off (Airplane Mode) · data-off (Mobile Data off) · tether (USB
+#                                           tethering on) · apn (data APN, one line; empty = modem default)
+#   status (/tmp/cell/status, key=value):   state=none|off|starting|searching|registered|denied|error
+#     operator= rat=lte|umts|edge|gprs|gsm|… label=4G|3G|E|G bars=0..4 dbm= roaming=0|1
+#     data=off|connecting|on ip= dns= tether=0|1 rx= tx= (bytes since the call came up) error= updated=
+#
+# Bring-up (≈ 60 s): bbstart (power-on, Sahara/Maverick image load with the iOS-format PROV/CAL, HSIC re-probe,
+# qmi_wwan) → bbact activate (BSP 0xB002 activation ticket) → hsic_ready (GPIO 117) low→high, held high (the AP's
+# "awake" line: low = the modem keeps the radio in power-save) → DMS online → bbact keep (BSP 0xE002 power capping
+# every 2 s, 0xE00F AP awake every 30 s; on usbfs control channel 9 so it never competes with qmicli on cdc-wdm0).
+# Airplane Mode = DMS low-power (the modem stays booted: switching back is quick).
+# Data call = iOS's data-channel sequence (CTL Set Data Format raw IP, QoS + WDS bind SIO port 0, event reports,
+# optional BSP extras from /data/baseband/cell-extra.txt, WDS start network with the APN) via `bbact -k replay`; the
+# data path is qmimux0 = QMAP mux 1 with the Apple uplink trailer (qmi_wwan apple_trailer); ended by releasing the
+# WDS client. USB tethering = IP forwarding + an nftables NAT table usb0 → qmimux0.
+# The EFS the modem boots with is /data's copy (refresh it from iOS: re/BASEBAND-REPLICATE.md §3b).
+# Log: /tmp/celld.log (49-cell.sh)
+B=$(dirname "$(readlink -f "$0")")	# bbstart, bbact, bbup, bbload, gpio next to it
+C=/data/cell
+S=/tmp/cell
+F=/data/baseband/fdr
+W=/sys/class/net/wwan0
+Q="qmicli -d /dev/cdc-wdm0"
+mkdir -p $S $C
+echo $$ > $S/celld.pid
+
+log() { echo "$(cut -d' ' -f1 /proc/uptime) $*"; }
+
+# ---- status ----
+state=starting operator= rat= label= bars=0 dbm= roaming=0 data=off ip= dns= tether=0 rx=0 tx=0 error=
+status() {
+	cat > $S/status.new <<EOF
+state=$state
+operator=$operator
+rat=$rat
+label=$label
+bars=$bars
+dbm=$dbm
+roaming=$roaming
+data=$data
+ip=$ip
+dns=$dns
+tether=$tether
+rx=$rx
+tx=$tx
+error=$error
+updated=$(cut -d' ' -f1 /proc/uptime)
+EOF
+	mv $S/status.new $S/status
+}
+
+want_radio() { [ ! -e $C/radio-off ]; }
+want_data() { [ ! -e $C/data-off ]; }
+want_tether() { [ -e $C/tether ]; }
+
+usbdev() { printf '/dev/bus/usb/%03d/%03d' "$(cat /sys/bus/usb/devices/1-1/busnum 2>/dev/null)" "$(cat /sys/bus/usb/devices/1-1/devnum 2>/dev/null)"; }
+
+# ---- modem power ----
+up=0 keep_pid= holder_pid= backoff=30 next_try=0
+stop_helpers() {
+	[ -n "$keep_pid" ] && kill $keep_pid 2>/dev/null
+	[ -n "$holder_pid" ] && kill $holder_pid 2>/dev/null
+	keep_pid= holder_pid=
+}
+
+modem_up() {
+	state=starting error=
+	status
+	log "modem: bring-up"
+	stop_helpers
+	if ! $B/bbstart PROV=$F/prov-ios.bin CAL=$F/cal-ios.bin > $S/bbstart.log 2>&1 || [ ! -e /dev/cdc-wdm0 ]; then
+		error="modem did not start"; return 1
+	fi
+	if ! $B/bbact activate > $S/activate.log 2>&1; then
+		error="activation failed"; return 1
+	fi
+	# hsic_ready: a fresh low -> high edge, then held high (the gpio tool releases the line when it exits)
+	$B/gpio 117=0 s 200 > /dev/null 2>&1
+	setsid $B/gpio 117=1 s 2000000000 > /dev/null 2>&1 &
+	holder_pid=$!
+	if want_radio; then $Q --dms-set-operating-mode=online > /dev/null 2>&1; fi
+	setsid $B/bbact -u "$(usbdev):9" keep > $S/keep.log 2>&1 &
+	keep_pid=$!
+	up=1 backoff=30
+	log "modem: up (keep $keep_pid, hsic_ready $holder_pid)"
+	return 0
+}
+
+modem_dead() {
+	[ ! -e /dev/cdc-wdm0 ] && return 0
+	[ "$($B/gpio g 126 2>/dev/null | awk '{print $4}')" = 0 ] && return 0	# reset_det low = in reset
+	return 1
+}
+
+# ---- data call ----
+cid= rx0=0 tx0=0 ifs_ready=0
+le16() { printf '%02x%02x' $(($1 & 255)) $(($1 >> 8)); }
+call_file() {	# the iOS data-channel sequence with this APN (bbact replay format)
+	apn=$(head -n1 $C/apn 2>/dev/null | tr -cd 'A-Za-z0-9.-')
+	echo "00 0026 010100001002000200"	# CTL Set Data Format: no QoS header, link protocol raw IP
+	echo "00 002a 01040000000000"
+	echo "04 002b 1202000000"		# QoS bind SIO port 0
+	echo "01 0089 0102000000"		# WDS bind SIO port 0 (= QMAP mux 1)
+	echo "04 002a 01010004"			# QoS IP family 4
+	echo "04 0001 10010001110300010480"	# QoS event report
+	echo "01 004d 01010004"			# WDS IP family 4
+	echo "01 0003 12010001"			# WDS event report
+	echo "01 0001 13010001150100011a010001a1010001"
+	[ -f /data/baseband/cell-extra.txt ] && grep -v '^#' /data/baseband/cell-extra.txt
+	if [ -n "$apn" ]; then	# start network as iOS: TLVs 0x35/0x30 = 1, APN in vendor TLV 0xC0 { 0x14 apn, 0x1d 0 }, 0x11 = 0
+		n=${#apn}; h=$(printf %s "$apn" | od -An -tx1 | tr -d ' \n')
+		echo "01 0020 3501000130010001c0$(le16 $((n + 7)))14$(le16 $n)${h}1d01000011040000000000"
+	else
+		echo "01 0020 3501000130010001"
+	fi
+	echo "sleep 6000"
+	echo "01 002d 100400113d0400"		# Current Settings (IPv4, DNS, …)
+}
+ip4() {	# IPv4 TLV TT from the replay log, little endian -> a.b.c.d
+	set -- $(grep -A1 'tlv (7 bytes)' $S/call.log | grep -m1 "0000: $1 04 00")
+	[ -n "$9" ] && printf '%d.%d.%d.%d' 0x$9 0x$8 0x$7 0x$6
+}
+ifs_setup() {	# once per modem boot, before any data frame can reach interface 4 (non-QMAP frames crash the modem)
+	for k in all default wwan0; do echo 1 > /proc/sys/net/ipv6/conf/$k/disable_ipv6 2>/dev/null; done
+	ip link set wwan0 down
+	ip link set wwan0 mtu 16383	# rx URBs for the modem's aggregated downlink (a multiple of 512 is refused)
+	echo Y > $W/qmi/raw_ip
+	[ -e /sys/class/net/qmimux0 ] || echo 1 > $W/qmi/add_mux
+	echo 1 > /proc/sys/net/ipv6/conf/qmimux0/disable_ipv6 2>/dev/null
+	[ -w /sys/module/qmi_wwan/parameters/apple_trailer ] && echo Y > /sys/module/qmi_wwan/parameters/apple_trailer
+	ip link set wwan0 up
+	ip link set qmimux0 up
+	ifs_ready=1
+}
+call_start() {
+	data=connecting
+	status
+	[ $ifs_ready = 1 ] || ifs_setup
+	call_file > $S/call.txt
+	$B/bbact -k replay $S/call.txt > $S/call.log 2>&1
+	cid=$(sed -n 's/.*service 0x01 -> client \([0-9]*\).*/\1/p' $S/call.log | head -1)
+	ip=$(ip4 1e); dns=$(ip4 15)
+	if [ -z "$ip" ]; then
+		log "data: no address (client $cid)"
+		[ -n "$cid" ] && $B/bbact release 1 $cid > /dev/null 2>&1
+		cid= data=connecting
+		return 1
+	fi
+	ip addr flush dev qmimux0
+	ip addr add $ip/32 dev qmimux0
+	ip route replace default dev qmimux0
+	printf 'nameserver %s\n' $dns $(ip4 16) > /etc/resolv.conf
+	rx0=$(cat /sys/class/net/qmimux0/statistics/rx_bytes) tx0=$(cat /sys/class/net/qmimux0/statistics/tx_bytes)
+	data=on
+	log "data: on, $ip (client $cid)"
+}
+call_stop() {
+	[ -n "$cid" ] && $B/bbact release 1 $cid > /dev/null 2>&1
+	cid= ip= dns= data=off rx=0 tx=0
+	ip addr flush dev qmimux0 2>/dev/null
+	ip route del default dev qmimux0 2>/dev/null
+	log "data: off"
+}
+call_alive() {
+	$Q --client-cid=$cid --client-no-release-cid --wds-get-current-settings 2>/dev/null | grep -q 'IPv4 address'
+}
+
+# ---- USB tethering: forward + NAT usb0 -> qmimux0 ----
+tether_set() {
+	if [ "$1" = 1 ]; then
+		echo 1 > /proc/sys/net/ipv4/ip_forward
+		nft delete table ip hl_tether 2>/dev/null
+		nft -f - <<'EOF'
+table ip hl_tether {
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		ct state { established, related } accept
+		iifname "usb0" oifname "qmimux0" accept
+	}
+	chain postrouting {
+		type nat hook postrouting priority srcnat;
+		oifname "qmimux0" masquerade
+	}
+}
+EOF
+		tether=1
+	else
+		nft delete table ip hl_tether 2>/dev/null
+		echo 0 > /proc/sys/net/ipv4/ip_forward
+		tether=0
+	fi
+	log "tether: $tether"
+}
+
+# ---- polling ----
+bars_for() {	# $1 = rat, $2 = dBm (LTE RSRP, UMTS RSCP, GSM RSSI)
+	d=${2#-}
+	[ -z "$d" ] && { echo 0; return; }
+	case $1 in
+	lte) t="90 100 110 120" ;;
+	*) t="75 85 95 105" ;;
+	esac
+	n=4
+	for x in $t; do [ "$d" -le "$x" ] && { echo $n; return; }; n=$((n - 1)); done
+	echo 0
+}
+poll() {
+	ss=$($Q --nas-get-serving-system 2>/dev/null)
+	reg=$(echo "$ss" | sed -n "s/.*Registration state: '\(.*\)'/\1/p" | head -1)
+	operator=$(echo "$ss" | sed -n "s/.*Description: '\(.*\)'/\1/p" | head -1)
+	rat=$(echo "$ss" | sed -n '/Radio interfaces/,/Roaming/s/.*\[0\]: .\([a-z0-9-]*\)./\1/p' | head -1)
+	echo "$ss" | grep -q "Roaming status: 'on'" && roaming=1 || roaming=0
+	case $reg in
+	registered) state=registered ;;
+	registration-denied) state=denied ;;
+	*) state=searching ;;
+	esac
+	si=$($Q --nas-get-signal-info 2>/dev/null)
+	case $rat in
+	lte) dbm=$(echo "$si" | sed -n "/^LTE:/,/^[A-Z]/s/.*RSRP: '\(-[0-9]*\) dBm'/\1/p" | head -1); label=4G ;;
+	umts) dbm=$(echo "$si" | sed -n "/^WCDMA:/,/^[A-Z]/s/.*RSCP: '\(-[0-9]*\) dBm'/\1/p" | head -1); label=3G ;;
+	gsm) dbm=$(echo "$si" | sed -n "/^GSM:/,/^[A-Z]/s/.*RSSI: '\(-[0-9]*\) dBm'/\1/p" | head -1); label=G
+		echo "$ss" | grep -q "'edge'" && label=E ;;
+	*) dbm= label= ;;
+	esac
+	[ $state = registered ] && bars=$(bars_for "$rat" "$dbm") || { bars=0; label=; }
+	if [ $data = on ]; then
+		rx=$(($(cat /sys/class/net/qmimux0/statistics/rx_bytes) - rx0))
+		tx=$(($(cat /sys/class/net/qmimux0/statistics/tx_bytes) - tx0))
+	fi
+}
+
+wake=0
+trap 'wake=1' HUP
+trap 'log "celld: stop"; call_stop; tether_set 0; stop_helpers; $Q --dms-set-operating-mode=low-power >/dev/null 2>&1; rm -f $S/celld.pid; state=off; status; exit 0' TERM INT
+
+if [ ! -d /data/baseband/Baseband ] || [ ! -f $F/cal-ios.bin ]; then
+	state=none error="no baseband firmware on /data"
+	status
+	log "celld: $error"
+	exit 0
+fi
+log "celld: start"
+n=0
+while :; do
+	now=$(cut -d. -f1 /proc/uptime)
+	if [ $up = 1 ] && modem_dead; then
+		log "modem: lost (reset_det low or no cdc-wdm0)"
+		stop_helpers; up=0 cid= data=off ifs_ready=0 tether=0
+		error="modem reset"
+	fi
+	if [ $up = 0 ]; then
+		if [ $now -ge $next_try ]; then
+			modem_up || { log "modem: $error, retry in ${backoff}s"; state=error; next_try=$((now + backoff)); [ $backoff -lt 300 ] && backoff=$((backoff * 2)); }
+		fi
+	elif ! want_radio; then
+		[ $data != off ] && call_stop
+		[ $tether = 1 ] && tether_set 0
+		$Q --dms-set-operating-mode=low-power > /dev/null 2>&1
+		state=off operator= rat= label= bars=0 dbm=
+	else
+		mode=$($Q --dms-get-operating-mode 2>/dev/null | sed -n "s/.*Mode: '\(.*\)'/\1/p")
+		[ "$mode" != online ] && $Q --dms-set-operating-mode=online > /dev/null 2>&1
+		poll
+		if want_data && [ $state = registered ]; then
+			if [ $data != on ]; then
+				call_start
+			elif [ $((n % 2)) = 0 ] && ! call_alive; then
+				log "data: call lost"; call_stop; data=connecting
+			fi
+		elif [ $data != off ]; then
+			call_stop
+		fi
+		if want_tether && [ $data = on ]; then
+			[ $tether = 1 ] || tether_set 1
+		elif [ $tether = 1 ]; then
+			tether_set 0
+		fi
+	fi
+	status
+	n=$((n + 1))
+	[ $wake = 1 ] && { wake=0; continue; }
+	sleep 5 &
+	wait $!
+	wake=0
+done

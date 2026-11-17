@@ -1,10 +1,12 @@
 #!/bin/sh
 # bbstart - full modem bring-up on the phone: power on, Sahara/Maverick load (bbload), HSIC re-enumeration of
-# the running modem OS, qmi_wwan. usage: bbstart [bbload args...]   (needs /tmp/bbup, /tmp/gpio, /tmp/bbload)
+# the running modem OS, qmi_wwan. usage: bbstart [bbload args...]   (bbup, gpio, bbload next to it: /tmp when pushed
+# by hand, /usr/sbin in the initramfs)
 M=/lib/modules/modem
-/tmp/bbup off >/dev/null 2>&1
-/tmp/bbup >/dev/null 2>&1
-/tmp/bbload "$@" > /tmp/bbload.log 2>&1 || { echo "bbload failed rc=$?"; tail -5 /tmp/bbload.log; exit 1; }
+D=$(dirname "$(readlink -f "$0")")
+$D/bbup off >/dev/null 2>&1
+$D/bbup >/dev/null 2>&1
+$D/bbload "$@" > /tmp/bbload.log 2>&1 || { echo "bbload failed rc=$?"; tail -5 /tmp/bbload.log; exit 1; }
 grep -E "DONE_RESP image_tx_status=0x1|transfer complete" /tmp/bbload.log | tail -1
 # the HSIC host does not notice the PBL -> modem OS hand-over: re-probe it with the modem left powered
 sleep 2

@@ -5,7 +5,7 @@
 # Pins: SoC  bb_rst 114 (assert = drive low, else input), radio_on 128 (power key: low pulse), reset_det 126 (in),
 #            device_ready 56 (in), host_ready 67 (out, driven by the HSIC driver)
 #       PMU  bb_ldo 14, bb_on 2 (active-high outputs), pmu_exton 1 (in, wake from modem)
-G=/tmp/gpio; [ -x $G ] || G=gpio
+G=$(dirname "$(readlink -f "$0")")/gpio; [ -x $G ] || G=gpio
 M=/lib/modules/modem
 PMU=$(for c in /sys/bus/gpio/devices/gpiochip*; do readlink -f $c | grep -q 'gpio@400\|pmic' && basename $c; done | head -1)
 PMU=${PMU#gpiochip}

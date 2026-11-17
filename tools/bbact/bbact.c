@@ -18,6 +18,7 @@
 //                      nonce, chip id/serial, activation state, manifest status, manifest, PK hash
 //   b002               send the stored ticket (TLV 0x01)
 //   -u /dev/bus/usb/BBB/DDD:IF  speak QMUX over usbfs on control interface IF instead of /dev/cdc-wdm0
+//   release SVC CLIENT  CTL Release Client ID (ends a kept WDS client's data call)
 //   keep               long-lived BSP client: 0xE002 power capping every 2 s, 0xE00F AP awake every 30 s
 //   [-k] replay FILE   send recorded requests in order: one per line "SVC MSG HEXTLVS" (hex, '-' = no TLVs,
 //                      '#' comments, 'sleep MS' lines), one client per service (allocated on first use, released at the end);
@@ -537,6 +538,16 @@ static int cmd_keep(int argc, char **argv)
 	return 0;
 }
 
+// release SVC CLIENT: CTL Release Client ID — ends whatever that client holds (a WDS client's data call)
+static int cmd_release(int argc, char **argv)
+{
+	if (argc < 2) {
+		fprintf(stderr, "release needs SVC CLIENT\n");
+		return 2;
+	}
+	return ctl_release_client(strtoul(argv[0], 0, 0), strtoul(argv[1], 0, 0)) < 0;
+}
+
 // raw SVC MSG [TLVFILE]: arbitrary service/message
 static int cmd_raw(int argc, char **argv)
 {
@@ -594,6 +605,8 @@ int main(int argc, char **argv)
 			cmd = cmd_query; ci = i + 1;
 		} else if (!strcmp(argv[i], "b002")) {
 			cmd = cmd_b002; ci = i + 1;
+		} else if (!strcmp(argv[i], "release")) {
+			cmd = cmd_release; ci = i + 1;
 		} else if (!strcmp(argv[i], "keep")) {
 			cmd = cmd_keep; ci = i + 1;
 		} else if (!strcmp(argv[i], "replay")) {
@@ -608,7 +621,7 @@ int main(int argc, char **argv)
 	if (!cmd) {
 		fprintf(stderr,
 			"usage: bbact [-d DEV] [-t TICKET.der] [-f DIR] [-w SEC] [-s LOG] [-k] "
-			"activate|keep|b000|b001|b002|b003|b004|b005|b008|replay FILE|raw SVC MSG [TLVFILE]\n");
+			"activate|keep|release SVC CLIENT|b000|b001|b002|b003|b004|b005|b008|replay FILE|raw SVC MSG [TLVFILE]\n");
 		return 2;
 	}
 	if (!devbuf[0]) {

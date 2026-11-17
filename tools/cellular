@@ -1,0 +1,21 @@
+#!/bin/sh
+# cellular - change what celld (tools/celld) should do; persistent flags in /data/cell, then SIGHUP wakes it.
+#   cellular radio on|off      Airplane Mode off|on (radio off = DMS low-power, the modem stays booted)
+#   cellular data on|off       Mobile Data
+#   cellular tether on|off     USB tethering (forward + NAT usb0 -> mobile data)
+#   cellular apn [NAME]        set / show the data APN (empty = the modem's default)
+#   cellular status            the status file (key=value), as Orchard reads it
+C=/data/cell
+S=/tmp/cell
+mkdir -p $C 2>/dev/null
+onoff() { case $1 in on|off) ;; *) echo "usage: cellular $2 on|off" >&2; exit 2 ;; esac; }
+case $1 in
+radio) onoff "$2" radio; [ "$2" = on ] && rm -f $C/radio-off || touch $C/radio-off ;;
+data) onoff "$2" data; [ "$2" = on ] && rm -f $C/data-off || touch $C/data-off ;;
+tether) onoff "$2" tether; [ "$2" = on ] && touch $C/tether || rm -f $C/tether ;;
+apn) if [ $# -ge 2 ]; then printf '%s\n' "$2" | tr -cd 'A-Za-z0-9.\n-' > $C/apn; else cat $C/apn 2>/dev/null; exit 0; fi ;;
+status) cat $S/status 2>/dev/null || echo "state=none"; exit 0 ;;
+*) sed -n '3,8s/^# //p' "$0" >&2; exit 2 ;;
+esac
+[ -f $S/celld.pid ] && kill -HUP "$(cat $S/celld.pid)" 2>/dev/null
+exit 0
