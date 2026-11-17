@@ -13,7 +13,7 @@
 #define Y(r) (150 + (r) * (U + GAP))
 #define SPAN(n) ((n) * U + ((n) - 1) * GAP)
 
-static lv_obj_t *c_torch;
+static lv_obj_t *c_torch, *torch_sheet, *torch_tile, *torch_fill;
 static lv_obj_t *cc, *c_air, *c_cell, *c_wifi, *c_bt, *c_bt_dot, *c_dnd, *c_haptic, *c_timer, *c_lpm, *np_title, *np_artist, *np_play, *np_ctl;
 static lv_obj_t *br_tile, *br_fill, *vol_tile, *vol_fill, *info;
 static bool is_open;
@@ -143,13 +143,27 @@ static void cell_event(lv_event_t *e)
 	}
 }
 
-/* the rear flash as a torch (torch.c): the button shows what was asked for at once */
-static void toggle_torch(lv_event_t *e)
+/* the rear flash as a torch (torch.c): tap = on / off (at the last brightness), hold = the brightness slider
+ * (as iOS: a big tall slider over the dimmed panel, tap outside it to go back) */
+static void torch_sheet_show(bool show);
+
+static void torch_event(lv_event_t *e)
 {
-	(void)e;
-	torch_toggle();
-	ui_haptic_tap();
-	cc_tick();
+	lv_event_code_t code = lv_event_get_code(e);
+	if (code == LV_EVENT_LONG_PRESSED) {
+		ui_haptic_tap();
+		torch_sheet_show(true);
+	} else if (code == LV_EVENT_SHORT_CLICKED) {
+		torch_toggle();
+		ui_haptic_tap();
+		cc_tick();
+	}
+}
+
+static void torch_sheet_event(lv_event_t *e)
+{
+	if (lv_event_get_target(e) == torch_sheet)	/* the backdrop, not the slider */
+		torch_sheet_show(false);
 }
 
 static void toggle_dnd(lv_event_t *e)
@@ -240,13 +254,23 @@ static void power_menu(lv_event_t *e)
 /* tall sliders: drag relative to where the finger landed, like iOS */
 static int drag_y0, drag_v0, last_vol_ms, last_vol;
 
-static int slider_get(lv_obj_t *t) { return t == br_tile ? sys_backlight_get() * 100 / sys_backlight_max() : sys_volume_get(); }
+#define TORCH_W (U + 50)	/* the torch's brightness slider: bigger than the panel's, as iOS */
+#define TORCH_H SPAN(3)
+
+static int slider_h(lv_obj_t *t) { return t == torch_tile ? TORCH_H : SPAN(2); }
+
+static int slider_get(lv_obj_t *t)
+{
+	if (t == torch_tile)
+		return torch_level() * 100 / TORCH_LEVELS;
+	return t == br_tile ? sys_backlight_get() * 100 / sys_backlight_max() : sys_volume_get();
+}
 
 static void slider_fill(lv_obj_t *t, int pct)
 {
-	lv_obj_t *f = t == br_tile ? br_fill : vol_fill;
-	if (lv_obj_get_style_height(f, 0) != SPAN(2) * pct / 100)
-		lv_obj_set_height(f, SPAN(2) * pct / 100);
+	lv_obj_t *f = t == br_tile ? br_fill : t == torch_tile ? torch_fill : vol_fill;
+	if (lv_obj_get_style_height(f, 0) != slider_h(t) * pct / 100)
+		lv_obj_set_height(f, slider_h(t) * pct / 100);
 }
 
 static void slider_event(lv_event_t *e)
@@ -264,8 +288,17 @@ static void slider_event(lv_event_t *e)
 	}
 	if (code != LV_EVENT_PRESSING && code != LV_EVENT_RELEASED)
 		return;
-	int v = drag_v0 + (drag_y0 - p.y) * 100 / SPAN(2);
+	int v = drag_v0 + (drag_y0 - p.y) * 100 / slider_h(t);
 	v = v < 0 ? 0 : v > 100 ? 100 : v;
+	if (t == torch_tile) {	/* snaps to the fw's steps: off, 1..5 */
+		int lvl = (v * TORCH_LEVELS + 50) / 100;
+		slider_fill(t, lvl * 100 / TORCH_LEVELS);
+		if (lvl != torch_level()) {
+			torch_set_level(lvl);
+			ui_haptic_tap();
+		}
+		return;
+	}
 	slider_fill(t, v);
 	if (t == br_tile) {
 		v = v < 3 ? 3 : v;
@@ -294,6 +327,39 @@ static lv_obj_t *tall_slider(int x, const char *glyph, lv_obj_t **fill)
 	lv_obj_t *g = ui_icon_line(t, glyph, font(F_MONO, 48), 0x8e8e93);	/* sun + speaker on one centre line */
 	lv_obj_align(g, LV_ALIGN_BOTTOM_MID, 0, -30);
 	return t;
+}
+
+static void build_torch_sheet(void)
+{
+	torch_sheet = box(cc);
+	lv_obj_set_size(torch_sheet, SCR_W, SCR_H);
+	lv_obj_set_pos(torch_sheet, 0, 0);
+	lv_obj_set_style_bg_opa(torch_sheet, LV_OPA_70, 0);
+	lv_obj_set_style_bg_color(torch_sheet, C(0x000000), 0);
+	lv_obj_add_flag(torch_sheet, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_remove_flag(torch_sheet, LV_OBJ_FLAG_GESTURE_BUBBLE);
+	lv_obj_add_event_cb(torch_sheet, torch_sheet_event, LV_EVENT_CLICKED, NULL);
+	torch_tile = tall_slider(0, G_FLASHLIGHT, &torch_fill);
+	lv_obj_set_parent(torch_tile, torch_sheet);
+	lv_obj_set_size(torch_tile, TORCH_W, TORCH_H);
+	lv_obj_set_style_radius(torch_tile, 64, 0);
+	lv_obj_set_width(torch_fill, TORCH_W);
+	lv_obj_center(torch_tile);
+	lv_obj_add_flag(torch_sheet, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void torch_sheet_show(bool show)
+{
+	if (!torch_sheet)
+		return;
+	if (show) {
+		slider_fill(torch_tile, slider_get(torch_tile));
+		lv_obj_move_foreground(torch_sheet);
+		lv_obj_remove_flag(torch_sheet, LV_OBJ_FLAG_HIDDEN);
+	} else {
+		lv_obj_add_flag(torch_sheet, LV_OBJ_FLAG_HIDDEN);
+		cc_tick();
+	}
 }
 
 /* ---------- open / close ---------- */
@@ -328,6 +394,8 @@ static void go(bool open, int ms)
 {
 	grab();
 	is_open = open;
+	if (torch_sheet && !lv_obj_has_flag(torch_sheet, LV_OBJ_FLAG_HIDDEN))
+		lv_obj_add_flag(torch_sheet, LV_OBJ_FLAG_HIDDEN);	/* the panel always reopens on its grid */
 	motion_anim(cc, set_y, lv_obj_get_y(cc), open ? 0 : -SCR_H, ms, settled);
 	status_refresh();
 }
@@ -543,7 +611,8 @@ void cc_create(void)
 	c_lpm = circle(cc, X(0), Y(5), U, tile, G_BATTERY, NULL, NULL);
 	lv_obj_add_event_cb(c_lpm, lpm_event, LV_EVENT_ALL, NULL);
 	c_dnd = circle(cc, X(1), Y(5), U, tile, G_MOON, toggle_dnd, NULL);	/* Focus: its own round toggle */
-	c_torch = circle(cc, X(2), Y(5), U, tile, G_FLASHLIGHT, toggle_torch, NULL);
+	c_torch = circle(cc, X(2), Y(5), U, tile, G_FLASHLIGHT, NULL, NULL);
+	lv_obj_add_event_cb(c_torch, torch_event, LV_EVENT_ALL, NULL);
 
 	br_tile = tall_slider(X(2), G_SUN_FILL, &br_fill);	/* as Settings: the outline sun looked like the gear */
 	vol_tile = tall_slider(X(3), G_VOLUME, &vol_fill);
@@ -559,6 +628,8 @@ void cc_create(void)
 	lv_obj_set_width(info, SPAN(2) - 96);
 	lv_label_set_long_mode(info, LV_LABEL_LONG_MODE_CLIP);
 	lv_obj_align(info, LV_ALIGN_LEFT_MID, 78, 0);
+
+	build_torch_sheet();
 
 	lv_obj_set_y(cc, -SCR_H);
 	lv_obj_add_flag(cc, LV_OBJ_FLAG_HIDDEN);

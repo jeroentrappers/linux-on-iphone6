@@ -381,9 +381,13 @@ const char *music_title(void);	/* NULL when nothing is loaded */
 const char *music_artist(void);
 void music_toggle(void);
 /* torch.c: the rear flash as a torch (state = what was asked for; it goes off again if the ISP refused) */
+#define TORCH_LEVELS 5
 void torch_set(bool on);
 bool torch_on(void);
 void torch_toggle(void);
+void torch_set_level(int level);	/* 0 = off, 1..TORCH_LEVELS */
+int torch_level(void);
+int torch_last_level(void);
 void music_next(void);
 void music_prev(void);
 void term_run(const char *cmd);	/* open the Terminal and run cmd in its shell */
