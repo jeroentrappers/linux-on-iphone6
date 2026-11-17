@@ -44,7 +44,6 @@
 
 static int fd = -1, intf = 7, intr_ep = 0x89;
 static unsigned wms_cid, voice_cid, ctl_txn, wms_txn, voice_txn;
-static volatile sig_atomic_t quit;
 
 static void logf_(const char *fmt, ...)
 {
@@ -76,17 +75,23 @@ static unsigned get16(const uint8_t *p) { return p[0] | p[1] << 8; }
 static uint32_t get32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
 /* ---------------- usbfs QMUX transport ---------------- */
+static volatile sig_atomic_t quit;	/* 1 = signal, 2 = modem gone */
 static int usb_write(const uint8_t *b, int n)
 {
 	struct usbdevfs_ctrltransfer c = { .bRequestType = 0x21, .bRequest = 0x00, .wIndex = intf, .wLength = n,
 					   .timeout = 1000, .data = (void *)b };
-	return ioctl(fd, USBDEVFS_CONTROL, &c) == n ? 0 : -1;
+	int r = ioctl(fd, USBDEVFS_CONTROL, &c);
+	if (r < 0 && errno == ENODEV)
+		quit = 2;	/* the modem went away (reset): exit, celld starts a new one */
+	return r == n ? 0 : -1;
 }
 static int usb_read(uint8_t *b, int max)	/* one encapsulated response, 0 = none waiting */
 {
 	struct usbdevfs_ctrltransfer c = { .bRequestType = 0xa1, .bRequest = 0x01, .wIndex = intf,
 					   .wLength = max > 4096 ? 4096 : max, .timeout = 300, .data = b };
 	int n = ioctl(fd, USBDEVFS_CONTROL, &c);
+	if (n < 0 && errno == ENODEV)
+		quit = 2;
 	return n < 0 ? 0 : n;
 }
 
@@ -101,7 +106,9 @@ static void intr_submit(void)
 	intr_urb.buffer = intr_buf;
 	intr_urb.buffer_length = sizeof intr_buf;
 	intr_live = ioctl(fd, USBDEVFS_SUBMITURB, &intr_urb) == 0;
-	if (!intr_live)
+	if (!intr_live && errno == ENODEV)
+		quit = 2;
+	else if (!intr_live)
 		LOG("interrupt urb: %s (falling back to polling)", strerror(errno));
 }
 
@@ -679,6 +686,22 @@ static int encode_number(const char *num, uint8_t *out)	/* TP-DA: len (digits), 
 	return 2 + (d + 1) / 2;
 }
 
+static char smsc[40];	/* from WMS Get SMSC Address */
+
+/* SMSC field: length in octets (TOA + BCD), TOA, BCD digits; empty (0) when unknown */
+static int put_smsc(uint8_t *out)
+{
+	uint8_t a[16];
+	if (!smsc[0]) {
+		out[0] = 0;
+		return 1;
+	}
+	int n = encode_number(smsc, a);	/* a[0] = digits */
+	out[0] = n - 1;
+	memcpy(out + 1, a + 1, n - 1);
+	return n;
+}
+
 static int send_pdu(const uint8_t *pdu, int n)
 {
 	tlvbuf_t t = { .n = 0 };
@@ -695,7 +718,10 @@ static int send_pdu(const uint8_t *pdu, int n)
 	if (e) {
 		unsigned l;
 		const uint8_t *c = tlv_find(f.tlv, f.tl, 0x10, &l);
-		LOG("sms: raw send failed (QMI error %d, cause %d)", e, c && l >= 2 ? (int)get16(c) : -1);
+		char hx[200] = "";
+		for (int i = 0; i < f.tl && i < 90; i++)
+			snprintf(hx + 2 * i, 3, "%02x", f.tlv[i]);
+		LOG("sms: raw send failed (QMI error %d, cause %d) tlv %s", e, c && l >= 2 ? (int)get16(c) : -1, hx);
 	}
 	return e;
 }
@@ -738,7 +764,7 @@ static int sms_send(const char *number, const char *text)
 	for (int part = 0; part < parts; part++) {
 		uint8_t pdu[200];
 		int o = 0, from = start[part], cnt = len[part];
-		pdu[o++] = 0x00;	/* SMSC: the SIM's default */
+		o = put_smsc(pdu);	/* the SIM's SMSC inside the PDU, like iOS (an empty field is refused: cause code) */
 		pdu[o++] = 0x01 | (parts > 1 ? 0x40 : 0);	/* SMS-SUBMIT, UDHI when split */
 		pdu[o++] = 0x00;	/* MR */
 		o += encode_number(number, pdu + o);
@@ -906,7 +932,6 @@ int main(int argc, char **argv)
 	tlv_u8(&t, 0x13, 1);	/* VOICE Indication Register: call notification events */
 	request(SVC_VOICE, voice_cid, 0x0003, &t, 5, NULL);
 	/* SMSC (shown in Settings; sending uses the SIM's default) */
-	char smsc[40] = "";
 	frame_t f;
 	if (!request(SVC_WMS, wms_cid, 0x0034, NULL, 5, &f)) {
 		unsigned l;
@@ -927,6 +952,8 @@ int main(int argc, char **argv)
 	while (!quit) {
 		struct pollfd p = { .fd = fd, .events = POLLOUT };
 		int r = poll(&p, 1, 500);
+		if (r > 0 && (p.revents & (POLLERR | POLLHUP | POLLNVAL)) && !intr_live)
+			usleep(200000);	/* never spin on a dead fd (ENODEV ends the loop through quit) */
 		if (r > 0 && intr_live) {
 			struct usbdevfs_urb *done = NULL;
 			if (ioctl(fd, USBDEVFS_REAPURBNDELAY, &done) == 0 && done) {
@@ -941,6 +968,11 @@ int main(int argc, char **argv)
 			sweep_storage();
 			last_sweep = now();
 		}
+	}
+	if (quit == 2) {
+		write_kv(TMP "/status", "ready=0\nerror=modem reset\n");
+		LOG("telephonyd: modem gone, exiting");
+		return 3;
 	}
 	release_client(SVC_WMS, wms_cid);
 	release_client(SVC_VOICE, voice_cid);
