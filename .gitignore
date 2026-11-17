@@ -71,3 +71,6 @@ re/live-adt.txt
 
 # Apple SDK stubs (from your own iPhoneOS SDK, see tools/ios-l2p/build.sh) — never commit
 tools/ios-l2p/*.tbd
+
+# local upstream-series worktrees and output
+upstream/

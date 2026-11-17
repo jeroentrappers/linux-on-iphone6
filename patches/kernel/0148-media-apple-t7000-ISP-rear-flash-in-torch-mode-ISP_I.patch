@@ -1,0 +1,199 @@
+From 5e3b07319c5521636b18dfa1e0181e262e73b550 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Tue, 17 Nov 2026 20:49:00 +0100
+Subject: [PATCH] media: apple: t7000 ISP: rear flash in torch mode
+ (ISP_IOC_TORCH)
+
+The rear True Tone flash chip sits on the rear sensor's I2C bus and is
+driven by the ISP firmware. As in iOS (EnableSensor0), the chip's enable
+(ADT isp function-torch_enable, AP GPIO 8, active high) is raised right
+after the rear shutdown pin and held while the sensor is powered, so the
+firmware finds the chip when it boots.
+
+ISP_IOC_TORCH sends the firmware's LED torch commands on channel 0:
+COLOR_MODE_SET (0x606, manual split), TORCH_ON (0x603, level 1..5) or
+TORCH_OFF (0x602), then CURRENTS_GET (0x607). Levels are capped at 5.
+Measured on n61 at level 1: LED1 22 mA (split 0), LED2 23 mA (split
+100), 0/0 after off. Needs a rear stream for now.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ .../media/platform/apple/isp-t7000/isp-af.c   | 58 +++++++++++++++++++
+ .../media/platform/apple/isp-t7000/isp-cdev.c |  2 +
+ .../media/platform/apple/isp-t7000/isp-sens.c |  7 +++
+ drivers/media/platform/apple/isp-t7000/isp.h  |  3 +-
+ include/uapi/linux/apple-isp-t7000.h          | 20 ++++++-
+ 5 files changed, 88 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/media/platform/apple/isp-t7000/isp-af.c b/drivers/media/platform/apple/isp-t7000/isp-af.c
+index ebba94ca0727..1e359a19a3bf 100644
+--- a/drivers/media/platform/apple/isp-t7000/isp-af.c
++++ b/drivers/media/platform/apple/isp-t7000/isp-af.c
+@@ -361,3 +361,61 @@ void isp_af_power(struct t7000_isp *isp, bool on)
+ 	dev_info(isp->dev, "af: focus_ldo (PMIC 0x%x = 0x%02x) %s\n", PMIC_LDO20_REG, v,
+ 		 af_ldo_set ? "switched on" : "already on");
+ }
++
++/*
++ * ISP_IOC_TORCH (isp-cdev.c): the fw's LED torch commands on channel 0 (rear), as iOS sends them:
++ *   0x0606 CH_LED_TORCH_COLOR_MODE_SET  +0xc u16 mode (2 = manual split), +0xe u16 % on LED2 (0 = LED1 only)
++ *   0x0603 CH_LED_TORCH_ON              +0xc u32 level 1..5
++ *   0x0602 CH_LED_TORCH_OFF
++ *   0x0607 CH_LED_TORCH_CURRENTS_GET    reply +0xc u16 LED1 mA, +0xe u16 LED2 mA
++ * Levels above 5 are clamped to 5: the fw's "full" is the chip's 187 mA total, without a timeout.
++ */
++long isp_torch_ioctl(struct t7000_isp *isp, void __user *up)
++{
++	struct isp_torch t;
++	u16 fwst = 0;
++	u8 pkt[0x20];
++	int ret = 0;
++
++	if (copy_from_user(&t, up, sizeof(t)))
++		return -EFAULT;
++	if (t.split > 100 || t.split < -1)
++		return -EINVAL;
++	if (t.level > 5)
++		t.level = 5;
++
++	mutex_lock(&isp->lock);
++	if (!isp->st.on || isp->st.stopping) {
++		ret = -EAGAIN;
++		goto out;
++	}
++	if (t.split >= 0) {
++		af_pkt(pkt, 0x606, 0);
++		put_unaligned_le16(2, pkt + 0xc);
++		put_unaligned_le16(t.split, pkt + 0xe);
++		ret = af_cmd(isp, "LED_TORCH_COLOR_MODE_SET", pkt, 0x10, &fwst);
++	}
++	if (!ret) {
++		af_pkt(pkt, t.level ? 0x603 : 0x602, 0);
++		put_unaligned_le32(t.level, pkt + 0xc);
++		ret = af_cmd(isp, t.level ? "LED_TORCH_ON" : "LED_TORCH_OFF", pkt, 0x10, &fwst);
++	}
++	t.led1_ma = t.led2_ma = 0;
++	if (!ret) {
++		u16 st = 0;
++
++		af_pkt(pkt, 0x607, 0);
++		if (!af_cmd(isp, "LED_TORCH_CURRENTS_GET", pkt, 0x10, &st) && !st) {
++			t.led1_ma = get_unaligned_le16(pkt + 0xc);
++			t.led2_ma = get_unaligned_le16(pkt + 0xe);
++		}
++	}
++	dev_info(isp->dev, "torch: level %u split %d -> LED1 %u mA, LED2 %u mA, fw status 0x%04x\n",
++		 t.level, t.split, t.led1_ma, t.led2_ma, fwst);
++	t.fw_status = fwst;
++out:
++	mutex_unlock(&isp->lock);
++	if (ret)
++		return ret;
++	return copy_to_user(up, &t, sizeof(t)) ? -EFAULT : 0;
++}
+diff --git a/drivers/media/platform/apple/isp-t7000/isp-cdev.c b/drivers/media/platform/apple/isp-t7000/isp-cdev.c
+index 17a60572f95a..109b7da58343 100644
+--- a/drivers/media/platform/apple/isp-t7000/isp-cdev.c
++++ b/drivers/media/platform/apple/isp-t7000/isp-cdev.c
+@@ -119,6 +119,8 @@ static long isp_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
+ 		return 0;
+ 	case ISP_IOC_FOCUS:
+ 		return isp_af_ioctl(isp, up);
++	case ISP_IOC_TORCH:
++		return isp_torch_ioctl(isp, up);
+ 	}
+ 	return -ENOTTY;
+ }
+diff --git a/drivers/media/platform/apple/isp-t7000/isp-sens.c b/drivers/media/platform/apple/isp-t7000/isp-sens.c
+index 553ab0b76c21..ea50ae6a3151 100644
+--- a/drivers/media/platform/apple/isp-t7000/isp-sens.c
++++ b/drivers/media/platform/apple/isp-t7000/isp-sens.c
+@@ -33,6 +33,7 @@
+ #define PIN_AVDD		198
+ #define PIN_SHUT_REAR		190
+ #define PIN_SHUT_FRONT		196
++#define PIN_TORCH		8	/* ADT isp function-torch_enable: the flash chip's enable */
+ #define PIN_CLK_REAR		191
+ #define PIN_CLK_FRONT		197
+ 
+@@ -163,6 +164,11 @@ int isp_sensor_power_on(struct t7000_isp *isp)
+ 		isp_extclk_set(isp, 1, PIN_CLK_FRONT);
+ 	}
+ 	ret = isp_pin_out(isp, 1, PIN_SHUT_REAR, "isp-rear-shutdown");
++	/* iOS EnableSensor0: the flash chip's enable right after the rear shutdown pin, while the rear
++	 * sensor is powered (the n61 platform row has a strobe on channel 0 only); the fw finds the
++	 * chip on the rear sensor's I2C bus when it boots, so it must be up before that */
++	if (!ret)
++		ret = isp_pin_out(isp, 3, PIN_TORCH, "isp-torch-enable");
+ 	if (!ret)
+ 		ret = isp_pin_out(isp, 2, PIN_SHUT_FRONT, "isp-front-shutdown");
+ 	if (ret)
+@@ -190,6 +196,7 @@ void isp_sensor_power_off(struct t7000_isp *isp)
+ 	if (!isp->sens_on)
+ 		return;
+ 	isp_pin_release(isp, 2);
++	isp_pin_release(isp, 3);
+ 	isp_pin_release(isp, 1);
+ 	for (n = 1; n >= 0; n--) {
+ 		if (isp->extclk_saved & BIT(n) && READ_ONCE(isp_trace))
+diff --git a/drivers/media/platform/apple/isp-t7000/isp.h b/drivers/media/platform/apple/isp-t7000/isp.h
+index ab9249ee0320..a41a7821a0e6 100644
+--- a/drivers/media/platform/apple/isp-t7000/isp.h
++++ b/drivers/media/platform/apple/isp-t7000/isp.h
+@@ -142,7 +142,7 @@ enum { CHAN_CMD = 0, CHAN_REPLY = 1, CHAN_REPORT = 2 };
+ #define CISP_CMD_CH_OUTPUT_CONFIG_SET	0xb01
+ #define CISP_CMD_CH_PREVIEW_STREAM_SET	0xb0d
+ 
+-#define ISP_SENS_GPIOS		3	/* avdd, rear shutdown, front shutdown */
++#define ISP_SENS_GPIOS		4	/* avdd, rear shutdown, front shutdown, torch enable */
+ #define ISP_MAX_BUFS		8
+ #define ISP_POOL_META		0
+ #define ISP_POOL_RENDERED	1
+@@ -415,6 +415,7 @@ void isp_af_prestop(struct t7000_isp *isp);
+ void isp_af_forget(struct t7000_isp *isp);
+ void isp_af_stream_on(struct t7000_isp *isp);
+ long isp_af_ioctl(struct t7000_isp *isp, void __user *up);
++long isp_torch_ioctl(struct t7000_isp *isp, void __user *up);
+ 
+ /* isp-cdev.c */
+ int isp_cdev_init(struct t7000_isp *isp);
+diff --git a/include/uapi/linux/apple-isp-t7000.h b/include/uapi/linux/apple-isp-t7000.h
+index af84a9d04da2..2ee62980e9ad 100644
+--- a/include/uapi/linux/apple-isp-t7000.h
++++ b/include/uapi/linux/apple-isp-t7000.h
+@@ -74,7 +74,7 @@ struct isp_frame {
+  * mirrored); w = 0 or h = 0 keeps the fw's current window; clamped into the frame.
+  * -EAGAIN when no camera is streaming. Blocks for the fw round trips (a few ms).
+  */
+-#define ISP_UAPI_MINOR		1
++#define ISP_UAPI_MINOR		2
+ 
+ struct isp_focus {
+ 	__u32 mode;		/* ISP_FOCUS_* */
+@@ -96,4 +96,22 @@ struct isp_focus {
+ 
+ #define ISP_IOC_FOCUS		_IOWR('I', 0x20, struct isp_focus)
+ 
++/*
++ * ISP_IOC_TORCH (minor 2): the rear flash LEDs (white + amber) in torch mode, through the ISP
++ * firmware, which owns the flash chip on the rear sensor's I2C bus. Needs a camera streaming
++ * (-EAGAIN otherwise). level 0 = off, 1..5 = brightness steps (fw: 6 and up = full);
++ * split: -1 = leave the colour mix alone, 0..100 = % of the current on LED2 (fw manual mode;
++ * measured on n61: 0 = LED1 only, 100 = LED2 only).
++ * The currents the fw reports (mA) come back after the call; both 0 also when it found no chip.
++ */
++struct isp_torch {
++	__u32 level;
++	__s32 split;
++	__u16 led1_ma, led2_ma;	/* out */
++	__u32 fw_status;	/* out: first non-zero fw status, 0 = all ok */
++	__u32 reserved[2];
++};
++
++#define ISP_IOC_TORCH		_IOWR('I', 0x21, struct isp_torch)
++
+ #endif /* _UAPI_LINUX_APPLE_ISP_T7000_H */
+-- 
+2.47.3
+
