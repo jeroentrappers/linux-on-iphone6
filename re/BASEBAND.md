@@ -411,6 +411,21 @@ AppleIPAppender, 11 IOUSBHostInterfaces). Actions: fast.com (iOS reference: ~8 M
 - EFS: Linux serves a read-only copy at boot; the modem's runtime EFS changes are lost (REFS write-back not
   implemented). Refresh the copy from iOS (`re/tools/frida/pull.py`) before each Linux session.
 
+## 5m. EFS write-back (REFS): what is known (2026-11-17)
+- Goal: Linux keeps its own EFS on `/data` (load at boot, as now, and write the modem's runtime changes back).
+- [V libBBBooterDynamic strings] iOS has an **"FS sync"**: "Performing FS sync", "Failed creating transport for FS
+  sync", "Failed initializing file server sync", "Baseband indicating nothing to sync", "No update pending,
+  finished with sync", "End EFS sync"; images named **m9kefs1/2/3/c** (Qualcomm MDM9k partition names, as used by
+  Qualcomm's efsks = EFS sync over Sahara); plus DIAG EFS2 commands `ETLEFS2Get/Put/Stat/SyncNoWait`.
+- [V §5i capture] no FS sync in 5 min of runtime: all Sahara (raw) writes are at boot (incl. Sahara command
+  mode first: CMD_EXEC 0x01 serial number, 0x03, then CMD_SWITCH); no modem-initiated QMI requests (no rmtfs).
+- [V on Linux] nothing arrives unsolicited on the spare bulk interfaces 0 (ep 0x81), 1 (0x82), 2 (0x84) in 60 s.
+- [A] Plan: the host triggers the sync (DIAG EFS2 SyncNoWait, probably on interface 0 = DIAG, or before
+  power-down) and receives the image over a Sahara session on a spare bulk interface; then write it to
+  `/data/baseband/baseband_data/bbfs/efs1.bin` (keep the previous copy). Next RE target: BBBooter's FS-sync
+  path (which transport/interface, which Sahara mode) and when CommCenter calls it.
+- `tools/usbpeek DEV IF EP SECONDS`: listen on one bulk-IN endpoint via usbfs.
+
 ## 6. Open
 - On-device image copies vs the IPSW ones (personalized? where?).
 - Modem USB IDs in each mode; whether Apple added vendor QMI services or a non-standard QMUX framing.
