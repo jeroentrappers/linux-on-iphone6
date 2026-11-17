@@ -18,7 +18,7 @@
 #define SVC_AUDIO 0xe1
 #define MODEM_PCM "plughw:0,3"
 #define SPEAKER_PCM "plughw:0,0"
-#define EARPIECE_PCM "plughw:0,1"	/* codec XSP -> output C (kernel: cs42l67 "Earpiece" switch, patch 0144) */
+#define EARPIECE_PCM "plughw:0,1"	/* codec XSP on MCA4 / pin4 -> output C (patches 0144, 0146, 0147) */
 #define MIC_PCM "plughw:0,2"
 
 static unsigned audio_cid;

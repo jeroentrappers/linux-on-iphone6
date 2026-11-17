@@ -1,0 +1,107 @@
+From 4badf967edfe777430ce4b852a2f62527d2e7d38 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Tue, 17 Nov 2026 17:35:25 +0100
+Subject: [PATCH] arm64: dts: apple: n61: codec playback on MCA4 / pin4 (the
+ port that feeds the DAC)
+
+The CS42L67's 0x013 port (Linux XSP, iOS "vsp") is the only one that can
+feed its DAC, and it sits on pin4 (ADT spi1/audio-codec vsp_active,
+mca4/audio-codec-voice), not on the speaker amp's pin2 bus, where the
+codec's other port listens. Headphone and earpiece playback were silent.
+Add MCA4 (IRQ 173, NCO 4, ps_mca4) and move dai-link@1 to it. The MCA
+driver no longer drives an MCLK pad for MCA3 / MCA4 (iOS writes 0).
+---
+ arch/arm64/boot/dts/apple/t7000-n61.dts | 15 ++++++++++++---
+ arch/arm64/boot/dts/apple/t7000.dtsi    | 15 +++++++++++++++
+ sound/soc/apple/mca-t7000.c             |  9 +++++++--
+ 3 files changed, 34 insertions(+), 5 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/apple/t7000-n61.dts b/arch/arm64/boot/dts/apple/t7000-n61.dts
+index e8091c09e681..58531a173454 100644
+--- a/arch/arm64/boot/dts/apple/t7000-n61.dts
++++ b/arch/arm64/boot/dts/apple/t7000-n61.dts
+@@ -79,8 +79,11 @@ codec {
+ 		};
+ 
+ 		/*
+-		 * hw:0,1: headset codec XSP on the same I2S bus (ADT xsp_active
+-		 * = pin2), MCA2 still the clock master. Capture = slots 4-7.
++		 * hw:0,1: headset codec XSP (its 0x013 port, iOS "vsp", the only
++		 * one that feeds the DAC: headphones + earpiece) on pin4 / MCA4
++		 * (ADT vsp_active = pin4, mca4/audio-codec-voice: 8 x 16-bit,
++		 * MCA4 the clock master). Pin2 carries the codec's other port
++		 * (iOS "xsp"), which cannot reach the DAC. Capture = slots 4-7.
+ 		 */
+ 		simple-audio-card,dai-link@1 {
+ 			reg = <1>;
+@@ -89,7 +92,7 @@ simple-audio-card,dai-link@1 {
+ 			frame-master = <&codec_cpu>;
+ 
+ 			codec_cpu: cpu {
+-				sound-dai = <&mca2 1>;
++				sound-dai = <&mca4 1>;
+ 			};
+ 
+ 			codec {
+@@ -161,6 +164,12 @@ &mca3 {
+ 	status = "okay";
+ };
+ 
++&mca4 {
++	/* after MCA2, MCA0 and MCA3 in both shim SRAM pools */
++	apple,shim-sram-offset = <0x300>;
++	status = "okay";
++};
++
+ &pcie {
+ 	status = "okay";
+ };
+diff --git a/arch/arm64/boot/dts/apple/t7000.dtsi b/arch/arm64/boot/dts/apple/t7000.dtsi
+index 66dfc52d44c6..a4278788c64c 100644
+--- a/arch/arm64/boot/dts/apple/t7000.dtsi
++++ b/arch/arm64/boot/dts/apple/t7000.dtsi
+@@ -324,6 +324,21 @@ mca3: i2s@20a0ac000 {
+ 			status = "disabled";
+ 		};
+ 
++		/* MCA4 / pin4: the CS42L67 port that feeds its DAC (ADT spi1/audio-codec vsp_active, mca4/audio-codec-voice) */
++		mca4: i2s@20a0b0000 {
++			compatible = "apple,t7000-mca";
++			reg = <0x2 0x0a0b0000 0x0 0x4000>,
++			      <0x2 0x0a000000 0x0 0x4000>,
++			      <0x2 0x0a100000 0x0 0x1000>;
++			reg-names = "mca", "wrapper", "shim1";
++			interrupt-parent = <&aic>;
++			interrupts = <AIC_IRQ 173 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&nco 4>;
++			power-domains = <&ps_mca4>;
++			#sound-dai-cells = <1>;
++			status = "disabled";
++		};
++
+ 		i2c0: i2c@20a110000 {
+ 			compatible = "apple,t7000-i2c", "apple,i2c";
+ 			reg = <0x2 0x0a110000 0x0 0x1000>;
+diff --git a/sound/soc/apple/mca-t7000.c b/sound/soc/apple/mca-t7000.c
+index bb7da38c10b1..60334c2e8aab 100644
+--- a/sound/soc/apple/mca-t7000.c
++++ b/sound/soc/apple/mca-t7000.c
+@@ -373,8 +373,13 @@ static void mca_t7000_hw_init(struct mca_t7000 *mca)
+ 	void __iomem *rx = mca->base + SHIM_RX;
+ 	u32 val;
+ 
+-	/* MCLK pad = nclk / 2 = 12 MHz for the amp, pad driven */
+-	writel(MCLK_CTL_PIN_EN | MCLK_CTL_NCLK_DIV2,
++	/*
++	 * MCLK pad = nclk / 2 = 12 MHz for the amp, pad driven. Only MCA0 and
++	 * MCA2 have an MCLK user; iOS writes 0 for MCA3 (baseband) and MCA4
++	 * (codec voice port, re/CODEC-VOICE-PATH.md).
++	 */
++	writel(mca->index == 3 || mca->index == 4 ? 0 :
++	       MCLK_CTL_PIN_EN | MCLK_CTL_NCLK_DIV2,
+ 	       mca->wrap + WRAP_MCLK_CTL(mca->index));
+ 
+ 	/* what the SIO firmware does at boot */
+-- 
+2.47.3
+
