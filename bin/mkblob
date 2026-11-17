@@ -97,6 +97,9 @@ if [ -f tools/net.tgz ]; then tar -xzf tools/net.tgz -C $X --no-same-owner; else
 for t in celld cellular telephony telephonyd/telephonyd callfx/callfx bbstart bbup gpio bbload/bbload bbact/bbact usbctl/usbctl; do
 	[ -f tools/$t ] && install -D -m755 tools/$t $X/usr/sbin/$(basename $t) || echo "no tools/$t: cellular incomplete"
 done
+# M8 motion coprocessor daemon (tools/oscard, re/M8-OSCAR.md): rd/etc/hl-rd.d/52-motion.sh starts it at boot. Its
+# firmware is Apple's: extract it from YOUR OWN iOS (re/tools/oscarfw.py extract) into var/extra-rd/lib/firmware/apple/
+[ -f tools/oscard/oscard ] && install -D -m755 tools/oscard/oscard $X/usr/sbin/oscard || echo "no tools/oscard/oscard: no motion sensors"
 if [ -f tools/qmi-user.tgz ]; then tar -xzf tools/qmi-user.tgz -C $X --no-same-owner; else echo "no tools/qmi-user.tgz (bin/mkqmi): no qmicli, no cellular"; fi
 # ALSA userspace from tools/alsa.tgz (bin/mkalsa): aplay / arecord / amixer / mpg123 + libasound's configuration
 # (Orchard's system sounds, Voice Memos, Music; without alsa.conf there is no "default" PCM)

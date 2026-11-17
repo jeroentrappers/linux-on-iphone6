@@ -2085,6 +2085,72 @@ static void pg_storage(void)
 
 /* ---------- Date & Time ---------- */
 
+/* Time Zone: a city from app_clock.c's table. Applied at once (this process: TZ + tzset, so the status bar,
+ * Clock and every app follow; children inherit it) and kept in /data/orchard/TZ, which the boot script exports
+ * (rd/etc/hl-rd.d/50-orchard.sh), plus the city name in prefs for this page. */
+static lv_obj_t *tz_value, *tz_check[64], *tz_utc_check;
+
+static void tz_apply(const char *city, const char *rule)
+{
+	setenv("TZ", rule, 1);
+	tzset();
+	prefs_set_str("tz_city", city);
+	FILE *f = fopen("/data/orchard/TZ.new", "w");
+	if (f) {
+		fprintf(f, "%s\n", rule);
+		fclose(f);
+		rename("/data/orchard/TZ.new", "/data/orchard/TZ");
+	}
+	if (tz_value)
+		lv_label_set_text(tz_value, city);
+	status_refresh();
+}
+
+static void tz_cb(lv_event_t *e)
+{
+	int k = (intptr_t)lv_event_get_user_data(e);
+	const char *rule = "UTC0", *city = k < 0 ? "UTC" : clock_zone(k, NULL, &rule);
+	tz_apply(city, rule);
+	for (int i = 0; i < clock_zone_count() && i < 64; i++)
+		if (tz_check[i])
+			lv_obj_set_style_opa(tz_check[i], i == k ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+	if (tz_utc_check)
+		lv_obj_set_style_opa(tz_utc_check, k < 0 ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+	ui_haptic_tap();
+}
+
+static void tz_leave(void)
+{
+	memset(tz_check, 0, sizeof(tz_check));
+	tz_utc_check = NULL;
+}
+
+static void tz_open(lv_event_t *e)
+{
+	(void)e;
+	lv_obj_t *c = nav_push("Time Zone");
+	if (!c)
+		return;
+	const char *cur = prefs_str("tz_city", "UTC");
+	lv_obj_t *s = ui_section(c, NULL, NULL);
+	lv_obj_t *r = ui_row(s, NULL, 0, "UTC");
+	ui_row_subtitle(r, "Coordinated Universal Time");
+	tz_utc_check = ui_row_check(r, !strcmp(cur, "UTC"));
+	ui_row_tap(r, tz_cb, (void *)(intptr_t)-1);
+	s = ui_section(c, "Cities", NULL);
+	for (int i = 0; i < clock_zone_count() && i < 64; i++) {
+		const char *country;
+		const char *name = clock_zone(i, &country, NULL);
+		r = ui_row(s, NULL, 0, name);
+		ui_row_subtitle(r, country);
+		tz_check[i] = ui_row_check(r, !strcmp(cur, name));
+		ui_row_tap(r, tz_cb, (void *)(intptr_t)i);
+	}
+	nav_on_leave(tz_leave);
+}
+
+static void dt_leave(void) { tz_value = NULL; }
+
 static void pg_datetime(void)
 {
 	lv_obj_t *c = nav_push("Date & Time");
@@ -2096,11 +2162,14 @@ static void pg_datetime(void)
 	localtime_r(&now, &tm);
 	lv_obj_t *s = ui_section(c, NULL, NULL);
 	pref_row(s, NULL, 0, "24-Hour Time", "clock24", 0);
-	s = ui_section(c, NULL, "The time zone comes from the boot script (TZ).");
-	const char *tz = getenv("TZ");
-	value_row(s, "Time Zone", tz && *tz ? tz : "UTC");
+	s = ui_section(c, NULL, "Daylight saving time follows the zone's rules.");
+	lv_obj_t *r = ui_row(s, NULL, 0, "Time Zone");
+	tz_value = ui_row_value(r, prefs_str("tz_city", "UTC"));
+	ui_row_chevron(r);
+	ui_row_tap(r, tz_open, NULL);
 	strftime(b, sizeof(b), "%a, %b %d, %Y", &tm);
 	value_row(s, "Date", b);
+	nav_on_leave(dt_leave);
 }
 
 /* ---------- Keyboard ---------- */

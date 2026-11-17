@@ -1,0 +1,46 @@
+From 1045437f0eb6535fabf86f95e342ce9761f43dbc Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Tue, 17 Nov 2026 21:14:19 +0100
+Subject: [PATCH] tty: serial: samsung: apple: clear the RX trigger field
+ before setting it
+
+apple_s5l_serial_startup() OR-ed S5PV210_UFCON_RXTRIG8 onto the UFCON
+value the bootloader left. On the iPhone 6 iBoot leaves trigger level 1
+on UART8, so the field read back as 3 and the RX interrupt only fired
+with the 16-byte FIFO full. At 1.5 Mbaud the M8 motion coprocessor then
+lost 41 of 860 bytes per boot log to overruns.
+
+Clear the field and use the lowest trigger level; the RX timeout
+interrupt still handles short bursts. Measured on n61: 0 overruns.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/tty/serial/samsung_tty.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/tty/serial/samsung_tty.c b/drivers/tty/serial/samsung_tty.c
+index 63d0232dffc2..0feb78e96af0 100644
+--- a/drivers/tty/serial/samsung_tty.c
++++ b/drivers/tty/serial/samsung_tty.c
+@@ -1272,8 +1272,16 @@ static int apple_s5l_serial_startup(struct uart_port *port)
+ 
+ 	uart_port_lock_irqsave(port, &flags);
+ 
++	/*
++	 * RX trigger at the lowest level. The field used to be OR-ed onto what
++	 * the bootloader left, so a stale 1 plus RXTRIG8 (2) read back as 3:
++	 * the FIFO then overran on every burst at 1.5 Mbaud (the iPhone 6
++	 * motion coprocessor lost ~5% of its bytes). The RX timeout interrupt
++	 * still flushes short bursts.
++	 */
+ 	ufcon = rd_regl(port, S3C2410_UFCON);
+-	ufcon |= S3C2410_UFCON_RESETRX | S5PV210_UFCON_RXTRIG8;
++	ufcon &= ~S5PV210_UFCON_RXTRIG256;	/* the whole 3-bit field */
++	ufcon |= S3C2410_UFCON_RESETRX | S5PV210_UFCON_RXTRIG1;
+ 	if (!uart_console(port))
+ 		ufcon |= S3C2410_UFCON_RESETTX;
+ 	wr_regl(port, S3C2410_UFCON, ufcon);
+-- 
+2.47.3
+

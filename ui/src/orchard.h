@@ -61,6 +61,7 @@ typedef struct app {
 extern const app_t app_terminal, app_settings, app_calc, app_music, app_clock, app_notes, app_files;
 extern const app_t app_web, app_weather;	/* app_web.c, app_weather.c: internet apps (net.c) */
 extern const app_t app_camera;	/* app_camera.c: the A8 ISP's /dev/isp0 (cam_*.c) */
+extern const app_t app_compass;	/* app_compass.c: the M8 motion coprocessor's sensors (tools/oscard) */
 extern const app_t app_memos;	/* app_memos.c: Voice Memos (the codec's mics on ALSA hw:0,2; memo.c) */
 /* Optional "Full Site" renderer hook: none ships with this project. app_web.c declares it weak and only shows its
  * menu items when a build links one in (it would push a page in the open app). */
@@ -176,6 +177,9 @@ void ui_init(void);
  * left-edge swipe. The bar keeps the title centred: the back label shrinks from the previous title
  * to "Back" to the chevron alone as the title needs room, then the title is cut short with "…" */
 lv_obj_t *nav_root(lv_obj_t *app_root, const char *title);	/* first page; returns its scrolling content column */
+/* app_clock.c's world-clock cities with their POSIX TZ rules (musl has no zoneinfo on the phone) */
+int clock_zone_count(void);
+const char *clock_zone(int i, const char **country, const char **tz);
 lv_obj_t *nav_push(const char *title);	/* returns the new page's content column */
 void nav_pop(void);
 void nav_land(void);	/* the push in flight lands at once (a page restored in place, no slide) */

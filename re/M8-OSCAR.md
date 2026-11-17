@@ -28,7 +28,9 @@ Compass `0x…75e8688`, Pressure `0x…75e8e28`, CMA `0x…75ea788`.
 3. **Runtime framing** [C]: packets start with ASCII `ICPA`, 14-byte header `{magic[4], type u8, size u8
    (total, 0 = 256), options u32, checksum u16, seq u16}` + payload. Checksum = `~(sum of LE u16 words)` over
    the whole packet, a valid packet sums to 0. Command types `0x00..0x3f` (+`0x79`), responses
-   `type | 0x80` carrying `{u32 status, data}`, reports `0xc0..0xd0`.
+   `type | 0x80` carrying `{u32 status, data}`, reports `0xc0..0xd0`. **On the wire every command is a
+   320-byte burst: 192 x `0xff`, the packet, `0xff` padding** (§7.2), and sensor reports only flow after
+   `SetProperty(system, 0x1d, 1)` ("AP awake", §7.3). Host protocol for Linux: §7.
 4. **Sensors** [C ids/props, M units]: device ids gyro 0, accel 1, compass 2, system 3, pressure 4. Enable =
    `SetProperty` (cmd `0x04`) `{dev, prop 0 = report interval (µs), len 4, u32}`; 0 disables. Reports: gyro
    `0xc1`, accel `0xc2`, compass `0xc3`, pressure `0xc7`, each a list of records
@@ -219,6 +221,7 @@ checksum"), `0x80..0xbf` and `0xf9` = command responses (to the pending command,
 +0x0e, data from +0x12 (length = size - 0x12) [C].
 
 Example (from `re/tools/oscarfw.py packet 0`): ping = `49 43 50 41 00 0e 00 00 00 00 65 6d 01 00`.
+On the wire it must be wrapped in the 320-byte `0xff` frame (`oscarfw.py frame 0`, §7.2).
 
 ### 3.3 Commands (types from `performCommand` call sites, endpoint slot 0xf8 = 0x…84aee10, 3 retries) [C type, M/G meaning]
 
@@ -356,10 +359,11 @@ switches a rail and sends no firmware.
      (1.455 M .. 1.8 M) before suspecting pins/clock.
 3. Only after 2 works: `sh /tmp/oscarprobe boot /tmp/coremotion-oscar2-iphone7.image` (from `var/oscar/`):
    expect `4f 4b 0d 0a` (`OK\r\n`) about 1.3 s after the upload starts, then `49 43 50 41 c0 ...` (ready
-   report). `F0`..`F3` = wrong file, corrupt copy. Then `ping`: expect `49 43 50 41 80 12 ... 01 00` + 4 status bytes.
+   report). `F0`..`F3` = wrong file, corrupt copy. Then `ping` (as a 320-byte frame, §7.2): expect `49 43 50 41 80 12 ... 01 00` + 4 status bytes.
    Decode captures on the host: `python3 re/tools/oscarfw.py decode osc.rx`.
-4. First sensor data (daemon or by hand): `oscarfw.py packet 0x04 01000000000410270000` = SetProperty(accel,
-   prop 0, 10000 µs = 100 Hz); expect `0xc2` reports with z ≈ ±0x00010000 with the phone flat.
+4. First sensor data (daemon or by hand): `oscarfw.py frames DIR 50` and `cat` frames 07 (SetProperty(system,
+   0x1d, 1), without it the M8 drops all sensor reports, §7.3), 08, 09 (accel at 50 Hz); expect `0xc2`
+   reports with z ≈ ±0x00010000 with the phone flat.
 
 ---
 
@@ -389,6 +393,377 @@ accelerometers" (BMA280 + InvenSense). No public write-up of the Oscar boot or I
   sensor data: DMA, a lower rate after boot (if the firmware can switch, see the IRC clock command 0x3c), or
   RX FIFO trigger / IRQ latency tuning.
 - **Header mismatch**: every packet from the M8 starts `49 00 43 50 41 <type> ...` ("I", 0x00, "CPA"), not
-  plain "ICPA". The same extra byte at the same offset in every packet is not an overrun artefact (overruns
-  drop bytes). The ping built as `49 43 50 41 00 0e ...` got **no reply**. Next: re-derive the frame header
-  from the kext's send/receive code before sending anything else.
+  plain "ICPA". The ping built as `49 43 50 41 00 0e ...` got **no reply**.
+  **Resolved in §7.1**: the 0x00 *is* the overrun marker (with `stty raw` the tty is in n_tty "real raw" mode
+  and passes the TTY_OVERRUN NUL that `uart_insert_char()` adds; 852 bytes in the file - 810 received = 42
+  NULs for 43 overruns), the header is the plain 14-byte ICPA one, and the ping went unanswered because it
+  was sent without the 0xff wake preamble iOS puts in front of every command (§7.2).
+
+## 7. Host protocol for Linux
+
+Static analysis of the kext (`re/dis/oscar.s`) and of the firmware itself: `var/oscar/coremotion-oscar2-iphone7.bin`
+disassembled as Thumb-2 + FPv4 at 0x1ffb0000 (`re/dis/mkelf.py` wraps the blob in an ELF, `llvm-objdump
+--triple=thumbv7em-none-eabi --mattr=+vfp4d16sp`, `re/dis/oscann.py` resolves the movw/movt/`add pc` string
+references; output `re/dis/oscfw.a.s`, gitignored). Firmware addresses are written `fw 0x1ffcXXXX`.
+
+### 7.1 Frame header, both directions [C]
+
+Same 14-byte header in both directions; AP side built by `_sendCommand` (kc 0x84af2bc), firmware side by
+fw 0x1ffd0746 (header + payload copy + checksum) and parsed by fw 0x1ffd05ea:
+
+| off | size | field | AP -> M8 (commands) | M8 -> AP (responses, reports) |
+|---|---|---|---|---|
+| 0 | 4 | magic `49 43 50 41` | same | same |
+| 4 | 1 | type | `0x00..0x3f`, `0x79` | response = cmd \| 0x80 (fw 0x1ffc3660 `orr r0, r10, #0x80`), reports `0xc0..0xff` |
+| 5 | 1 | size, whole packet incl. header; 0 = 256 | ≤ 14 + 0x72 | ≤ 256 |
+| 6 | 4 | options | 0 | 1 in every packet captured; taken from the transfer descriptor (fw 0x1ffd079e); the kext passes it to its timestamp conversion for reports (kc 0x84a85e4) [M] |
+| 10 | 2 | checksum LE | | |
+| 12 | 2 | seq LE | global u16, post-incremented per command (kc 0x84aef78) | responses echo the command's seq (kext matches it, kc 0x84af668); reports and logs carry 0 |
+| 14 | n | payload | | responses: `u32 status` + data (kc 0x84af67c: data at +0x12, length size - 0x12) |
+
+Checksum: `~(Σ LE u16 words) & 0xffff` with the carries **dropped** (sum kept mod 2¹⁶, no end-around
+fold), odd tail byte added as a byte, over the **whole packet** with the field = 0 (verified on the phone:
+11/11 packets of a clean capture);
+a received packet is valid when the same function over all bytes returns 0 (kc 0x84ae4f8, fw 0x1ffcd2c0;
+the firmware TX inlines it, fw 0x1ffd07c0..0x1ffd082c). The firmware parser (fw 0x1ffd05ea) scans its
+whole RX chunk for `ICPA` at any offset, requires `size` bytes to follow, checks the checksum, and hands
+`{type, seq, payload, size - 14}` to the dispatcher; it never looks at options or seq of a command.
+
+No ACKs: `HandleMessageGated` (kc 0x849f394) passes reports to the endpoint registered for the type
+(slot 0x118) and responses to the pending command (slot 0x110) and sends nothing back. Only one command is
+outstanding at a time (`!_pendingCommand` assert, kc 0x84a1f9c). **The host must wait for each response (seq echo) before sending the next
+command**: on the phone the M8 drops a command frame that arrives while it is still busy with the previous
+one [verified on device; firmware side: one RX transfer is handed to the dispatcher at a time, fw 0x1ffcb9ec]. Timeout 1 s per try (kc 0x84af5c8,
+0xf4240 µs), 3 tries (`performCommand` w6 = 3), 8 for the heartbeat ping (kc 0x84a00a4).
+
+**Re-decoding `osc-boot.rx`** (852 bytes; `?OK\r\n` + 11 packets) [C]. The `0x00` after the `I` of every
+packet is not part of the protocol: with `stty raw` n_tty runs in "real raw" mode and copies the flag
+character too, and `uart_insert_char()` inserts a 0x00/TTY_OVERRUN after the character read with
+UERSTAT.OE set. 852 - 810 received = 42 inserted NULs (`oe:43`). The bytes lost to each overrun lie up to
+one FIFO (16 bytes) *before* the NUL: the NUL after each `I` belongs to a byte lost at the end of the
+previous log line. Removing the NUL leaves a normal header, e.g. the second packet:
+
+```
+49 43 50 41 d0 33 01 00 00 00 e4 a1 00 00 | 00 "Apple" "BMI162: unknown device ID 0xB3\n"
+magic       type size options  csum  seq    payload (log: u8 kind 0 = text, then text)
+```
+
+With the five lost characters put back ("Ap[p]le", "unkno[wn d]evice") the packet is 51 = 0x33 bytes and
+its checksum is 0. All 11 packets have options 1, seq 0. Types: ten `0xd0` logs (`bma282`, `MPU6xxx`,
+`BMP280`, `ak8963` found; `AppleBMI162`, `AP6DS0`, `APS225-HBAA`, `HSCDTD601A` probe errors; the build line)
+and one `0xc0` ready report of 110 bytes = 14 + 18 + 6 x 13: payload `u32 count` at payload+14 = 6, then
+six `{u8 dev, u32, u32, u32 status}` entries (kc 0x84a03f4..0x84a049c prints them as
+`[%02x %02x %08x %s (%x)]`, status 0 = "no error"); four bytes are missing, so the entry values are not
+exact. Log payload layout from the kext (kc 0x84a0538): byte 14 = 0 -> text from byte 15, nonzero -> hex dump.
+
+`re/tools/oscarfw.py decode` now strips the NULs inside the magic, removes NULs from log text, verifies the
+checksum, and prints logs, responses, the ready report and sensor records; packets that still do not
+checksum are listed as damaged with the number of lost bytes. (Patch 0150, the UFCON RX trigger fix,
+removes the overruns at the source.)
+
+### 7.2 Why the ping got no answer: the wire format of a command [C], reason [M]
+
+iOS never writes a bare packet. `AppleOscarCommand` init (kc 0x849ecf0) does `memset(msg+0x20, 0xff,
+0x140)` and copies the packet to `msg+0xe0`; `sendMessage` (kc 0x84a1f20..0x84a1f34) then calls
+`UartEnqueueData(cpu, msg+0x20, 0x140)`. Every command on the wire is therefore **320 bytes: 192 x `0xff`,
+the packet (≤ 128 bytes), `0xff` up to 320** (2.1 ms at 1.5 Mbaud). In 8N1 a `0xff` is just a start bit.
+
+On the M8 side the AP UART is received by DMA into a 0x1c4 = 452-byte buffer per transfer
+(fw 0x1ffc7790: buffer obj+0x1a0, length 0x1c4; "apci-rx" request fw 0x1ffcb94e, completion fw 0x1ffcb9ec
+passes the bytes to the packet handler and re-arms), with a separate RX-edge interrupt object
+("uart-rx-int", fw 0x1ffcccb0) and an "uart-rx-restore" timer (fw 0x1ffccfbc) that bring the receiver back
+after the M8 has been idle. The 320-byte burst fits one 452-byte transfer, the ICPA scan skips the
+`0xff`s, and leading `0xff`s are also skipped explicitly on the error path (fw 0x1ffc7d6e). [M]: the
+preamble covers the M8's wake-up from idle; a bare 14-byte ping arriving while the M8 idles after the
+ready report loses its first bytes, the chunk no longer contains `ICPA` and is dropped silently (parser
+result 1, fw 0x1ffd062c -> fw 0x1ffc7c74). Responses are not gated (fw 0x1ffc8052..0x1ffc8068), so a ping
+sent with the preamble must be answered. `oscarfw.py frame 0` produces the exact 320 bytes.
+
+Expected ping exchange (seq 1):
+
+```
+TX  ff x192, 49 43 50 41 00 0e 00 00 00 00 65 6d 01 00, ff x114
+RX  49 43 50 41 80 12 01 00 00 00 e4 68 01 00 00 00 00 00     (status 0, no data; options 1 assumed [G])
+```
+
+The firmware's ping handler (fw 0x1ffce804) returns the payload bit-inverted, so a ping with data `de ad`
+answers `21 52` after the status: a cheap link test.
+
+### 7.3 iOS sequence from "firmware booted" to samples, and stop [C order, M meaning]
+
+After `WaitForOscarReady` (the 0xc0 report), `OscarBootGated` (kc 0x84a2ef0, start options `x20` =
+boot-arg `oscar-start-options`, default 0; oscard's option names `nowaitforready`/`notimesync`/
+`noheartbeat`/`noconfig` are its bits 1/2/3/4) and `OscarStartGated` (kc 0x84a27ac) send, in order
+(SetProperty = cmd 0x04 `{u8 dev, u32 prop, u8 4, u32 value}`, kc 0x84a41f0; GetProperty = cmd 0x0a
+`{u8 dev, u32 prop}` -> data `{u8 len, bytes}`, kc 0x84a40a8; dev 3 = system):
+
+| # | packet (seq n) | source | meaning |
+|---|---|---|---|
+| 1 | SetProperty(3, 0x25, `oscar-extpanic`, default 0) | kc 0x84a30e4, skipped by opt bit 4 | external-panic config [G] |
+| 2 | SetProperty(0/1/2, 0x28, 1) only for `oscar-fwdebug` bits 0..2 (default off) | kc 0x84a3398..0x84a3128 | per-sensor debug [G] |
+| 3 | SetProperty(3, 0x2a, `oscar-fwdebug` >> 16, default 0) | kc 0x84a312c | debug-monitor bits (fw 0x1ffcf268 "debugmon") |
+| 4 | SetProperty(3, 0x40, 1), skipped by opt bit 6 | kc 0x84a314c | fw 0x1ffcf18a stores it at port+0x36; with it set, gyro/accel/compass reports are packed several records per packet (fw 0x1ffc8092 -> 0x1ffd090a/0x1ffd093e append loop) [M] |
+| 5 | time-sync: GPIO 81 high, firmware answers a 0xc5 report, GPIO low; timer 0xad0 armed with (5, 10⁹) = 5 s [M] | kc 0x84a31b4..0x84a321c, handler kc 0x84a0664 | AP/M8 clock offset |
+| 6 | **SetProperty(3, 0x1d, 1)** after the first 0xc5 (kc 0x84a06e4 -> event 0xba8 -> kc 0x84a09b0) and on every power-on; SetProperty(3, 0x1d, 0) before sleep (kc 0x84a1a48) | | **"AP awake"**: fw 0x1ffcf154 -> fw 0x1ffc7a34 sets port+0x35; while it is 0, `sendDataAtPriority` (fw 0x1ffc803c..0x1ffc807a) **drops every report type 0xc0..0xff except 0xc5, 0xf9, 0xfe, 0xff**; responses always pass |
+| 7 | heartbeat: ping (cmd 0) every 60 s, 8 tries, then reset | kc 0x84a3298 (timer 0xad8, 60 s), kc 0x84a00a4 | liveness only |
+| 8 | GetProperty(3, 0x29) chip id (16 B), GetProperty(3, 0x14) build string, cmd 0x3c IRC clock -> `CenterBaudRate` | kc 0x84a2a58..0x84a2cac | informational |
+
+Per sensor, when a client sets `ReportInterval` (kc 0x84a8a40..0x84a8b3c, same in gyro/compass/pressure):
+SetProperty(dev, 0x16, batch) then SetProperty(dev, 0x00, interval µs). batch = 0 when `BatchInterval` is
+unset, else max(BatchInterval, 10000). Disabling (`ReportInterval` 0): SetProperty(dev, 0x16, 10000),
+SetProperty(dev, 0x00, 0); when the last client goes the kext sends SetProperty(dev, 0, 0) alone
+(kc 0x84a75a8). At service start the HID services also send the calibration blobs (§3.4: accel 0x0b
+ASCl, 0x18 ARot, 0x19 AICl, 0x1a LTAO; gyro GSCl/GICl/GRot; pressure SPPO) as raw SysCfg bytes.
+
+**What is mandatory for Linux** [M]: only #6 (without it no sensor report leaves the M8) and the
+per-sensor 0x16/0x00 pair. #1..#4, #7, #8 are optional; #4 = 1 is recommended (fewer, larger packets).
+Time sync (#5) is not needed to get samples: records carry the M8's own µs clock. Calibration blobs:
+the firmware validates them when they come ("Ignoring calibration data version 1", "Invalid V2/V5
+calibration data size", fw strings near 0x233b8) and otherwise keeps its defaults, so values should
+still be in physical units from the parts' nominal sensitivity, without per-unit trim and possibly
+without the board rotation (ARot/GRot) [G]: verify on the phone (7.4).
+
+Stop: per sensor SetProperty(dev, 0x16, 10000) + SetProperty(dev, 0, 0), then SetProperty(3, 0x1d, 0); to
+power the M8 down hold reset (PMU GPIO5 low). iOS's halt command (0x1a, 12 bytes, kc 0x84a60a8) is not
+needed.
+
+All packets for the bring-up at 50 Hz, then the stop (seq = file number; `oscarfw.py frames DIR 50` writes
+them as ready-to-`cat` 320-byte frames; any seq works, the firmware only echoes it):
+
+```
+01 ping                      49 43 50 41 00 0e 00 00 00 00 65 6d 01 00
+02 GetProperty(3,0x14)       49 43 50 41 0a 13 00 00 00 00 57 54 02 00 03 14 00 00 00
+03 GetProperty(3,0x29)       49 43 50 41 0a 13 00 00 00 00 56 3f 03 00 03 29 00 00 00
+04 Set(3,0x25,0)             49 43 50 41 04 18 00 00 00 00 5b 3a 04 00 03 25 00 00 00 04 00 00 00 00
+05 Set(3,0x2a,0)             49 43 50 41 04 18 00 00 00 00 5a 35 05 00 03 2a 00 00 00 04 00 00 00 00
+06 Set(3,0x40,1)             49 43 50 41 04 18 00 00 00 00 58 1f 06 00 03 40 00 00 00 04 01 00 00 00
+07 Set(3,0x1d,1) AP awake    49 43 50 41 04 18 00 00 00 00 57 42 07 00 03 1d 00 00 00 04 01 00 00 00
+08 accel   Set(1,0x16,0)     49 43 50 41 04 18 00 00 00 00 59 49 08 00 01 16 00 00 00 04 00 00 00 00
+09 accel   Set(1,0,20000)    49 43 50 41 04 18 00 00 00 00 38 11 09 00 01 00 00 00 00 04 20 4e 00 00
+10 gyro    Set(0,0x16,0)     49 43 50 41 04 18 00 00 00 00 58 49 0a 00 00 16 00 00 00 04 00 00 00 00
+11 gyro    Set(0,0,20000)    49 43 50 41 04 18 00 00 00 00 37 11 0b 00 00 00 00 00 00 04 20 4e 00 00
+12 compass Set(2,0x16,0)     49 43 50 41 04 18 00 00 00 00 54 49 0c 00 02 16 00 00 00 04 00 00 00 00
+13 compass Set(2,0,20000)    49 43 50 41 04 18 00 00 00 00 33 11 0d 00 02 00 00 00 00 04 20 4e 00 00
+14 press.  Set(4,0x16,0)     49 43 50 41 04 18 00 00 00 00 50 49 0e 00 04 16 00 00 00 04 00 00 00 00
+15 press.  Set(4,0,20000)    49 43 50 41 04 18 00 00 00 00 2f 11 0f 00 04 00 00 00 00 04 20 4e 00 00
+-- stop --
+16 accel   Set(1,0x16,10000) 49 43 50 41 04 18 00 00 00 00 41 22 10 00 01 16 00 00 00 04 10 27 00 00
+17 accel   Set(1,0,0)        49 43 50 41 04 18 00 00 00 00 50 5f 11 00 01 00 00 00 00 04 00 00 00 00
+18 gyro    Set(0,0x16,10000) 49 43 50 41 04 18 00 00 00 00 40 22 12 00 00 16 00 00 00 04 10 27 00 00
+19 gyro    Set(0,0,0)        49 43 50 41 04 18 00 00 00 00 4f 5f 13 00 00 00 00 00 00 04 00 00 00 00
+20 compass Set(2,0x16,10000) 49 43 50 41 04 18 00 00 00 00 3c 22 14 00 02 16 00 00 00 04 10 27 00 00
+21 compass Set(2,0,0)        49 43 50 41 04 18 00 00 00 00 4b 5f 15 00 02 00 00 00 00 04 00 00 00 00
+22 press.  Set(4,0x16,10000) 49 43 50 41 04 18 00 00 00 00 38 22 16 00 04 16 00 00 00 04 10 27 00 00
+23 press.  Set(4,0,0)        49 43 50 41 04 18 00 00 00 00 47 5f 17 00 04 00 00 00 00 04 00 00 00 00
+   Set(3,0x1d,0) AP asleep   49 43 50 41 04 18 00 00 00 00 3d 42 22 00 03 1d 00 00 00 04 00 00 00 00   (seq 0x22)
+```
+
+Each one is answered by `0x84` (or `0x8a`) with `u32 status`; firmware status codes seen in the handlers:
+0 ok, 0x2c2 bad argument (fw 0x1ffcf362, 0x1ffceaf4), 0x2c7 unsupported property (fw 0x1ffcf13e,
+0x1ffcf0e8), 0x2d8 (fw 0x1ffce752). The firmware's own SetProperty(3, ...) accepts 0x15, 0x16, 0x1d,
+0x25, 0x2a, 0x40 (fw 0x1ffcf12e); prop 0x16 on dev 3 is forwarded to devs 1, 0, 2, 4 (fw 0x1ffcf202).
+
+### 7.4 Sample reports 0xc1 gyro, 0xc2 accel, 0xc3 compass, 0xc7 pressure
+
+Layout [C, kext accel parser kc 0x84a8540, same scheme in gyro 0x84a90c0, compass 0x84a99cc, pressure
+0x84aa360]: payload = a sequence of records, record `n+1` starts `rec[1]` bytes after record `n`, loop while
+the record fits in `size - 14` (several records per packet, more so with 7.3 #4):
+
+| rec off | size | accel / gyro / compass | pressure |
+|---|---|---|---|
+| 0 | 1 | kind (accel: 0 or 1 processed, others skipped) | kind |
+| 1 | 1 | record length (32 expected) | length (20 expected) |
+| 2 | 8 | M8 timestamp, µs (kext × 1000 -> ns, then timesync offset) | same |
+| 10 | 2 | sample sequence | same |
+| 12 | 4 | sub/status word, passed through as the event's 6th argument | s32 pressure, IOFixed |
+| 16 | 4 | s32 x, IOFixed 16.16 | u32 extra (kept at service+0x128; temperature?) [G] |
+| 20 | 4 | s32 y | |
+| 24 | 4 | s32 z | |
+| 28 | 4 | u32 extra (kept at service+0x128) [G] | |
+
+x/y/z go unchanged to `dispatchAccelerometerEvent`/`dispatchGyroEvent`/`dispatchCompassEvent`, the
+pressure value to `dispatchPressureEvent` (kc 0x84a8610..0x84a8630: w2/w3/w4 = rec+0x10/0x14/0x18).
+
+Units [G, consistent with the firmware's constants, to be confirmed on the phone]: accel **g**, gyro
+**rad/s**, compass **µT**, pressure **kPa**, all IOFixed (value / 65536). Code evidence: the firmware
+carries π/180 (0x3c8efa35) in its gyro temperature-compensation path (fw 0x1ffbb808..0x1ffbb84a, deg ->
+rad), the AK8963 sensitivities 0.15 and 0.6 µT/LSB (fw 0x1ffbe244/0x1ffbe248), and the kext does no
+scaling. These match CoreMotion's public units (CMAcceleration in g, rotationRate in rad/s, magneticField
+in µT, CMAltitudeData.pressure in kPa); the HID event field types themselves are not documented.
+Check: phone flat, screen up: |accel| = 1.00 ± 0.05 (if 9.8, it is m/s²), gyro ≈ 0, |B| 25..65 µT,
+pressure ≈ 100 (kPa; 1000 would be hPa).
+
+Axis convention [G]: Apple's device frame (portrait, screen up: +x right, +y towards the top edge, +z out
+of the screen), so flat screen-up reads z ≈ -1 g as in CoreMotion. Whether the M8 already applies the board
+rotation without ARot/GRot is unknown: record flat / standing on the bottom edge / on the right edge.
+
+Rates: interval in µs, iOS clients use 10 ms (100 Hz) for motion [G]; the firmware logs
+"setReportInterval ... [rate=%d->%d]" when it rounds a request to a supported ODR [M]. Pressure parts
+run far slower than 50 Hz, expect the firmware to clamp it [G].
+
+Worked example (constructed to show the arithmetic, not a capture): one accel report with one record
+
+```
+49 43 50 41 c2 2e 01 00 00 00 cs cs 00 00            header: type 0xc2, size 0x2e = 14 + 32
+00 20 | e8 03 00 00 00 00 00 00 | 07 00 | 00 00 00 00 | 8f 02 00 00 | e1 fa ff ff | 1f 00 ff ff | 00 00 00 00
+kind 0, len 32, t = 0x3e8 = 1000 µs, seq 7, sub 0,
+x = 0x0000028f = 655/65536 = +0.0100 g, y = 0xfffffae1 = -1311/65536 = -0.0200 g,
+z = 0xffff001f = -65505/65536 = -0.9995 g
+```
+
+### 7.5 Lower baud rate after boot: command 0x11 [C], iOS use [M]
+
+The firmware has a set-baud command: case 0x11 of the system command dispatcher (fw 0x1ffce760, `tbh`
+table at fw 0x1ffce784) stores the payload's first u32 at sys+0x14cc (r0 still holds 0x14cc from the
+`str` at fw 0x1ffce776) and replies status 0; the system service's hook fw 0x1ffcf44c (vtable entry
+fw 0x1ffdcad0) then calls the UART driver `setBaud(0, rate)` (fw 0x1ffc5acc) and logs
+"Set baudrate to %d". The driver (LPC54xxx-style USART, 12 MHz from the IRC: OSR at +0x28, BRG at +0x20)
+supports exactly:
+
+| baud | OSR+1 | BRG+1 | exact rate |
+|---|---|---|---|
+| 115200 | 8 | 13 | 115 385 (+0.16 %) |
+| 750000 | 8 | 2 | 750 000 |
+| 1500000 | 8 | 1 | 1 500 000 |
+| 3000000 | 4 | 1 | 3 000 000 |
+
+Any other value hits `panic("unsupported baudrate %d")` (fw 0x1ffc5b30) with the UART already disabled:
+the M8 is then gone until reset. The kext's sender (kc 0x84a5508, Processor slot 0x820) sends a 24-byte
+payload `{u32 baud, 20 x 0}` and, if the status is 0, switches the AP UART (`UartSetBaudRate`,
+kc 0x84a5570). It is only reached from the user-client method table (kc 0x84ab008 -> slot 0x818,
+one scalar input); the boot path uses boot-arg `oscar-baudrate`, default 1 500 000 (kc 0x849f7c0), and
+never sends 0x11, and oscard has no baud code. So iOS stays at 1.5 Mbaud in normal operation and only
+re-centres its own divisor with cmd 0x3c (`CenterBaudRate`). Linux's 24 MHz UART clock hits all four
+rates with the same error as the M8 (24 MHz/16/13 = 115 385).
+
+```
+0x11 115200  49 43 50 41 11 26 00 00 00 00 34 93 20 00 00 c2 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+0x11 750000  49 43 50 41 11 26 00 00 00 00 7a e3 20 00 b0 71 0b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+             (seq 0x20; send as a 320-byte frame at the current rate)
+```
+
+Procedure: send at 1.5 M, wait for `0x91` status 0 (sent at the old rate [M]: iOS switches its side only
+after the response), `tcdrain`, wait 5 ms, switch the tty, flush input, ping at the new rate (3 x 1 s);
+on failure reset and boot again at 1.5 M (the boot ROM always runs at 1.5 M). Bandwidth at 50 Hz with
+all four sensors, one record per packet: 3 x (14 + 32) + (14 + 20) = 172 B per tick = 8.6 kB/s =
+86 kbit/s on the wire: 115200 is ~75 % loaded (too tight with logs), 750000 is fine and doubles the FIFO
+slack to ~213 µs. With patch 0150 (RX trigger 1) no overruns were seen at 1.5 M, so stay at 1.5 M unless
+overruns return.
+
+### 7.6 Userspace daemon spec (`tools/oscard-linux`, C, freestanding style like `tools/gpio.c`)
+
+Constants: `MAGIC 0x41504349`, `HDR 14`, `WIRE 320`, `PRE 192`, `T_RESP 1000 ms`, `TRIES 3`.
+
+```c
+struct icpa { uint32_t magic; uint8_t type, size; uint32_t opt; uint16_t csum, seq; } __attribute__((packed));
+uint16_t csum(const uint8_t *p, int n);          /* ~sum LE u16, odd tail as byte; == 0 on a good packet */
+int send_cmd(int fd, uint8_t type, const void *pl, int n, uint16_t seq);
+        /* buf[320] = 0xff; build header at buf+192 (opt 0), csum, write(fd, buf, 320) in one call */
+int cmd(int fd, uint8_t type, const void *pl, int n, void *rsp, int *rn);
+        /* seq = ++g_seq; up to 3 tries: send_cmd, then read loop until a packet with
+           type == (type|0x80) && seq == g_seq (or 0xf9 for 0x79), 1 s timeout per try;
+           returns status (u32 at payload+0), copies payload+4.. into rsp */
+int setprop(int fd, uint8_t dev, uint32_t prop, uint32_t v);   /* cmd 0x04 {dev, prop, 4, v} */
+```
+
+Receiver: byte ring buffer; `resync()` = find `ICPA`; need 14 bytes; size = hdr[5] ?: 256, reject < 14;
+wait for size bytes (else keep for the next read, drop after 500 ms like kc state 8); checksum != 0 ->
+log `bad csum` + hex, skip 1 byte, resync. Valid packet: `0x80..0xbf`/`0xf9` -> match the pending command
+(log and drop if none or seq differs: "dropping command response"); `0xc0..0xff` -> report dispatch.
+Never ACK.
+
+States:
+
+| state | action | next / on failure |
+|---|---|---|
+| RESET | tty 1 500 000 8N1 raw (`-brkint -inpck`, VMIN 0, VTIME 1); **cold** power-up as iOS (§1.4, 7.7): GPIO5 low, PP3V0_IMU (ldo4) off ≥ 50 ms, on, 50 ms, GPIO5 high | SYNC |
+| SYNC | write 64 x 0x80, read 1 ms, until `?` (0x3f); 10 s budget | UPLOAD; fail -> RESET (x3) then exit |
+| UPLOAD | write the .image unmodified (any chunking); read until `XY\r\n` (20 s): `OK` | READY; `F0..F4` -> log the boot-ROM error, exit |
+| READY | read packets until a 0xc0 (20 s); print every 0xd0 log line as `M8: ...` | INIT |
+| INIT | (every command: send, then wait for its response before the next one, 7.1) ping; GetProperty(3,0x14) and (3,0x29) (log); optional 0x3c (log measured/expected); Set(3,0x25,0), Set(3,0x2a,0), Set(3,0x40,1), **Set(3,0x1d,1)**; optional 0x11 baud switch (7.5) | CONFIG; any status != 0 -> log, continue (only 0x1d is fatal) |
+| CONFIG | per enabled sensor in order accel 1, gyro 0, compass 2, pressure 4: Set(dev,0x16,0), Set(dev,0,10⁶/Hz); later calibration blobs here (ASCl etc. from the FDT) | RUN |
+| RUN | dispatch reports; heartbeat ping every 60 s (8 tries) | 8 failures or a 0xff panic report -> dump it, RESET |
+| STOP (SIGINT/SIGTERM) | per sensor Set(dev,0x16,10000), Set(dev,0,0); Set(3,0x1d,0); GPIO5 low | exit |
+
+Output: one line per record, `t_us type seq x y z` as floats (value / 65536) on stdout, or an IIO-like
+binary stream later. Log to stderr: every 0xd0 text line (`M8: ...`), each command with seq, status and
+round-trip time, checksum failures with hex, resyncs (bytes skipped), dropped responses, the `oe:`
+delta from `/proc/tty/driver/s3c2410_serial` every 10 s, per-type report counts and records/s every
+10 s, gaps in the per-sensor record sequence (lost samples), and the boot ROM reply.
+
+Open after this section: the meaning of the 0xc0 entry fields, the 0xc5 payload layout (only needed for
+time sync), the exact moment the firmware switches the baud after 0x11 (relative to the TX of its
+response), units/axes on hardware.
+
+### 7.7 Firmware panic "bad timestamp: dev=1 ts=-11310 last=0" (phone, 2026-11-17)
+
+Observed: after INIT (ping, Set(3,0x40,1), time sync with a 0xc5, Set(3,0x1d,1)) and ~5 s idle,
+accel Set(1,0x16,0) + Set(1,0,20000) and gyro's pair are acked; right after Set(2,0x16,0) the M8 sends a
+0xff report "bad timestamp: dev=1 ts=-11310 last=0" (other runs -10927, -10936), a backtrace, "exception
+level=23", and stops answering.
+
+Where [C]. The message is raised in fw 0x1ffc6f9e, the per-client record path: `ts` = the record's u64
+timestamp (record +2, the same field the kext reads), `last` = client+0x10 (the previous record's time, 0
+before the first record); `if (ts < last) panic(...)` (signed 64-bit compare, fw 0x1ffc6fe6..0x1ffc7006,
+panic wrapper fw 0x1ffcdb38). Matching the lr list: 1ffc700b (this check) <- 1ffcb61f / 1ffca271
+(`emitRecord` fw 0x1ffca18e, which writes `ts` unchanged into the 0xc2 record) <- 1ffd4d9f (fw 0x1ffd4c96,
+bma282 sample -> record, type 0xc2) <- 1ffd4c7f (fw 0x1ffd4c48, loop over FIFO samples, `ts += period`)
+<- 1ffd583b (fw 0x1ffd5788, bma282 FIFO read) <- run loop. So dev 1 = the BMA280 ("bma282" class, vtable
+fw 0x1ffdcca0), and ts is the time of the **first sample** of its first FIFO read:
+
+```
+ts_first = t_int - (N - 1) * period                       fw 0x1ffd5bce..0x1ffd5be6 / 0x1ffd5adc..0x1ffd5af4
+  t_int  = bma282+0x1d0 = timestamp of the accel interrupt ("accel-int1" event object at bma282+0x1b0)
+  N      = bma282+0x228, the FIFO watermark set by vtable+0x24 (fw 0x1ffd5438) from the generic layer's
+           threshold = report interval / sample interval (fw 0x1ffc9bc4..0x1ffc9c74)
+  period = bma282+0x17c = [0x160] * [0x164] / ODR, ODR from the table {10,50,100,250,500,1000} Hz
+           (fw 0x1ffd5870..0x1ffd58a4; 0x160/0x164 are the AICl interrupt-calibration values, GetProperty
+           0x19 returns their product / 100, fw 0x1ffd4be2)
+```
+
+The interrupt timestamp comes from a CTimer capture: fw 0x1ffc6ad0 (the event object's handler) stores
+`fw 0x1ffc6016(pin)` = `now() - (TC - CR)` at +0x20 (= bma282+0x1d0); `now()` is the RTC-based µs clock
+(fw 0x1ffc883c: base + ticks x 10⁶/32768), TC the free-running timer, CR the capture register latched by
+the pin edge (capture/IRQ configured in fw 0x1ffc5fb2, CCR at timer+0x28). The M8 µs clock itself is sane
+(~seconds after boot), so a small negative ts means `t_int` was ~0 or slightly negative: CR never latched an
+edge (CR = 0 -> `now - TC`, the small offset between the two clocks) or the handler read a +0x1d0 that was
+never written. Either way **the BMA280's INT1 edge was not captured before its first FIFO read** [M].
+
+Why on Linux and not on iOS [M/G]: iOS always boots the M8 with the cold sequence (§1.4: sensor rail
+PP3V0_IMU off, M8 core/IO on, IMU on, release reset; `OscarBootGated` calls slot 0x548 with 0), so the
+BMA280/MPU/AK8963/BMP280 start from power-on reset. The Linux daemon only toggles PMU GPIO5 (warm reset),
+so the sensors keep the register state of the previous M8 session (FIFO/watermark/latched-interrupt config,
+INT1 possibly held asserted). The bma282 driver does not soft-reset the part (no 0xb6 write to reg 0x14 in
+fw 0x1ffd4000..0x1ffd6fff); it only clears latched interrupts (reg 0x21 |= 0x80) after reading. With INT1
+already asserted when the capture is armed, no edge is seen, no valid capture exists, and the first FIFO
+read produces a negative first-sample time -> panic. The timing (crash a few ms after accel is enabled,
+coinciding with the compass command) fits the first watermark/lockup read of the BMA280.
+
+Not the cause [C]: the time sync (the firmware's timesync service, fw 0x1ffcdee0..0x1ffce058, only latches
+its own edge time into the 0xc5 payload, sets the "AP awake" flag, and notifies each sensor service through
+vtable+0x3c; it does not move the M8 clock), batch property 0x16 (a client report-batching value, not the
+timestamp base), and the 0x1d gate (only filters TX).
+
+Host-side fix [G, to test in this order]:
+
+1. **Cold power-up of the sensors before every boot**, as iOS: PMU GPIO5 low (M8 in reset), PP3V0_IMU
+   (ldo4, PMU 0x0082 bit 4, needs `apple_pmic_regulator.oscar_rails=1`, patch 0090) off for ≥ 50 ms,
+   on, wait 50 ms (sensor start-up; the MPU-6700 class part is the slowest), GPIO5 high, then SYNC/UPLOAD.
+   PP1V2/PP1V8_OSCAR can stay on (iOS cycles them too, but the M8's state is reset by GPIO5 anyway).
+2. Diagnostic if it still panics: before the accel pair send SetProperty(1, 0x28, 1) (per-sensor debug,
+   iOS `oscar-fwdebug` bit 1, kc 0x84a33bc) so the generic layer logs
+   "sample=%d, report=%d, client=%d, threshold=%d" (fw 0x1ffc9bf6) and the int-cal lines; then enable
+   accel alone and read N and the sample interval from the log:
+   ```
+   Set(1,0x28,1)    49 43 50 41 04 18 00 00 00 00 30 37 30 00 01 28 00 00 00 04 01 00 00 00
+   Set(1,0x16,0)    49 43 50 41 04 18 00 00 00 00 30 49 31 00 01 16 00 00 00 04 00 00 00 00
+   Set(1,0,20000)   49 43 50 41 04 18 00 00 00 00 0f 11 32 00 01 00 00 00 00 04 20 4e 00 00
+   ```
+   If the log shows threshold 1 and it still panics with ts ≈ -11 ms, t_int itself is bad (capture);
+   if the threshold is > 1 and ts ≈ -(N-1) x period, +0x1d0 was 0 (no interrupt yet, read from the
+   lockup/poll path).
+3. Sanity check of the M8 clock: the 0xc5 payload carries the M8 time of the time-sync edge (u64 µs,
+   written at timesync+0x1f, fw 0x1ffcdfee..0x1ffce01a); it should be roughly the seconds since the boot
+   ROM `OK` x 10⁶.
+4. Last resort (no rail control): enable the accel last, after gyro/compass/pressure, so a panic can be
+   pinned to it; and do not re-enable after a crash without a reset (the BMA280 FIFO keeps running).

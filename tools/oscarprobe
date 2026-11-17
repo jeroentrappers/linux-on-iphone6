@@ -20,8 +20,12 @@ tty_up() {
 	stty -F $T 1500000 raw -echo -crtscts cs8 -cstopb -parenb || exit 1
 	: > $RX; cat $T > $RX & CAT=$!
 	exec 3>$T
+	# UFCON=0xNN overrides the FIFO control after the port is open (RX trigger level bits 5:4)
+	[ -n "$UFCON" ] && /tmp/devmem 0x20a0e0008 $UFCON >/dev/null
+	OE0=$(oe)
 }
-tty_down() { usleep 200000; kill $CAT 2>/dev/null; exec 3>&-; echo "rx $(wc -c < $RX) bytes:"; hexdump -C $RX | head -40; }
+oe() { sed -n 's/^8:.* oe:\([0-9]*\).*/\1/p' /proc/tty/driver/s3c2410_serial; }
+tty_down() { usleep 200000; O=$(oe); kill $CAT 2>/dev/null; exec 3>&-; echo "rx $(wc -c < $RX) bytes, overruns $(( ${O:-0} - ${OE0:-0} ))"; hexdump -C $RX | head -${DUMP:-40}; }
 sync_rom() {
 	printf '\200\200\200\200\200\200\200\200' > /tmp/osc.s8
 	cat /tmp/osc.s8 /tmp/osc.s8 /tmp/osc.s8 /tmp/osc.s8 /tmp/osc.s8 /tmp/osc.s8 /tmp/osc.s8 /tmp/osc.s8 > /tmp/osc.s64

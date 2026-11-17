@@ -650,6 +650,20 @@ static const struct city { const char *name, *country, *tz; } cities[] = {
 	{ "Washington, D.C.", "U.S.A.", "EST5EDT,M3.2.0,M11.1.0" },
 	{ "Yerevan", "Armenia", "<+04>-4" },
 };
+
+/* the same table for Settings > Date & Time > Time Zone */
+int clock_zone_count(void) { return (int)(sizeof(cities) / sizeof(cities[0])); }
+const char *clock_zone(int i, const char **country, const char **tz)
+{
+	if (i < 0 || i >= clock_zone_count())
+		return NULL;
+	if (country)
+		*country = cities[i].country;
+	if (tz)
+		*tz = cities[i].tz;
+	return cities[i].name;
+}
+
 #define NCITIES ((int)(sizeof(cities) / sizeof(cities[0])))
 #define MAX_MINE 24
 static int mine[MAX_MINE], n_mine;
