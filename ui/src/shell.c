@@ -567,6 +567,7 @@ static void screen_set(bool off)
 
 void shell_screen_toggle(void) { screen_set(!screen_off); }
 bool shell_screen_off(void) { return screen_off; }
+void shell_wake(void) { if (screen_off) screen_set(false); }
 bool shell_locked(void) { return lock_visible(); }
 
 void shell_unlock(void) { lock_dismiss(); }

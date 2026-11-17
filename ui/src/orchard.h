@@ -80,6 +80,7 @@ void shell_cc_toggle(void);
 bool shell_cc_open(void);
 void shell_screen_toggle(void);
 bool shell_screen_off(void);
+void shell_wake(void);	/* screen on (incoming call); the lock screen stays */
 bool shell_locked(void);
 void shell_unlock(void);
 void shell_home_key(bool pressed);	/* acts on release; held ≥ 0.5 s = Search */
@@ -514,6 +515,74 @@ void cell_icon_set(lv_obj_t *icon, int bars, uint32_t color);	/* bars above this
 void cell_settings_page(void);		/* push Settings › Mobile Service */
 void cell_hotspot_page(void);		/* push Settings › Personal Hotspot */
 
+/* ---- Telephony (telephony.c): SMS + voice calls through telephonyd (tools/telephonyd). Its files are read by one
+ * LVGL timer when they changed: /data/telephony/messages + calls (logs, appended), /tmp/telephony/call (current call),
+ * /tmp/telephony/status. Requests go through `/usr/sbin/telephony send|dial|answer|hangup|dtmf` (reaped children).
+ * New messages raise a banner (Messages), an incoming call wakes the screen and shows the call screen (over the lock
+ * screen too); calls connect without sound for now (no audio path on Linux yet). Previews: fake messages, calls and an
+ * idle line (ORCHARD_TEL=incoming|active for the call screen; =real reads ORCHARD_TEL_DATA / ORCHARD_TEL_RUN and runs
+ * ORCHARD_TELEPHONY). ---- */
+enum tel_dir { TEL_IN, TEL_OUT };
+enum tel_mstat { TM_RECEIVED, TM_SENDING, TM_SENT, TM_FAILED };
+typedef struct tel_msg {
+	long long ms;		/* epoch ms */
+	enum tel_dir dir;
+	enum tel_mstat stat;
+	char number[32];
+	char *text;
+} tel_msg_t;
+enum tel_ckind { TC_IN, TC_OUT, TC_MISSED };
+typedef struct tel_rec { long long when; enum tel_ckind kind; char number[32]; int secs; } tel_rec_t;
+enum tel_cstate { CALL_IDLE, CALL_DIALING, CALL_ALERTING, CALL_INCOMING, CALL_ACTIVE, CALL_HELD, CALL_ENDING };
+typedef struct tel_call { enum tel_cstate state; char number[32]; bool mt; long long since, connected; } tel_call_t;
+void tel_init(void);			/* main.c, once */
+bool tel_ready(void);			/* telephonyd up and the modem's WMS + VOICE clients open */
+int tel_messages(const tel_msg_t **list);	/* oldest first, includes outgoing messages still being sent */
+int tel_records(const tel_rec_t **list);	/* call log, oldest first */
+const tel_call_t *tel_call(void);
+void tel_send(const char *number, const char *text);	/* shows as "sending" at once */
+void tel_dial(const char *number);	/* call screen comes up at once */
+void tel_answer(void);
+void tel_hangup(void);
+void tel_dtmf(const char *digits);
+void tel_listen(void (*cb)(void), bool on);	/* messages / log / call changed */
+bool tel_same_number(const char *a, const char *b);	/* +32 495 … = 0495 … (last 9 digits) */
+long long tel_thread_read(const char *number);	/* last time (ms) this conversation was read */
+void tel_mark_read(const char *number);
+int tel_unread(void);			/* incoming messages not read yet */
+void tel_thread_delete(const char *number);	/* drop a conversation from the log */
+void tel_set_viewing(const char *number);	/* Messages shows this conversation (no banner for it); NULL = none */
+void tel_fmt_time(char *b, int n, long long ms, bool full);	/* "2:32 PM" / "Yesterday" / "Tuesday" / "9/14/26" */
+extern const app_t app_phone, app_messages, app_contacts;
+void messages_open_thread(const char *number);	/* launch Messages at this conversation */
+void phone_call(const char *number);	/* dial from anywhere (Contacts, Messages) */
+
+/* ---- Contacts (contacts.c): data_dir()/contacts.vcf (vCard 3.0), sorted by name; shared by Contacts, Phone and
+ * Messages. Number lookups go through tel_same_number. ---- */
+#define CT_PHONES 4
+typedef struct ab_contact {
+	int id;			/* stable while the app runs */
+	char first[48], last[48], company[64], email[96], note[160];
+	char phone[CT_PHONES][32], label[CT_PHONES][16];	/* label: mobile / home / work / … */
+	bool favorite;
+} contact_t;
+int contacts_count(void);
+const contact_t *contact_at(int i);	/* by sorted position */
+const contact_t *contact_by_id(int id);
+const contact_t *contact_by_number(const char *number);
+void contact_name(const contact_t *c, char *b, int n);	/* "First Last" / company / first number */
+const char *tel_display_name(const char *number);	/* contact name, else the number (static buffer) */
+int contact_save(const contact_t *c);	/* id 0 = new; returns its id */
+void contact_delete(int id);
+/* UI pieces (contacts.c): the list (search + A-Z sections) into a page column; pick = what a tap does
+ * (NULL = push the contact card). The card has Message / Call buttons. */
+void contacts_list(lv_obj_t *col, void (*pick)(const contact_t *c));
+void contacts_list_refresh(void);
+void contact_card_push(int id);
+void contact_edit_push(int id, const char *number);	/* id 0 = new (number prefilled when given) */
+void contacts_close(void);	/* app closing: drop object pointers */
+lv_obj_t *contact_avatar(lv_obj_t *parent, const char *name, int size);	/* initials in a grey circle */
+
 /* ---- Tailscale VPN (tailscale.c): /usr/sbin/tsup on|off|status as child processes, reaped by an LVGL timer —
  * never blocks; status is polled only while a bound label or Settings › VPN shows it. Previews: a fake tailnet
  * (ORCHARD_TS=off|login|none|stopped; =real runs ORCHARD_TSUP or /usr/sbin/tsup). ---- */
@@ -598,3 +667,17 @@ static inline lv_obj_t *text(lv_obj_t *parent, const char *s, lv_font_t *f, uint
 #define G_HOME "\xef\x80\x95"
 #define G_HEADPHONES "\xef\x80\xa5"
 #define G_SHIELD "\xef\x84\xb2"	/* fa-shield (VPN) */
+
+/* telephony glyphs (Phone, Messages, Contacts, call screen) */
+#define G_PHONE "\xef\x82\x95"		/* fa-phone */
+#define G_PHONE_DOWN "\xf3\xb0\x8f\xb5"	/* md-phone-hangup */
+#define G_MIC_OFF "\xf3\xb0\x8d\xad"	/* md-microphone-off */
+#define G_DIALPAD "\xf3\xb0\x98\x9c"	/* md-dialpad */
+#define G_ACCOUNT "\xf3\xb0\x80\x89"	/* md-account-circle */
+#define G_ARROW_UP "\xf3\xb0\x81\x9d"	/* md-arrow-up */
+#define G_MESSAGE "\xf3\xb0\x8d\xa1"	/* md-message */
+#define G_FAV_STAR "\xf3\xb0\x93\x8e"	/* md-star */
+#define G_PHONE_OUT "\xf3\xb0\x8f\xb8"	/* md-phone-outgoing */
+#define G_EMAIL "\xf3\xb0\x87\xae"		/* md-email */
+#define G_BACKSPACE "\xf3\xb0\xad\x9c"	/* md-backspace-outline */
+#define G_USER "\xef\x80\x87"		/* fa-user */

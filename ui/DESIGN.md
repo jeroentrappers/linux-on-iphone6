@@ -53,7 +53,17 @@ Airplane Mode, "Searching…" / "No Service", "Linux" without a modem. Settings:
 usage), Personal Hotspot (USB tethering: celld forwards + NATs usb0 → qmimux0). Control Center connectivity platter
 = Airplane · Mobile Data / Wi-Fi · Bluetooth (tap = toggle, hold = Settings › Mobile Service); Focus is a round
 toggle. Previews: fake carrier, `ORCHARD_CELL=off|none|searching|denied|nodata|3g`; `=real` + `ORCHARD_CELL_STATUS`,
-`ORCHARD_CELL_DIR`, `ORCHARD_CELLULAR`. `src/apfs.c` = read-only APFS container reader (latest checkpoint →
+`ORCHARD_CELL_DIR`, `ORCHARD_CELLULAR`. `src/telephony.c` = SMS + calls through telephonyd (`tools/telephonyd`): reads
+`/data/telephony/messages` + `calls` (logs) and `/tmp/telephony/call` / `status` when they change (1 s, kept running
+dark at 2 s), requests via `/usr/sbin/telephony send|dial|answer|hangup|dtmf` (reaped children); outgoing SMS show as
+"Sending…" until the log has them; read / deleted marks per conversation in `data_dir()/messages-state` (telephonyd's
+log is never rewritten); banners for new SMS and missed calls; the call screen is a full-screen sheet on the overlay
+layer (above the lock screen; an incoming call wakes the screen) with Accept / Decline, mute / keypad (DTMF) /
+speaker and a "No call audio on Linux yet" note. `src/contacts.c` = address book in `data_dir()/contacts.vcf`
+(vCard 3.0) + the shared list / card / edit pages; numbers match on their last 9 digits. Apps: Phone (Favorites ·
+Recents · Contacts · Keypad tab bar), Messages (conversations, bubbles, compose with contact suggestions), Contacts.
+Previews: fake conversations / log / contacts, `ORCHARD_TEL=incoming|active` for the call screen; `=real` +
+`ORCHARD_TEL_DATA`, `ORCHARD_TEL_RUN`, `ORCHARD_TELEPHONY`. `src/apfs.c` = read-only APFS container reader (latest checkpoint →
 object map → volume superblocks + space manager) behind Settings › General › iPhone Storage. `src/prefs.c` = settings store. `src/theme.c` = theme + wallpapers.
 
 ## Keys + system gestures

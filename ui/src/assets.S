@@ -43,5 +43,11 @@
 	asset icon_files_64, "assets/icons/raw/files-64.bgra"
 	asset icon_settings_120, "assets/icons/raw/settings-120.bgra"
 	asset icon_settings_64, "assets/icons/raw/settings-64.bgra"
+	asset icon_phone_120, "assets/icons/raw/phone-120.bgra"
+	asset icon_phone_64, "assets/icons/raw/phone-64.bgra"
+	asset icon_messages_120, "assets/icons/raw/messages-120.bgra"
+	asset icon_messages_64, "assets/icons/raw/messages-64.bgra"
+	asset icon_contacts_120, "assets/icons/raw/contacts-120.bgra"
+	asset icon_contacts_64, "assets/icons/raw/contacts-64.bgra"
 
 	.section .note.GNU-stack,"",%progbits

@@ -180,7 +180,8 @@ void hal_run(int argc, char **argv)
 			static const app_t *apps[] = { &app_terminal, &app_settings, &app_calc, &app_music,
 						       &app_clock, &app_notes, &app_files,
 						       &app_web, &app_weather,
-						       &app_camera, &app_memos };
+						       &app_camera, &app_memos,
+						       &app_phone, &app_messages, &app_contacts };
 			const char *name = argv[++i];
 			for (unsigned k = 0; k < sizeof(apps) / sizeof(apps[0]); k++)
 				if (!strcasecmp(apps[k]->name, name))

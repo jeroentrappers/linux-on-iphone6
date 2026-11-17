@@ -22,9 +22,10 @@ static lv_obj_t *home, *wall, *clock_face, *cal_face;
 static lv_obj_t *sheet, *sheet_ta, *results;
 static int cal_mday = -1;
 
-static const app_t *grid_apps[] = { &app_clock, &app_notes, &app_calc, &app_web, &app_weather, &app_camera, &app_memos };
+static const app_t *grid_apps[] = { &app_phone, &app_messages, &app_contacts, &app_clock, &app_notes, &app_calc, &app_web, &app_weather, &app_camera, &app_memos };
 static const app_t *dock_apps[] = { &app_terminal, &app_music, &app_files, &app_settings };
 static const app_t *all_apps[] = { &app_terminal, &app_music, &app_files, &app_settings,
+				   &app_phone, &app_messages, &app_contacts,
 				   &app_clock, &app_notes, &app_calc, &app_web, &app_weather, &app_camera, &app_memos };
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 static lv_obj_t *grid_icons[N(grid_apps)], *dock_icons[N(dock_apps)];
@@ -46,6 +47,9 @@ extern const uint8_t icon_terminal_120[], icon_terminal_64[];
 extern const uint8_t icon_music_120[], icon_music_64[];
 extern const uint8_t icon_files_120[], icon_files_64[];
 extern const uint8_t icon_settings_120[], icon_settings_64[];
+extern const uint8_t icon_phone_120[], icon_phone_64[];
+extern const uint8_t icon_messages_120[], icon_messages_64[];
+extern const uint8_t icon_contacts_120[], icon_contacts_64[];
 static const struct { const app_t *app; const uint8_t *big, *small; } icon_art[] = {
 	{ &app_clock, icon_clock_120, icon_clock_64 },
 	{ &app_notes, icon_notes_120, icon_notes_64 },
@@ -58,6 +62,9 @@ static const struct { const app_t *app; const uint8_t *big, *small; } icon_art[]
 	{ &app_music, icon_music_120, icon_music_64 },
 	{ &app_files, icon_files_120, icon_files_64 },
 	{ &app_settings, icon_settings_120, icon_settings_64 },
+	{ &app_phone, icon_phone_120, icon_phone_64 },
+	{ &app_messages, icon_messages_120, icon_messages_64 },
+	{ &app_contacts, icon_contacts_120, icon_contacts_64 },
 };
 
 static lv_image_dsc_t icon_dsc[sizeof(icon_art) / sizeof(icon_art[0])][2];

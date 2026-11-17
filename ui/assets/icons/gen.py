@@ -164,3 +164,22 @@ for i, h in enumerate(heights):
 icon("voicememos", "#2c2c2e", "#0b0b0c", "".join(bars) + """
 <line x1="62" y1="26" x2="62" y2="94" stroke="#ff453a" stroke-width="3" stroke-linecap="round"/>
 <circle cx="62" cy="26" r="5" fill="#ff453a"/>""")
+
+# ---- Phone: green, a white handset (two round ear / mouth pieces joined by a curved grip)
+icon("phone", "#65e35f", "#1fb83a", """
+<path d="M41 27 Q35 27 31 31 L28 34 Q22 40 25 52 Q31 74 47 89 Q62 101 79 97 Q86 95 90 90 L92 87
+Q95 83 91 79 L81 71 Q77 68 73 71 L67 76 Q63 79 58 75 Q50 69 44 61 Q40 55 44 51 L49 46 Q52 42 49 38 L44 30
+Q43 27 41 27 Z" fill="#fff"/>""")
+
+# ---- Messages: green, a white speech bubble with a tail at the lower left
+icon("messages", "#65e35f", "#1fb83a", """
+<ellipse cx="60" cy="56" rx="38" ry="31" fill="#fff"/>
+<path d="M31 72 Q30 86 21 92 Q38 92 47 83 Z" fill="#fff"/>""")
+
+# ---- Contacts: light grey card with index tabs on the right, a grey silhouette
+icon("contacts", "#f2f2f7", "#d1d1d6", """
+<rect x="22" y="20" width="70" height="80" rx="10" fill="#fff"/>
+<g fill="#8e8e93"><rect x="94" y="30" width="6" height="14" rx="2"/><rect x="94" y="50" width="6" height="14" rx="2"/>
+<rect x="94" y="70" width="6" height="14" rx="2"/></g>
+<circle cx="57" cy="50" r="13" fill="#a1a1a6"/>
+<path d="M33 86 Q35 66 57 66 Q79 66 81 86 Z" fill="#a1a1a6"/>""")
