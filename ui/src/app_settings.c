@@ -173,6 +173,7 @@ static lv_obj_t *pref_row(lv_obj_t *sec, const char *glyph, uint32_t color, cons
 
 /* ---------- page table (search + navigation) ---------- */
 
+static void pg_airplane(void);
 static void pg_wifi(void), pg_bluetooth(void), pg_usb(void), pg_general(void), pg_about(void), pg_storage(void),
 	pg_datetime(void), pg_keyboard(void), pg_display(void), pg_autolock(void), pg_wallpaper(void),
 	pg_sounds(void), pg_focus(void), pg_battery(void), pg_wifisleep(void), pg_camera(void);
@@ -184,6 +185,10 @@ static const struct pdef {
 } pdefs[] = {
 	{ "Wi-Fi", NULL, "wifi wlan wireless internet network wpa password ssid router", G_WIFI, 0, pg_wifi },
 	{ "Bluetooth", NULL, "bt headphones speaker pair audio airpods", G_BLUETOOTH, 0, pg_bluetooth },
+	{ "Airplane Mode", NULL, "airplane flight radio offline cellular mobile", G_PLANE, 6, pg_airplane },
+	{ "Mobile Service", NULL, "mobile cellular data 4g lte 3g sim carrier operator network apn roaming signal modem",
+	  G_SIGNAL, 1, cell_settings_page },
+	{ "Personal Hotspot", NULL, "hotspot tethering usb share internet modem", G_LINK, 1, cell_hotspot_page },
 	{ "USB Network", NULL, "usb telnet ip network ethernet pc", G_USB, 1, pg_usb },
 	{ "VPN", NULL, "vpn tailscale tailnet magicdns remote", G_SHIELD, 0, ts_settings_page },
 	{ "General", NULL, "settings", G_GEAR, 2, pg_general },
@@ -211,6 +216,7 @@ static uint32_t color_of(int i)
 	case 3: return pal.teal;
 	case 4: return pal.red;
 	case 5: return pal.indigo;
+	case 6: return pal.orange;
 	default: return pal.gray;
 	}
 }
@@ -243,7 +249,7 @@ static int pidx(const char *title)
 
 /* =============================== root =============================== */
 
-static lv_obj_t *root_col, *main_box, *res_box, *search_ta, *v_wifi, *v_bt, *v_usb;
+static lv_obj_t *root_col, *main_box, *res_box, *search_ta, *v_wifi, *v_bt, *v_usb, *v_cell, *v_hs, *sw_air;
 static lv_timer_t *root_timer;
 static const char *pending_page;
 static uint32_t pending_at;
@@ -270,6 +276,27 @@ static void root_refresh(void)
 	set_text(v_wifi, wifi_status());
 	set_text(v_bt, bt_value());
 	set_text(v_usb, sys_usbnet_up() ? "Connected" : "Off");
+	set_text(v_cell, cell_status());
+	set_text(v_hs, cell_hotspot_status());
+	if (sw_air && lv_obj_has_state(sw_air, LV_STATE_CHECKED) != cell_airplane()) {
+		if (cell_airplane())
+			lv_obj_add_state(sw_air, LV_STATE_CHECKED);
+		else
+			lv_obj_remove_state(sw_air, LV_STATE_CHECKED);
+	}
+}
+
+/* Airplane Mode: the cellular radio off (DMS low-power; Wi-Fi and Bluetooth stay as they are, like iOS lets you
+ * turn them back on) */
+static void air_sw(lv_event_t *e)
+{
+	cell_set_airplane(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+	ui_haptic_tap();
+}
+
+static void pg_airplane(void)	/* from search: the switch lives in the main list; its page = Mobile Service */
+{
+	cell_settings_page();
 }
 
 static void root_tick(lv_timer_t *t)
@@ -309,8 +336,16 @@ static void build_main(lv_obj_t *c)
 	ui_row_tap(r, card_cb, NULL);
 
 	s = ui_section(c, NULL, NULL);
+	sw_air = NULL;
+	if (cell_available()) {
+		const struct pdef *ap = &pdefs[pidx("Airplane Mode")];
+		lv_obj_t *ar = ui_row(s, ap->glyph, color_of(ap->color), ap->title);
+		sw_air = ui_row_switch(ar, cell_airplane(), air_sw, NULL);
+	}
 	v_wifi = nav_row(s, pidx("Wi-Fi"), wifi_status());
 	v_bt = nav_row(s, pidx("Bluetooth"), bt_value());
+	v_cell = nav_row(s, pidx("Mobile Service"), cell_status());
+	v_hs = nav_row(s, pidx("Personal Hotspot"), cell_hotspot_status());
 	v_usb = nav_row(s, pidx("USB Network"), sys_usbnet_up() ? "Connected" : "Off");
 	ts_bind_label(nav_row(s, pidx("VPN"), ts_status()));
 
@@ -412,6 +447,7 @@ static void app_open(lv_obj_t *root)
 	build_main(main_box);
 	bt_listen(root_bt_changed, true);
 	wifi_listen(root_bt_changed, true);
+	cell_listen(root_bt_changed, true);
 	root_timer = lv_timer_create(root_tick, 2000, NULL);
 	if (pending_page && lv_tick_elaps(pending_at) < 3000) {
 		int i = pidx(pending_page);
@@ -2570,10 +2606,11 @@ static void app_close(void)
 {
 	bt_listen(root_bt_changed, false);
 	wifi_listen(root_bt_changed, false);
+	cell_listen(root_bt_changed, false);
 	if (root_timer)
 		lv_timer_delete(root_timer);
 	root_timer = NULL;
-	root_col = main_box = res_box = search_ta = v_wifi = v_bt = v_usb = NULL;
+	root_col = main_box = res_box = search_ta = v_wifi = v_bt = v_usb = v_cell = v_hs = sw_air = NULL;
 }
 
 const app_t app_settings = {

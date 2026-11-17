@@ -15,7 +15,7 @@
 #define ICON 120
 
 static lv_obj_t *layers[LY_COUNT];
-static lv_obj_t *status, *st_time, *st_left, *st_power, *st_pct, *st_wifi, *batt, *batt_fill, *batt_nub;
+static lv_obj_t *status, *st_time, *st_left, *st_power, *st_pct, *st_wifi, *st_sig, *batt, *batt_fill, *batt_nub;
 static lv_obj_t *app_root, *blackout;
 static const app_t *cur;
 static bool screen_off, on_wallpaper = true;
@@ -79,7 +79,14 @@ static void make_status_bar(void)
 {
 	status = box(layers[LY_STATUS]);
 	lv_obj_set_size(status, SCR_W, STATUS_H);
+	/* left, like iOS on a Home-button iPhone: signal bars + operator + 4G/3G/E (cell.c), then the USB / Bluetooth /
+	 * Focus glyphs; "Linux" while there is no modem */
+	st_sig = cell_icon(status, 20);
+	lv_obj_align(st_sig, LV_ALIGN_LEFT_MID, 18, 0);
+	lv_obj_add_flag(st_sig, LV_OBJ_FLAG_HIDDEN);
 	st_left = text(status, "Linux", font(F_TEXT_SEMI, 26), 0xffffff);
+	lv_obj_set_style_max_width(st_left, 250, 0);
+	lv_label_set_long_mode(st_left, LV_LABEL_LONG_MODE_DOTS);
 	lv_obj_align(st_left, LV_ALIGN_LEFT_MID, 18, 0);
 	st_time = text(status, "", font(F_TEXT_SEMI, 26), 0xffffff);
 	lv_obj_align(st_time, LV_ALIGN_CENTER, 0, 0);
@@ -105,6 +112,7 @@ static void make_status_bar(void)
 	st_wifi = wifi_icon(status, 32);	/* Wi-Fi bars left of the battery while connected, like iOS */
 	lv_obj_add_flag(st_wifi, LV_OBJ_FLAG_HIDDEN);
 	wifi_listen(status_wifi_changed, true);
+	cell_listen(status_wifi_changed, true);	/* operator / bars / Airplane Mode show at once too */
 	status_set_style(true);
 }
 
@@ -139,8 +147,33 @@ static void status_tick(void)
 	/* the lock screen shows a big clock, so the bar drops its own (like iOS) */
 	set_text(st_time, lock_visible() ? "" : buf);
 	const char *bt = bt_audio_name() ? "  " G_HEADPHONES : bt_connected() ? "  " G_BLUETOOTH : "";
-	snprintf(buf, sizeof(buf), "Linux%s%s%s", sys_usbnet_up() ? "  " G_USB : "", bt, prefs_int("dnd", 0) ? "  " G_MOON : "");
-	set_text(st_left, buf);
+	char cl[64] = "Linux", left[128];
+	int lvl = -1;	/* signal bars: -1 = not shown */
+	if (cell_available()) {
+		switch (cell_state()) {
+		case CELL_OFF: snprintf(cl, sizeof(cl), G_PLANE); break;
+		case CELL_REGISTERED:
+			lvl = cell_bars();
+			snprintf(cl, sizeof(cl), "%s%s%s", cell_operator(), *cell_label() ? "  " : "", cell_label());
+			break;
+		case CELL_STARTING:
+		case CELL_SEARCHING: lvl = 0; snprintf(cl, sizeof(cl), "Searching\xe2\x80\xa6"); break;
+		default: lvl = 0; snprintf(cl, sizeof(cl), "No Service"); break;
+		}
+	}
+	snprintf(left, sizeof(left), "%s%s%s%s", cl, sys_usbnet_up() ? "  " G_USB : "", bt, prefs_int("dnd", 0) ? "  " G_MOON : "");
+	set_text(st_left, left);
+	static int sig_laid = -2;
+	if ((lvl >= 0) != (sig_laid >= 0)) {
+		set_hidden(st_sig, lvl < 0);
+		if (lvl >= 0)
+			lv_obj_align_to(st_left, st_sig, LV_ALIGN_OUT_RIGHT_MID, 10, -1);
+		else
+			lv_obj_align(st_left, LV_ALIGN_LEFT_MID, 18, 0);
+	}
+	sig_laid = lvl;
+	if (lvl >= 0)
+		cell_icon_set(st_sig, lvl, on_wallpaper ? 0xffffff : pal.label);
 	bool chg = sys_charger_online();
 	int pct = sys_battery_pct();
 	set_text(st_power, chg ? G_BOLT : "");

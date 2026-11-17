@@ -13,7 +13,7 @@ SYSROOT := $(abspath ../var/sysroot)
 LV_SRC  := $(shell find $(LVGL)/src -name '*.c')
 VT_SRC  := $(wildcard $(VTERM)/src/*.c)
 COMMON  := src/main.c src/shell.c src/home.c src/lock.c src/cc.c src/switcher.c src/input.c src/kbd.c \
-           src/ui.c src/prefs.c src/fonts.c src/sys.c src/theme.c src/bt.c src/wifi.c src/tailscale.c src/apfs.c \
+           src/ui.c src/prefs.c src/fonts.c src/sys.c src/theme.c src/bt.c src/wifi.c src/cell.c src/tailscale.c src/apfs.c \
            src/app_terminal.c src/app_settings.c src/app_calc.c src/app_music.c src/app_clock.c \
            src/app_notes.c src/app_files.c \
            src/net.c src/json.c src/html.c src/imgdec.c src/app_web.c src/app_weather.c \
@@ -48,7 +48,7 @@ snap_HAL   := src/hal_snap.c
 phone_CC    := clang --target=aarch64-linux-musl --sysroot=$(SYSROOT) \
                -resource-dir=$(SYSROOT)/usr/lib/llvm22/lib/clang/22
 phone_FLAGS := -DORCHARD_PHONE $(if $(PERF),-DORCHARD_PERF) -mcpu=apple-a8
-phone_LIBS  := -static -fuse-ld=lld -rtlib=compiler-rt -lm
+phone_LIBS  := -static -fuse-ld=lld -rtlib=compiler-rt -unwindlib=none -lm
 phone_HAL   := src/hal_phone.c
 
 # The Camera's JPEG encoder (cam_save.c) uses libjpeg-turbo when there is one: the system's for sdl / snap,

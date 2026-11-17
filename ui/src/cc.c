@@ -13,7 +13,7 @@
 #define Y(r) (150 + (r) * (U + GAP))
 #define SPAN(n) ((n) * U + ((n) - 1) * GAP)
 
-static lv_obj_t *cc, *c_usb, *c_wifi, *c_bt, *c_bt_dot, *c_dnd, *c_haptic, *c_timer, *c_lpm, *np_title, *np_artist, *np_play, *np_ctl;
+static lv_obj_t *cc, *c_air, *c_cell, *c_wifi, *c_bt, *c_bt_dot, *c_dnd, *c_haptic, *c_timer, *c_lpm, *np_title, *np_artist, *np_play, *np_ctl;
 static lv_obj_t *br_tile, *br_fill, *vol_tile, *vol_fill, *info;
 static bool is_open;
 static uint32_t tile, inner;
@@ -101,6 +101,42 @@ static void lpm_event(lv_event_t *e)
 		settings_open("Battery");
 	} else if (code == LV_EVENT_SHORT_CLICKED) {
 		power_set_lpm(!power_lpm());
+		ui_haptic_tap();
+		cc_tick();
+	}
+}
+
+/* Airplane Mode (the cellular radio, cell.c) and Mobile Data: tap = toggle (shown at once), hold = Settings ›
+ * Mobile Service. Without a modem both are dimmed and a tap only buzzes. */
+static void air_event(lv_event_t *e)
+{
+	lv_event_code_t code = lv_event_get_code(e);
+	if (code == LV_EVENT_LONG_PRESSED) {
+		ui_haptic_tap();
+		settings_open("Mobile Service");	/* closes Control Center */
+	} else if (code == LV_EVENT_SHORT_CLICKED) {
+		if (!cell_available()) {
+			sys_haptic(30);
+			return;
+		}
+		cell_set_airplane(!cell_airplane());
+		ui_haptic_tap();
+		cc_tick();
+	}
+}
+
+static void cell_event(lv_event_t *e)
+{
+	lv_event_code_t code = lv_event_get_code(e);
+	if (code == LV_EVENT_LONG_PRESSED) {
+		ui_haptic_tap();
+		settings_open("Mobile Service");
+	} else if (code == LV_EVENT_SHORT_CLICKED) {
+		if (!cell_available() || cell_airplane()) {
+			sys_haptic(30);
+			return;
+		}
+		cell_set_data(!cell_data_wanted());
 		ui_haptic_tap();
 		cc_tick();
 	}
@@ -357,7 +393,10 @@ void cc_tick(void)
 {
 	if (!cc || lv_obj_has_flag(cc, LV_OBJ_FLAG_HIDDEN))
 		return;
-	circle_set(c_usb, sys_usbnet_up(), pal.green, inner);
+	circle_set(c_air, cell_airplane(), pal.orange, inner);
+	set_text_opa(lv_obj_get_child(c_air, 0), cell_available() ? LV_OPA_COVER : LV_OPA_40);
+	circle_set(c_cell, cell_data_wanted() && !cell_airplane() && cell_available(), pal.green, inner);
+	set_text_opa(lv_obj_get_child(c_cell, 0), cell_available() && !cell_airplane() ? LV_OPA_COVER : LV_OPA_40);
 	bool wifi_on = wifi_tap_at && lv_tick_elaps(wifi_tap_at) < 2500 ? wifi_shown : wifi_state() >= WIFI_STARTING;
 	circle_set(c_wifi, wifi_on, pal.blue, inner);
 	set_text_opa(lv_obj_get_child(c_wifi, 0), wifi_state() != WIFI_NONE ? LV_OPA_COVER : LV_OPA_40);
@@ -368,7 +407,7 @@ void cc_tick(void)
 		lv_obj_remove_flag(c_bt_dot, LV_OBJ_FLAG_HIDDEN);
 	else
 		lv_obj_add_flag(c_bt_dot, LV_OBJ_FLAG_HIDDEN);
-	circle_set(c_dnd, prefs_int("dnd", 0), pal.indigo, inner);
+	circle_set(c_dnd, prefs_int("dnd", 0), pal.indigo, tile);
 	circle_set(c_haptic, sys_haptics_enabled, pal.tint, tile);
 	circle_set(c_lpm, power_lpm(), pal.yellow, tile);
 
@@ -429,10 +468,11 @@ void cc_create(void)
 	/* connectivity */
 	lv_obj_t *con = platter(X(0), Y(0), SPAN(2), SPAN(2));
 	int d = 116, g = (SPAN(2) - 2 * d) / 3;
-	c_usb = circle(con, g, g, d, inner, G_USB, NULL, NULL);
-	c_wifi = circle(con, 2 * g + d, g, d, inner, G_WIFI, NULL, NULL);
+	c_air = circle(con, g, g, d, inner, G_PLANE, NULL, NULL);	/* iOS: Airplane · Mobile Data / Wi-Fi · Bluetooth */
+	lv_obj_add_event_cb(c_air, air_event, LV_EVENT_ALL, NULL);
+	c_wifi = circle(con, g, 2 * g + d, d, inner, G_WIFI, NULL, NULL);
 	lv_obj_add_event_cb(c_wifi, wifi_event, LV_EVENT_ALL, NULL);
-	c_bt = circle(con, g, 2 * g + d, d, inner, G_BLUETOOTH, NULL, NULL);
+	c_bt = circle(con, 2 * g + d, 2 * g + d, d, inner, G_BLUETOOTH, NULL, NULL);
 	lv_obj_add_event_cb(c_bt, bt_event, LV_EVENT_ALL, NULL);
 	c_bt_dot = box(c_bt);
 	lv_obj_set_size(c_bt_dot, 18, 18);
@@ -441,7 +481,8 @@ void cc_create(void)
 	lv_obj_set_style_bg_opa(c_bt_dot, LV_OPA_COVER, 0);
 	lv_obj_set_style_bg_color(c_bt_dot, C(0xffffff), 0);
 	lv_obj_add_flag(c_bt_dot, LV_OBJ_FLAG_HIDDEN);
-	c_dnd = circle(con, 2 * g + d, 2 * g + d, d, inner, G_MOON, toggle_dnd, NULL);
+	c_cell = circle(con, 2 * g + d, g, d, inner, G_SIGNAL, NULL, NULL);
+	lv_obj_add_event_cb(c_cell, cell_event, LV_EVENT_ALL, NULL);
 
 	/* now playing */
 	lv_obj_t *np = platter(X(2), Y(0), SPAN(2), SPAN(2));
@@ -490,6 +531,7 @@ void cc_create(void)
 	circle(cc, X(1), Y(4), U, tile, G_GEAR, launch, (void *)&app_settings);
 	c_lpm = circle(cc, X(0), Y(5), U, tile, G_BATTERY, NULL, NULL);
 	lv_obj_add_event_cb(c_lpm, lpm_event, LV_EVENT_ALL, NULL);
+	c_dnd = circle(cc, X(1), Y(5), U, tile, G_MOON, toggle_dnd, NULL);	/* Focus: its own round toggle */
 
 	br_tile = tall_slider(X(2), G_SUN_FILL, &br_fill);	/* as Settings: the outline sun looked like the gear */
 	vol_tile = tall_slider(X(3), G_VOLUME, &vol_fill);

@@ -41,7 +41,19 @@ so a restarted Orchard wakes it; a failed up / a lost control socket is retried 
 (`wifi_reconnecting`). `test/wifi/sleep.sh B` runs it against a mock wpa_supplicant (`test/wifi/wpa_mock.py`). Previews use fake networks —
 `ORCHARD_WIFI=off|none|idle` for the other states, password `wrongpass` = the wrong-password alert;
 `ORCHARD_WIFI=real` (+ `ORCHARD_WPA_CTRL=<socket>`, `ORCHARD_WIFIUP=<script>`) drives a real or mock
-wpa_supplicant from the snap/sdl build. `src/apfs.c` = read-only APFS container reader (latest checkpoint →
+wpa_supplicant from the snap/sdl build. `src/cell.c` = cellular: the modem through
+celld (`tools/celld`, root daemon from the 49-cell.sh boot hook): its status file `/tmp/cell/status` (key=value:
+state none|off|starting|searching|registered|denied|error, operator, rat, label 4G/3G/E/G, bars 0–4, dbm, data
+off|connecting|on, ip, dns, tether, rx/tx, error) read by one LVGL timer when its mtime changed (2 s; 10 s locked);
+switches run `/usr/sbin/cellular radio|data|tether on|off` / `cellular apn NAME` as reaped children and show the new
+state at once (optimistic until celld agrees or 20 s pass; the wanted state = flag files in /data/cell). Status bar
+left (iOS Home-button layout): four signal bars (`cell_icon`) + operator + 4G/3G/E while data is up, plane glyph in
+Airplane Mode, "Searching…" / "No Service", "Linux" without a modem. Settings: Airplane Mode switch, Mobile Service
+(Mobile Data switch, Mobile Data Network = APN, Personal Hotspot, Network status / technology / signal, IP / DNS,
+usage), Personal Hotspot (USB tethering: celld forwards + NATs usb0 → qmimux0). Control Center connectivity platter
+= Airplane · Mobile Data / Wi-Fi · Bluetooth (tap = toggle, hold = Settings › Mobile Service); Focus is a round
+toggle. Previews: fake carrier, `ORCHARD_CELL=off|none|searching|denied|nodata|3g`; `=real` + `ORCHARD_CELL_STATUS`,
+`ORCHARD_CELL_DIR`, `ORCHARD_CELLULAR`. `src/apfs.c` = read-only APFS container reader (latest checkpoint →
 object map → volume superblocks + space manager) behind Settings › General › iPhone Storage. `src/prefs.c` = settings store. `src/theme.c` = theme + wallpapers.
 
 ## Keys + system gestures

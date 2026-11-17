@@ -487,6 +487,33 @@ void wifi_listen(void (*cb)(void), bool on);
 lv_obj_t *wifi_icon(lv_obj_t *parent, int w);	/* iOS Wi-Fi fan, w px wide, in the object's text colour */
 void wifi_icon_set(lv_obj_t *icon, int bars);	/* bars above this level dimmed */
 
+/* ---- Cellular (cell.c): the modem through celld (tools/celld): its status file /tmp/cell/status, read by an LVGL
+ * timer when it changed; switches run /usr/sbin/cellular radio|data|tether on|off as reaped children and show the
+ * new state at once. Previews: a fake carrier (ORCHARD_CELL=off|none|searching|nodata|3g|denied; =real reads
+ * ORCHARD_CELL_STATUS / ORCHARD_CELL_DIR and runs ORCHARD_CELLULAR). ---- */
+enum cell_state { CELL_NONE, CELL_OFF, CELL_STARTING, CELL_SEARCHING, CELL_DENIED, CELL_ERROR, CELL_REGISTERED };
+void cell_init(void);			/* main.c, once */
+enum cell_state cell_state(void);	/* CELL_OFF = Airplane Mode; NONE = no modem / no celld */
+bool cell_available(void);
+const char *cell_status(void);		/* Settings row value: operator / "Searching…" / "Airplane Mode" / … */
+const char *cell_operator(void);	/* "Orange B" */
+const char *cell_label(void);		/* status bar: "4G" / "3G" / "E" / "G" while mobile data is up, else "" */
+int cell_bars(void);			/* 0..4 while registered */
+bool cell_airplane(void);
+void cell_set_airplane(bool on);	/* radio off (DMS low-power; the modem stays booted) */
+bool cell_data_wanted(void);		/* the Mobile Data switch */
+bool cell_data_on(void);		/* a data call is up */
+void cell_set_data(bool on);
+bool cell_tether(void);			/* Personal Hotspot › Allow Others to Join (USB tethering) */
+void cell_set_tether(bool on);
+const char *cell_hotspot_status(void);	/* "On" / "Off" */
+void cell_listen(void (*cb)(void), bool on);
+void cell_bind_label(lv_obj_t *label);	/* keep this label's text = cell_status() */
+lv_obj_t *cell_icon(lv_obj_t *parent, int h);	/* four rising signal bars, h px tall */
+void cell_icon_set(lv_obj_t *icon, int bars, uint32_t color);	/* bars above this level dimmed */
+void cell_settings_page(void);		/* push Settings › Mobile Service */
+void cell_hotspot_page(void);		/* push Settings › Personal Hotspot */
+
 /* ---- Tailscale VPN (tailscale.c): /usr/sbin/tsup on|off|status as child processes, reaped by an LVGL timer —
  * never blocks; status is polled only while a bound label or Settings › VPN shows it. Previews: a fake tailnet
  * (ORCHARD_TS=off|login|none|stopped; =real runs ORCHARD_TSUP or /usr/sbin/tsup). ---- */
@@ -534,6 +561,8 @@ static inline lv_obj_t *text(lv_obj_t *parent, const char *s, lv_font_t *f, uint
 #define G_BLUETOOTH "\xef\x8a\x94"
 #define G_PLANE "\xef\x81\xb2"
 #define G_USB "\xef\x8a\x87"
+#define G_SIGNAL "\xef\x80\x92"	/* fa-signal: Mobile Service */
+#define G_LINK "\xef\x83\x81"	/* fa-link: Personal Hotspot */
 #define G_CLOCK "\xef\x80\x97"
 #define G_CALENDAR "\xef\x81\xb3"
 #define G_BELL "\xef\x83\xb3"

@@ -11,6 +11,7 @@ int main(int argc, char **argv)
 	music_init();
 	bt_init();	/* after music: a connected headset reroutes its output */
 	wifi_init();
+	cell_init();	/* celld status (tools/celld): status bar, Settings, Control Center */
 	hal_run(argc, argv);
 	return 0;
 }
