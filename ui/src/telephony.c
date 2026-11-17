@@ -8,7 +8,7 @@
  * deleted conversation is hidden up to that time, telephonyd's log is never rewritten), the banners for new messages
  * and missed calls, and the call screen: a full-screen sheet on the overlay layer (above the lock screen), for every
  * call whichever app started it. Call audio: telephonyd bridges the modem's PCM (MCA3) to the loudspeaker and the
- * mics; the sheet's speaker / mute buttons send `telephony route` / `telephony mute` (the earpiece is not driven yet).
+ * mics; the sheet's speaker / mute buttons send `telephony route` / `telephony mute` (earpiece = codec output C).
  * Previews: fake conversations + call log, sends "go out" after a second, a dialled call is answered after 3 s
  * (ORCHARD_TEL=incoming|active starts with that call; =real reads ORCHARD_TEL_DATA (default /data/telephony),
  * ORCHARD_TEL_RUN (/tmp/telephony) and runs ORCHARD_TELEPHONY (/usr/sbin/telephony)). */
@@ -962,7 +962,7 @@ static void cs_update(void)
 	show(cs_grid, !ringing && !cs_padded);
 	show(cs_pad, !ringing && cs_padded);
 	show(cs_hide, !ringing && cs_padded);
-	show(cs_note, call.state == CALL_ACTIVE && !cs_padded && !call.speaker);
+	show(cs_note, false);	/* the earpiece works (kernel patch 0146): no "not available" note any more */
 	for (int i = 0; i < 3; i += 2) {
 		bool on = i == 0 ? call.muted : call.speaker;
 		if (!cs_btn[i])
