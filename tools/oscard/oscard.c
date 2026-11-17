@@ -472,13 +472,16 @@ static int m8_init(void)
 	oscar_setprop(3, 0x40, 1);	/* several records per report packet */
 	if (time_sync())
 		return -1;
-	if (getenv("OSCARD_CLOCKCHECK")) {	/* bring-up: a second sync 1 s later shows whether the M8 clock runs */
-		pump(1.0);
-		time_sync();
-	}
+
 	if (oscar_setprop(3, 0x1d, 1)) {	/* AP awake: reports flow */
 		LOG("init: AP-awake property refused");
 		return -1;
+	}
+	if (getenv("OSCARD_CLOCKCHECK")) {	/* bring-up: more syncs, 1 s apart, show whether the M8 clock runs */
+		for (int i = 0; i < 2; i++) {
+			pump(1.0);
+			time_sync();
+		}
 	}
 	LOG("firmware ready (ping, time sync, AP awake)");
 	return 0;

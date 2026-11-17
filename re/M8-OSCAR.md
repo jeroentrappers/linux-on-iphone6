@@ -724,46 +724,77 @@ ts_first = t_int - (N - 1) * period                       fw 0x1ffd5bce..0x1ffd5
 The interrupt timestamp comes from a CTimer capture: fw 0x1ffc6ad0 (the event object's handler) stores
 `fw 0x1ffc6016(pin)` = `now() - (TC - CR)` at +0x20 (= bma282+0x1d0); `now()` is the RTC-based µs clock
 (fw 0x1ffc883c: base + ticks x 10⁶/32768), TC the free-running timer, CR the capture register latched by
-the pin edge (capture/IRQ configured in fw 0x1ffc5fb2, CCR at timer+0x28). The M8 µs clock itself is sane
-(~seconds after boot), so a small negative ts means `t_int` was ~0 or slightly negative: CR never latched an
-edge (CR = 0 -> `now - TC`, the small offset between the two clocks) or the handler read a +0x1d0 that was
-never written. Either way **the BMA280's INT1 edge was not captured before its first FIFO read** [M].
+the pin edge (capture/IRQ configured in fw 0x1ffc5fb2, CCR at timer+0x28). A small negative ts therefore means `t_int` ≈ 0: see the
+update below, `now()` itself is frozen at -19 µs.
 
-Why on Linux and not on iOS [M/G]: iOS always boots the M8 with the cold sequence (§1.4: sensor rail
-PP3V0_IMU off, M8 core/IO on, IMU on, release reset; `OscarBootGated` calls slot 0x548 with 0), so the
-BMA280/MPU/AK8963/BMP280 start from power-on reset. The Linux daemon only toggles PMU GPIO5 (warm reset),
-so the sensors keep the register state of the previous M8 session (FIFO/watermark/latched-interrupt config,
-INT1 possibly held asserted). The bma282 driver does not soft-reset the part (no 0xb6 write to reg 0x14 in
-fw 0x1ffd4000..0x1ffd6fff); it only clears latched interrupts (reg 0x21 |= 0x80) after reading. With INT1
-already asserted when the capture is armed, no edge is seen, no valid capture exists, and the first FIFO
-read produces a negative first-sample time -> panic. The timing (crash a few ms after accel is enabled,
-coinciding with the compass command) fits the first watermark/lockup read of the BMA280.
+**Update after the cold-rail test (phone): the cause is a stopped M8 clock, not sensor state.** The cold
+power-up (PP3V0_IMU off 100 ms) did not help, the gyro panics the same way ("dev=0 ts=-10015 last=0"),
+and two time syncs 1 s apart return the same 0xc5 payload `00 0a ed ff ff ff ff ff ff ff` (kind 0,
+len 10, u64 = -19 µs). `now()` is frozen, so every interrupt time is ≈ -19 µs and every first sample
+time is ≈ -(N-1) x period: the bad-timestamp panic is a consequence. (The earlier "INT1 edge not
+captured / sensors not power-cycled" explanation is withdrawn; the cold sequence is still what iOS does
+and is kept in 7.6.)
 
-Not the cause [C]: the time sync (the firmware's timesync service, fw 0x1ffcdee0..0x1ffce058, only latches
-its own edge time into the 0xc5 payload, sets the "AP awake" flag, and notifies each sensor service through
-vtable+0x3c; it does not move the M8 clock), batch property 0x16 (a client report-batching value, not the
-timestamp base), and the 0x1d gate (only filters TX).
+What drives `now()` [C]. `now()` (fw 0x1ffc883c) = base + (~counter x 15625 >> 9) µs, i.e. one tick =
+10⁶/32768 µs, counter = the 32-bit **down-counter at 0x40040000** (read by fw 0x1ffc4ae8). Its register
+block matches an LPC18xx-style alarm timer (ATIMER: DOWNCOUNTER +0, CLR_EN +0xfd8, SET_EN +0xfdc,
+CLR_STAT +0xfe8; fw 0x1ffc5dfe, 0x1ffc4588), clocked from the M8's 32 kHz ("RTC") domain, not from the
+12 MHz IRC. A guard in `now()` returns the last value whenever the counter has not moved down
+(fw 0x1ffc8866..0x1ffc887e), which is why the time sticks at one value instead of jumping.
 
-Host-side fix [G, to test in this order]:
+How it is started [C]: once, at boot, in the init function fw 0x1ffc75c6 -> fw 0x1ffc451c ->
+fw 0x1ffc4538: clear bits 11:10 of 0x40043104, write 0xffffffff to 0x40040004, wait until the counter
+moves (fw 0x1ffc5c96, panic "RTC clock didn't start" after 10 s, the measured delay is logged as "RTC
+poweron delay=%dus"), write 0xffffffff to the counter and wait for it to move again (fw 0x1ffc5cf6, 2 s),
+enable the ATIMER (0x40040fe8 = 1), then set 0x40043104 bits 3:0 = 0xa (fw 0x1ffc4524..0x1ffc4534).
+Nothing else in the firmware writes 0x40043104, 0x4004312c or the ATIMER (the only other 0x4004312c users
+are the PLL start paths fw 0x1ffc44f8 and 0x1ffc4df6/0x1ffc4e84, "Can't get PLL lock on 32k"). No command
+or property touches this clock: not 0x3c (it *uses* the 32 kHz counter as its time base, fw 0x1ffc7434,
+and spins without a timeout on it at fw 0x1ffc74f8/0x1ffc750c), not 0x17 (cancels a scheduled AP wake,
+fw 0x1ffcebaa -> 0x1ffc3846(0)), not 0x05 (acks only, fw 0x1ffce8a6), not the time sync.
 
-1. **Cold power-up of the sensors before every boot**, as iOS: PMU GPIO5 low (M8 in reset), PP3V0_IMU
-   (ldo4, PMU 0x0082 bit 4, needs `apple_pmic_regulator.oscar_rails=1`, patch 0090) off for ≥ 50 ms,
-   on, wait 50 ms (sensor start-up; the MPU-6700 class part is the slowest), GPIO5 high, then SYNC/UPLOAD.
-   PP1V2/PP1V8_OSCAR can stay on (iOS cycles them too, but the M8's state is reset by GPIO5 anyway).
-2. Diagnostic if it still panics: before the accel pair send SetProperty(1, 0x28, 1) (per-sensor debug,
-   iOS `oscar-fwdebug` bit 1, kc 0x84a33bc) so the generic layer logs
-   "sample=%d, report=%d, client=%d, threshold=%d" (fw 0x1ffc9bf6) and the int-cal lines; then enable
-   accel alone and read N and the sample interval from the log:
-   ```
-   Set(1,0x28,1)    49 43 50 41 04 18 00 00 00 00 30 37 30 00 01 28 00 00 00 04 01 00 00 00
-   Set(1,0x16,0)    49 43 50 41 04 18 00 00 00 00 30 49 31 00 01 16 00 00 00 04 00 00 00 00
-   Set(1,0,20000)   49 43 50 41 04 18 00 00 00 00 0f 11 32 00 01 00 00 00 00 04 20 4e 00 00
-   ```
-   If the log shows threshold 1 and it still panics with ts ≈ -11 ms, t_int itself is bad (capture);
-   if the threshold is > 1 and ts ≈ -(N-1) x period, +0x1d0 was 0 (no interrupt yet, read from the
-   lockup/poll path).
-3. Sanity check of the M8 clock: the 0xc5 payload carries the M8 time of the time-sync edge (u64 µs,
-   written at timesync+0x1f, fw 0x1ffcdfee..0x1ffce01a); it should be roughly the seconds since the boot
-   ROM `OK` x 10⁶.
-4. Last resort (no rail control): enable the accel last, after gyro/compass/pressure, so a panic can be
-   pinned to it; and do not re-enable after a crash without a reset (the BMA280 FIFO keeps running).
+So the counter ticked during init (both waits passed, which is why the M8 booted) and stopped right
+after: frozen at ~0xffffffff = 0..1 ticks after the reload, hence -19 µs. The most likely reading [M]:
+init runs while the 32 kHz domain still has a clock (internal start-up / the oscillator kick), and the
+final 0x40043104[3:0] = 0xa selects the normal 32 kHz source, which under Linux is not there. On iOS it
+must be there: iOS sends 0x3c at every start (CenterBaudRate), which would hang the M8 without a
+running 32 kHz counter.
+
+Where the 32 kHz comes from [G]: the M8 has no AP-side clock function on n61 (`function-oscar1_clock`
+absent), but the kext's rail list names `OSCAR1_CLK32`, and LLB programs **PMU (D2186) GPIO 11 to cfg
+0x08** (patch 0096; iOS never rewrites it). cfg bits 6:3 = 0001 is an alternate function, consistent with
+a 32.768 kHz clock output. If Linux is started without LLB/iBoot setting that pin (DFU/pongo boot path),
+or if anything rewrote it, the M8 gets no 32 kHz.
+
+**Host-side fix [G, check first, then write]:**
+
+1. Read PMU GPIO 11's config: register 0x0416 (= 0x400 + 2 x 11, same scheme as GPIO5 at 0x040a):
+   `/tmp/i2c 0 74 R 0416`. Expected iOS value **0x08**.
+2. If it is not 0x08: hold the M8 in reset (0x040a = cfg & 0x05), write **0x0416 = 0x08**
+   (`/tmp/i2c 0 74 W 0416 08`), wait 100 ms (32 kHz start-up), then boot the M8 as usual. Do not write
+   values with bits 6:3 = 1000 (e.g. 0x41): that wedged the PMU's I2C bus before (patch 0096).
+3. Verify without sensors: two time syncs 1 s apart must return u64 values ~10⁶ apart in the 0xc5 payload
+   (bytes 2..9). Only then enable sensors. Do not use cmd 0x3c as a test while the clock is frozen: it
+   hangs the M8.
+4. If 0x0416 already reads 0x08 and the clock is still frozen: the 32 kHz output of the D2186 is gated
+   elsewhere (its 32k-out/sleep-clock enable, which LLB sets and is not documented here); compare a full
+   PMU register dump (0x0000..0x04ff) taken under Linux with one taken right after an iOS boot, or put a
+   scope/logic probe on the PMU GPIO 11 pad (32.768 kHz expected).
+
+### 7.8 Bring-up log, 2026-11-17 evening (n61, Linux)
+
+- With checksum (carries dropped), 0xff framing and one command at a time, every command is answered:
+  ping (0x80), Set(3,0x40,1), time sync (GPIO 81 -> 0xc5), Set(3,0x1d,1), and the per-sensor 0x16/0x00
+  pairs (0x84, status 0).
+- The first sample of any sensor then trips "bad timestamp": accel `dev=1 ts=-10921..-11310`, gyro (accel
+  not enabled) `dev=0 ts=-10015`, always `last=0`, at a 20 ms interval (~ -interval/2).
+- Cold rail cycle (M8 in reset, PMU 0x0082 bit 4 off 100 ms, on, 50 ms, boot): no change.
+- The 0xc5 payload reads `00 0a ec|ed ff ff ff ff ff ff ff` (-20/-19) on every sync, 1 s apart, before
+  and after AP awake. Either the M8 clock is frozen or the payload is a delta, not the absolute time [open].
+- PMU state equals LLB's table (decrypted LLB 16H88, table at file offset 0x26950: GPIO cfg pairs
+  0x0400..0x0429, then 0x00f0=07, 0x0011=11, 0x0010=24, 0x00a4=03, then the rail sequence 0x0082/0x0085,
+  0x0083=2c, 0x0092=18, 0x0430=49, 0x01c0=26, 0x0368=49, 0x0308=51, 0x01c6=72, ...). All read back
+  identical under Linux except 0x0028 (LLB 0x23, Linux 0x73; no Linux driver writes it, likely status).
+  So the PMU's GPIO 11 32 kHz setup is the same as on iOS.
+- Next: an iOS reference capture of the M8 UART session (boot to first accel sample), to compare the
+  exact host sequence and the 0xc5 values iOS sees, instead of more guesses.
