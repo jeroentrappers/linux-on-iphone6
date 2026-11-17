@@ -6,6 +6,9 @@
 // became loud noise at the far end), so the residual noise is suppressed hard and the echo of the far end's own voice
 // is cancelled (speakerphone). Reference samples are buffered (up to 1 s) and consumed one frame per mic frame; a
 // missing reference counts as silence.
+// Gate: the modem passes only exact digital silence as silence (a -40 dBFS tone or the suppressor's faint residue comes
+// out at the far end as loud noise, amplified by its gain control), so frames without speech (SpeexDSP's VAD and a
+// level threshold, with a 300 ms hold after speech) are sent as zeros.
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -22,6 +25,8 @@
 #define N 320			/* 20 ms */
 #define TAIL (N * 12)		/* 240 ms of echo path */
 #define REFMAX (RATE)		/* 1 s of reference */
+#define GATE_RMS 120		/* below this (about -49 dBFS) a frame without speech is silence */
+#define HOLD 15			/* frames (300 ms) kept open after speech */
 
 static int16_t ref[REFMAX];
 static int nref;
@@ -97,8 +102,19 @@ int main(int argc, char **argv)
 	speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_NOISE_SUPPRESS, &noise);
 	speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_ECHO_SUPPRESS, &esup);
 	speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_ECHO_SUPPRESS_ACTIVE, &esup_act);
-	speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_AGC, &off);	/* the modem has its own */
+	/* loud: the modem's uplink is clean for a signal around -12 dBFS and noisy below -20 dBFS (tone tests over a
+	 * live call), so speech is levelled up towards -6 dBFS; the gate keeps the pauses at zero */
+	float agc_level = 16000;
+	int agc_max = 24, agc_inc = 12, agc_dec = -40;
+	speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_AGC, &on);
+	speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_AGC_LEVEL, &agc_level);
+	speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_AGC_MAX_GAIN, &agc_max);
+	speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_AGC_INCREMENT, &agc_inc);
+	speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_AGC_DECREMENT, &agc_dec);
 	speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_DEREVERB, &off);
+	speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_VAD, &on);
+	int hold = 0;
+	long gated = 0;
 	int16_t mic[N], far[N], out[N];
 	long frames = 0, starved = 0;
 	while (read_full(0, mic, sizeof mic) == 0) {
@@ -113,12 +129,23 @@ int main(int argc, char **argv)
 			starved++;
 		}
 		speex_echo_cancellation(echo, mic, far, out);
-		speex_preprocess_run(pp, out);
+		int speech = speex_preprocess_run(pp, out);
+		double e = 0;
+		for (int i = 0; i < N; i++)
+			e += (double)out[i] * out[i];
+		if (speech && e / N > (double)GATE_RMS * GATE_RMS)
+			hold = HOLD;
+		if (hold > 0)
+			hold--;
+		else {
+			memset(out, 0, sizeof out);
+			gated++;
+		}
 		if (write_full(1, out, sizeof out))
 			break;
 		frames++;
 	}
-	fprintf(stderr, "callfx: %ld frames, %ld without reference\n", frames, starved);
+	fprintf(stderr, "callfx: %ld frames, %ld without reference, %ld gated\n", frames, starved, gated);
 	speex_echo_state_destroy(echo);
 	speex_preprocess_state_destroy(pp);
 	return 0;
