@@ -61,11 +61,12 @@ want_tether() { [ -e $C/tether ]; }
 usbdev() { printf '/dev/bus/usb/%03d/%03d' "$(cat /sys/bus/usb/devices/1-1/busnum 2>/dev/null)" "$(cat /sys/bus/usb/devices/1-1/devnum 2>/dev/null)"; }
 
 # ---- modem power ----
-up=0 keep_pid= holder_pid= backoff=30 next_try=0
+up=0 keep_pid= holder_pid= tel_pid= backoff=30 next_try=0
 stop_helpers() {
 	[ -n "$keep_pid" ] && kill $keep_pid 2>/dev/null
 	[ -n "$holder_pid" ] && kill $holder_pid 2>/dev/null
-	keep_pid= holder_pid=
+	[ -n "$tel_pid" ] && kill $tel_pid 2>/dev/null
+	keep_pid= holder_pid= tel_pid=
 }
 
 modem_up() {
@@ -86,6 +87,11 @@ modem_up() {
 	if want_radio; then $Q --dms-set-operating-mode=online > /dev/null 2>&1; fi
 	setsid $B/bbact -u "$(usbdev):9" keep > $S/keep.log 2>&1 &
 	keep_pid=$!
+	# SMS + voice calls (tools/telephonyd) on control channel 7
+	if [ -x $B/telephonyd ]; then
+		setsid $B/telephonyd -u "$(usbdev):7" > /tmp/telephonyd.log 2>&1 &
+		tel_pid=$!
+	fi
 	up=1 backoff=30
 	log "modem: up (keep $keep_pid, hsic_ready $holder_pid)"
 	return 0

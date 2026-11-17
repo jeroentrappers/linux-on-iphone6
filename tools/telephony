@@ -1,0 +1,23 @@
+#!/bin/sh
+# telephony - requests to telephonyd (tools/telephonyd): one spool file each in /tmp/telephony/outbox, taken within
+# ~0.5 s. Results: /data/telephony/messages (SMS, also the sent / failed status), /data/telephony/calls (log),
+# /tmp/telephony/call (current call state).
+#   telephony send NUMBER TEXT     SMS (GSM 7-bit or UCS-2, split into parts when long)
+#   telephony dial NUMBER          voice call (no audio routing on Linux yet)
+#   telephony answer | hangup      the current call
+#   telephony dtmf DIGITS          tones in the current call
+#   telephony call | status        current call / daemon status
+O=/tmp/telephony/outbox
+req() {	# atomic: written as .tmp, then renamed (telephonyd skips *.tmp)
+	f=$O/$(date +%s%N 2>/dev/null || date +%s)-$$
+	printf '%s' "$1" > $f.tmp && mv $f.tmp $f
+}
+case $1 in
+send) [ $# -ge 3 ] || { echo "usage: telephony send NUMBER TEXT" >&2; exit 2; }; req "$(printf 'send\n%s\n%s' "$2" "$3")" ;;
+dial) [ -n "$2" ] || { echo "usage: telephony dial NUMBER" >&2; exit 2; }; req "$(printf 'dial\n%s' "$2")" ;;
+answer|hangup) req "$1" ;;
+dtmf) req "$(printf 'dtmf\n%s' "$2")" ;;
+call) cat /tmp/telephony/call 2>/dev/null ;;
+status) cat /tmp/telephony/status 2>/dev/null || echo "ready=0" ;;
+*) sed -n '5,10s/^# //p' "$0" >&2; exit 2 ;;
+esac

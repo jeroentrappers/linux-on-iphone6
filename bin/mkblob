@@ -94,7 +94,7 @@ if [ -f tools/net.tgz ]; then tar -xzf tools/net.tgz -C $X --no-same-owner; else
 # cellular (re/BASEBAND-REPLICATE.md): celld + cellular (Orchard's Settings / status bar / Control Center talk to them),
 # the modem tools they run, qmicli (tools/qmi-user.tgz, bin/mkqmi); rd/etc/hl-rd.d/49-cell.sh starts celld at boot.
 # Firmware, EFS, FDR images and the activation ticket are per-device and stay on /data/baseband (never in the blob).
-for t in celld cellular bbstart bbup gpio bbload/bbload bbact/bbact usbctl/usbctl; do
+for t in celld cellular telephony telephonyd/telephonyd bbstart bbup gpio bbload/bbload bbact/bbact usbctl/usbctl; do
 	[ -f tools/$t ] && install -D -m755 tools/$t $X/usr/sbin/$(basename $t) || echo "no tools/$t: cellular incomplete"
 done
 if [ -f tools/qmi-user.tgz ]; then tar -xzf tools/qmi-user.tgz -C $X --no-same-owner; else echo "no tools/qmi-user.tgz (bin/mkqmi): no qmicli, no cellular"; fi
