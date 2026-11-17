@@ -35,17 +35,15 @@
 #include <time.h>
 #include <unistd.h>
 #include <linux/usbdevice_fs.h>
+#include "td.h"
 
 #define DATA "/data/telephony"
 #define TMP "/tmp/telephony"
-#define SVC_CTL 0x00
-#define SVC_WMS 0x05
-#define SVC_VOICE 0x09
 
 static int fd = -1, intf = 7, intr_ep = 0x89;
-static unsigned wms_cid, voice_cid, ctl_txn, wms_txn, voice_txn;
+static unsigned wms_cid, voice_cid, txns[256];
 
-static void logf_(const char *fmt, ...)
+void logf_(const char *fmt, ...)
 {
 	struct timespec t;
 	clock_gettime(CLOCK_MONOTONIC, &t);
@@ -56,23 +54,22 @@ static void logf_(const char *fmt, ...)
 	va_end(ap);
 	fputc('\n', stderr);
 }
-#define LOG(...) logf_(__VA_ARGS__)
 
-static double now(void)
+double now(void)
 {
 	struct timespec t;
 	clock_gettime(CLOCK_MONOTONIC, &t);
 	return t.tv_sec + t.tv_nsec / 1e9;
 }
-static long long epoch_ms(void)
+long long epoch_ms(void)
 {
 	struct timeval tv;
 	gettimeofday(&tv, NULL);
 	return (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
-static void put16(uint8_t *p, unsigned v) { p[0] = v; p[1] = v >> 8; }
-static unsigned get16(const uint8_t *p) { return p[0] | p[1] << 8; }
-static uint32_t get32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+void put16(uint8_t *p, unsigned v) { p[0] = v; p[1] = v >> 8; }
+unsigned get16(const uint8_t *p) { return p[0] | p[1] << 8; }
+uint32_t get32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
 /* ---------------- usbfs QMUX transport ---------------- */
 static volatile sig_atomic_t quit;	/* 1 = signal, 2 = modem gone */
@@ -136,8 +133,7 @@ static int mk(uint8_t *o, unsigned svc, unsigned cid, unsigned txn, unsigned msg
 	return 13 + tl;
 }
 
-typedef struct { uint8_t b[8192]; int n; } tlvbuf_t;
-static void tlv_add(tlvbuf_t *t, unsigned type, const void *v, unsigned len)
+void tlv_add(tlvbuf_t *t, unsigned type, const void *v, unsigned len)
 {
 	t->b[t->n++] = type;
 	put16(t->b + t->n, len);
@@ -145,9 +141,9 @@ static void tlv_add(tlvbuf_t *t, unsigned type, const void *v, unsigned len)
 	memcpy(t->b + t->n, v, len);
 	t->n += len;
 }
-static void tlv_u8(tlvbuf_t *t, unsigned type, unsigned v) { uint8_t b = v; tlv_add(t, type, &b, 1); }
+void tlv_u8(tlvbuf_t *t, unsigned type, unsigned v) { uint8_t b = v; tlv_add(t, type, &b, 1); }
 /* find TLV `type` in a message's TLV area; returns its value and length */
-static const uint8_t *tlv_find(const uint8_t *p, int n, unsigned type, unsigned *len)
+const uint8_t *tlv_find(const uint8_t *p, int n, unsigned type, unsigned *len)
 {
 	for (int o = 0; o + 3 <= n;) {
 		unsigned t = p[o], l = get16(p + o + 1);
@@ -166,7 +162,6 @@ static const uint8_t *tlv_find(const uint8_t *p, int n, unsigned type, unsigned 
 static void indication(unsigned svc, unsigned msg, const uint8_t *tlv, int tl);
 
 /* a received QMUX frame: header fields + TLV area */
-typedef struct { unsigned svc, cid, flags, txn, msg; const uint8_t *tlv; int tl; } frame_t;
 static int parse(const uint8_t *b, int n, frame_t *f)
 {
 	if (n < 12 || b[0] != 1)
@@ -211,16 +206,14 @@ static int pump(unsigned svc, unsigned cid, unsigned txn, uint8_t *out, int outs
 /* request + wait for its response (indications meanwhile are dispatched). Returns the QMI error (0 = ok), -1 =
  * no answer. On success *resp holds the frame (TLVs via parse). */
 static uint8_t resp[8192];
-static int request(unsigned svc, unsigned cid, unsigned msg, const tlvbuf_t *t, double timeout, frame_t *rf)
+int request(unsigned svc, unsigned cid, unsigned msg, const tlvbuf_t *t, double timeout, frame_t *rf)
 {
 	uint8_t o[8300];
 	unsigned txn;
 	if (svc == SVC_CTL)
-		txn = ctl_txn = ctl_txn % 255 + 1;	/* 8-bit, never 0 */
-	else if (svc == SVC_WMS)
-		txn = wms_txn = wms_txn % 65535 + 1;
+		txn = txns[0] = txns[0] % 255 + 1;	/* 8-bit, never 0 */
 	else
-		txn = voice_txn = voice_txn % 65535 + 1;
+		txn = txns[svc & 255] = txns[svc & 255] % 65535 + 1;
 	int n = mk(o, svc, cid, txn, msg, t ? t->b : NULL, t ? t->n : 0);
 	if (usb_write(o, n))
 		return -1;
@@ -242,7 +235,7 @@ static int request(unsigned svc, unsigned cid, unsigned msg, const tlvbuf_t *t, 
 	return -1;
 }
 
-static int get_client(unsigned svc, unsigned *cid)
+int get_client(unsigned svc, unsigned *cid)
 {
 	tlvbuf_t t = { .n = 0 };
 	tlv_u8(&t, 0x01, svc);
@@ -256,7 +249,7 @@ static int get_client(unsigned svc, unsigned *cid)
 	*cid = v[1];
 	return 0;
 }
-static void release_client(unsigned svc, unsigned cid)
+void release_client(unsigned svc, unsigned cid)
 {
 	uint8_t id[2] = { svc, cid };
 	tlvbuf_t t = { .n = 0 };
@@ -274,7 +267,7 @@ static void esc(FILE *f, const char *s)
 		else if (*s != '\r') fputc(*s, f);
 	}
 }
-static void msg_append(const char *dir, const char *number, const char *status, const char *text, long long when)
+void msg_append(const char *dir, const char *number, const char *status, const char *text, long long when)
 {
 	FILE *f = fopen(DATA "/messages", "a");
 	if (!f)
@@ -495,6 +488,21 @@ static void store_part(const char *from, int ref, int total, int seq, const char
 	rmdir(dir);
 }
 
+int deliver_pdu(const uint8_t *pdu, int n)	/* SMS-DELIVER (SMSC prefix first): stored or reassembled, logged */
+{
+	char from[64], text[4096];
+	long long when;
+	int ref, total, seq;
+	if (decode_deliver(pdu, n, from, sizeof from, text, sizeof text, &when, &ref, &total, &seq))
+		return -1;
+	if (total > 1)
+		store_part(from, ref, total, seq, text, when);
+	else
+		msg_append("in", from, "received", text, when);
+	LOG("sms: received from %s (%d bytes)", from, n);
+	return 0;
+}
+
 static void read_and_delete(unsigned storage, uint32_t index)
 {
 	tlvbuf_t t = { .n = 0 };
@@ -511,19 +519,8 @@ static void read_and_delete(unsigned storage, uint32_t index)
 	const uint8_t *v = tlv_find(f.tlv, f.tl, 0x01, &l);	/* tag u8, format u8, len u16, data */
 	if (v && l >= 4) {
 		unsigned dl = get16(v + 2);
-		char from[64], text[4096];
-		long long when;
-		int ref, total, seq;
-		if (v[1] == 6 && dl <= l - 4 &&
-		    !decode_deliver(v + 4, dl, from, sizeof from, text, sizeof text, &when, &ref, &total, &seq)) {
-			if (total > 1)
-				store_part(from, ref, total, seq, text, when);
-			else
-				msg_append("in", from, "received", text, when);
-			LOG("sms: received from %s (%u bytes)", from, dl);
-		} else {
+		if (v[1] != 6 || dl > l - 4 || deliver_pdu(v + 4, dl))
 			LOG("sms: format %u message %u/%u not decoded", v[1], storage, index);
-		}
 	}
 	tlvbuf_t d = { .n = 0 };
 	tlv_u8(&d, 0x01, storage);
@@ -686,7 +683,7 @@ static int encode_number(const char *num, uint8_t *out)	/* TP-DA: len (digits), 
 	return 2 + (d + 1) / 2;
 }
 
-static char smsc[40];	/* from WMS Get SMSC Address */
+char smsc[40];	/* from WMS Get SMSC Address */
 
 /* SMSC field: length in octets (TOA + BCD), TOA, BCD digits; empty (0) when unknown */
 static int put_smsc(uint8_t *out)
@@ -785,6 +782,11 @@ static int sms_send(const char *number, const char *text)
 			memcpy(pdu + o, ud, bytes);
 			o += bytes;
 		}
+		int sl = 1 + pdu[0];	/* the TPDU without the SMSC field goes over IMS */
+		if (ims_ready() && !ims_send_tpdu(pdu + sl, o - sl)) {
+			LOG("sms: part %d/%d sent over IMS", part + 1, parts);
+			continue;
+		}
 		if (send_pdu(pdu, o))
 			return -1;
 	}
@@ -869,6 +871,8 @@ static void indication(unsigned svc, unsigned msg, const uint8_t *tlv, int tl)
 			LOG("sms: transfer-route message (%u bytes) ignored", get16(tr + 2));
 	} else if (svc == SVC_VOICE && msg == 0x002e) {
 		all_call_status(tlv, tl);
+	} else {
+		ims_indication(svc, msg, tlv, tl);
 	}
 }
 
@@ -891,6 +895,7 @@ static int find_dev(char *path, size_t sz)
 
 int main(int argc, char **argv)
 {
+	int use_ims = !getenv("TELEPHONYD_NO_IMS");
 	char path[128] = "";
 	for (int i = 1; i < argc; i++)
 		if (!strcmp(argv[i], "-u") && i + 1 < argc) {
@@ -949,12 +954,19 @@ int main(int argc, char **argv)
 	sweep_storage();
 	intr_submit();
 	double last_sweep = now();
+	if (use_ims)
+		ims_start();
 	while (!quit) {
-		struct pollfd p = { .fd = fd, .events = POLLOUT };
-		int r = poll(&p, 1, 500);
+		struct pollfd pa[16] = { { .fd = fd, .events = POLLOUT } };
+		int np = 1 + ims_fds(pa + 1, 15);
+		int r = poll(pa, np, 500);
+		struct pollfd p = pa[0];
+		if (r > 0 && np > 1)
+			ims_poll(pa + 1, np - 1);
+		ims_tick();
 		if (r > 0 && (p.revents & (POLLERR | POLLHUP | POLLNVAL)) && !intr_live)
 			usleep(200000);	/* never spin on a dead fd (ENODEV ends the loop through quit) */
-		if (r > 0 && intr_live) {
+		if (r > 0 && p.revents && intr_live) {
 			struct usbdevfs_urb *done = NULL;
 			if (ioctl(fd, USBDEVFS_REAPURBNDELAY, &done) == 0 && done) {
 				if (done->status && done->status != -ENOENT)
@@ -969,6 +981,7 @@ int main(int argc, char **argv)
 			last_sweep = now();
 		}
 	}
+	ims_stop();	/* the IMS link goes down before its mux can carry a stray frame */
 	if (quit == 2) {
 		write_kv(TMP "/status", "ready=0\nerror=modem reset\n");
 		LOG("telephonyd: modem gone, exiting");

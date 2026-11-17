@@ -131,8 +131,8 @@ call_file() {	# the iOS data-channel sequence with this APN (bbact replay format
 	echo "sleep 6000"
 	echo "01 002d 100400113d0400"		# Current Settings (IPv4, DNS, …)
 }
-ip4() {	# IPv4 TLV TT from the replay log, little endian -> a.b.c.d
-	set -- $(grep -A1 'tlv (7 bytes)' $S/call.log | grep -m1 "0000: $1 04 00")
+ip4() {	# IPv4 TLV TT from a replay log (default the data call's), little endian -> a.b.c.d
+	set -- $(grep -A1 'tlv (7 bytes)' ${2:-$S/call.log} | grep -m1 "0000: $1 04 00")
 	[ -n "$9" ] && printf '%d.%d.%d.%d' 0x$9 0x$8 0x$7 0x$6
 }
 ifs_setup() {	# once per modem boot, before any data frame can reach interface 4 (non-QMAP frames crash the modem)
@@ -176,6 +176,62 @@ call_stop() {
 	ip route del default dev qmimux0 2>/dev/null
 	log "data: off"
 }
+# ---- IMS PDN: SIO port 1 = QMAP mux 2, as iOS; on this control channel like the data call (a port bound from
+# another channel carries nothing). telephonyd's IMS client (tools/telephonyd/ims.c) reads $S/ims ----
+ims_cid= ims_if= ims_next=0
+ims_file() {
+	echo "04 002b 1202000100"		# QoS bind SIO port 1
+	echo "01 0089 0102000100"		# WDS bind SIO port 1 (= QMAP mux 2)
+	echo "04 002a 01010004"
+	echo "04 0001 10010001110300010480"
+	echo "01 004d 01010004"
+	echo "01 0003 12010001"
+	# Start Network as iOS: 0x35/0xC2/0x30 = 1, vendor TLV 0xC0 { 0x14 "ims", 0x1d 0, 0x1f 1 }, 0x11 = 0
+	echo "01 0020 35010001c201000130010001c00e00140300696d731d0100001f01000111040000000000"
+	echo "sleep 3000"
+	echo "01 002d 100400113d0400"		# Current Settings: IPv4, P-CSCF list (0x23), MTU (0x29)
+}
+mux_if() {	# netdev of QMAP mux $1
+	for d in /sys/class/net/qmimux*; do
+		[ "$(cat $d/qmap/mux_id 2>/dev/null)" = "$(printf '0x%02x' $1)" ] && { basename $d; return 0; }
+	done
+	return 1
+}
+ims_start() {
+	ims_next=$(($(cut -d. -f1 /proc/uptime) + 120))
+	ims_file > $S/ims.txt
+	$B/bbact -k replay $S/ims.txt > $S/ims.log 2>&1
+	ims_cid=$(sed -n 's/.*service 0x01 -> client \([0-9]*\).*/\1/p' $S/ims.log | head -1)
+	local ip pc mtu
+	ip=$(ip4 1e $S/ims.log)
+	set -- $(grep -m1 '0000: 23 ' $S/ims.log)	# bbact: 0000: 23 LL 00 N a b c d [a b c d]
+	[ $# -ge 10 ] && pc=$(printf '%d.%d.%d.%d' 0x${10} 0x$9 0x$8 0x$7)
+	[ $# -ge 14 ] && pc="$pc,$(printf '%d.%d.%d.%d' 0x${14} 0x${13} 0x${12} 0x${11})"
+	set -- $(grep -m1 '0000: 29 04 00' $S/ims.log)
+	[ $# -ge 7 ] && mtu=$((0x$7$6))
+	if [ -z "$ip" ] || [ -z "$pc" ]; then
+		log "ims: PDN not up (client $ims_cid)"
+		[ -n "$ims_cid" ] && $B/bbact release 1 $ims_cid > /dev/null 2>&1
+		ims_cid=
+		return 1
+	fi
+	ims_if=$(mux_if 2) || { echo 2 > $W/qmi/add_mux; ims_if=$(mux_if 2); }
+	echo 1 > /proc/sys/net/ipv6/conf/$ims_if/disable_ipv6 2>/dev/null
+	ip link set $ims_if mtu ${mtu:-1300}
+	ip addr flush dev $ims_if
+	ip addr add $ip/32 dev $ims_if
+	ip link set $ims_if up
+	for a in $(echo $pc | tr , ' '); do ip route replace $a/32 dev $ims_if src $ip; done
+	printf 'ip=%s\npcscf=%s\nmtu=%s\nif=%s\n' $ip $pc ${mtu:-1300} $ims_if > $S/ims.new && mv $S/ims.new $S/ims
+	log "ims: PDN on $ims_if, $ip, P-CSCF $pc (client $ims_cid)"
+}
+ims_stop() {
+	[ -n "$ims_cid" ] && $B/bbact release 1 $ims_cid > /dev/null 2>&1
+	[ -n "$ims_if" ] && { ip addr flush dev $ims_if 2>/dev/null; ip link set $ims_if down 2>/dev/null; }
+	rm -f $S/ims
+	ims_cid= ims_if=
+}
+
 call_alive() {
 	$Q --client-cid=$cid --client-no-release-cid --wds-get-current-settings 2>/dev/null | grep -q 'IPv4 address'
 }
@@ -247,7 +303,7 @@ poll() {
 
 wake=0
 trap 'wake=1' HUP
-trap 'log "celld: stop"; call_stop; tether_set 0; stop_helpers; $Q --dms-set-operating-mode=low-power >/dev/null 2>&1; rm -f $S/celld.pid; state=off; status; exit 0' TERM INT
+trap 'log "celld: stop"; ims_stop; call_stop; tether_set 0; stop_helpers; $Q --dms-set-operating-mode=low-power >/dev/null 2>&1; rm -f $S/celld.pid; state=off; status; exit 0' TERM INT
 
 if [ ! -d /data/baseband/Baseband ] || [ ! -f $F/cal-ios.bin ]; then
 	state=none error="no baseband firmware on /data"
@@ -261,7 +317,7 @@ while :; do
 	now=$(cut -d. -f1 /proc/uptime)
 	if [ $up = 1 ] && modem_dead; then
 		log "modem: lost (reset_det low or no cdc-wdm0)"
-		stop_helpers; up=0 cid= data=off ifs_ready=0 tether=0
+		stop_helpers; ims_stop; up=0 cid= data=off ifs_ready=0 tether=0
 		error="modem reset"
 	fi
 	if [ $up = 0 ]; then
@@ -270,6 +326,7 @@ while :; do
 		fi
 	elif ! want_radio; then
 		[ $data != off ] && call_stop
+		[ -n "$ims_cid" ] && ims_stop
 		[ $tether = 1 ] && tether_set 0
 		$Q --dms-set-operating-mode=low-power > /dev/null 2>&1
 		state=off operator= rat= label= bars=0 dbm=
@@ -288,6 +345,9 @@ while :; do
 			fi
 		elif [ $data != off ]; then
 			call_stop
+		fi
+		if [ $data = on ] && [ -z "$ims_cid" ] && [ $now -ge $ims_next ] && [ ! -f $C/ims-off ]; then
+			ims_start
 		fi
 		if want_tether && [ $data = on ]; then
 			[ $tether = 1 ] || tether_set 1
