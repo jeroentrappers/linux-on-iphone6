@@ -1,6 +1,6 @@
 #!/bin/sh
 # btup - start the Bluetooth userspace stack on the phone (after `tar -xzf bt.tgz -C /`; audioboot does both).
-# dbus-daemon (system bus) -> bluetoothd -> bluealsa (A2DP source). Idempotent: running daemons are left alone.
+# dbus-daemon (system bus) -> bluetoothd -> bluealsa (A2DP source, HFP/HSP audio gateway for calls). Idempotent: running daemons are left alone.
 # Logs: /tmp/bluetoothd.log, /tmp/bluealsad.log; dbus-daemon logs to syslog (`logread | grep dbus`).
 # Env: BTDEBUG=1 (bluetoothd -d + bluealsa debug)  BLUETOOTHD_ARGS="--noplugin=hog"  BLUEALSA_ARGS="-c SBC"
 # Needs the adapter (hci0) only for pairing/audio, not to start: with no controller the daemons idle.
@@ -65,13 +65,23 @@ else
 	wait_name org.bluez bluetoothd || { log "bluetoothd FAILED to appear on the bus; tail of /tmp/bluetoothd.log:"; tail -5 /tmp/bluetoothd.log; fail=1; }
 fi
 
+# --- SCO routing ---------------------------------------------------------------------------
+# call audio (HFP/HSP) over the HCI UART instead of the BCM4345's PCM pins: iOS wires those pins to MCA1
+# (ADT mca1/audio-bluetooth), which Linux does not drive. Vendor command Write_SCO_PCM_Int_Param (0xfc1c):
+# routing 01 = transport, then rate / frame / sync / clock as the chip reports them (02 00 01 01). The chip
+# forgets it on a reset, so it is set again whenever btup runs.
+if [ -e /sys/class/bluetooth/hci0 ]; then
+	hciconfig hci0 up 2>/dev/null
+	hcitool cmd 0x3f 0x1c 01 02 00 01 01 >/dev/null 2>&1 && log "SCO routed over HCI" || log "SCO routing FAILED"
+fi
+
 # --- bluealsa ------------------------------------------------------------------------------
 # 4.3.1 ships the daemon as `bluealsa` (renamed `bluealsad` upstream later): use whichever exists
 BA=bluealsad; command -v $BA >/dev/null 2>&1 || BA=bluealsa
 if running $BA; then
 	log "$BA already running ($(pidof $BA))"
 else
-	setsid $BA -p a2dp-source ${BTDEBUG:+--loglevel=debug} $BLUEALSA_ARGS > /tmp/bluealsad.log 2>&1 < /dev/null &
+	setsid $BA -p a2dp-source -p hfp-ag -p hsp-ag ${BTDEBUG:+--loglevel=debug} $BLUEALSA_ARGS > /tmp/bluealsad.log 2>&1 < /dev/null &
 	wait_name org.bluealsa $BA || { log "$BA FAILED to appear on the bus; tail of /tmp/bluealsad.log:"; tail -5 /tmp/bluealsad.log; fail=1; }
 fi
 # audio ahead of Orchard's animations: every bluealsa thread + its autogroup (setsid gave it its own) at nice -11
