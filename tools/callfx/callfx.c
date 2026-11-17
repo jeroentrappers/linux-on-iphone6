@@ -10,6 +10,8 @@
 // out at the far end as loud noise, amplified by its gain control), so frames without speech (SpeexDSP's VAD and a
 // level threshold, with a 300 ms hold after speech) are sent as zeros.
 #include <errno.h>
+#include <math.h>
+#include <stdbool.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdint.h>
@@ -27,6 +29,10 @@
 #define REFMAX (RATE)		/* 1 s of reference */
 #define GATE_RMS 120		/* below this (about -49 dBFS) a frame without speech is silence */
 #define HOLD 15			/* frames (300 ms) kept open after speech */
+#define REFKEEP (N * 2)		/* reference backlog kept: older samples are dropped (see main) */
+#define FAR_RMS 150		/* far end talking: reference frame above this (about -47 dBFS) */
+#define FAR_HOLD 20		/* frames (400 ms): the echo tail outlasts the far end's speech */
+#define DTALK 2.0		/* double talk: near-end output louder than this times the reference */
 
 static int16_t ref[REFMAX];
 static int nref;
@@ -113,13 +119,25 @@ int main(int argc, char **argv)
 	speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_AGC_DECREMENT, &agc_dec);
 	speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_DEREVERB, &off);
 	speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_VAD, &on);
-	int hold = 0;
+	int hold = 0, farhold = 0;
+	double farmax = 0;
+	long trimmed = 0;
 	long gated = 0;
 	int16_t mic[N], far[N], out[N];
 	long frames = 0, starved = 0;
 	while (read_full(0, mic, sizeof mic) == 0) {
 		if (rfd >= 0)
 			ref_drain(rfd);
+		/* the echo canceller needs the reference before the echo shows up in the mic (the playback and capture
+		 * buffers put the echo some 100+ ms behind the newest reference). A backlog delays the reference past the
+		 * echo, which then cannot be cancelled (heard at the far end as their own voice, garbled and boosted), so
+		 * only the newest samples are kept. */
+		if (nref > REFKEEP + N) {
+			int drop = nref - REFKEEP;
+			memmove(ref, ref + drop, (nref - drop) * 2);
+			nref -= drop;
+			trimmed++;
+		}
 		if (nref >= N) {
 			memcpy(far, ref, sizeof far);
 			memmove(ref, ref + N, (nref - N) * 2);
@@ -128,13 +146,31 @@ int main(int argc, char **argv)
 			memset(far, 0, sizeof far);
 			starved++;
 		}
+		double fe = 0;
+		for (int i = 0; i < N; i++)
+			fe += (double)far[i] * far[i];
+		fe = sqrt(fe / N);
+		if (fe > FAR_RMS)
+			farhold = FAR_HOLD;
+		if (fe > farmax)
+			farmax = fe;
 		speex_echo_cancellation(echo, mic, far, out);
 		int speech = speex_preprocess_run(pp, out);
 		double e = 0;
 		for (int i = 0; i < N; i++)
 			e += (double)out[i] * out[i];
-		if (speech && e / N > (double)GATE_RMS * GATE_RMS)
+		double ne = sqrt(e / N);
+		/* echo gate (speakerphone half duplex): while the far end talks, and for the echo tail after, the uplink
+		 * stays shut unless the near end is clearly louder than what the loudspeaker plays */
+		bool farside = farhold > 0;
+		if (farhold > 0)
+			farhold--;
+		if (farside && ne < DTALK * farmax)
+			hold = 0;
+		else if (speech && ne > GATE_RMS)
 			hold = HOLD;
+		if (!farside)
+			farmax *= 0.9;
 		if (hold > 0)
 			hold--;
 		else {
@@ -145,7 +181,7 @@ int main(int argc, char **argv)
 			break;
 		frames++;
 	}
-	fprintf(stderr, "callfx: %ld frames, %ld without reference, %ld gated\n", frames, starved, gated);
+	fprintf(stderr, "callfx: %ld frames, %ld without reference, %ld gated, reference trimmed %ld times\n", frames, starved, gated, trimmed);
 	speex_echo_state_destroy(echo);
 	speex_preprocess_state_destroy(pp);
 	return 0;
