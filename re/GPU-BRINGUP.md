@@ -457,3 +457,41 @@ iBoot reads, §8) hung the SoC on the very first read. So that PMGR block is not
 block we have not seen iOS access in the same state. Before the next on-device step: find from LLB/iBoot what
 is enabled before the first access to 0x20e01c000 (iBoot reads it at a point where LLB has already programmed
 it).
+
+### 8.2 Why `0x20e01c000` hangs with ps_gfx off, and the morning order
+**Facts [C]:**
+- Nothing in ApplePMGR (kernel) references the `0x20e01c000` block by offset. The t7000 reg-group table it builds
+  (`AppleT7000PMGR` around `0x…853bfd4`) contains no GPU entry.
+- The iBoot hand-off/quiesce path writes `0x20e01c200 = 0` (GPU DVFM disable) and `0x20e010308 = 0`.
+- That path also writes `0x80100000` to the 0x31 clock-config registers `0x20e010000 + 4*i`, polling bit 30 of each.
+  So on our boot path (iBoot → pongo → Linux), GPU DVFM is explicitly disabled at hand-off. The table contents may
+  survive.
+- iBoot reads the table while it fills the device tree, which happens before that quiesce.
+
+**Inference [M]:** the `0x20e01c000` block belongs to the GPU power or clock domain. It reads as a bus hang while
+`ps_gfx` is off, the same as the Fender would. In the first run the Fender and bridges answered once `ps_gfx` was on,
+but we never read `0x20e01c000` in that state. I could not prove from LLB which PS LLB has on when it writes the table
+(the PS registers are accessed by computed index there). This order is therefore the best-supported one, not a
+certainty.
+
+**Morning test, in order.** One step per call; stop at the first hang.
+```
+1. R32 0x20e020320                                   # ps_gfx, expect 0x300 (off)
+2. W32 0x20e020320 = (old & ~0x30f) | 0xf ; poll [7:4]==0xf (<=200 ms)     # known safe (run 1)
+3. bridges 10/11 exactly as gpuprobe 'bridges'                              # known safe (run 1)
+4. R32 0x20e01c200 ; R32 0x20e01c000 ; R32 0x20e01c010 ... 0x20e01c0f0     # NEW: table with GFX on
+   R32 0x20e010000 .. 0x20e0100c0 (step 4)           # clock-config regs iBoot reset (should be safe: same block as ISP ref clocks)
+5. only if step 4 read the table as all-zero:
+     W32 0x20e01c000+0x10*i = word[i], i=0..15       # §8.1 table (default voltages if 0x20e02a010[5:0] <= 8)
+     poll R32 0x20e005000 & (1<<25) == 0 (<=10 ms)
+     W32 0x20e005004 = R32(0x20e005004) & ~1
+     W32 0x20e005008 = R32(0x20e005008) | 0x01000000
+   (if the table is populated, skip the writes)
+6. W32 0x20e01c200 = R32(0x20e01c200) | 0x80000000   # re-enable GPU DVFM, which iBoot cleared at hand-off
+7. Fender wake (gpuprobe 'fender-wake'); then expect NEXT_STATE (0x201e01004) / CTRL to show a real transition
+8. R32 0x201000020 (CORE_REVISION), only if step 7 shows the state change
+9. power down: gpuprobe 'off'; also W32 0x20e01c200 &= ~0x80000000 before ps_gfx off
+```
+If step 4 hangs as well, GFX-on is not the prerequisite. The next candidate is the clock-config register for the GPU
+among `0x20e010000..0x20e0100c0`, which iBoot resets to `0x80100000` at hand-off. Its index and correct source are
+not yet known.

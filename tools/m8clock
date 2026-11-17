@@ -1,0 +1,21 @@
+#!/bin/sh
+# m8clock - is the M8's 32 kHz clock (PMU GPIO 11, LLB cfg 0x08 / 0x72) alive? re/M8-OSCAR.md 7.9.
+# Only PMU I2C reads, and writes LLB itself makes; never a GPIO cfg with bits 6:3 = 1000 (wedges the PMU's I2C).
+# usage: sh m8clock sample | rearm | llbclk
+I=/tmp/i2c
+rd() { $I 0 74 R $1 | tr -dc '0-9a-f' | tail -c 2; }
+case "$1" in
+sample)	# PMU GPIO input bank 0x0064, pin 11 = bit 3: a live 32 kHz output reads both 0 and 1
+	z=0; o=0; i=0
+	while [ $i -lt 300 ]; do v=$(rd 0064); [ $(( 0x$v & 8 )) = 0 ] && z=$((z+1)) || o=$((o+1)); i=$((i+1)); done
+	echo "GPIO11 (0x0064 bit3): low $z, high $o of 300 reads; cfg 0416=$(rd 0416) 0417=$(rd 0417)" ;;
+rearm)	# M8 held in reset, then LLB's GPIO 11 entries again
+	c=$(rd 040a); $I 0 74 W 040a $(printf %02x $(( 0x$c & 5 ))) >/dev/null
+	$I 0 74 W 0416 08 >/dev/null; $I 0 74 W 0417 72 >/dev/null; usleep 100000
+	echo "GPIO5 (M8 reset) cfg $(rd 040a); GPIO11 0416=$(rd 0416) 0417=$(rd 0417)" ;;
+llbclk)	# M8 held in reset, then LLB's entries right after its GPIO table, in LLB's order
+	c=$(rd 040a); $I 0 74 W 040a $(printf %02x $(( 0x$c & 5 ))) >/dev/null
+	for p in 00f0:07 0011:11 0010:24 00a4:03; do $I 0 74 W ${p%:*} ${p#*:} >/dev/null; done; usleep 100000
+	echo "00f0=$(rd 00f0) 0011=$(rd 0011) 0010=$(rd 0010) 00a4=$(rd 00a4)" ;;
+*) sed -n 3,4p "$0" ;;
+esac

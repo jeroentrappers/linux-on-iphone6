@@ -889,3 +889,52 @@ the n61 ADT has none of them; its test-mode use (kc 0x7ffb57c..0x7ffb6b8) is the
 register-access platform function. So on iOS nothing after LLB touches GPIO 11 (cfg 0x0416 = 0x08,
 0x0417 = 0x72) or 0x0028. **No PMU write to try: 0x0028 = 0x73 and GPIO 11 already match iOS.** The 32 kHz
 question stays open (probe the pad; or capture the M8 UART on iOS, 7.8).
+
+**"RTC clock didn't start (3082)" (phone, new image) and the 32 kHz source [C code, M/G meaning].**
+3082 = 0xc0a is the line argument of the first wait in fw 0x1ffc5c96 ("wait until the counter at
+0x40040000 changes, panic after 10 s", MRT/µs reference at 0x400e0008). That function runs at boot init
+and from the 0x3c clock measurement (fw 0x1ffc7450): a 10 s panic after "ready" is the 0x3c path, i.e.
+the 32 kHz counter is confirmed stopped (7.9 point 3).
+
+1. What the firmware does with the 32 kHz domain, in order (fw 0x1ffc75c6 -> 0x1ffc451c -> 0x1ffc4538):
+   `0x40043104 &= ~0xc00`; `0x40040004 (PRESET) = 0xffffffff`; wait ≤ 10 s for the counter to move
+   (logs "RTC poweron delay=%dus"); `0x40040000 = 0xffffffff`, wait ≤ 2 s for a tick; `0x40040fe8
+   (CLR_STAT) = 1`; set the "clock ok" flag 0x1ffedb7c; **then** `0x40043104[3:0] = 0xa`
+   (fw 0x1ffc4524..0x1ffc4534). Nothing checks the counter after that write, and nothing writes these
+   registers again (whole-image scan, 7.9). The block layout fits the LPC18xx map (ALARMTIMER 0x40040000,
+   CREG 0x40043000), but 0x40043104/0x4004312c are not standard UM10430 CREG offsets (CREG0 is +0x004,
+   +0x100.. are M3MEMMAP and reserved there), so this is Apple's variant. If +0x104 follows the CREG0 bit
+   layout (0 EN1KHZ, 1 EN32KHZ, 2 RESET32KHZ, 3 PD32KHZ), **0xa = EN32KHZ | PD32KHZ: 32 kHz output enabled
+   with the crystal-oscillator amplifier powered down**, i.e. the 32 kHz domain is then clocked by an
+   *external* square wave on RTCX1 (bypass), and the ticks seen before the write came from the default
+   state [G]. That matches every observation: init passes, the counter stops right after, iOS keeps
+   running with the same firmware. (0x4004312c bits 2/3 belong to the PLL reference selection,
+   fw 0x1ffc44f8 / 0x1ffc4dfe, and are not used by the 32 kHz path.)
+2. OSCAR1_CLK32 in the kext is the CPU's `function-oscar1_clock` (object +0xd0). Cold power-up and power-down
+   only call it when the ADT has it (kc 0x84abaac `cbz x0` and 0x84abbe0 `cbz x0`); n61 has no such
+   property, so on iOS the kext does **nothing** for the 32 kHz clock: it is not mapped to oscar_power1/2
+   or sensor_power. Whatever feeds RTCX1 on n61 is outside the Oscar driver: the PMU's GPIO 11 (LLB cfg
+   0x08, alternate function; name "OSCAR_CLK32K" in patch 0096) is the only candidate found [M].
+3. Retention: on LPC18xx parts the ALARMTIMER/RTC domain is not reset by the chip's reset pin, only by its
+   own supply POR or RESET32KHZ; the firmware never sets RESET32KHZ and rewrites bits 3:0 at every boot, so
+   retention changes nothing in the configuration. On iOS the M8 is cold-booted seconds after LLB enabled
+   ldo16/ldo18 and GPIO 11, as on Linux. Nothing in the code depends on rail order or a wait before
+   upload; the requirement after init is a live 32.768 kHz signal on the M8's 32 kHz input [M].
+
+Host steps for the morning, most likely first (PMU = D2186 at I2C 0x74, 16-bit register addresses):
+
+1. **Is PMU GPIO 11 toggling?** Sample its pad level through the input bank (one bit per pin from 0x63:
+   pin 11 = register 0x0064 bit 3): read 0x0064 a few hundred times (`/tmp/i2c 0 74 R 0064` in a loop);
+   a 32 kHz clock shows both 0 and 1 in bit 3, a dead output shows a constant. (Assumes the input bank
+   reflects pins configured as outputs, as for GPIO5.) Constant -> step 2; toggling -> step 4.
+2. **Re-arm the GPIO 11 function** with the M8 in reset (0x040a = cfg & 0x05): write 0x0416 = 0x08 again,
+   then 0x0417 = 0x72 (LLB's pair), wait 100 ms, recheck step 1, then boot the M8. Do not write values
+   with bits 6:3 = 1000 (patch 0096 wedge).
+3. If it still does not toggle: compare the D2186's clock-related LLB entries outside the GPIO table
+   (0x00f0 = 07, 0x0011 = 11, 0x0010 = 24, 0x00a4 = 03, written right after the GPIO table by LLB 0xb710
+   from 0x2694c) against Linux once more and rewrite them in that order with the M8 in reset; then step 1.
+4. If GPIO 11 toggles but the M8 clock is still stopped: the signal does not reach the M8 (another source
+   on the board); probe the M8 side. Boot with the M8 held in reset ≥ 2 s after the clock check to
+   exclude start-up timing, and keep ldo16/ldo18 always on (never cycle them; only GPIO5 and ldo4).
+5. Verification without risk: two time syncs 1 s apart must differ by ≈ 10⁶ in the 0xc5 u64; only then
+   send 0x3c (it hangs or panics with "RTC clock didn't start" while the clock is dead).

@@ -1,7 +1,9 @@
 #!/bin/sh
 # gpuprobe - first GPU power-up on the iPhone 6 (re/GPU-BRINGUP.md section 5), one step per call so a hang
 # pins the step. Needs /tmp/devmem. Every poll is bounded.
-# usage: sh gpuprobe pmgr | bridges | fender-read | fender-wake | id | off
+# usage: sh gpuprobe pmgr | bridges | table | table-write | dvfs-on | fender-read | fender-wake | id | off
+# Order (re/GPU-BRINGUP.md 8.2): pmgr, bridges, table (read, GFX on), [table-write if all zero], dvfs-on,
+# fender-wake, then id ONLY if fender-wake showed a real transition.
 D=/tmp/devmem
 r() { $D $1 | sed 's/.*: //'; }
 case "$1" in
@@ -17,6 +19,20 @@ bridges)	# ApplePMGR::_configureBridge: bridge 10 then bridge 11 (ADT pmgr bridg
 		007c7c01 00797901 00797901 007c7c01 006c6901 00797901 00797901 00797901; do
 		$D $(printf 0x%x $((0x201f80000 + o))) 0x$v >/dev/null; o=$((o + 4)); done
 	echo "bridge10 +18 $(r 0x201f00018); bridge11 +00 $(r 0x201f80000) +7c $(r 0x201f8007c)" ;;
+table)	# PMGR GPU perf table + DVFS control + clock configs, read with ps_gfx on (it hung with GFX off)
+	for i in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do printf "%s " $(r 0x20e01c${i}0); done; echo
+	echo "dvfs 0x20e01c200 $(r 0x20e01c200) 0x20e01c300 $(r 0x20e01c300) pll5 $(r 0x20e005000) $(r 0x20e005004) $(r 0x20e005008) rev 0x20e02a010 $(r 0x20e02a010)" ;;
+table-write)	# LLB's table with the default voltages (only valid if 0x20e02a010[5:0] <= 8), then LLB's PLL steps
+	rev=$(r 0x20e02a010); [ $(( rev & 0x3f )) -le 8 ] || { echo "chip rev field $(( rev & 0x3f )) > 8: fused voltages needed, not writing"; exit 1; }
+	i=0; for w in 0 0x6036d063 0x7024b021 0x9027d031 0x6036d067 0x7024b023 0x9027d033 0 0 0 0 0 0 0 0 0; do
+		$D $(printf 0x%x $((0x20e01c000 + 16 * i))) $w >/dev/null; i=$((i+1)); done
+	i=0; while [ $i -lt 10 ]; do [ $(( $(r 0x20e005000) & (1 << 25) )) = 0 ] && break; usleep 1000; i=$((i+1)); done
+	v=$(r 0x20e005004); $D 0x20e005004 $(printf 0x%x $(( v & ~1 ))) >/dev/null
+	v=$(r 0x20e005008); $D 0x20e005008 $(printf 0x%x $(( v | 0x01000000 ))) >/dev/null
+	echo "table written; pll5 $(r 0x20e005000) $(r 0x20e005004) $(r 0x20e005008)" ;;
+dvfs-on)	# undo iBoot's hand-off: GPU DVFS enable
+	v=$(r 0x20e01c200); $D 0x20e01c200 $(printf 0x%x $(( v | 0x80000000 ))) >/dev/null
+	echo "dvfs 0x20e01c200 $v -> $(r 0x20e01c200)" ;;
 fender-read)
 	echo "fender +0 $(r 0x201e00000) +1000 $(r 0x201e01000) +14 $(r 0x201e00014)" ;;
 fender-wake)	# ProbeConfig::powerOn: empty script, timer sleep control, perf state 1, wait for bit4 to clear
@@ -25,7 +41,8 @@ fender-wake)	# ProbeConfig::powerOn: empty script, timer sleep control, perf sta
 	usleep 10; echo "perf ctl $(r 0x201e01000) after $i ms; fender +0 $(r 0x201e00000) next $(r 0x201e01004)" ;;
 id)	v=$(r 0x201000020); c=$(r 0x201000018)
 	echo "CORE_REVISION $v (major $(( (v >> 16) & 0xff )) minor $(( (v >> 8) & 0xff )) maint $(( v & 0xff ))), CORE_ID $c (cores $(( (c >> 8) & 0xff )))" ;;
-off)	$D 0x201e01000 0x10 >/dev/null
+off)	v=$(r 0x20e01c200); $D 0x20e01c200 $(printf 0x%x $(( v & ~0x80000000 ))) >/dev/null
+	$D 0x201e01000 0x10 >/dev/null
 	i=0; while [ $i -lt 100 ]; do v=$(r 0x201e01000); [ $(( v & 0x10 )) = 0 ] && break; usleep 1000; i=$((i+1)); done
 	o=$(r 0x20e020320); $D 0x20e020320 $(printf 0x%x $(( o & ~0x30f ))) >/dev/null; usleep 2000
 	echo "fender off after $i ms; ps_gfx $(r 0x20e020320)" ;;
