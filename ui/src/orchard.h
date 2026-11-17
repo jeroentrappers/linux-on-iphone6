@@ -380,6 +380,10 @@ bool music_playing(void);
 const char *music_title(void);	/* NULL when nothing is loaded */
 const char *music_artist(void);
 void music_toggle(void);
+/* torch.c: the rear flash as a torch (state = what was asked for; it goes off again if the ISP refused) */
+void torch_set(bool on);
+bool torch_on(void);
+void torch_toggle(void);
 void music_next(void);
 void music_prev(void);
 void term_run(const char *cmd);	/* open the Terminal and run cmd in its shell */
@@ -657,6 +661,9 @@ static inline lv_obj_t *text(lv_obj_t *parent, const char *s, lv_font_t *f, uint
 #define G_TRASH "\xef\x87\xb8"
 #define G_INFO "\xef\x84\xa9"
 #define G_BATTERY "\xef\x89\x80"
+#define G_FLASHLIGHT "\xf3\xb0\x89\x84"	/* md-flashlight: Control Center torch */
+#define G_FLASHLIGHT_OFF "\xf3\xb0\x89\x85"	/* md-flashlight-off */
+#define G_FLASH "\xf3\xb0\x89\x81"	/* md-flash */
 #define G_HAND "\xef\x82\xa6"
 #define G_KEYBOARD "\xef\x84\x9c"
 #define G_IMAGE "\xef\x80\xbe"

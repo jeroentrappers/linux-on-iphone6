@@ -1,6 +1,6 @@
 /* Control Center (iOS 18 grid, solid fills instead of glass, on the blurred wallpaper):
  * connectivity + Now Playing platters, tall brightness / volume sliders, round toggles
- * (lock, haptics, Terminal, Calculator, Timer, Settings, Low Power Mode), live CPU / memory tile, power menu.
+ * (lock, haptics, Terminal, Calculator, Timer, Settings, Low Power Mode, Focus, torch), live CPU / memory tile, power menu.
  * Pull down from the top zone to open (the panel follows the finger and settles on release);
  * tap empty space, drag it back up or press Home to close. */
 #include <stdio.h>
@@ -13,6 +13,7 @@
 #define Y(r) (150 + (r) * (U + GAP))
 #define SPAN(n) ((n) * U + ((n) - 1) * GAP)
 
+static lv_obj_t *c_torch;
 static lv_obj_t *cc, *c_air, *c_cell, *c_wifi, *c_bt, *c_bt_dot, *c_dnd, *c_haptic, *c_timer, *c_lpm, *np_title, *np_artist, *np_play, *np_ctl;
 static lv_obj_t *br_tile, *br_fill, *vol_tile, *vol_fill, *info;
 static bool is_open;
@@ -140,6 +141,15 @@ static void cell_event(lv_event_t *e)
 		ui_haptic_tap();
 		cc_tick();
 	}
+}
+
+/* the rear flash as a torch (torch.c): the button shows what was asked for at once */
+static void toggle_torch(lv_event_t *e)
+{
+	(void)e;
+	torch_toggle();
+	ui_haptic_tap();
+	cc_tick();
 }
 
 static void toggle_dnd(lv_event_t *e)
@@ -409,6 +419,7 @@ void cc_tick(void)
 		lv_obj_add_flag(c_bt_dot, LV_OBJ_FLAG_HIDDEN);
 	circle_set(c_dnd, prefs_int("dnd", 0), pal.indigo, tile);
 	circle_set(c_haptic, sys_haptics_enabled, pal.tint, tile);
+	circle_set(c_torch, torch_on(), pal.tint, tile);
 	circle_set(c_lpm, power_lpm(), pal.yellow, tile);
 
 	int left;
@@ -532,6 +543,7 @@ void cc_create(void)
 	c_lpm = circle(cc, X(0), Y(5), U, tile, G_BATTERY, NULL, NULL);
 	lv_obj_add_event_cb(c_lpm, lpm_event, LV_EVENT_ALL, NULL);
 	c_dnd = circle(cc, X(1), Y(5), U, tile, G_MOON, toggle_dnd, NULL);	/* Focus: its own round toggle */
+	c_torch = circle(cc, X(2), Y(5), U, tile, G_FLASHLIGHT, toggle_torch, NULL);
 
 	br_tile = tall_slider(X(2), G_SUN_FILL, &br_fill);	/* as Settings: the outline sun looked like the gear */
 	vol_tile = tall_slider(X(3), G_VOLUME, &vol_fill);

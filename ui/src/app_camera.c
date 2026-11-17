@@ -1,5 +1,5 @@
 /* Camera: iOS-style photo camera on the A8 ISP (/dev/isp0, BRIEF-CAMERA-STREAM.md v1).
- * Top bar (flash placeholder + filters: Original / Warm / Vivid, cam_lut.c), the 3:4 viewfinder (sensor frames turned upright and cover-scaled to
+ * Top bar (flash button = the torch, torch.c + filters: Original / Warm / Vivid, cam_lut.c), the 3:4 viewfinder (sensor frames turned upright and cover-scaled to
  * 750 × 1000 by the camera thread, cam_dev.c / cam_conv.c; this file only swaps finished frames into one lv_image
  * and invalidates it), the mode strip (PHOTO; VIDEO greyed), shutter, last-photo thumbnail, front /
  * rear flip. Shutter = a photo saved as a JPEG in $ORCHARD_DATA/Photos (cam_save.c) + a black blink + a tap: a
@@ -50,7 +50,8 @@ void lv_image_cache_drop(const void *src);	/* LVGL, only in its private headers 
 #define G_DELETE "\xf3\xb0\x86\xb4"	/* md-delete */
 
 static lv_obj_t *root, *vf_img, *blink, *msg, *msg_title, *msg_text, *msg_btn, *shutter, *thumb_box, *thumb_img;
-static lv_obj_t *flip_btn;
+static lv_obj_t *flip_btn, *torch_lbl;
+static bool torch_shown;
 static lv_timer_t *tm;
 static uint32_t tm_period;
 static lv_image_dsc_t vf_dsc, thumb_dsc;
@@ -487,6 +488,25 @@ static void fs_open(void)
 	fs_refresh();
 }
 
+/* the flash button: the torch on / off (front camera too: the light is on the back either way) */
+static void torch_show(void)
+{
+	bool on = torch_on();
+	if (!torch_lbl || on == torch_shown)
+		return;
+	torch_shown = on;
+	lv_label_set_text(torch_lbl, on ? G_FLASH : G_FLASH_OFF);
+	lv_obj_set_style_text_color(torch_lbl, C(on ? pal.yellow : WHITE), 0);
+}
+
+static void torch_cb(lv_event_t *e)
+{
+	(void)e;
+	ui_haptic_tap();
+	torch_toggle();
+	torch_show();
+}
+
 static void fl_cb(lv_event_t *e)
 {
 	(void)e;
@@ -528,8 +548,13 @@ static lv_obj_t *label_at(lv_obj_t *p, const char *s, lv_font_t *f, uint32_t c, 
 
 static void build_chrome(void)
 {
-	/* top: flash (a placeholder until the ISP has one) + filters */
-	label_at(root, G_FLASH_OFF, font(F_MONO, 44), WHITE, 64, STATUS_H + 40);
+	/* top: the rear flash as a torch (torch.c, shared with Control Center; yellow while on) + filters */
+	torch_shown = torch_on();
+	torch_lbl = label_at(root, torch_shown ? G_FLASH : G_FLASH_OFF, font(F_MONO, 44),
+			     torch_shown ? pal.yellow : WHITE, 64, STATUS_H + 40);
+	lv_obj_add_flag(torch_lbl, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_ext_click_area(torch_lbl, 28);
+	lv_obj_add_event_cb(torch_lbl, torch_cb, LV_EVENT_CLICKED, NULL);
 	build_filters();
 	/* mode strip: PHOTO under the shutter, VIDEO greyed out to its left */
 	lv_obj_t *ph = label_at(root, "PHOTO", font(F_TEXT_SEMI, 26), pal.yellow, SCR_W / 2, BOT_Y + 30);
@@ -586,6 +611,7 @@ static void tick(lv_timer_t *t)
 		return;
 	bool want = wanted();
 	cam_run(want);
+	torch_show();	/* Control Center may have switched it, or the ISP refused */
 	/* a finished photo: its thumbnail (cam_dev made it from the frame) */
 	char path[256], why[160];
 	int res = cam_dev_capture_result(path, sizeof(path), thumb_px, why, sizeof(why));
@@ -949,7 +975,7 @@ static void cam_close(void)
 		lv_timer_delete(tm);
 	tm = NULL;
 	focus_close();
-	root = vf_img = blink = msg = msg_title = msg_text = msg_btn = shutter = thumb_box = thumb_img = flip_btn = fl_btn = NULL;
+	root = vf_img = blink = msg = msg_title = msg_text = msg_btn = shutter = thumb_box = thumb_img = flip_btn = fl_btn = torch_lbl = NULL;
 }
 
 const app_t app_camera = { .name = "Camera", .glyph = "\xef\x80\xb0", .icon = IC_DARK, .open = cam_open,

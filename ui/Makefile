@@ -12,7 +12,7 @@ SYSROOT := $(abspath ../var/sysroot)
 
 LV_SRC  := $(shell find $(LVGL)/src -name '*.c')
 VT_SRC  := $(wildcard $(VTERM)/src/*.c)
-COMMON  := src/main.c src/shell.c src/home.c src/lock.c src/cc.c src/switcher.c src/input.c src/kbd.c \
+COMMON  := src/main.c src/shell.c src/home.c src/lock.c src/cc.c src/torch.c src/switcher.c src/input.c src/kbd.c \
            src/ui.c src/prefs.c src/fonts.c src/sys.c src/theme.c src/bt.c src/wifi.c src/cell.c src/tailscale.c src/apfs.c \
            src/app_terminal.c src/app_settings.c src/app_calc.c src/app_music.c src/app_clock.c \
            src/app_notes.c src/app_files.c \

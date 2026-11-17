@@ -61,3 +61,14 @@ struct isp_focus {
 #define ISP_FOCUS_QUERY 4	/* nothing sent (except F_AE): read the lens position */
 #define ISP_FOCUS_F_AE 0x1	/* also meter exposure on the window */
 #define ISP_IOC_FOCUS _IOWR('I', 0x20, struct isp_focus)
+
+/* minor 2: the rear flash as a torch, through the ISP fw; works without a stream (the ISP is booted
+ * while /dev/isp0 is open). level 0 = off, 1..5; split -1 = keep, 0..100 = % on LED2. */
+struct isp_torch {
+	__u32 level;
+	__s32 split;
+	__u16 led1_ma, led2_ma;	/* out: fw-reported currents */
+	__u32 fw_status;
+	__u32 reserved[2];
+};
+#define ISP_IOC_TORCH _IOWR('I', 0x21, struct isp_torch)
