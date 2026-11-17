@@ -373,3 +373,22 @@ switches a rail and sends no firmware.
 Sources (public): Wikipedia "Apple motion coprocessors"; TechInsights and iFixit iPhone 6 teardowns
 (LPC18B1, InvenSense 6-axis, AKM 8963); MacRumors 2014-09-26 "iPhone 6 and 6 Plus equipped with two
 accelerometers" (BMA280 + InvenSense). No public write-up of the Oscar boot or ICPA protocol was found.
+
+## 6. First on-device results (2026-11-17, n61)
+
+- `oscarprobe read`: rails as iBoot left them, all on (PMU 0x0085 = 0x35: ldo16 + ldo18; 0x0082 = 0xbe: ldo4).
+  PMU GPIO5 cfg 0x040a = 0x01, so the M8 sat **in reset** (level low) under Linux.
+- `oscarprobe sync`: GPIO5 pulsed low 1 ms then high (cfg 0x03), first 64 x 0x80 burst answered with a single
+  `?` (0x3f). UART8 at 1,500,000 8N1, no flow control, as derived. [verified]
+- `oscarprobe boot` with coremotion-oscar2-iphone7.image: `OK\r\n`, then log packets and a 0xc0 report. The
+  firmware (build "Nov 9 2020", target oscar-iphone7) probes and finds all four sensors:
+  accel ID 0xfb (BMA280), gyro ID 0x90 rev 7 (MPU-6700 class), compass ID 0x48 (AK8963), baro ID 0x58 (BMP280).
+  The other probes (BMI162, HSCDTD601A, ...) fail as expected for n61. [verified]
+- **RX overruns**: 43 of 810 received bytes were lost (`oe:43` in /proc/tty/driver/s3c2410_serial). The
+  16-byte FIFO with interrupt-driven RX does not keep up at 1.5 Mbaud; iOS uses DMA. Needed before streaming
+  sensor data: DMA, a lower rate after boot (if the firmware can switch, see the IRC clock command 0x3c), or
+  RX FIFO trigger / IRQ latency tuning.
+- **Header mismatch**: every packet from the M8 starts `49 00 43 50 41 <type> ...` ("I", 0x00, "CPA"), not
+  plain "ICPA". The same extra byte at the same offset in every packet is not an overrun artefact (overruns
+  drop bytes). The ping built as `49 43 50 41 00 0e ...` got **no reply**. Next: re-derive the frame header
+  from the kext's send/receive code before sending anything else.
