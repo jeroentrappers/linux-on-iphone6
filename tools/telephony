@@ -6,6 +6,8 @@
 #   telephony dial NUMBER          voice call (no audio routing on Linux yet)
 #   telephony answer | hangup      the current call
 #   telephony dtmf DIGITS          tones in the current call
+#   telephony route speaker|earpiece   call audio output (hw:0,0 speaker / the codec)
+#   telephony mute on|off          microphone into the call
 #   telephony call | status        current call / daemon status
 O=/tmp/telephony/outbox
 req() {	# atomic: written as .tmp, then renamed (telephonyd skips *.tmp)
@@ -17,7 +19,9 @@ send) [ $# -ge 3 ] || { echo "usage: telephony send NUMBER TEXT" >&2; exit 2; };
 dial) [ -n "$2" ] || { echo "usage: telephony dial NUMBER" >&2; exit 2; }; req "$(printf 'dial\n%s' "$2")" ;;
 answer|hangup) req "$1" ;;
 dtmf) req "$(printf 'dtmf\n%s' "$2")" ;;
+route) case $2 in speaker|earpiece) req "$(printf 'route\n%s' "$2")" ;; *) echo "usage: telephony route speaker|earpiece" >&2; exit 2 ;; esac ;;
+mute) case $2 in on|off) req "$(printf 'mute\n%s' "$2")" ;; *) echo "usage: telephony mute on|off" >&2; exit 2 ;; esac ;;
 call) cat /tmp/telephony/call 2>/dev/null ;;
 status) cat /tmp/telephony/status 2>/dev/null || echo "ready=0" ;;
-*) sed -n '5,10s/^# //p' "$0" >&2; exit 2 ;;
+*) sed -n '5,12s/^# //p' "$0" >&2; exit 2 ;;
 esac

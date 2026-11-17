@@ -7,7 +7,8 @@
  * Here too: the per-conversation read / cleared marks (data_dir()/messages-state: NUMBER \t READ_MS \t CLEARED_MS — a
  * deleted conversation is hidden up to that time, telephonyd's log is never rewritten), the banners for new messages
  * and missed calls, and the call screen: a full-screen sheet on the overlay layer (above the lock screen), for every
- * call whichever app started it. No call audio on Linux yet (MCA3 PCM path): the sheet says so while connected.
+ * call whichever app started it. Call audio: telephonyd bridges the modem's PCM (MCA3) to the loudspeaker and the
+ * mics; the sheet's speaker / mute buttons send `telephony route` / `telephony mute` (the earpiece is not driven yet).
  * Previews: fake conversations + call log, sends "go out" after a second, a dialled call is answered after 3 s
  * (ORCHARD_TEL=incoming|active starts with that call; =real reads ORCHARD_TEL_DATA (default /data/telephony),
  * ORCHARD_TEL_RUN (/tmp/telephony) and runs ORCHARD_TELEPHONY (/usr/sbin/telephony)). */
@@ -489,6 +490,10 @@ static void read_call(void)
 			n.since = atoll(eq);
 		else if (!strcmp(line, "connected"))
 			n.connected = atoll(eq);
+		else if (!strcmp(line, "route"))
+			n.speaker = !strcmp(eq, "speaker");
+		else if (!strcmp(line, "muted"))
+			n.muted = atoi(eq) != 0;
 	}
 	if (f)
 		fclose(f);
@@ -667,6 +672,20 @@ void tel_hangup(void)
 
 void tel_dtmf(const char *digits) { run("dtmf", digits, NULL); }
 
+void tel_set_speaker(bool on)
+{
+	call.speaker = on;	/* shown at once; telephonyd's call file confirms */
+	cs_update();
+	run("route", on ? "speaker" : "earpiece", NULL);
+}
+
+void tel_set_mute(bool on)
+{
+	call.muted = on;
+	cs_update();
+	run("mute", on ? "on" : "off", NULL);
+}
+
 void tel_thread_delete(const char *number)
 {
 	struct mark *m = mark_get(number, true);
@@ -732,7 +751,7 @@ void tel_fmt_time(char *b, int n, long long ms, bool full)
 /* ---------- call screen ---------- */
 #define CS_BTN 156
 static lv_obj_t *cs, *cs_name, *cs_state, *cs_note, *cs_grid, *cs_pad, *cs_end, *cs_accept, *cs_decline, *cs_hide;
-static lv_obj_t *cs_lbl_accept, *cs_lbl_decline;
+static lv_obj_t *cs_lbl_accept, *cs_lbl_decline, *cs_btn[3];
 static char cs_digits[40];
 static bool cs_padded;
 static uint32_t cs_ended_at;
@@ -742,6 +761,7 @@ static void cs_close(void)
 	if (cs)
 		lv_obj_delete(cs);
 	cs = cs_name = cs_state = cs_note = cs_grid = cs_pad = cs_end = cs_accept = cs_decline = cs_hide = NULL;
+	cs_btn[0] = cs_btn[1] = cs_btn[2] = NULL;
 	cs_lbl_accept = cs_lbl_decline = NULL;
 	cs_digits[0] = 0;
 	cs_padded = false;
@@ -774,6 +794,10 @@ static void cs_grid_click(lv_event_t *e)
 	int k = (intptr_t)lv_event_get_user_data(e);
 	if (k == 1)
 		cs_pad_show(true);
+	else if (k == 0)
+		tel_set_mute(!call.muted);
+	else if (k == 2)
+		tel_set_speaker(!call.speaker);
 }
 
 static void cs_hide_click(lv_event_t *e) { (void)e; cs_pad_show(false); }
@@ -841,14 +865,10 @@ static void cs_build(void)
 	static const char *gn[] = { "mute", "keypad", "speaker" };
 	for (int i = 0; i < 3; i++) {
 		lv_obj_t *b = cs_button(cs_grid, SCR_W / 2 + (i - 1) * 230, 0, gl[i], 0x5a5a5e, 0xffffff, gn[i], NULL);
-		if (i != 1) {
-			lv_obj_set_style_opa(b, LV_OPA_40, 0);
-			lv_obj_set_style_opa(lv_obj_get_child(cs_grid, lv_obj_get_index(b) + 1), LV_OPA_40, 0);
-		} else {
-			lv_obj_add_event_cb(b, cs_grid_click, LV_EVENT_CLICKED, (void *)1);
-		}
+		lv_obj_add_event_cb(b, cs_grid_click, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+		cs_btn[i] = b;
 	}
-	cs_note = text(cs, "No call audio on Linux yet", font(F_TEXT, 26), 0xb0b0b6);
+	cs_note = text(cs, "Earpiece not available yet: on speaker", font(F_TEXT, 26), 0xb0b0b6);
 	lv_obj_set_width(cs_note, SCR_W);
 	lv_obj_set_style_text_align(cs_note, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_set_pos(cs_note, 0, 930);
@@ -942,7 +962,14 @@ static void cs_update(void)
 	show(cs_grid, !ringing && !cs_padded);
 	show(cs_pad, !ringing && cs_padded);
 	show(cs_hide, !ringing && cs_padded);
-	show(cs_note, call.state == CALL_ACTIVE && !cs_padded);
+	show(cs_note, call.state == CALL_ACTIVE && !cs_padded && !call.speaker);
+	for (int i = 0; i < 3; i += 2) {
+		bool on = i == 0 ? call.muted : call.speaker;
+		if (!cs_btn[i])
+			continue;
+		lv_obj_set_style_bg_color(cs_btn[i], C(on ? 0xffffff : 0x5a5a5e), 0);
+		lv_obj_set_style_text_color(lv_obj_get_child(cs_btn[i], 0), C(on ? 0x1c1c1e : 0xffffff), 0);
+	}
 }
 
 /* ---------- timer ---------- */

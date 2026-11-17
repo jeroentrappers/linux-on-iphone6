@@ -33,6 +33,14 @@ extern char smsc[40];
 void msg_append(const char *dir, const char *number, const char *status, const char *text, long long when);
 int deliver_pdu(const uint8_t *pdu, int n);	/* SMS-DELIVER with the SMSC prefix: decoded, stored, logged */
 
+/* callaudio.c */
+void callaudio_state(int connected);	/* the call is connected / not: bridge + modem audio events */
+void callaudio_route_set(const char *route);	/* "speaker" | "earpiece" */
+void callaudio_mute(int on);
+void callaudio_reap(void);
+const char *callaudio_route(void);
+int callaudio_muted(void);
+
 /* ims.c */
 void ims_start(void);			/* after the modem clients are up: bearer + registration (retried) */
 void ims_stop(void);			/* de-register, SAs and the IMS link down */

@@ -17,7 +17,7 @@ $APK --arch aarch64 --root $R --initdb --usermode --no-scripts \
 	-X $REPO/main -X $REPO/community \
 	add alsa-lib alsa-utils mpg123 >/dev/null
 
-BINS="usr/bin/aplay usr/bin/arecord usr/bin/amixer usr/bin/mpg123 usr/lib/libasound.so.2 usr/lib/libmpg123.so.0"
+BINS="usr/bin/aplay usr/bin/arecord usr/bin/amixer usr/bin/alsaloop usr/bin/mpg123 usr/lib/libasound.so.2 usr/lib/libmpg123.so.0"
 # libasound's configuration: without alsa.conf there is no "default" PCM
 DATA=$(cd $R && find usr/share/alsa \( -path "*/ucm*" -prune \) -o \( -type f -o -type l \) -print | sort)	# minus the UCM profiles (not used)
 

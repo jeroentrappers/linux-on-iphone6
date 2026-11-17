@@ -556,10 +556,13 @@ static void sweep_storage(void)	/* messages that arrived while nobody listened *
 }
 
 /* ---------------- calls ---------------- */
+static char cur_dir[4];	/* "mo" / "mt" of the current call */
+
 static const char *call_state_name(int s)
 {
 	switch (s) {
-	case 1: case 10: return "dialing";
+	case 1: return "dialing";
+	case 10: return !strcmp(cur_dir, "mt") ? "incoming" : "dialing";	/* setup */
 	case 2: case 7: return "incoming";
 	case 3: return "active";
 	case 4: case 5: return "alerting";
@@ -569,7 +572,7 @@ static const char *call_state_name(int s)
 	}
 }
 static int cur_id, cur_state;
-static char cur_number[48], cur_dir[4];
+static char cur_number[48];
 static long long cur_since, cur_connected;
 
 static void call_log(const char *dir, const char *number, long long start, long long connected)
@@ -585,9 +588,9 @@ static void call_log(const char *dir, const char *number, long long start, long 
 static void write_call(void)
 {
 	char b[256];
-	snprintf(b, sizeof b, "state=%s\nid=%d\nnumber=%s\ndirection=%s\nsince=%lld\nconnected=%lld\n",
+	snprintf(b, sizeof b, "state=%s\nid=%d\nnumber=%s\ndirection=%s\nsince=%lld\nconnected=%lld\nroute=%s\nmuted=%d\n",
 		 cur_state ? call_state_name(cur_state) : "idle", cur_id, cur_number, cur_dir, cur_since / 1000,
-		 cur_connected / 1000);
+		 cur_connected / 1000, callaudio_route(), callaudio_muted());
 	write_kv(TMP "/call", b);
 }
 
@@ -624,7 +627,9 @@ static void all_call_status(const uint8_t *tlv, int tl)
 			snprintf(cur_number, sizeof cur_number, "%s", number);
 		if (state == 3 && !cur_connected)
 			cur_connected = epoch_ms();
+		callaudio_state(state == 3 || state == 6);	/* conversation or held: the audio path is up */
 		if (state == 9) {	/* end */
+			callaudio_state(0);
 			call_log(!strcmp(cur_dir, "mt") ? (cur_connected ? "in" : "missed") : "out", cur_number, cur_since,
 				 cur_connected);
 			LOG("call %d ended (%s %s)", id, cur_dir, cur_number);
@@ -820,6 +825,12 @@ static void do_request(const char *path)
 		tlvbuf_t t = { .n = 0 };
 		tlv_u8(&t, 0x01, cur_id);
 		voice_cmd(!strcmp(cmd, "answer") ? 0x0022 : 0x0021, &t, cmd);
+	} else if (!strcmp(cmd, "route") && a1) {
+		callaudio_route_set(a1);
+		write_call();
+	} else if (!strcmp(cmd, "mute") && a1) {
+		callaudio_mute(!strcmp(a1, "on"));
+		write_call();
 	} else if (!strcmp(cmd, "dtmf") && a1 && cur_id) {
 		uint8_t b[64];
 		int l = strlen(a1) < 60 ? strlen(a1) : 60;
@@ -1001,12 +1012,14 @@ int main(int argc, char **argv)
 			}
 		}
 		pump(0, 0, 0, NULL, 0);	/* indications (also as the fallback when the URB failed) */
+		callaudio_reap();
 		outbox();
 		if (now() - last_sweep > 300) {	/* belt and braces: anything stored without an indication */
 			sweep_storage();
 			last_sweep = now();
 		}
 	}
+	callaudio_state(0);
 	ims_stop();	/* the IMS link goes down before its mux can carry a stray frame */
 	if (quit == 2) {
 		write_kv(TMP "/status", "ready=0\nerror=modem reset\n");

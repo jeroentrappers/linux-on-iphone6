@@ -534,7 +534,7 @@ typedef struct tel_msg {
 enum tel_ckind { TC_IN, TC_OUT, TC_MISSED };
 typedef struct tel_rec { long long when; enum tel_ckind kind; char number[32]; int secs; } tel_rec_t;
 enum tel_cstate { CALL_IDLE, CALL_DIALING, CALL_ALERTING, CALL_INCOMING, CALL_ACTIVE, CALL_HELD, CALL_ENDING };
-typedef struct tel_call { enum tel_cstate state; char number[32]; bool mt; long long since, connected; } tel_call_t;
+typedef struct tel_call { enum tel_cstate state; char number[32]; bool mt, speaker, muted; long long since, connected; } tel_call_t;
 void tel_init(void);			/* main.c, once */
 bool tel_ready(void);			/* telephonyd up and the modem's WMS + VOICE clients open */
 int tel_messages(const tel_msg_t **list);	/* oldest first, includes outgoing messages still being sent */
@@ -545,6 +545,8 @@ void tel_dial(const char *number);	/* call screen comes up at once */
 void tel_answer(void);
 void tel_hangup(void);
 void tel_dtmf(const char *digits);
+void tel_set_speaker(bool on);	/* call audio on the loudspeaker (else the earpiece, once Linux drives it) */
+void tel_set_mute(bool on);
 void tel_listen(void (*cb)(void), bool on);	/* messages / log / call changed */
 bool tel_same_number(const char *a, const char *b);	/* +32 495 … = 0495 … (last 9 digits) */
 long long tel_thread_read(const char *number);	/* last time (ms) this conversation was read */
