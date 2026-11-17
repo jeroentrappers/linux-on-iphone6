@@ -98,11 +98,15 @@ static pid_t loop(const char *cap, const char *fx, const char *play, const char 
 		if (fd >= 0)
 			dup2(fd, 1), dup2(fd, 2);
 		/* arecord | aplay: each side's plug layer converts to 8 kHz mono (Alpine's alsaloop has no resampler) */
+		/* experiment: /data/telephony/ul-swap byte-swaps the uplink (the data is LE, aplay is told BE, so its plug
+		 * layer swaps) - the far end hears quiet input about 48 dB (= x256) too loud, as if the modem took the
+		 * samples' bytes the other way round */
+		const char *pf = !strcmp(play, MODEM_PCM) && !access("/data/telephony/ul-swap", F_OK) ? "S16_BE" : "S16_LE";
 		char cmd[400];
 		snprintf(cmd, sizeof cmd,
 			 "/usr/bin/arecord -q -D %s -r %d -c 1 -f S16_LE -t raw -B 60000 -F 20000 | %s%s tee %s | "
-			 "/usr/bin/aplay -q -D %s -r %d -c 1 -f S16_LE -t raw -B 60000 -F 20000", cap, rate, fx, fx[0] ? " |" : "",
-			 tap, play, rate);
+			 "/usr/bin/aplay -q -D %s -r %d -c 1 -f %s -t raw -B 60000 -F 20000", cap, rate, fx, fx[0] ? " |" : "",
+			 tap, play, rate, pf);
 		execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
 		_exit(127);
 	}
@@ -136,7 +140,9 @@ static void bridge(void)
 	       "do amixer -q -c 0 cset name=\"$c\" 40; done 2>/dev/null");	/* +14 dB */
 	/* the raw streams are kept (/tmp/telephony/dl.raw, ul.raw: S16_LE mono at the link rate) for debugging */
 	/* uplink first: callfx creates and opens the reference FIFO, so the downlink's tee into it never blocks */
-	int fx = !muted && !access("/usr/sbin/callfx", X_OK);
+	/* echo cancel + noise suppression only when /data/telephony/callfx exists: its gate and level boost were tuned
+	 * around the wrong TX clock edge (kernel patch 0145), so the plain path is the default until it is retuned */
+	int fx = !muted && !access("/usr/sbin/callfx", X_OK) && !access("/data/telephony/callfx", F_OK);
 	if (!muted)
 		ul_pid = loop(MIC_PCM, fx ? "/usr/sbin/callfx " REF_FIFO " 2>>/tmp/telephony/audio.log" : "", MODEM_PCM,
 			      "/tmp/telephony/ul.raw");
