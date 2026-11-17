@@ -51,7 +51,10 @@ static void audio_msg(unsigned msg, const char *hex)
 	LOG("audio: message 0x%04x -> %d %s", msg, e, hx);
 }
 
-static pid_t loop(const char *cap, const char *play, const char *tap)
+#define REF_FIFO "/tmp/telephony/ref.fifo"	/* downlink copy = callfx's echo reference */
+
+/* cap -> [fx] -> tee taps -> play; fx = "" or a filter command in the middle */
+static pid_t loop(const char *cap, const char *fx, const char *play, const char *tap)
 {
 	pid_t p = fork();
 	if (p == 0) {
@@ -62,8 +65,9 @@ static pid_t loop(const char *cap, const char *play, const char *tap)
 		/* arecord | aplay: each side's plug layer converts to 8 kHz mono (Alpine's alsaloop has no resampler) */
 		char cmd[400];
 		snprintf(cmd, sizeof cmd,
-			 "/usr/bin/arecord -q -D %s -r %d -c 1 -f S16_LE -t raw -B 60000 -F 20000 | tee %s | "
-			 "/usr/bin/aplay -q -D %s -r %d -c 1 -f S16_LE -t raw -B 60000 -F 20000", cap, rate, tap, play, rate);
+			 "/usr/bin/arecord -q -D %s -r %d -c 1 -f S16_LE -t raw -B 60000 -F 20000 | %s%s tee %s | "
+			 "/usr/bin/aplay -q -D %s -r %d -c 1 -f S16_LE -t raw -B 60000 -F 20000", cap, rate, fx, fx[0] ? " |" : "",
+			 tap, play, rate);
 		execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
 		_exit(127);
 	}
@@ -93,9 +97,15 @@ static void bridge(void)
 	system("for c in 'ADC1A Capture Volume' 'ADC1B Capture Volume' 'ADC2A Capture Volume' 'ADC2B Capture Volume'; "
 	       "do amixer -q -c 0 cset name=\"$c\" 40; done 2>/dev/null");	/* +14 dB */
 	/* the raw streams are kept (/tmp/telephony/dl.raw, ul.raw: S16_LE mono at the link rate) for debugging */
-	dl_pid = loop(MODEM_PCM, !strcmp(route, "speaker") ? SPEAKER_PCM : EARPIECE_PCM, "/tmp/telephony/dl.raw");
+	/* uplink first: callfx creates and opens the reference FIFO, so the downlink's tee into it never blocks */
+	int fx = !muted && !access("/usr/sbin/callfx", X_OK);
 	if (!muted)
-		ul_pid = loop(MIC_PCM, MODEM_PCM, "/tmp/telephony/ul.raw");
+		ul_pid = loop(MIC_PCM, fx ? "/usr/sbin/callfx " REF_FIFO " 2>>/tmp/telephony/audio.log" : "", MODEM_PCM,
+			      "/tmp/telephony/ul.raw");
+	if (fx)
+		usleep(200000);
+	dl_pid = loop(MODEM_PCM, "", !strcmp(route, "speaker") ? SPEAKER_PCM : EARPIECE_PCM,
+		      fx ? "/tmp/telephony/dl.raw " REF_FIFO : "/tmp/telephony/dl.raw");
 	/* how fast the modem really clocks the link: hw_ptr of hw:0,3 capture once a second */
 	if (fork() == 0) {
 		setsid();
@@ -105,7 +115,7 @@ static void bridge(void)
 		      (char *)NULL);
 		_exit(0);
 	}
-	LOG("audio: bridge up (%s%s)", route, muted ? ", muted" : "");
+	LOG("audio: bridge up (%s%s%s)", route, muted ? ", muted" : "", fx ? ", echo cancel + noise suppression" : "");
 }
 
 void callaudio_state(int connected)

@@ -352,7 +352,9 @@ while :; do
 		if [ -n "$ims_cid" ] && [ $((n % 6)) = 3 ] && ! ims_alive; then
 			log "ims: PDN lost"; ims_stop
 		fi
-		if [ $data = on ] && [ -z "$ims_cid" ] && [ $now -ge $ims_next ] && [ ! -f $C/ims-off ]; then
+		# only on request (touch /data/cell/ims-on) until the IMS client registers: with an IMS PDN up the modem
+		# places calls as VoLTE, which stall unregistered (no fallback to GSM), and SMS behave the same
+		if [ $data = on ] && [ -z "$ims_cid" ] && [ $now -ge $ims_next ] && [ -f $C/ims-on ]; then
 			ims_start
 		fi
 		if want_tether && [ $data = on ]; then
