@@ -119,8 +119,30 @@ static void stop_pid(pid_t *p)
 		kill(-*p, SIGTERM);
 		kill(*p, SIGTERM);
 		waitpid(*p, NULL, 0);
+		/* the shell is gone, but its arecord / aplay may still hold the PCM: a new loop opening it right away
+		 * failed with "Resource busy" (the uplink died on a speaker <-> earpiece switch). Wait for the group. */
+		for (int i = 0; i < 100 && kill(-*p, 0) == 0; i++)
+			usleep(10000);
 	}
 	*p = 0;
+}
+
+static int fx_on;
+
+static void route_mixer(void)
+{
+	if (!strcmp(route, "speaker"))
+		system("amixer -q -c 0 sset 'Speaker SPK Amp' 7 2>/dev/null; "
+		       "amixer -q -c 0 cset name='Earpiece Switch' off 2>/dev/null");
+	else	/* the codec's playback to output C (the earpiece) instead of output A (headphones) */
+		system("amixer -q -c 0 cset name='Headphone Switch' off 2>/dev/null; "
+		       "amixer -q -c 0 cset name='Earpiece Switch' on 2>/dev/null");
+}
+
+static void start_dl(void)
+{
+	dl_pid = loop(MODEM_PCM, "", !strcmp(route, "speaker") ? SPEAKER_PCM : EARPIECE_PCM,
+		      fx_on ? "/tmp/telephony/dl.raw " REF_FIFO : "/tmp/telephony/dl.raw");
 }
 
 static void bridge(void)
@@ -129,11 +151,7 @@ static void bridge(void)
 	stop_pid(&ul_pid);
 	if (!active)
 		return;
-	if (!strcmp(route, "speaker"))
-		system("amixer -q -c 0 sset 'Speaker SPK Amp' 7 2>/dev/null");
-	else	/* the codec's playback to output C (the earpiece) instead of output A (headphones) */
-		system("amixer -q -c 0 cset name='Headphone Switch' off 2>/dev/null; "
-		       "amixer -q -c 0 cset name='Earpiece Switch' on 2>/dev/null");
+	route_mixer();
 	/* mic gain for calls: +20 dB (52) let the loudspeaker's echo overflow the 16-bit samples (they wrap); +4 dB (20)
 	 * left the voice so faint that the modem's uplink gain control amplified its own noise: +14 dB (40). */
 	system("for c in 'ADC1A Capture Volume' 'ADC1B Capture Volume' 'ADC2A Capture Volume' 'ADC2B Capture Volume'; "
@@ -148,8 +166,8 @@ static void bridge(void)
 			      "/tmp/telephony/ul.raw");
 	if (fx)
 		usleep(200000);
-	dl_pid = loop(MODEM_PCM, "", !strcmp(route, "speaker") ? SPEAKER_PCM : EARPIECE_PCM,
-		      fx ? "/tmp/telephony/dl.raw " REF_FIFO : "/tmp/telephony/dl.raw");
+	fx_on = fx;
+	start_dl();
 	/* how fast the modem really clocks the link: hw_ptr of hw:0,3 capture once a second */
 	if (fork() == 0) {
 		setsid();
@@ -191,8 +209,13 @@ void callaudio_route_set(const char *r)
 	if (strcmp(r, "speaker") && strcmp(r, "earpiece"))
 		return;
 	snprintf(route, sizeof route, "%s", r);
-	if (active)
-		bridge();
+	if (!active)
+		return;
+	/* only the playback side moves: the uplink (mics -> modem) keeps running */
+	stop_pid(&dl_pid);
+	route_mixer();
+	start_dl();
+	LOG("audio: route %s", route);
 }
 
 void callaudio_mute(int on)
