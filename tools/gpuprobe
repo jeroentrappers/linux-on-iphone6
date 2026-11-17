@@ -1,0 +1,33 @@
+#!/bin/sh
+# gpuprobe - first GPU power-up on the iPhone 6 (re/GPU-BRINGUP.md section 5), one step per call so a hang
+# pins the step. Needs /tmp/devmem. Every poll is bounded.
+# usage: sh gpuprobe pmgr | bridges | fender-read | fender-wake | id | off
+D=/tmp/devmem
+r() { $D $1 | sed 's/.*: //'; }
+case "$1" in
+pmgr)	# ps_gfx to level 0xf (iOS: (old & ~0x30f) | 0xf, no AUTO_PM_EN for the test), poll actual [7:4]
+	o=$(r 0x20e020320); $D 0x20e020320 $(printf 0x%x $(( (o & ~0x30f) | 0xf ))) >/dev/null
+	i=0; while [ $i -lt 200 ]; do v=$(r 0x20e020320); [ $(( (v >> 4) & 0xf )) = 15 ] && break; usleep 1000; i=$((i+1)); done
+	echo "ps_gfx $o -> $(r 0x20e020320) after $i ms" ;;
+bridges)	# ApplePMGR::_configureBridge: bridge 10 then bridge 11 (ADT pmgr bridge-settings-10/-11)
+	$D 0x201f00018 0x80010004 >/dev/null
+	o=0; for v in 007c7c01 007c7c01 007c7c01 007c7901 007c7901 007c7c01 007c7c01 007c7c01 \
+		007c7c01 007c7c01 007c7c01 007c7c01 006c6901 007c7901 007c7c01 007c7c01 \
+		00747201 00747201 00747201 00747201 007c7c01 007c7c01 007c7c01 006c6901 \
+		007c7c01 00797901 00797901 007c7c01 006c6901 00797901 00797901 00797901; do
+		$D $(printf 0x%x $((0x201f80000 + o))) 0x$v >/dev/null; o=$((o + 4)); done
+	echo "bridge10 +18 $(r 0x201f00018); bridge11 +00 $(r 0x201f80000) +7c $(r 0x201f8007c)" ;;
+fender-read)
+	echo "fender +0 $(r 0x201e00000) +1000 $(r 0x201e01000) +14 $(r 0x201e00014)" ;;
+fender-wake)	# ProbeConfig::powerOn: empty script, timer sleep control, perf state 1, wait for bit4 to clear
+	$D 0x201e10000 0xffff0000 >/dev/null; $D 0x201e00000 0x40000000 >/dev/null; $D 0x201e01000 0x11 >/dev/null
+	i=0; while [ $i -lt 100 ]; do v=$(r 0x201e01000); [ $(( v & 0x10 )) = 0 ] && break; usleep 1000; i=$((i+1)); done
+	usleep 10; echo "perf ctl $(r 0x201e01000) after $i ms; fender +0 $(r 0x201e00000) next $(r 0x201e01004)" ;;
+id)	v=$(r 0x201000020); c=$(r 0x201000018)
+	echo "CORE_REVISION $v (major $(( (v >> 16) & 0xff )) minor $(( (v >> 8) & 0xff )) maint $(( v & 0xff ))), CORE_ID $c (cores $(( (c >> 8) & 0xff )))" ;;
+off)	$D 0x201e01000 0x10 >/dev/null
+	i=0; while [ $i -lt 100 ]; do v=$(r 0x201e01000); [ $(( v & 0x10 )) = 0 ] && break; usleep 1000; i=$((i+1)); done
+	o=$(r 0x20e020320); $D 0x20e020320 $(printf 0x%x $(( o & ~0x30f ))) >/dev/null; usleep 2000
+	echo "fender off after $i ms; ps_gfx $(r 0x20e020320)" ;;
+*) sed -n 3,4p "$0" ;;
+esac

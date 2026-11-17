@@ -346,3 +346,19 @@ domains that Linux power-cycles: USB→bridge 12, PCIe→13, ISP, media…). The
 - Page-table format for `BIF_CAT_BASE0` ("Gart" G3ThruG9 classes); upstream Rogue MMU is a candidate **[G]**.
 - The 0x38-byte boot stub at 0xc0000000 and `sl_code` are META code (not disassembled; no META disassembler on this
   machine).
+
+## 7. First on-device run (2026-11-17, tools/gpuprobe, one step per call)
+
+| step | result |
+|---|---|
+| pmgr: 0x20e020320 0x300 -> 0x3ff | actual [7:4] = 0xf at once |
+| bridges: 0x201f00018 = 0x80010004, bridge 11 x32 | all read back |
+| fender-read: +0, +0x1000, +0x14 | 0, 0, 0 (no hang: the Fender is reachable) |
+| fender-wake: script 0xffff0000, +0 = 0x40000000, +0x1000 = 0x11 | +0x1000 reads 0x01 immediately: bit 4 was never seen set; NEXT_STATE (+0x1004) = 0 |
+| id: R32 0x201000020 | **SoC hang** (as before, but now with the Fender awake) |
+
+Reading: the Fender and the bridges behave, the Rogue core behind them is still not accessible. The perf-state
+request completed in 0 ms with NEXT_STATE 0, so most likely no real power-up transition ran. Open: a parent
+power domain of ps_gfx that iOS turns on first (PMGR device 0x7c's parents in the ADT pmgr tables), a clock
+gate separate from the power state, or a non-empty Fender power-up script / perf-state table (iBoot fills
+perf-states in the live ADT; the IPSW copy is zero).
