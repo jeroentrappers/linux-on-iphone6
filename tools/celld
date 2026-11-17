@@ -232,6 +232,9 @@ ims_stop() {
 	ims_cid= ims_if=
 }
 
+ims_alive() {
+	$Q --client-cid=$ims_cid --client-no-release-cid --wds-get-current-settings 2>/dev/null | grep -q 'IPv4 address'
+}
 call_alive() {
 	$Q --client-cid=$cid --client-no-release-cid --wds-get-current-settings 2>/dev/null | grep -q 'IPv4 address'
 }
@@ -345,6 +348,9 @@ while :; do
 			fi
 		elif [ $data != off ]; then
 			call_stop
+		fi
+		if [ -n "$ims_cid" ] && [ $((n % 6)) = 3 ] && ! ims_alive; then
+			log "ims: PDN lost"; ims_stop
 		fi
 		if [ $data = on ] && [ -z "$ims_cid" ] && [ $now -ge $ims_next ] && [ ! -f $C/ims-off ]; then
 			ims_start

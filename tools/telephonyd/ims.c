@@ -1214,7 +1214,8 @@ void ims_tick(void)
 		return;
 	double t = now();
 	if ((st == S_OFF || st == S_FAILED) && t >= retry_at) {
-		if (!imsi[0] && identity()) {
+		imsi[0] = 0;	/* read again every time: the SIM may have been swapped */
+		if (identity()) {
 			fail("SIM identity not readable", 60);
 			return;
 		}
