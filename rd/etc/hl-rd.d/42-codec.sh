@@ -22,6 +22,8 @@ grep -qw nocodec /proc/cmdline && { echo "codec: skipped (nocodec on the command
 	timeout 5 insmod $M
 	echo "codec: insmod rc=$?"
 	sleep 1
+	# playback to the headphone output by default (the codec's output switches start off; calls flip to the earpiece)
+	amixer -q -c 0 cset name='Headphone Switch' on && echo "codec: headphone path on"
 	dmesg | grep -iE 'cs42l67|mca|asoc|snd' | tail -20
 	echo "--- /proc/asound/cards"
 	cat /proc/asound/cards

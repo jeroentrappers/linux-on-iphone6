@@ -1,0 +1,37 @@
+From 69434241092546040fe3e3ad6c1583fe16ff0dee Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Tue, 17 Nov 2026 16:39:11 +0100
+Subject: [PATCH] ASoC: cs42l67: earpiece switch could never be turned on
+
+SOC_DAPM_SINGLE_VIRT takes the maximum, not the default: the earpiece
+switch had max 0, so it stayed off and output C never powered up. Both
+virtual switches now have max 1; they start disconnected (DAPM connects a
+virtual path at init only when inverted), so userspace turns the headphone
+path on at boot.
+---
+ sound/soc/codecs/cs42l67.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/sound/soc/codecs/cs42l67.c b/sound/soc/codecs/cs42l67.c
+index 32b36ad6d275..e92858c8b13a 100644
+--- a/sound/soc/codecs/cs42l67.c
++++ b/sound/soc/codecs/cs42l67.c
+@@ -499,8 +499,14 @@ static int cs42l67_rcv_event(struct snd_soc_dapm_widget *w, struct snd_kcontrol
+ 	return 0;
+ }
+ 
++/*
++ * Virtual (register-less) switches: the argument is the maximum, and they start
++ * disconnected (DAPM connects a virtual path at init only when inverted). The
++ * earpiece one had max 0 and could never be switched on; userspace turns the
++ * headphone path on at boot (rd 42-codec.sh) and callaudio flips the two.
++ */
+ static const struct snd_kcontrol_new hp_switch = SOC_DAPM_SINGLE_VIRT("Switch", 1);
+-static const struct snd_kcontrol_new rcv_switch = SOC_DAPM_SINGLE_VIRT("Switch", 0);
++static const struct snd_kcontrol_new rcv_switch = SOC_DAPM_SINGLE_VIRT("Switch", 1);
+ 
+ /* ---- DAPM ---- */
+ 
+-- 
+2.47.3
+
