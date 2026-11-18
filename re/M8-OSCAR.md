@@ -972,3 +972,17 @@ Host steps for the morning, most likely first (PMU = D2186 at I2C 0x74, 16-bit r
   reset changed nothing: counter still 0, "RTC clock didn't start". The ADT/kext name no 32 kHz or RTC
   supply for the M8. The PMU side is exhausted; next is an iOS-side reference (full PMU dump, or the M8
   UART session) or a probe on the PMU GPIO 11 / GPIO 16 pads.
+
+### 7.12 iOS reference, 2026-11-18 (checkra1n -> pongo -> XNU, same path as our Linux boots)
+- Collected with `bin/m8collect` (output in var/m8-ios/, git-ignored). The live IODeviceTree's oscar node has
+  only function-oscar_power1/2, sensor_power, reset and time-sync: no 32 kHz/RTC property; iBoot adds no
+  `dwi-buck-control` either. On iOS the M8 UART runs at "serial baud rate" 2999272 in the registry, while
+  the kext log says "Oscar2 started ..., using 1500000 BAUD", "Centering at 1499649 BAUD".
+- iOS boot log (var/baseband/syslog-boot.txt, kernel(AppleOscar)): the M8 start-up is line for line the
+  same as under Linux (BootROM 'OK', sensor probes, BMP280 CDS line, Build line), then **"RTC poweron
+  delay=88us"**, "runloop is active". Under Linux that line never comes.
+- **The bootloader path is not the difference**: this iOS boot went through checkra1n/pongo exactly like
+  Linux. So something Linux does after hand-off (or fails to do) stops the M8's 32 kHz domain. First
+  suspects, from Linux's boot log: "clk: Disabling unused clocks", "genpd: Disabling unused power domains",
+  the regulator core's unused cleanup. Test: boot with `clk_ignore_unused pd_ignore_unused
+  regulator_ignore_unused` (`BOOTARGS_EXTRA=... bin/mkblob`) and run `OSCARD_PEEK=1 oscard`.

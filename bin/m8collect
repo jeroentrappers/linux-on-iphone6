@@ -1,0 +1,34 @@
+#!/bin/bash
+# m8collect - M8 reference from iOS (re/M8-OSCAR.md 7.12). READ-ONLY: nothing on the phone is written or changed.
+# Phone booted into iOS via `sudo dl/checkra1n -c`; SSH through var/ios-ssh (usbmux port 44, key auth).
+#
+#   bin/m8collect syslog [SECONDS]   start right after checkra1n hands over: records the boot syslog
+#                                     (AppleOscar / M8 firmware lines) -> var/m8-ios/syslog-boot.txt
+#   bin/m8collect                     once iOS is up: live device tree, IORegistry of the M8 / PMU / GPU
+#                                     drivers, and the M8-related log lines -> var/m8-ios/<date>/
+# var/ is git-ignored; the outputs come from Apple's OS and stay local.
+set -e
+cd "$(dirname "$(readlink -f "$0")")/.."
+B=var/m8-ios; mkdir -p $B
+
+if [ "$1" = syslog ]; then
+	echo "waiting for the phone in iOS (usbmux)..."
+	until ideviceinfo -k ProductType >/dev/null 2>&1; do sleep 1; done
+	echo "recording syslog for ${2:-150}s -> $B/syslog-boot.txt"
+	timeout "${2:-150}" idevicesyslog > $B/syslog-boot.txt 2>&1 || true
+	grep -ciE 'oscar|m8|rtc|coremotion|locationd' $B/syslog-boot.txt | sed 's/^/M8-related lines: /'
+	exit
+fi
+
+D=$B/$(date +%Y%m%d-%H%M%S); mkdir -p $D
+S=var/ios-ssh
+$S 'ioreg -p IODeviceTree -l -w0' > $D/live-adt.txt 2>&1 || true
+$S 'ioreg -l -w0' > $D/ioreg-all.txt 2>&1 || true
+for c in AppleOscar AppleOscarCMA AppleD2186PMU AppleARMIODevice AGXAccelerator AGXG4P ApplePMGR AppleS5L8960XDWI; do
+	$S "ioreg -l -w0 -c $c" > $D/ioreg-$c.txt 2>/dev/null || true
+done
+$S 'uname -a; sw_vers 2>/dev/null; sysctl kern.bootargs kern.boottime' > $D/info.txt 2>&1 || true
+$S 'log show --last boot --predicate "senderImagePath CONTAINS[c] \"Oscar\" OR eventMessage CONTAINS[c] \"oscar\" OR eventMessage CONTAINS[c] \"RTC\"" 2>/dev/null | head -2000' \
+	> $D/log-oscar.txt 2>&1 || true
+wc -l $D/* | sed "s|$D/||"
+grep -n -i -E 'oscar|clk32|32k|dwi-buck|rtc' $D/live-adt.txt | head -40
