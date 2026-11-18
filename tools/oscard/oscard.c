@@ -483,9 +483,35 @@ static int m8_poke(uint32_t a, uint32_t v)
 	return oscar_send(0x19, 0, r, sizeof(r));
 }
 
+/* OSCARD_DUMP="START:END ..." (hex): 16-byte reads, same format as tools/oscarios/oscardump.py -> /tmp/m8dump.txt */
+static void m8_dump(const char *spec)
+{
+	FILE *f = fopen("/tmp/m8dump.txt", "w");
+	if (!f)
+		return;
+	for (char *e, *q = (char *)spec; q && *q; q = e) {
+		uint32_t a = strtoul(q, &e, 16), b = *e == ':' ? strtoul(e + 1, &e, 16) : a + 16;
+		for (; a && a < b; a += 16) {
+			uint8_t r[6] = { a, a >> 8, a >> 16, a >> 24, 4, 16 };
+			int st = oscar_send(0x18, 0, r, sizeof(r));
+			fprintf(f, "%08x", a);
+			for (int i = 0; i < 16; i += 4)
+				fprintf(f, " %08x", reply_data[i] | reply_data[i + 1] << 8 | reply_data[i + 2] << 16 |
+					(uint32_t)reply_data[i + 3] << 24);
+			fprintf(f, st ? " st=%d\n" : "\n", st);
+		}
+		while (*e == ' ')
+			e++;
+	}
+	fclose(f);
+	LOG("dump written to /tmp/m8dump.txt");
+}
+
 static void pump(double s);
 static void m8_clockpeek(void)
 {
+	if (getenv("OSCARD_DUMP"))
+		m8_dump(getenv("OSCARD_DUMP"));
 	static const uint32_t regs[] = { 0x40040000, 0x40043104, 0x4004312c, 0x40043000 };
 	uint32_t v;
 	for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++)

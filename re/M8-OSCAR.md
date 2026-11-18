@@ -1039,3 +1039,11 @@ iOS clock unit 0x40050000..0x40050068: 20000003 00000300 0b000000 0 0 0 0 0000a4
 00200000 00001001 00001001 00000001 00000001 00000001 0 00000800 0 00000001 0 0 00000001 00000800 00000800
 02000000 0. Linux values still to read (needs a Linux boot): `OSCARD_PEEK=1 OSCARD_PEEKADDRS="40050000+27"`.
 **The only non-symptom difference so far: 0x40043000 bit 1** (set on iOS, clear on Linux; bit 0 varies).
+- **Full diff (iOS working vs Linux), 2026-11-18:** dumps of 0x40043000..0x4004313f, 0x40045000..3f,
+  0x40050000..bf (clock unit) and 0x40086000..0x400867ff (SCU, all pin configs) with `tools/oscarios/
+  oscardump.py` (iOS) and `OSCARD_DUMP=...` (Linux; files in var/m8-ios/, git-ignored). Only three words
+  differ: 0x40043104 (0xa vs 1), 0x4005005c and 0x40050060 (0x800 vs 0): all written by the firmware after
+  its RTC start, i.e. symptoms. 0x40043000 bit 1 matches in this run (the earlier difference was noise).
+  **The M8's own configuration is identical; the 32.768 kHz signal on its input is present on iOS and
+  missing on Linux. Its source is outside the M8** (PMU, SoC pad, or another chip), and it is not set up by
+  any code path in iOS's M8/PMU drivers (re/M8-IOS-TRACE.md).
