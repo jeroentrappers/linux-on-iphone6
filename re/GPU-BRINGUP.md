@@ -551,3 +551,14 @@ not yet known.
   `0x20e01c300` (write-only LLB tunable; likely the earlier hang).
 - So the stall is GPU-specific, most likely the GPU's own supply ("rail 1", vidx at [31:24] of each entry):
   which D2186 buck it is, whether it is enabled under Linux, and how PMGR's GFX DVFM gets its voltage ack.
+
+### 8.7 Is the voltage step the GFX DVFM blocker? (pending, needs a fresh boot)
+- SoC DVFM table (0x20e01a010 + 0x10*n, 4 words): the state 2 and 3 words differ in their voltage fields
+  (word 2 0x60 vs 0x4f, word 3 0 vs 0x09090400), so the SoC check of 8.6 most likely did send a voltage change.
+- Writing `0x20e01c200 = 0` while the GFX transition is stuck leaves it at 0x00110100: it does not abort.
+- Test (`gpuprobe novolt`, fresh boot, before the Fender wake): entry 1 = `0x0036d067` (182.5 MHz, vidx 0),
+  then Fender wake, `gpuprobe dvfm`. [23:16] clearing and PLL5 changing would prove the GPU voltage
+  handshake is the blocker; only then read RGX.
+- The rail-1 buck is not identified: the IPSW ADT has no rail or `dwi-buck-control` property (AppleD2186PMU
+  kc 0x…7ff52e8 uses DWI for buck changes only with it). Next offline: AppleD2186PMU `_setBuck`/`start` in
+  re/kc.macho for the buck register table.

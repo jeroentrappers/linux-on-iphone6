@@ -1,8 +1,8 @@
 #!/bin/sh
 # gpuprobe - first GPU power-up on the iPhone 6 (re/GPU-BRINGUP.md section 5), one step per call so a hang
 # pins the step. Needs /tmp/devmem. Every poll is bounded.
-# usage: sh gpuprobe prep | handoff | pmgr | bridges | table | table-write | dvfs-on | fender-read | fender-wake | id | off
-# Order (re/GPU-BRINGUP.md 8.5): prep, pmgr, bridges, handoff, fender-wake, id. Old order (8.2): pmgr, bridges, table (read, GFX on), [table-write if all zero], dvfs-on,
+# usage: sh gpuprobe prep | novolt | dvfm | handoff | pmgr | bridges | table | table-write | dvfs-on | fender-read | fender-wake | id | off
+# Order (re/GPU-BRINGUP.md 8.7): prep, pmgr, bridges, novolt, fender-wake, dvfm; id only if c200[23:16] == 0 and PLL5 changed. Old order (8.2): pmgr, bridges, table (read, GFX on), [table-write if all zero], dvfs-on,
 # fender-wake, then id ONLY if fender-wake showed a real transition.
 D=/tmp/devmem
 r() { $D $1 | sed 's/.*: //'; }
@@ -13,7 +13,13 @@ prep)	# LLB's quiesce state that Linux undoes (re/GPU-BRINGUP.md 8.4): 0x20e0230
 	o=$(r 0x20e020118); $D 0x20e020118 $(printf 0x%x $(( (o & ~0xf) | 0xf ))) >/dev/null
 	i=0; while [ $i -lt 200 ]; do [ $(( ($(r 0x20e020118) >> 4) & 0xf )) = 15 ] && break; usleep 1000; i=$((i+1)); done
 	echo "0x20e023000 $(r 0x20e023000); ps_debug $(r 0x20e020118) after $i ms" ;;
-handoff)	# iBoot's hand-off quiesce for the GPU (re/GPU-BRINGUP.md 8.5): DVFM off, PLL5 bypassed, ps_gfx AUTO_PM_EN
+novolt)	# test (re/GPU-BRINGUP.md 8.7): perf state 1 = 182.5 MHz with vidx 0, so GFX DVFM needs no voltage step.
+	# Run on a fresh boot after prep/pmgr/bridges and BEFORE fender-wake (a stuck transition does not abort).
+	$D 0x20e020320 $(printf 0x%x $(( $(r 0x20e020320) | 0x10000000 ))) >/dev/null
+	$D 0x20e01c010 0x0036d067 >/dev/null
+	echo "entry1 $(r 0x20e01c010) c200 $(r 0x20e01c200) pll5 $(r 0x20e005000) $(r 0x20e005004) $(r 0x20e005008)" ;;
+dvfm)	echo "c200 $(r 0x20e01c200) pll5 $(r 0x20e005000) $(r 0x20e005004) $(r 0x20e005008)" ;;
+handoff)	# WRONG (8.6: iBoot does not run this before XNU); kept for reference. iBoot's hand-off quiesce for the GPU (re/GPU-BRINGUP.md 8.5): DVFM off, PLL5 bypassed, ps_gfx AUTO_PM_EN
 	$D 0x20e01c200 0 >/dev/null
 	$D 0x20e005004 $(printf 0x%x $(( $(r 0x20e005004) | 1 ))) >/dev/null
 	i=0; while [ $i -lt 10 ]; do [ $(( $(r 0x20e005004) >> 31 )) = 1 ] && break; usleep 1000; i=$((i+1)); done
