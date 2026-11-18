@@ -599,3 +599,8 @@ not yet known.
 - Next test (medium risk, not yet run): with GFX up and the Fender woken, I2C 0x74 0x0120 = 0x57 (this chip's
   fused state-1 voltage, ≈872 mV, below the 0V9/0V95 rail rating), read back 0x0120..0x0123, then RGX
   0x201000020 [hang risk]; restore 0x0120 = 0.
+- **Result (2026-11-18):** prep, pmgr, bridges, Fender wake, then I2C 0x0120 = 0x57: BUCK1 reads 57 00 57 40
+  (byte 2 follows), c200 still 0x80110100, PLL5 untouched; RGX 0x201000020 **still hangs**. So the supply
+  voltage alone is not enough: the GFX DVFM transition (and with it PLL5, the core clock) must complete.
+  The voltage was never the only gap; the open question is why PMGR's GFX DVFM transition does not complete
+  (its voltage command does not reach the PMU over DWI, and/or its ack/PLL step).

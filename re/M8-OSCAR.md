@@ -1065,3 +1065,7 @@ iOS clock unit 0x40050000..0x40050068: 20000003 00000300 0b000000 0 0 0 0 0000a4
   P = [0x1ffdb918] = 0x1ffede1c) = 1, packing 0; all four sensors count interrupts, samples and enqueued
   reports, but **'sent' stays 0**: reports are queued and never leave. Releasing SoC pin 81 to input does
   not change it. Open: what drains the report queue.
+- Port state with sensors on: P+0x1c (active source) = 0x1fff17a8 and never clears; priority-1 pending = 1.
+  Clearing P+0x1c with 0x19 at init makes the port stream ~17 500 0xfe reports (memory-like payload) and stop
+  answering: 0x1fff17a8 is a real in-flight send whose send-complete never arrives. Under investigation
+  (re/M8-IOS-TRACE.md section 9).

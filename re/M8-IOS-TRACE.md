@@ -319,3 +319,33 @@ iOS writes 0x03, which contradicts 7.16; the clock-out bit must then come from e
 - Time-sync GPIO 81 is an AP output only (AppleOscarCPU 0x84abc8c drives 1, 0x84abcfc drives 0; no
   interrupt registration on it in the kext) [C]. The kext has no handler that waits for a host-wake
   line before taking data [M].
+
+## 8. From "enqueued" to "sent": the report queues and the port scheduler [C]
+
+Live state (Linux, 7.16+): P = [0x1ffdb918] = 0x1ffede1c, P+0x35 = 1, P+0x36 = 0; per sensor ints,
+samples, enqueued count up, sent stays 0.
+
+- **Report queues** live in the system service S (the dev-3 object, same `this` as the SetProperty(3)
+  handler; AP-awake copy at S+0x14c8): 0xc1 gyro S+0x450, 0xc2 accel S+0x060, 0xc3 compass S+0x840,
+  0xc4 S+0xd00, 0xc7 pressure S+0xa50, 0xc9 S+0x1230 (enqueue fw 0x1ffce2d8 -> 0x1ffc865c; the
+  "enqueued" counter is bumped there whether or not the queue accepted it). All queues are on a list:
+  head **[0x1ffef458]**, next at Q+0x2c, so S = (accel queue) - 0x60.
+- Queue Q fields (create fw 0x1ffc85dc, set-batch fw 0x1ffc87e2): Q+0x14 batch µs (Set(dev,0x16)),
+  **Q+0x18/0x1c u64 flush deadline** (now() µs), Q+0x20 capacity, Q+0x24 flag, **Q+0x25 flushing**,
+  **Q+0x28 consumer (port source)**, Q+0x2c next. Set-batch stores deadline = now() and flushes at once if
+  Q+0x28 != 0.
+- **Enqueue -> notify** (fw 0x1ffc86c6..0x1ffc86f8): only if Q+0x28 != 0 and (now() >= deadline or
+  count >= capacity/2); then fw 0x1ffc8624 sets Q+0x25 = 1 and calls port notify
+  (fw 0x1ffc7dae(P, Q+0x28, prio 1)) once per queued item.
+- **Notify** (fw 0x1ffc7dae): per-source pending byte P+0x1160 + prio x 0x23 + srcidx (srcidx from
+  fw 0x1ffcfd16), per-priority sum **P+0x11cc + 4 x prio** (0x11cc / 0x11d0 / 0x11d4), then kick.
+- **Kick** (fw 0x1ffc7e00): returns if P+0x34 (busy) != 0 or **P+0x1c (active source) != 0**; else tries
+  prio 0, 1, 2 via fw 0x1ffc81c8 -> sendDataAtPriority(P, prio, source [P+0x1160 - 0x8c + 4 x i]).
+  sendComplete (fw 0x1ffc7f98, from the UART TX-done path) clears P+0x1c and re-kicks.
+- **Dequeue** (source getNext, vtable 0x1ffdcac8 -> fw 0x1ffce50e): **only for prio == 1**; round-robins
+  6 queue pointers S+0x1490.. with index S+0x14a8; per queue fw 0x1ffc871a returns nothing unless
+  Q+0x25 != 0 or now() >= deadline. When a queue empties and batch >= 2: Q+0x25 = 0, deadline += batch.
+  Each dequeued 0xc1/c2/c3/c7/c9 bumps "sent" (fw 0x1ffce60a). The same queues can also be pulled by
+  type (vtable +4, fw 0x1ffce618, status 0x2d8 when empty).
+- The time-sync line and the host-wake line play no part in this path (no GPIO access between enqueue
+  and sendDataAtPriority) [C for the functions above].
