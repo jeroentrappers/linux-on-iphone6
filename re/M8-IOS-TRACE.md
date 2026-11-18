@@ -243,3 +243,44 @@ Whether 0x40043104 = 1 means "oscillator on" cannot be settled from code; it is 
 Read 0x40043004 with oscard's 0x18 during the firmware's 10 s wait (commands are served then, 7.11).
 If bit 3 (PD32KHZ) or bit 2 (RESET32KHZ) is 1: write `(v & ~0x0c) | 0x03` with 0x19 at once, then poll
 0x40040000; a crystal needs 0.1-1 s, then "RTC poweron delay" appears and init continues [G].
+
+## 6. Reading M8 memory from iOS userland (working reference)
+
+### 6a. AppleOscarUserClient [C]
+- Service: `AppleOscarProcessor` (registry: child of AppleOscarCPU, `IOUserClientClass` =
+  "AppleOscarUserClient"). The user client's start (0x84ab348) casts its provider to AppleOscarProcessor
+  (metaclass 0x8a89290) and keeps it at +0xd8; initWithTask (0x84ab2f0) only calls super. **No
+  entitlement or privilege check anywhere in the kext** (no entitlement strings, no clientHasPrivilege);
+  any type value for IOServiceOpen is accepted.
+- externalMethod 0x84ab3b4: `selector <= 0x29`, IOExternalMethodDispatch table 0x75e9c18 (24-byte
+  entries), target = the AppleOscarProcessor (vtable 0x75e6618).
+- Selectors used here (struct sizes from the table; Processor slot -> function):
+
+| sel | in | out | Processor | M8 command |
+|---|---|---|---|---|
+| 6 | struct 3 `{u8 dev, u8 prop, u8 len}` | struct >= len | 0x5f8 0x84a36b4 | GetProperty |
+| 7 | struct 0x13 `{dev, prop, len<=16, data[16]}` | - | 0x608 | SetProperty |
+| **37** | struct 6 `{u32 addr LE, u8 mode, u8 len<=16}` | struct >= len | 0x638 0x84a3bc8 | **0x18 memory read** |
+| 38 | struct 0x16 `{u32 addr, u8 mode, u8 len<=16, data[16]}` | - | 0x648 0x84a3d04 | 0x19 memory write (do not use) |
+| 36 | struct 0x6d | struct (variable) | 0x838 0x84a5ac8 | raw command type 0x3f, 0x6d-byte payload |
+
+- Selector 37 path: Processor::0x84a3bc8 -> command gate runAction -> 0x84a3c44: payload
+  `{addr, mode, len}` (6 bytes), performCommand(type **0x18**, payload 6, reply buffer 16, 3 retries)
+  via [this+0xae8] vtable +0xf8, then copies `len` reply bytes to the caller. Commands go through the
+  same gate and pending-command logic as iOS's own traffic, so a read is serialised with the running
+  session [C path, M "harmless"].
+
+### 6b. Plan
+Tool (arm64 iOS, IOKit, sign with `ldid -S`, run as root over SSH):
+```
+svc  = IOServiceGetMatchingService(kIOMasterPortDefault, IOServiceMatching("AppleOscarProcessor"));
+IOServiceOpen(svc, mach_task_self(), 0, &conn);
+uint8_t in[6] = { addr & 0xff, addr >> 8 & 0xff, addr >> 16 & 0xff, addr >> 24, 4 /* words */, 4 /* len */ };
+uint8_t out[16]; size_t on = 4;
+kr = IOConnectCallStructMethod(conn, 37, in, 6, out, &on);   /* out = 4 bytes LE */
+IOServiceClose(conn);
+```
+Addresses: 0x40040000 (twice, 1 s apart: must differ), 0x40040004, 0x40043000/04/08/0c, 0x40043104,
+0x4004312c, 0x40041000..0c, 0x40045004/08; optionally 0x40050000..0x40050068 (CGU). Avoid 0x40046000
+(hard fault under Linux). If the first byte(s) of `out` look like a status word rather than data, read with
+len 8 and compare against a known value (0x40045004 = 0x8c04075a on this phone).

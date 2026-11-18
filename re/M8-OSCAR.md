@@ -1018,3 +1018,24 @@ Host steps for the morning, most likely first (PMU = D2186 at I2C 0x74, 16-bit r
 - Status: every software step iOS takes has been replayed or shown identical; the 32 kHz domain still never
   ticks. Remaining: an iOS-side read of the same M8 registers (AppleOscar user client, if any) to see what
   differs on a working M8, or hardware evidence.
+
+### 7.15 First registers from a WORKING M8 (iOS, 2026-11-18)
+Read on iOS 12.5.8 (checkra1n) through AppleOscarUserClient selector 37 (cmd 0x18 read, no entitlement;
+re/M8-IOS-TRACE.md section 6) with `tools/oscarios/oscarpeek.py` (Frida, attached to powerd; loading IOKit
+into a fresh spawned process kills it). Reply layout confirmed by the chip constants 0x40045004/08 =
+0x8c04075a / 0xdd9b5088 (same as Linux).
+
+| reg | iOS (working) | Linux |
+|---|---|---|
+| 0x40040000 (ATIMER down-counter) | 0xff572f02, 1 s later 0xff56acea (~33 000/s) | 0, never moves |
+| 0x40040004 (preset) | 0xffffffff | 0 |
+| 0x40043000 | **0x0230075a** | 0x02300758 / 0x02300759 |
+| 0x40043004 / 08 / 0c | 0 / 0x7ff / 0 | same |
+| 0x40043104 | 0xa | 1 |
+| 0x4004312c | 0xf000002f | same |
+| 0x40041000..0c | 0 | (our test pattern) |
+
+iOS clock unit 0x40050000..0x40050068: 20000003 00000300 0b000000 0 0 0 0 0000a419 22987f55 0000b000
+00200000 00001001 00001001 00000001 00000001 00000001 0 00000800 0 00000001 0 0 00000001 00000800 00000800
+02000000 0. Linux values still to read (needs a Linux boot): `OSCARD_PEEK=1 OSCARD_PEEKADDRS="40050000+27"`.
+**The only non-symptom difference so far: 0x40043000 bit 1** (set on iOS, clear on Linux; bit 0 varies).
