@@ -1,8 +1,8 @@
 #!/bin/sh
 # gpuprobe - first GPU power-up on the iPhone 6 (re/GPU-BRINGUP.md section 5), one step per call so a hang
 # pins the step. Needs /tmp/devmem. Every poll is bounded.
-# usage: sh gpuprobe prep | pmgr | bridges | table | table-write | dvfs-on | fender-read | fender-wake | id | off
-# Order (re/GPU-BRINGUP.md 8.2): pmgr, bridges, table (read, GFX on), [table-write if all zero], dvfs-on,
+# usage: sh gpuprobe prep | handoff | pmgr | bridges | table | table-write | dvfs-on | fender-read | fender-wake | id | off
+# Order (re/GPU-BRINGUP.md 8.5): prep, pmgr, bridges, handoff, fender-wake, id. Old order (8.2): pmgr, bridges, table (read, GFX on), [table-write if all zero], dvfs-on,
 # fender-wake, then id ONLY if fender-wake showed a real transition.
 D=/tmp/devmem
 r() { $D $1 | sed 's/.*: //'; }
@@ -13,6 +13,13 @@ prep)	# LLB's quiesce state that Linux undoes (re/GPU-BRINGUP.md 8.4): 0x20e0230
 	o=$(r 0x20e020118); $D 0x20e020118 $(printf 0x%x $(( (o & ~0xf) | 0xf ))) >/dev/null
 	i=0; while [ $i -lt 200 ]; do [ $(( ($(r 0x20e020118) >> 4) & 0xf )) = 15 ] && break; usleep 1000; i=$((i+1)); done
 	echo "0x20e023000 $(r 0x20e023000); ps_debug $(r 0x20e020118) after $i ms" ;;
+handoff)	# iBoot's hand-off quiesce for the GPU (re/GPU-BRINGUP.md 8.5): DVFM off, PLL5 bypassed, ps_gfx AUTO_PM_EN
+	$D 0x20e01c200 0 >/dev/null
+	$D 0x20e005004 $(printf 0x%x $(( $(r 0x20e005004) | 1 ))) >/dev/null
+	i=0; while [ $i -lt 10 ]; do [ $(( $(r 0x20e005004) >> 31 )) = 1 ] && break; usleep 1000; i=$((i+1)); done
+	$D 0x20e005000 0x1010 >/dev/null; $D 0x20e005008 0x80480348 >/dev/null
+	$D 0x20e020320 $(printf 0x%x $(( $(r 0x20e020320) | 0x10000000 ))) >/dev/null
+	echo "c200 $(r 0x20e01c200) pll5 $(r 0x20e005000) $(r 0x20e005004) $(r 0x20e005008) ps_gfx $(r 0x20e020320)" ;;
 pmgr)	# ps_gfx to level 0xf (iOS: (old & ~0x30f) | 0xf, no AUTO_PM_EN for the test), poll actual [7:4]
 	o=$(r 0x20e020320); $D 0x20e020320 $(printf 0x%x $(( (o & ~0x30f) | 0xf ))) >/dev/null
 	i=0; while [ $i -lt 200 ]; do v=$(r 0x20e020320); [ $(( (v >> 4) & 0xf )) = 15 ] && break; usleep 1000; i=$((i+1)); done

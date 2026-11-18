@@ -966,3 +966,9 @@ Host steps for the morning, most likely first (PMU = D2186 at I2C 0x74, 16-bit r
   hardware: the 32.768 kHz signal into the M8 or the supply of its RTC domain. Next: a full PMU register
   diff (0x0000..0x07ff) Linux vs. iOS, and the n61 ADT/kext for the M8's rails (an always-on RTC/VBAT
   supply) and its 32 kHz source.
+- 2026-11-18, later: every LLB PMU write (GPIO table, rail table 0x26ac0, test-mode trims, 0x0430 = 49,
+  0x0092 = 18, 0x0083 = 2c, ...) reads back equal under Linux, except runtime GPIO levels (GPIO 2/5/8/10/14
+  driven high) and ldo15 (touch VDD, off on iOS too). Repeating LLB's 0x002e pulse (01, 00) with the M8 in
+  reset changed nothing: counter still 0, "RTC clock didn't start". The ADT/kext name no 32 kHz or RTC
+  supply for the M8. The PMU side is exhausted; next is an iOS-side reference (full PMU dump, or the M8
+  UART session) or a probe on the PMU GPIO 11 / GPIO 16 pads.

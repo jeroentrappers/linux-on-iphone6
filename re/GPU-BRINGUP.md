@@ -533,3 +533,21 @@ not yet known.
 - Left from iBoot's quiesce: `0x20e010308 = 0`, `0x20e032000 = 0`, the 0x31 clock muxes 0x20e010000..0c0 =
   0x80100000 and the NCOs. Better long-term: a boot path that runs iBoot's own quiesce so Linux starts in
   XNU's state.
+
+### 8.6 Run 5, 2026-11-18: the GFX DVFM transition is stuck (corrections to 8.4/8.5)
+- **Corrections [C]:** LLB's quiesce keep-on mask (0xc000003f00000000, 0x0000000c001e07c0) keeps LIO, IOMUX, AIC,
+  DEBUG, DWI, GPIO, SIO, SIO_P, MCC, MCU, AMP, USB*, SMX, SF, CP, PCIE_AUX, ANS on and turns **GFX and PCIE off**.
+  iBoot's `platform_quiesce_hardware` (0xeffc) runs the clock quiesce only for boot targets 5/6, not for
+  Darwin: **XNU inherits LLB's clock state** (GFX DVFM on, PLL5 under DVFM). 8.5's replay was wrong; it can be
+  undone in place with LLB's own PLL5 steps (poll 5000 bit25, 5004 &= ~1, 5008 |= 1<<24, c200 |= 1<<31).
+  Voltage formula (8.1): +25 mV applies when rev != 9; selector 2's fuse field is 0x20e02a01c[27:21].
+- The GPU core clock is PLL5 under GFX DVFM; no clock mux feeds it (ADT pmgr clocks, LLB table 0x27424).
+- In the iOS state (DVFM on, PLL5 untouched, ps_gfx + AUTO_PM_EN, bridges, prep) the Fender wake moves
+  `0x20e01c200` from 0x80000000 to **0x80110100** and it stays there (minutes). Layout by analogy with SoC
+  DVFM 0x20e01a000 (LLB 0x116e8 / iBoot 0x10f38 write [3:0], poll [31:16] == 0; [11:8] = current): GFX
+  state 1 requested, **[23:16] = 0x11 "in progress" never clears**; PLL5 (0x1010 / 0x0 / 0x81480348) untouched.
+- Ruled out: DWI (ps_dwi on; DWI+0 = 0x1, +4 = 0x3c = LLB's set-up, LLB 0x17854), `0x20e01b000` (0x150, bit
+  29 clear; safe to read), SoC DVFM path (0x20e01a000 state 2 -> 3 completes in < 1 ms). Never read
+  `0x20e01c300` (write-only LLB tunable; likely the earlier hang).
+- So the stall is GPU-specific, most likely the GPU's own supply ("rail 1", vidx at [31:24] of each entry):
+  which D2186 buck it is, whether it is enabled under Linux, and how PMGR's GFX DVFM gets its voltage ack.
