@@ -1,8 +1,9 @@
 /* Compass: an iOS-style compass dial driven by the M8 motion coprocessor (tools/oscard), plus the live
  * accelerometer, gyroscope, magnetometer and barometer values.
  * Data: oscard writes /tmp/motion/now (one "name v1 v2 v3" line per sensor, rewritten atomically at ~20 Hz):
- *   accel X Y Z      g            gyro X Y Z     deg/s
- *   mag X Y Z        uT           pressure P     hPa          temp T   degC (optional)
+ * Core Motion conventions (tools/oscard): device axes x right, y top, z out of the screen;
+ *   accel X Y Z      G (face up z -1)   gyro X Y Z   rad/s (shown as deg/s)
+ *   mag X Y Z        uT (raw)           pressure P   kPa (shown as hPa)   temp T   degC (optional)
  * Axes as the device reports them: x to the right, y to the top of the screen, z out of the screen.
  * While the app is open it keeps /tmp/motion/want, so oscard only runs the sensors while someone looks.
  * Heading: tilt-compensated from accel + mag (magnetic north). The dial is drawn in a draw callback (ticks,
@@ -40,6 +41,71 @@ static bool have_acc, have_gyr, have_mag, have_press, have_temp;
 static double heading = -1, drawn_heading = -999, tilt_x, tilt_y, drawn_tx, drawn_ty;
 static uint32_t last_data_ms;
 static bool fake;
+
+/* hard-iron calibration: the phone's own magnets add a large constant offset (hundreds of uT) to the raw
+ * magnetometer. Track each axis' min/max while the phone is turned; the centre is the offset. Saved in prefs
+ * (mag_c[xyz], 0.1 uT) so it carries over; a long press on the dial starts over. */
+#define CAL_SPAN 30.0	/* uT: one full turn spans ~2x the horizontal field (Belgium ~19 uT) */
+static double mmin[3], mmax[3], mcen[3];
+static bool cal_ok, cal_z, cal_seen;
+
+static void cal_load(void)
+{
+	cal_ok = prefs_int("mag_cal", 0);
+	cal_z = prefs_int("mag_cal_z", 0);
+	mcen[0] = prefs_int("mag_cx", 0) / 10.0;
+	mcen[1] = prefs_int("mag_cy", 0) / 10.0;
+	mcen[2] = prefs_int("mag_cz", 0) / 10.0;
+	cal_seen = false;
+}
+
+static void cal_save(void)
+{
+	prefs_set_int("mag_cal", cal_ok);
+	prefs_set_int("mag_cal_z", cal_z);
+	prefs_set_int("mag_cx", (int)lround(mcen[0] * 10));
+	prefs_set_int("mag_cy", (int)lround(mcen[1] * 10));
+	prefs_set_int("mag_cz", (int)lround(mcen[2] * 10));
+}
+
+static void cal_update(void)
+{
+	if (!cal_seen) {
+		for (int i = 0; i < 3; i++)
+			mmin[i] = mmax[i] = mag[i];
+		cal_seen = true;
+		return;
+	}
+	bool changed = false;
+	for (int i = 0; i < 3; i++) {
+		if (mag[i] < mmin[i])
+			mmin[i] = mag[i], changed = true;
+		if (mag[i] > mmax[i])
+			mmax[i] = mag[i], changed = true;
+	}
+	if (!changed)
+		return;
+	bool xy = mmax[0] - mmin[0] >= CAL_SPAN && mmax[1] - mmin[1] >= CAL_SPAN;
+	if (xy) {	/* this session's turn is better data than a stored offset */
+		mcen[0] = (mmax[0] + mmin[0]) / 2;
+		mcen[1] = (mmax[1] + mmin[1]) / 2;
+		if (mmax[2] - mmin[2] >= CAL_SPAN)
+			mcen[2] = (mmax[2] + mmin[2]) / 2, cal_z = true;
+		else if (!cal_z)
+			mcen[2] = (mmax[2] + mmin[2]) / 2;
+		if (!cal_ok)
+			cal_ok = true;
+		cal_save();
+	}
+}
+
+static void cal_reset_cb(lv_event_t *e)
+{
+	(void)e;
+	cal_ok = cal_z = cal_seen = false;
+	mcen[0] = mcen[1] = mcen[2] = 0;
+	cal_save();
+}
 
 static double wrap360(double a) { a = fmod(a, 360); return a < 0 ? a + 360 : a; }
 
@@ -79,12 +145,17 @@ static void real_read(void)
 		int n = sscanf(line, "%15s %lf %lf %lf", name, &v[0], &v[1], &v[2]);
 		if (n == 4 && !strcmp(name, "accel"))
 			memcpy(acc, v, sizeof(acc)), have_acc = true;
-		else if (n == 4 && !strcmp(name, "gyro"))
-			memcpy(gyr, v, sizeof(gyr)), have_gyr = true;
-		else if (n == 4 && !strcmp(name, "mag"))
+		else if (n == 4 && !strcmp(name, "gyro")) {	/* rad/s -> deg/s for display */
+			for (int i = 0; i < 3; i++)
+				gyr[i] = v[i] * 180 / M_PI;
+			have_gyr = true;
+		}
+		else if (n == 4 && !strcmp(name, "mag")) {
 			memcpy(mag, v, sizeof(mag)), have_mag = true;
+			cal_update();
+		}
 		else if (n >= 2 && !strcmp(name, "pressure"))
-			press = v[0], have_press = true;
+			press = v[0] * 10, have_press = true;	/* kPa -> hPa */
 		else if (n >= 2 && !strcmp(name, "temp"))
 			temp = v[0], have_temp = true;
 	}
@@ -95,14 +166,15 @@ static void real_read(void)
 /* tilt-compensated heading, 0 = magnetic north, clockwise; -1 without accel + mag */
 static double compute_heading(void)
 {
-	if (!have_acc || !have_mag)
+	if (!have_acc || !have_mag || (!fake && !cal_ok))
 		return -1;
+	double m[3] = { mag[0] - mcen[0], mag[1] - mcen[1], mag[2] - mcen[2] };
 	/* gravity direction from the accelerometer (screen up, flat: z = -1 g) */
 	double ax = acc[0], ay = acc[1], az = acc[2];
 	double roll = atan2(-ax, -az), pitch = atan2(ay, sqrt(ax * ax + az * az));
 	/* the magnetic vector rotated back into the horizontal plane */
-	double mx = mag[0] * cos(roll) - mag[2] * sin(roll);
-	double my = mag[0] * sin(roll) * sin(pitch) + mag[1] * cos(pitch) + mag[2] * cos(roll) * sin(pitch);
+	double mx = m[0] * cos(roll) - m[2] * sin(roll);
+	double my = m[0] * sin(roll) * sin(pitch) + m[1] * cos(pitch) + m[2] * cos(roll) * sin(pitch);
 	return wrap360(atan2(-mx, my) * 180 / M_PI);
 }
 
@@ -265,7 +337,8 @@ static void tick(lv_timer_t *t)
 		set_text(note_lbl, "Magnetic North");
 	} else {
 		set_text(hdg_lbl, "\xe2\x80\x94");
-		set_text(note_lbl, stale ? "Waiting for the motion coprocessor\xe2\x80\xa6" : "No compass data");
+		set_text(note_lbl, stale ? "Waiting for the motion coprocessor\xe2\x80\xa6" :
+			 have_mag && !cal_ok ? "Turn the phone around once to calibrate" : "No compass data");
 	}
 	if (!stale)
 		show_values();
@@ -314,6 +387,8 @@ static void app_open(lv_obj_t *r)
 	lv_obj_set_pos(dial, DIAL_CX - (DIAL_D + 120) / 2, DIAL_CY - (DIAL_D + 120) / 2);
 	lv_obj_remove_flag(dial, LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_add_event_cb(dial, dial_draw, LV_EVENT_DRAW_MAIN, NULL);
+	lv_obj_add_flag(dial, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_add_event_cb(dial, cal_reset_cb, LV_EVENT_LONG_PRESSED, NULL);	/* start the calibration over */
 
 	int y = DIAL_CY + DIAL_D / 2 + 46, w = (SCR_W - 3 * 30) / 2, h = 190;
 	val_lbl[0] = card(root, 30, y, w, h, "Accelerometer");
@@ -323,6 +398,7 @@ static void app_open(lv_obj_t *r)
 	lv_obj_set_style_text_font(val_lbl[2], font(F_MONO, 24), 0);	/* four lines in the same card */
 
 	heading = drawn_heading = -1;
+	cal_load();
 	last_data_ms = 0;
 	have_acc = have_gyr = have_mag = have_press = have_temp = false;
 	tm = lv_timer_create(tick, TICK_MS, NULL);

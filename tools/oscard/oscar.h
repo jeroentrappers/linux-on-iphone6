@@ -12,10 +12,10 @@ enum { OV_ACCEL = 1, OV_GYRO = 2, OV_MAG = 4, OV_PRESSURE = 8, OV_TEMP = 16 };
 
 struct oscar_values {
 	unsigned have;	/* OV_* */
-	double accel[3];	/* g */
-	double gyro[3];		/* deg/s */
+	double accel[3];	/* G, device axes (Core Motion) */
+	double gyro[3];		/* rad/s */
 	double mag[3];		/* uT */
-	double pressure;	/* hPa */
+	double pressure;	/* kPa */
 	double temp;		/* degC */
 };
 

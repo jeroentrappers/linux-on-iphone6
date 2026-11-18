@@ -5,7 +5,8 @@
 // firmware drops every sensor report until it is 1.
 // Reports: 0xc1 gyro, 0xc2 accel, 0xc3 compass, 0xc7 pressure; a payload is a run of records
 // {u8 kind, u8 len, u64 t_us, u16 seq, u32 sub, s32 x, y, z, u32 extra} (pressure: s32 value at +12), values
-// IOFixed 16.16 in g, deg/s (gyro: one MPU count at ±2000 deg/s = 3996), uT (raw, not hard-iron calibrated) and kPa.
+// IOFixed 16.16 in g, deg/s (gyro: one MPU count at ±2000 deg/s = 3996), uT (raw, not hard-iron calibrated) and kPa;
+// published in Core Motion units (oscard.c header).
 #include <math.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -64,18 +65,23 @@ void oscar_report(uint8_t type, const uint8_t *p, size_t n)
 			break;
 		const uint8_t *r = p + o;
 		if (type == 0xc7 && len >= 16) {
-			v.pressure = fx(r + 12) * 10;	/* kPa -> hPa */
+			v.pressure = fx(r + 12);	/* kPa, as CMAltitudeData */
 			v.have |= OV_PRESSURE;
 		} else if (len >= 28) {
 			double x = fx(r + 16), y = fx(r + 20), z = fx(r + 24);
+			/* sensor axes -> device axes (iOS/CoreMotion convention: face up = z -1 g), from the n61 ADT:
+			 * accel-orientation diag(-1,-1,-1), gyro-orientation [[0,1,0],[-1,0,0],[0,0,1]],
+			 * compass-orientation (v2, transposed) diag(-1,1,-1). iOS sends these to the firmware as
+			 * rotation properties; we apply them here instead. */
 			if (type == 0xc2) {
-				v.accel[0] = x, v.accel[1] = y, v.accel[2] = z;
+				v.accel[0] = -x, v.accel[1] = -y, v.accel[2] = -z;
 				v.have |= OV_ACCEL;
 			} else if (type == 0xc1) {
-				v.gyro[0] = x, v.gyro[1] = y, v.gyro[2] = z;	/* already deg/s: 1 LSB = 3996/65536 = one MPU count at ±2000 deg/s */
+				/* the firmware reports deg/s (1 LSB = 3996/65536 = one MPU count at ±2000 deg/s); Core Motion uses rad/s */
+				v.gyro[0] = y * M_PI / 180, v.gyro[1] = -x * M_PI / 180, v.gyro[2] = z * M_PI / 180;
 				v.have |= OV_GYRO;
 			} else if (type == 0xc3) {
-				v.mag[0] = x, v.mag[1] = y, v.mag[2] = z;
+				v.mag[0] = -x, v.mag[1] = y, v.mag[2] = -z;
 				v.have |= OV_MAG;
 			}
 		}

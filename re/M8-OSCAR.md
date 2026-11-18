@@ -1085,3 +1085,11 @@ iOS clock unit 0x40050000..0x40050068: 20000003 00000300 0b000000 0 0 0 0 0000a4
   app), pressure 981.9 hPa.
 - Units: all IOFixed 16.16; gyro is already deg/s (consecutive values differ by 3996 = one MPU count at
   ±2000 deg/s), not rad/s as assumed before.
+- **Conventions (2026-11-18):** /tmp/motion/now follows Apple Core Motion: device axes (x right, y top, z out
+  of the screen), accel in G (face up z = -1, like CMAcceleration), gyro in rad/s (right-hand, raw with bias,
+  like CMGyroData), mag in uT (raw incl. the phone's own offset, like CMMagnetometerData), pressure in kPa (like
+  CMAltitudeData). Sensor -> device axes from the n61 ADT: accel-orientation diag(-1,-1,-1), gyro-orientation
+  [[0,1,0],[-1,0,0],[0,0,1]], compass-orientation (v2, RotMatrixTransposition 1) diag(-1,1,-1). The Compass app
+  converts for display (deg/s, hPa), learns the hard-iron offset from min/max while the phone is turned (prefs
+  mag_c[xyz]; long press on the dial resets) and shows the heading like CLHeading (degrees clockwise from
+  magnetic north).

@@ -8,7 +8,10 @@
 // the firmware's log packets (0xd0) go to the log, sensor reports update the values.
 // Sensors run only while /tmp/motion/want exists (Orchard's Compass keeps it while open); the latest values go to
 // /tmp/motion/now (atomic rename, at most ~20 times a second):
-//   accel X Y Z (g)   gyro X Y Z (deg/s)   mag X Y Z (uT)   pressure P (hPa)   temp T (degC)
+//   Core Motion conventions (device axes: x right, y top, z out of the screen):
+//   accel X Y Z (G, face up = z -1)   gyro X Y Z (rad/s, right-hand, raw incl. bias as CMGyroData)
+//   mag X Y Z (uT, raw incl. the phone's own offset as CMMagnetometerData)   pressure P (kPa, as CMAltitudeData)
+//   temp T (degC)
 // Status for humans: /tmp/motion/status (state=, firmware=, packets=, errors=).
 //
 // usage: oscard [-f FIRMWARE] [-d /dev/ttySAC8] [-v]
@@ -402,11 +405,11 @@ void oscar_values_update(const struct oscar_values *v)
 	if (vals.have & OV_ACCEL)
 		fprintf(f, "accel %.4f %.4f %.4f\n", vals.accel[0], vals.accel[1], vals.accel[2]);
 	if (vals.have & OV_GYRO)
-		fprintf(f, "gyro %.3f %.3f %.3f\n", vals.gyro[0], vals.gyro[1], vals.gyro[2]);
+		fprintf(f, "gyro %.5f %.5f %.5f\n", vals.gyro[0], vals.gyro[1], vals.gyro[2]);
 	if (vals.have & OV_MAG)
 		fprintf(f, "mag %.2f %.2f %.2f\n", vals.mag[0], vals.mag[1], vals.mag[2]);
 	if (vals.have & OV_PRESSURE)
-		fprintf(f, "pressure %.3f\n", vals.pressure);
+		fprintf(f, "pressure %.4f\n", vals.pressure);
 	if (vals.have & OV_TEMP)
 		fprintf(f, "temp %.2f\n", vals.temp);
 	fclose(f);
