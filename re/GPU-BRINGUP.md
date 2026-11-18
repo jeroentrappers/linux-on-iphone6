@@ -566,3 +566,18 @@ not yet known.
   0x80000000, PLL5 0x1010/0x0/0x81480348; `novolt` (entry 1 = 0x0036d067); Fender wake -> c200 **0x80110100**
   again, PLL5 unchanged. The stall does not depend on the requested voltage being higher; either every
   GFX transition waits for a rail-1 acknowledgement that never comes, or the blocker is not the voltage.
+
+### 8.8 Run 6, 2026-11-18: PS survey and the Fender perf-state override
+- XNU starts from the same PLL5/DVFM state as we do (LLB: PLL5 is never enabled by software; only
+  `0x20e01c200 |= 1<<31`, the table and `0x20e01c300 = 0x40000001` are written) and never touches the
+  0x20e01c block or PLL5; the probe reads CORE_REVISION right after the Fender request without waiting on
+  DVFM [C]. `0x20e01c200` [23:16] probably mirrors the raw Fender request (0x11) [M].
+- PS survey (boot with pd_ignore_unused): of the domains iBoot/XNU keep on, only DEBUG (0x118) is off
+  (`prep` fixes it). Off and unrelated: mca1, pwm0, i2c3, uart2, aes0, usb2host0/1(+ohci), hsic0_phy,
+  ispsens0/1, venc, the unlabeled 0x180..0x198, 0x1c0..0x1d8, 0x2c0..0x2f8, 0x21000..0x21010.
+- `0x201e20000` (VCM perf-state override, kc 0x…850c00c) reads 0. Override path as in bootFirmware:
+  `+0x20000 = 0x20` (bit 5 sets at once), `+0x1000 = 0x11` -> reads 0 at once, NEXT_STATE 0, and
+  `0x20e01c200` stays 0x80000000 (no stuck transition). RGX `0x201000020` **still hangs**.
+- So neither the DVFM state nor the perf-state path explains the RGX stall. Open: whether RGX needs a reset
+  release / clock enable inside the Fender block (Fender registers other than +0, +0x1000, +0x10000,
+  +0x20000), or a GFX-side bit in ps_gfx we do not set.
