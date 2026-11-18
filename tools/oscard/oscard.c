@@ -491,6 +491,27 @@ static void m8_clockpeek(void)
 	for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++)
 		if (!m8_peek(regs[i], &v))
 			LOG("peek %08x = %08x", regs[i], v);
+	const char *pk = getenv("OSCARD_POKE");	/* "ADDR=VAL ...": bring-up test writes, each read back */
+	for (char *e, *q = (char *)pk; q && *q; q = e) {
+		uint32_t a = strtoul(q, &e, 16), w = *e == '=' ? strtoul(e + 1, &e, 16) : 0;
+		if (!a)
+			break;
+		int st = m8_poke(a, w);
+		LOG("poke %08x = %08x: status %d, reads %08x", a, w, st, m8_peek(a, &v) ? 0xdeadbeef : v);
+		while (*e == ' ')
+			e++;
+	}
+	const char *pa = getenv("OSCARD_PEEKADDRS");	/* "ADDR[+N] ...": extra words to read */
+	for (char *e, *q = (char *)pa; q && *q; q = e) {
+		uint32_t a = strtoul(q, &e, 16), n = *e == '+' ? strtoul(e + 1, &e, 0) : 1;
+		for (uint32_t i = 0; a && i < n; i++)
+			if (!m8_peek(a + 4 * i, &v))
+				LOG("peek %08x = %08x", a + 4 * i, v);
+		while (*e == ' ')
+			e++;
+		if (!a)
+			break;
+	}
 	pump(1.0);
 	if (!m8_peek(0x40040000, &v))
 		LOG("peek %08x = %08x (1 s later)", 0x40040000, v);

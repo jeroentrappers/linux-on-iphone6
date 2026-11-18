@@ -1004,3 +1004,17 @@ Host steps for the morning, most likely first (PMU = D2186 at I2C 0x74, 16-bit r
   trace's inferred parts are the SoC GPIO function internals and UART8/PMGR programming), and the 32 kHz
   domain still never ticks. Remaining: hardware-level evidence (is 32.768 kHz present on the M8's input
   under iOS vs Linux) or SoC-side state the trace inferred rather than read (pinmux of pins near the M8).
+
+### 7.14 More eliminations, 2026-11-18 (re/M8-IOS-TRACE.md sections 4-5)
+- M8 always-on domain is powered: 0x40041000/04 take and keep test patterns. Clocked blocks are dead:
+  0x40040004 reads 0 although the firmware writes 0xffffffff; reading 0x40046000 hard-faults the firmware.
+- SoC pins 81 (0x20e300144 = 0x00072282) and 58 (0x20e3000e8 = 0x000723a1) equal iOS's configuration.
+- Modem, Wi-Fi and BT were running during every test (QMI up at ~30 s): not the missing source.
+- Boot with the PMU node disabled (no Linux PMU driver bound at all): same, counter 0.
+- iOS's M8 boot is byte-identical to oscard's (sync, unmodified image, 1.5 Mbaud 8N1; the registry's
+  2999272 / 16 / 2 / 1 are IOSerialStream units for 1.5 Mbaud 8 data bits 1 stop no parity).
+- 0x40043000..0c = 0x02300758/9, 0, 0x7ff, 0; 0x40045004/08 = 0x8c04075a / 0xdd9b5088. Writing 0x3 to
+  0x40043004 (CREG0 on stock LPC18xx) does not stick (reads 0): Apple's variant, not the oscillator control.
+- Status: every software step iOS takes has been replayed or shown identical; the 32 kHz domain still never
+  ticks. Remaining: an iOS-side read of the same M8 registers (AppleOscar user client, if any) to see what
+  differs on a working M8, or hardware evidence.

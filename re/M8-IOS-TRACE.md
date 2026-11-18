@@ -133,3 +133,113 @@ SoC GPIO 58 as output low); M8 reset (0x040a = cfg & 0x05); `0082 &= ~0x10`, `00
 `0085 &= ~0x04` (read-modify-write, keep the other bits); wait ≥ 300 ms; `0085 |= 0x04`; `0085 |= 0x20`;
 `0082 |= 0x10`; wait 1 ms; reopen the tty at 1.5 Mbaud; release reset; boot ROM sync, upload. Then the
 same check. If the Linux regulator core owns ldo16/18 the raw writes bypass it; fine for the test.
+
+## 4. Follow-up after the replay (0x0444, cold rails, TX low: all no change)
+
+### 4a. SoC GPIO functions, read instruction by instruction [C]
+GPIO controller `gpio@E300000` = 0x20e300000, pin cfg = base + 4 x pin (`#gpio-pins` 208).
+`AppleS5L8960XGPIOFunction` (vtable 0x761d008): init 0x8641164 copies the 16-byte ADT data
+`{phandle, 'GPIO', u32 pin, u8 mode, u8 polarity, u8 default, u8 alt}` to +0x30 and immediately
+calls itself (0x864101c) with no arguments, i.e. applies the default: mode byte 1 -> setOutput(pin,
+default ^ polarity ^ 1); else setMode(pin, mode). Later calls: value -> setOutput; mode 2 -> setMode(mode
+byte); 3 -> setMode(alt byte); 0/1/12..15 -> setMode(that).
+`setOutput` 0x8640e58 = setMode(pin, v ? 0xf : 0xe). `setMode` 0x8640b0c (jump table 0x8640c84),
+cfg = (cfg & ~mask) | val:
+
+| mode | mask | val | meaning |
+|---|---|---|---|
+| 0 | 0x26e | 0x200 (keeps IRQ mode bits if set) | input |
+| 1 | 0x26e | 0x202 | output (data bit kept) |
+| 2 / 3 / 4 | 0x260 | 0x220 / 0x240 / 0x260 | peripheral function 1 / 2 / 3, input enable |
+| 12 | 0x3ef | 0x202 | output low, pulls cleared |
+| 14 / 15 | 0x26f | 0x202 / 0x203 | output low / high |
+| 5..11 | - | no write | |
+
+Pins of the M8 path: **time-sync GPIO 81** (0x20e300144, data 01 01 00 00): at lookup (AppleOscarCPU
+start 0x84ab6d0) output low (0x202 under the mask), then 0x203/0x202 for each sync. **UART8 TX GPIO 58**
+(0x20e3000e8, data 02 01 00 00): at lookup setMode(2) = peripheral function 1 ((cfg & ~0x260) | 0x220);
+the serial driver (0x853e700, 0x853e850) sets it to output low (0x202) when the port is off, back to
+the default when on (`line-enable-alt-function` absent). uart8 has no rx/rts/cts functions
+(`no-flow-control`). `function-keepact` (GPIO 107) is never looked up on n61 (watchdog start returns
+before it, 1b). No other SoC pin belongs to the M8.
+
+### 4b. Clock outputs anywhere [C absence, M meaning]
+- ADT: no property with 32k/clkout/lpo/xtal/rtc semantics on any node; the only SoC clock-type pins are
+  `function-sensor_extclk`/`-2` (pins 191/197, cameras). `clk32-clock-enable-*` in the kernel belongs to
+  the multitouch N1 bootloader, not the M8.
+- AppleOscar: `function-oscar1_clock` is the only clock hook (0x84abaac, 0x84abbe0); absent on n61.
+- iBoot (scratchpad boot/ibot.bin): GPIO helpers at 0x7970..0x7c20 (cfg writes at 0x20e300000 + 4 x pin)
+  are called only for I2C/SPI pin set-up (0x1356c.., 0x1e63c..); there is no board GPIO default table,
+  so iBoot sets no clock-out pin. The 0x20e011000 constants (LLB 0x283f0, iBoot 0x48200) sit in the
+  PMGR clock-tree table, not an NCO/clock-out set-up for the M8 [M].
+- PMU: iOS's own GPIO API (0x7ff9fb0) only produces cfg bit 1 (level), bit 4 (function 2) and bit 7
+  (input); GPIO 11's LLB value 0x08 is not produced by any kernel path, and the name "OSCAR_CLK32K" in
+  patch 0096 is a guess. No D2186 register with 32 kHz semantics is touched by the kernel at boot.
+- UART8 carries TX/RX only; it cannot clock the M8 [M].
+
+### 4c. M8 firmware clock set-up [C writes, G meaning]
+Early init fw 0x1ffc4050: `0x40043008 |= 0x400`; `0x40043104[3:0] = 1`; `0x4004312c |= 0xc0000000`;
+then 11 writes from the table at fw 0x1ffd40d0: 0x40050034 = 1, 0x38 = 1, 0x3c = 1, 0x44 = 0x800,
+0x48 = 0, 0x50 = 0, 0x54 = 0, 0x58 = 1, 0x5c = 0, 0x60 = 0, 0x68 = 0. If this CGU follows LPC18xx,
+0x44 = PLL1_CTRL with CLK_SEL = 0 (32 kHz oscillator) + AUTOBLOCK, and bit 0 = 1 powers down
+0x34/0x38/0x3c/0x58 [G]; the firmware string "Can't get PLL lock on 32k" (PLL start fw 0x1ffc44e2,
+0x4004312c bit 2 = reference select) shows the 32 kHz clock is a PLL reference too. RTC start fw
+0x1ffc4538: `0x40043104 &= ~0xc00`, PRESET 0x40040004 = ~0, wait for the counter, then 0xa.
+Timing argument [M]: iOS logs "RTC poweron delay=60..88us", i.e. the counter moved within 2-3 periods
+of 30.5 µs after the source write, so the 32 kHz clock was already running when the firmware started
+(a freshly enabled 32 kHz crystal needs 0.1-1 s). So on iOS either an external 32 kHz square wave is
+present or the M8's own oscillator was already running; under Linux neither, with every PMU step of
+iOS replayed. The source is outside everything the kernel code touches.
+
+### 4d. Remaining leads, ranked (check first, then try)
+1. **Is the M8's RTC domain powered at all?** With oscard's 0x18/0x19: read 0x40040004 (PRESET; the
+   firmware wrote 0xffffffff), write 0x55aa55aa to 0x40041000 (LPC18xx REGFILE, battery domain) and read it
+   back, read 0x40046000..0x4004601f (RTC), dump 0x40043000..0x400431ff. PRESET = 0 or REGFILE not
+   sticking means a dead VBAT/RTC supply (not a missing clock) [M].
+2. **Baseband up before the M8 power-up** (iOS order: modem boots in the first seconds, M8 powered at
+   23 s). The modem PMIC's sleep clock is a candidate 32 kHz source [G]. Test: bring the modem fully up
+   (bb_on GPIO 2, bb_ldo GPIO 14, firmware running), then cold-boot the M8 and read 0x40040000.
+3. **Wi-Fi/BT powered** (PMU GPIO 10 WL_REG_ON, GPIO 8 BT_REG_ON) before the M8 boot, same check [G].
+4. SoC pins: devmem 0x20e300144 (expect 0x202 under 0x26f before boot) and 0x20e3000e8 (expect
+   bits 6:5 = 01, bit 9 = 1); fix to iOS's values if different [M, low].
+5. PMU GPIO 11: a probe remains the only test; do not write cfg values with bits 6:3 = 1000.
+
+## 5. The M8 boot itself, iOS vs oscard
+
+### 5a. Host side [C]
+- Order (OscarBootGated 0x84a2ef0..0x84a3000): log "Starting Oscar%d, baudRate=%llu" -> open UART
+  (Processor slot 0x590) -> cold power-up, slot 0x548(0) (1e) -> serial state 1 -> WaitForBootROMReady
+  0x84a1fc4 (10 s) -> startCPU slot 0x538 -> WaitForBootROMResponse 0x84a2100 (20 s, `OK` = 0x4f4b) ->
+  WaitForOscarReady 0x84a2260 -> Set(3,0x25), debug Sets, Set(3,0x40,1), time sync.
+- Sync (serial thread state 1, 0x84acd78): 64 x 0x80, read one byte, `?` ends it, IOSleep(1), 500 ms
+  rounds until the 10 s timeout. oscard: the same burst every 1 ms.
+- Upload (startCPU 0x84abd44): the mapped file is read with the memory descriptor's readBytes
+  (vtable +0xc0) in 0x200-byte pieces from offset 0 and passed unchanged to UartEnqueueData 0x84abf08.
+  **No header patch, no prepended block, no boot-args**; the whole .image, header included, exactly as
+  oscard sends it in one write.
+- UART: 1.5 Mbaud 8N1, no flow control on both sides. The registry values are IOSerialStream units:
+  data width 16 = 8 bits x 2, stop bits 2 = 1 stop x 2, parity 1 = none, rate 2999272 = 2 x 1 499 636
+  (the centred baud). No baud change before the firmware's ready report.
+- Result: no host-side difference in the boot itself.
+
+### 5b. Firmware start-up up to the RTC start [C]
+crt0 0x1ffcf570 -> main 0x1ffc76ce -> init 0x1ffc75c6: 0x1ffd0bd6, **0x1ffc3f40**, 0x1ffc3e38,
+0x1ffc7260, 0x1ffc78e2, 0x1ffd13a4, 0x1ffc3e5c, 0x1ffc3872, 0x1ffc8546, 0x1ffc79b2, 0x1ffc67a2 (sensor
+probes), then **0x1ffc451c** (RTC start). 0x1ffc3f40: read 0x40045008 (saved), 0x1ffc3fe4, early init
+0x1ffc4050 (0x40043008 |= 0x400, 0x40043104[3:0] = 1, 0x4004312c |= 0xc0000000, CGU table), pin set-up
+0x1ffc409c/0x1ffc40e8, a second 11-entry table, 0x40042000 = 1, 0x400421a4 = 8, 0x400421ac = 8, event
+router 0x40044000.. (0x1ffc41e6).
+Whole-image scan of every access to 0x40040000..0x40047fff: ATIMER (0x40040000/04/fe8), 0x40042000/1a4/1ac,
+CREG 0x40043000 (read only, chip ID with 0x40045004, fw 0x1ffc4b30), 0x40043008, 0x40043104, 0x4004312c,
+event router 0x40044xxx, 0x40045004/08 (read). **Nothing reads or writes 0x40043004 (LPC18xx CREG0:
+EN1KHZ 0, EN32KHZ 1, RESET32KHZ 2, PD32KHZ 3) and nothing touches the RTC block 0x40046000.**
+The firmware does wait for the 32 kHz domain (fw 0x1ffc5c96: up to 10 s, "RTC clock didn't start"), so it
+does not assume a running clock, but iOS's 60..88 µs proves the clock was already running before the
+source write. So whatever starts the 32 kHz oscillator is not in the firmware: the M8 boot ROM or a state
+retained in the always-on domain (CREG0 is battery-domain on LPC18xx, reset only by its own POR) [M].
+Whether 0x40043104 = 1 means "oscillator on" cannot be settled from code; it is not the LPC18xx CREG0.
+
+### 5c. Lead
+Read 0x40043004 with oscard's 0x18 during the firmware's 10 s wait (commands are served then, 7.11).
+If bit 3 (PD32KHZ) or bit 2 (RESET32KHZ) is 1: write `(v & ~0x0c) | 0x03` with 0x19 at once, then poll
+0x40040000; a crystal needs 0.1-1 s, then "RTC poweron delay" appears and init continues [G].
