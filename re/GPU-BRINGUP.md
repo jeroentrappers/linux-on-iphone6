@@ -495,3 +495,11 @@ certainty.
 If step 4 hangs as well, GFX-on is not the prerequisite. The next candidate is the clock-config register for the GPU
 among `0x20e010000..0x20e0100c0`, which iBoot resets to `0x80100000` at hand-off. Its index and correct source are
 not yet known.
+
+### 8.3 Run 2, 2026-11-18 morning (n61, Linux, checkra1n/pongo boot)
+- `0x20e020320` = `0x300`, `0x20e02a010` = `0x00090011`: chip-revision field [5:0] = 17 > 8, so LLB's **fused**
+  voltage path applies; the default-voltage words in 8.1 are not valid for this chip (`table-write` refuses).
+- `gpuprobe pmgr`: ps_gfx `0x300 -> 0x3ff` at once. `gpuprobe bridges`: both bridges read back.
+- `gpuprobe table` (ps_gfx on): the first read of `0x20e01c000` **hung the SoC**, as it did with ps_gfx off.
+  So the block is not (only) in the GFX power domain: §8 (c)'s placement is wrong, something else gates it.
+  Do not read `0x20e01c000..` again until LLB's prerequisite for it is known.

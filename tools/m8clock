@@ -5,7 +5,7 @@
 I=/tmp/i2c
 rd() { $I 0 74 R $1 | tr -dc '0-9a-f' | tail -c 2; }
 case "$1" in
-sample)	# PMU GPIO input bank 0x0064, pin 11 = bit 3: a live 32 kHz output reads both 0 and 1
+sample)	# NOTE: the input bank does not reflect output pins (re/M8-OSCAR.md 7.10): inconclusive for GPIO 11
 	z=0; o=0; i=0
 	while [ $i -lt 300 ]; do v=$(rd 0064); [ $(( 0x$v & 8 )) = 0 ] && z=$((z+1)) || o=$((o+1)); i=$((i+1)); done
 	echo "GPIO11 (0x0064 bit3): low $z, high $o of 300 reads; cfg 0416=$(rd 0416) 0417=$(rd 0417)" ;;

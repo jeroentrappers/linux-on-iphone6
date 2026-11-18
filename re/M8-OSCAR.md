@@ -938,3 +938,12 @@ Host steps for the morning, most likely first (PMU = D2186 at I2C 0x74, 16-bit r
    exclude start-up timing, and keep ldo16/ldo18 always on (never cycle them; only GPIO5 and ldo4).
 5. Verification without risk: two time syncs 1 s apart must differ by ≈ 10⁶ in the 0xc5 u64; only then
    send 0x3c (it hangs or panics with "RTC clock didn't start" while the clock is dead).
+
+### 7.10 Morning checks, 2026-11-18 (n61, Linux)
+- PMU live values equal LLB: 0x0416 = 08, 0x0417 = 72, 0x00f0 = 07, 0x0011 = 11, 0x0010 = 24, 0x00a4 = 03,
+  0x0028 = 73. The PMU RTC (rtc-apple-pmic) ticks, so the D2186's own 32 kHz crystal runs.
+- The input bank 0x63.. does **not** reflect pins configured as outputs (toggling GPIO5 via 0x040a left
+  0x63/0x64 unchanged; the gpio driver also reads outputs back from their cfg). So `m8clock sample`
+  (constant low) says nothing about GPIO 11; the pad can only be checked with a probe.
+- Host-side PMU fixes are exhausted; the remaining explanation must be found on the M8 side (firmware
+  clock-select semantics) or by an iOS reference capture.
