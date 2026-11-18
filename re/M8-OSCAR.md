@@ -992,3 +992,15 @@ Host steps for the morning, most likely first (PMU = D2186 at I2C 0x74, 16-bit r
   `bb_on` / `bb_ldo` (ADT baseband node), raised by our modem tools as on iOS. The Linux PMU drivers write only
   GPIO cfg on request (8, 10), IRQ masks (driver disabled on n61), LDO enables, and ldo20 (0x0080 bit 6) for
   the camera AF. Remaining: PMU writes iOS's AppleD2186PMU makes at start (after LLB), and SoC-side state.
+
+### 7.13 Replaying iOS's start-up (re/M8-IOS-TRACE.md), 2026-11-18
+- `0x0444` read 0x00 under Linux; iOS's AppleD2186PMU::start sets `|= 0x0f` unconditionally (its only
+  writer; not in LLB/iBoot). With the M8 in reset: 0x0444 = 0x0f, 100 ms, boot: counter 0, "RTC clock
+  didn't start".
+- iOS cold power-up (rails off: 0x0082 bit 4, 0x0085 bits 5 and 2, 1 s; on: ldo16, ldo18, ldo4; reset
+  released by oscard): same result.
+- Same, with the M8 UART TX held low (`tools/m8brk`, TIOCSBRK) during rails-off, as iOS parks it: same.
+- So every M8-related access iOS's kernel makes before the firmware boots has been replayed (the static
+  trace's inferred parts are the SoC GPIO function internals and UART8/PMGR programming), and the 32 kHz
+  domain still never ticks. Remaining: hardware-level evidence (is 32.768 kHz present on the M8's input
+  under iOS vs Linux) or SoC-side state the trace inferred rather than read (pinmux of pins near the M8).
