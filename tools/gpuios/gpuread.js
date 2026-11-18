@@ -1,0 +1,349 @@
+// gpuread.js - read-only GPU power-state reference on iOS 12.5.8 (16H88, n61, checkra1n). See re/GPU-IOS-READS.md.
+// The same file is loaded twice by gpuread.py:
+//  - "user" side, in powerd (IOKit already initialised): service ports, IOReport GPU channels, PMU HID voltage
+//    sensors, the AppleDialogPMUUserClient chip-ID read.
+//  - "kernel" side, in Frida's system session (frida-server itself; the Kernel API is disabled in /System/* and
+//    /usr/libexec/* hosts such as powerd): kernel object walk and MMIO reads via the kernel task port.
+// Nothing here writes kernel memory, registers or the PMU. Frida 17 API (no ObjC bridge, no legacy statics).
+'use strict';
+
+/* ---------- 16H88 constants (unslid; re/GPU-IOS-READS.md section 2 says where each one comes from) ---------- */
+const UNSLID_BASE = uint64('0xfffffff007004000');
+const KC_END = uint64('0xfffffff008b90000');         // end of the static kernelcache image (all segments)
+const G = {
+	kernproc: '0xfffffff008a57a20',       // bsd_init 0x...7b29be0: str proc0, [kernproc]
+	allproc: '0xfffffff008a586e8',        // bsd_init 0x...7b2a15c: LIST_INSERT_HEAD(&allproc, kernproc)
+	kernel_task: '0xfffffff008a14200',    // bsd_init 0x...7b29be8: kernel_task->bsd_info = proc0
+	probeConfig: '0xfffffff008a89e58',    // AGX ProbeConfig global object (map 0x...84e8a60)
+	vtT7000PMGR: '0xfffffff0076010e8',    // AppleT7000PMGR vtable (alloc 0x...853be18, size 0x60b0)
+	vtIOMemoryMap: '0xfffffff0074a3320',  // IOMemoryMap vtable (ctor 0x...7d6478c; vt+0x70 = ldr x0,[x0,#0x28])
+};
+const O = {
+	p_next: 0x0, p_task: 0x10, p_pid: 0x60, p_comm: 0x250,
+	t_space: 0x300, t_bsd: 0x358,
+	is_size: 0x14, is_table: 0x20, ie_sz: 0x18, ie_obj: 0x0, ie_bits: 0x8,
+	ip_bits: 0x0, ip_kobject: 0x68,
+	mm_va: 0x28, mm_len: 0x30,
+	pmgr_maps: 0x738, pmgr_map_sz: 0x28,  // regMaps[i]: +0 name, +8 reg idx, +0x10 IOMemoryMap*, +0x18 VA, +0x20 len
+	dwi_map: 0x90, dwi_va: 0x98, dwi_shadow: [0xb0, 0xb4, 0xbc],
+	pc_gpu_map: 0x30, pc_fender_map: 0x38,
+};
+
+/* ---------- helpers ---------- */
+const libsys = (n, r, a) => new NativeFunction(Module.getGlobalExportByName(n), r, a);
+const hex = (v) => (typeof v === 'number' ? '0x' + (v >>> 0).toString(16) : '0x' + v.toString(16));
+function modfn(mod, name, ret, args) {
+	let m = Process.findModuleByName(mod.split('/').pop());
+	if (m === null) m = Module.load(mod.startsWith('/') ? mod : '/System/Library/Frameworks/' + mod + '.framework/' + mod);
+	const p = m.findExportByName(name);
+	return p === null ? null : new NativeFunction(p, ret, args);
+}
+
+/* ================================ user side (powerd) ================================ */
+let U = null;
+function uinit() {
+	if (U) return U;
+	const cf = (n, r, a) => modfn('CoreFoundation', n, r, a);
+	const io = (n, r, a) => modfn('IOKit', n, r, a);
+	U = {
+		CFStringCreateWithCString: cf('CFStringCreateWithCString', 'pointer', ['pointer', 'pointer', 'uint32']),
+		CFStringGetCString: cf('CFStringGetCString', 'bool', ['pointer', 'pointer', 'long', 'uint32']),
+		CFDictionaryGetValue: cf('CFDictionaryGetValue', 'pointer', ['pointer', 'pointer']),
+		CFDictionaryCreateMutable: cf('CFDictionaryCreateMutable', 'pointer', ['pointer', 'long', 'pointer', 'pointer']),
+		CFDictionarySetValue: cf('CFDictionarySetValue', 'void', ['pointer', 'pointer', 'pointer']),
+		CFNumberCreate: cf('CFNumberCreate', 'pointer', ['pointer', 'long', 'pointer']),
+		CFArrayGetCount: cf('CFArrayGetCount', 'long', ['pointer']),
+		CFArrayGetValueAtIndex: cf('CFArrayGetValueAtIndex', 'pointer', ['pointer', 'long']),
+		CFGetTypeID: cf('CFGetTypeID', 'ulong', ['pointer']),
+		CFStringGetTypeID: cf('CFStringGetTypeID', 'ulong', []),
+		CFRelease: cf('CFRelease', 'void', ['pointer']),
+		kKeyCB: Process.getModuleByName('CoreFoundation').getExportByName('kCFTypeDictionaryKeyCallBacks'),
+		kValCB: Process.getModuleByName('CoreFoundation').getExportByName('kCFTypeDictionaryValueCallBacks'),
+		IOServiceMatching: io('IOServiceMatching', 'pointer', ['pointer']),
+		IOServiceGetMatchingService: io('IOServiceGetMatchingService', 'uint32', ['uint32', 'pointer']),
+		IOServiceOpen: io('IOServiceOpen', 'int', ['uint32', 'uint32', 'uint32', 'pointer']),
+		IOServiceClose: io('IOServiceClose', 'int', ['uint32']),
+		IOObjectRelease: io('IOObjectRelease', 'int', ['uint32']),
+		IOConnectCallMethod: io('IOConnectCallMethod', 'int',
+			['uint32', 'uint32', 'pointer', 'uint32', 'pointer', 'size_t', 'pointer', 'pointer', 'pointer', 'pointer']),
+		HIDCreate: io('IOHIDEventSystemClientCreate', 'pointer', ['pointer']),
+		HIDSetMatching: io('IOHIDEventSystemClientSetMatching', 'void', ['pointer', 'pointer']),
+		HIDCopyServices: io('IOHIDEventSystemClientCopyServices', 'pointer', ['pointer']),
+		HIDSvcCopyProperty: io('IOHIDServiceClientCopyProperty', 'pointer', ['pointer', 'pointer']),
+		HIDSvcCopyEvent: io('IOHIDServiceClientCopyEvent', 'pointer', ['pointer', 'int64', 'int32', 'int64']),
+		HIDEventGetFloat: io('IOHIDEventGetFloatValue', 'double', ['pointer', 'int32']),
+		task: Module.getGlobalExportByName('mach_task_self_').readU32(),
+		ports: {},
+	};
+	return U;
+}
+const cfstr = (s) => U.CFStringCreateWithCString(NULL, Memory.allocUtf8String(s), 0x08000100);
+function jsstr(r) {
+	if (r.isNull() || U.CFGetTypeID(r).toString() !== U.CFStringGetTypeID().toString()) return null;
+	const b = Memory.alloc(512);
+	return U.CFStringGetCString(r, b, 512, 0x08000100) ? b.readUtf8String() : null;
+}
+function cfnum(v) { const p = Memory.alloc(4); p.writeS32(v); return U.CFNumberCreate(NULL, 3, p); }
+
+function ports(names) {	// IOServiceGetMatchingService for each class; the ports stay alive until close()
+	uinit();
+	const out = { pid: Process.id, ports: {} };
+	for (const n of names) {
+		if (!U.ports[n]) U.ports[n] = U.IOServiceGetMatchingService(0, U.IOServiceMatching(Memory.allocUtf8String(n)));
+		out.ports[n] = U.ports[n];
+	}
+	return out;
+}
+
+function hidsensors(page, usage) {	// AppleARMPMUPowerSensor etc.: [{product, location, value}]
+	uinit();
+	if (!U.HIDCreate) return { err: 'IOHIDEventSystemClient API not found' };
+	const c = U.HIDCreate(NULL);
+	const m = U.CFDictionaryCreateMutable(NULL, 0, U.kKeyCB, U.kValCB);
+	U.CFDictionarySetValue(m, cfstr('PrimaryUsagePage'), cfnum(page));
+	U.CFDictionarySetValue(m, cfstr('PrimaryUsage'), cfnum(usage));
+	U.HIDSetMatching(c, m);
+	const svcs = U.HIDCopyServices(c);
+	const res = [];
+	if (svcs.isNull()) return res;
+	const kProd = cfstr('Product');
+	for (let i = 0; i < U.CFArrayGetCount(svcs); i++) {
+		const s = U.CFArrayGetValueAtIndex(svcs, i);
+		const name = jsstr(U.HIDSvcCopyProperty(s, kProd));
+		const ev = U.HIDSvcCopyEvent(s, 25 /* kIOHIDEventTypePower */, 0, 0);
+		const v = ev.isNull() ? null : U.HIDEventGetFloat(ev, 25 << 16);
+		if (!ev.isNull()) U.CFRelease(ev);
+		res.push({ product: name, value: v });
+	}
+	U.CFRelease(svcs);
+	return res;
+}
+
+let R = null;
+function rinit() {
+	if (R) return R;
+	const lib = '/usr/lib/libIOReport.dylib';
+	const f = (n, r, a) => modfn(lib, n, r, a);
+	R = {
+		CopyChannelsInGroup: f('IOReportCopyChannelsInGroup', 'pointer', ['pointer', 'pointer', 'uint64', 'uint64', 'uint64']),
+		CreateSubscription: f('IOReportCreateSubscription', 'pointer', ['pointer', 'pointer', 'pointer', 'uint64', 'pointer']),
+		CreateSamples: f('IOReportCreateSamples', 'pointer', ['pointer', 'pointer', 'pointer']),
+		CreateSamplesDelta: f('IOReportCreateSamplesDelta', 'pointer', ['pointer', 'pointer', 'pointer']),
+		Group: f('IOReportChannelGetGroup', 'pointer', ['pointer']),
+		SubGroup: f('IOReportChannelGetSubGroup', 'pointer', ['pointer']),
+		Name: f('IOReportChannelGetChannelName', 'pointer', ['pointer']),
+		Format: f('IOReportChannelGetFormat', 'int', ['pointer']),
+		StateCount: f('IOReportStateGetCount', 'int', ['pointer']),
+		StateName: f('IOReportStateGetNameForIndex', 'pointer', ['pointer', 'int']),
+		StateRes: f('IOReportStateGetResidency', 'int64', ['pointer', 'int']),
+		SimpleInt: f('IOReportSimpleGetIntegerValue', 'int64', ['pointer', 'int']),
+	};
+	return R;
+}
+function ioreport(groups, ms) {	// groups: [[group, subgroup|null], ...]; delta over ms milliseconds
+	uinit(); rinit();
+	const out = [];
+	for (const [g, sg] of groups) {
+		const chans = R.CopyChannelsInGroup(cfstr(g), sg ? cfstr(sg) : NULL, 0, 0, 0);
+		if (chans.isNull()) { out.push({ group: g, subgroup: sg, err: 'no channels' }); continue; }
+		const subbed = Memory.alloc(8);
+		const sub = R.CreateSubscription(NULL, chans, subbed, 0, NULL);
+		if (sub.isNull()) { out.push({ group: g, subgroup: sg, err: 'subscription failed' }); continue; }
+		const a = R.CreateSamples(sub, subbed.readPointer(), NULL);
+		Thread.sleep(ms / 1000);
+		const b = R.CreateSamples(sub, subbed.readPointer(), NULL);
+		const d = R.CreateSamplesDelta(a, b, NULL);
+		const arr = U.CFDictionaryGetValue(d, cfstr('IOReportChannels'));
+		for (let i = 0; !arr.isNull() && i < U.CFArrayGetCount(arr); i++) {
+			const ch = U.CFArrayGetValueAtIndex(arr, i);
+			const e = { group: jsstr(R.Group(ch)), subgroup: jsstr(R.SubGroup(ch)), name: jsstr(R.Name(ch)),
+				format: R.Format ? R.Format(ch) : null };
+			const n = R.StateCount(ch);
+			if (e.format === 2 || (e.format === null && n > 0)) {
+				e.states = [];
+				for (let k = 0; k < n; k++) e.states.push([jsstr(R.StateName(ch, k)), R.StateRes(ch, k).toString()]);
+			} else if (e.format === 1) e.value = R.SimpleInt(ch, 0).toString();
+			out.push(e);
+		}
+		[a, b, d].forEach((x) => U.CFRelease(x));
+	}
+	return out;
+}
+
+function pmuid() {	// AppleDialogPMUUserClient selector 0: PMU regs 0x0000..0x0003 (fixed window; read-only)
+	uinit();
+	const svc = U.IOServiceGetMatchingService(0, U.IOServiceMatching(Memory.allocUtf8String('AppleD2186PMU')));
+	if (!svc) return { err: 'no AppleD2186PMU' };
+	const c = Memory.alloc(4);
+	let kr = U.IOServiceOpen(svc, U.task, 0, c);
+	U.IOObjectRelease(svc);
+	if (kr) return { kr: kr >>> 0, err: 'IOServiceOpen' };
+	const conn = c.readU32();
+	const sc = Memory.alloc(8), scn = Memory.alloc(4), out = Memory.alloc(64), outn = Memory.alloc(8);
+	scn.writeU32(1); outn.writeU64(64);
+	kr = U.IOConnectCallMethod(conn, 0, NULL, 0, NULL, 0, sc, scn, out, outn);
+	U.IOServiceClose(conn);
+	const n = Number(outn.readU64());
+	return { kr: kr >>> 0, n, hex: Array.from(new Uint8Array(out.readByteArray(Math.min(n, 64)))).map((b) => b.toString(16).padStart(2, '0')).join(' ') };
+}
+
+function uclose() {
+	if (!U) return;
+	for (const n in U.ports) if (U.ports[n]) U.IOObjectRelease(U.ports[n]);
+	U.ports = {};
+}
+
+/* ================================ kernel side (system session) ================================ */
+let K = null;	// {ktask, slide, ...}
+let mach_vm_region_recurse = null;
+
+function kinit(opts) {
+	opts = opts || {};
+	const r = { available: Kernel.available, pid: Process.id, path: Process.mainModule ? Process.mainModule.path : null };
+	if (!Kernel.available) { r.err = 'Kernel.available is false (no tfp0/hsp4, or a hardened host process)'; return r; }
+	const task_for_pid = libsys('task_for_pid', 'int', ['uint32', 'int', 'pointer']);
+	const host_get_special_port = libsys('host_get_special_port', 'int', ['uint32', 'int', 'int', 'pointer']);
+	const mach_host_self = libsys('mach_host_self', 'uint32', []);
+	const task_info = libsys('task_info', 'int', ['uint32', 'int', 'pointer', 'pointer']);
+	mach_vm_region_recurse = libsys('mach_vm_region_recurse', 'int', ['uint32', 'pointer', 'pointer', 'pointer', 'pointer', 'pointer']);
+	const self = Module.getGlobalExportByName('mach_task_self_').readU32();
+	const p = Memory.alloc(4);
+	let kr = task_for_pid(self, 0, p);
+	r.tfp0_kr = kr >>> 0;
+	if (kr !== 0) { kr = host_get_special_port(mach_host_self(), -1, 4, p); r.hsp4_kr = kr >>> 0; }
+	if (kr !== 0) { r.err = 'no kernel task port'; return r; }
+	K = { ktask: p.readU32() };
+	// slide: 1) TASK_DYLD_INFO of the kernel task (jailbreak convention: size = slide), 2) Frida Kernel.base (opt-in)
+	const di = Memory.alloc(24), dn = Memory.alloc(4);
+	dn.writeU32(5);
+	kr = task_info(K.ktask, 17 /* TASK_DYLD_INFO */, di, dn);
+	r.dyld_kr = kr >>> 0;
+	if (kr === 0) { r.dyld_addr = di.readU64().toString(16); r.dyld_size = di.add(8).readU64().toString(16); }
+	let slide = null;
+	if (opts.slide) { slide = uint64(opts.slide); r.slide_src = 'given'; }
+	else if (kr === 0 && !di.add(8).readU64().equals(0)) { slide = di.add(8).readU64(); r.slide_src = 'dyld_info.size'; }
+	else if (kr === 0 && !di.readU64().equals(0) && di.readU64().and(0xfffff).equals(0x04000)) {
+		slide = di.readU64().sub(UNSLID_BASE); r.slide_src = 'dyld_info.addr';
+	} else if (opts.allowKernelBase) { slide = Kernel.base.sub(UNSLID_BASE); r.slide_src = 'Kernel.base'; }
+	if (slide === null) { r.err = 'no slide: dyld info empty; rerun with --allow-kernel-base or --slide (see doc 1.3)'; return r; }
+	K.slide = slide;
+	r.slide = slide.toString(16);
+	// validate: Mach-O header at the slid base, kernproc->p_pid == 0, p_comm == "kernel_task",
+	// kernproc->task == kernel_task, kernel_task->bsd_info == kernproc
+	const base = UNSLID_BASE.add(slide);
+	if (Kernel.readU32(base) !== 0xfeedfacf) { r.err = 'no Mach-O header at slid base'; K = null; return r; }
+	const kp = rdq(sl(G.kernproc)), kt = rdq(sl(G.kernel_task));
+	r.kernproc = kp.toString(16); r.kernel_task = kt.toString(16);
+	const ok = kptr(kp) && kptr(kt) && Kernel.readU32(kp.add(O.p_pid)) === 0 &&
+		Kernel.readCString(kp.add(O.p_comm), 16) === 'kernel_task' &&
+		rdq(kp.add(O.p_task)).equals(kt) && rdq(kt.add(O.t_bsd)).equals(kp);
+	if (!ok) { r.err = 'kernproc/kernel_task cross-check failed: offsets or slide wrong'; K = null; return r; }
+	r.ok = true;
+	return r;
+}
+
+const sl = (a) => uint64(a).add(K.slide);
+const kptr = (v) => v.compare(uint64('0xffffffe000000000')) >= 0 && v.and(7).equals(0);
+const inKC = (v) => v.compare(UNSLID_BASE.add(K.slide)) >= 0 && v.compare(KC_END.add(K.slide)) < 0;
+// Every heap/MMIO address is checked against the kernel VM map first (mach_vm_region_recurse, metadata only):
+// a tfp0 read of an unmapped kernel VA is a plain memcpy in the kernel (copyinmap) and would panic.
+function mapped(a, n) {
+	if (inKC(a)) return true;	// static kernelcache image, always mapped
+	const pa = Memory.alloc(8), ps = Memory.alloc(8), pd = Memory.alloc(4), info = Memory.alloc(256), pc = Memory.alloc(4);
+	pa.writeU64(a); pd.writeU32(64); pc.writeU32(19);
+	if (mach_vm_region_recurse(K.ktask, pa, ps, pd, info, pc) !== 0) return false;
+	const s = pa.readU64(), e = s.add(ps.readU64());
+	return s.compare(a) <= 0 && e.compare(a.add(n)) >= 0 && (info.readS32() & 1) === 1;
+}
+function rdq(a) { if (!mapped(a, 8)) throw new Error('unmapped ' + a.toString(16)); return Kernel.readU64(a); }
+function rdw(a) { if (!mapped(a, 4)) throw new Error('unmapped ' + a.toString(16)); return Kernel.readU32(a); }
+
+function findproc(pid) {
+	let p = rdq(sl(G.allproc));
+	for (let i = 0; i < 4096 && kptr(p); i++) {
+		if (rdw(p.add(O.p_pid)) === pid) return p;
+		p = rdq(p.add(O.p_next));
+	}
+	return null;
+}
+function portobj(task, name) {	// port name in task's space -> {port, bits, kobject}
+	const space = rdq(task.add(O.t_space));
+	const size = rdw(space.add(O.is_size)), table = rdq(space.add(O.is_table));
+	const idx = name >>> 8;
+	if (idx >= size) throw new Error('port index out of table');
+	const e = table.add(idx * O.ie_sz);
+	const bits = rdw(e.add(O.ie_bits));
+	if ((bits >>> 24) !== (name & 0xff)) throw new Error('port generation mismatch');
+	const port = rdq(e.add(O.ie_obj));
+	const pbits = rdw(port.add(O.ip_bits));
+	return { port, pbits, kobject: rdq(port.add(O.ip_kobject)) };
+}
+function iomap(mm, want) {	// validate an IOMemoryMap*, return {va, len}
+	if (!kptr(mm) || !rdq(mm).equals(sl(G.vtIOMemoryMap))) throw new Error('not an IOMemoryMap: ' + mm.toString(16));
+	const va = rdq(mm.add(O.mm_va)), len = rdq(mm.add(O.mm_len)).toNumber();
+	if (want && len !== want) throw new Error('IOMemoryMap length ' + hex(len) + ' != ' + hex(want));
+	return { va, len };
+}
+
+const BLK = {};	// name -> {pa, va (UInt64), len}
+function resolve(pid, ports) {
+	const r = {};
+	const proc = findproc(pid);
+	if (proc === null) throw new Error('pid ' + pid + ' not in allproc');
+	const task = rdq(proc.add(O.p_task));
+	r.proc = proc.toString(16); r.task = task.toString(16); r.comm = Kernel.readCString(proc.add(O.p_comm), 17);
+	// PMGR: AppleT7000PMGR, regMaps[0] "PMGR" (0x20e000000, 0x40000)
+	const pm = portobj(task, ports.AppleT7000PMGR);
+	r.pmgr = { port: pm.port.toString(16), bits: hex(pm.pbits), kotype: pm.pbits & 0xfff, obj: pm.kobject.toString(16) };
+	if (!rdq(pm.kobject).equals(sl(G.vtT7000PMGR))) throw new Error('PMGR kobject vtable mismatch');
+	const m0 = pm.kobject.add(O.pmgr_maps);
+	const nm = Kernel.readCString(rdq(m0), 8), mm = iomap(rdq(m0.add(0x10)), 0x40000);
+	const va = rdq(m0.add(0x18)), len = rdw(m0.add(0x20)), regidx = rdw(m0.add(8));
+	if (nm !== 'PMGR' || !va.equals(mm.va) || len !== 0x40000) throw new Error('PMGR regMap[0] check failed: ' + nm);
+	BLK.pmgr = { pa: 0x20e000000, va, len };
+	r.pmgr.map0 = { name: nm, regidx, va: va.toString(16), len: hex(len) };
+	// DWI: AppleS5L8940XDWI +0x90 IOMemoryMap (reg 0 = 0x20e200000, 0x1000), +0x98 _dwiBaseAddress
+	if (ports.AppleS5L8940XDWI) {
+		const dw = portobj(task, ports.AppleS5L8940XDWI);
+		const dm = iomap(rdq(dw.kobject.add(O.dwi_map)), 0x1000);
+		const dva = rdq(dw.kobject.add(O.dwi_va));
+		if (!dva.equals(dm.va)) throw new Error('DWI VA mismatch');
+		BLK.dwi = { pa: 0x20e200000, va: dva, len: 0x1000 };
+		r.dwi = { kotype: dw.pbits & 0xfff, obj: dw.kobject.toString(16), va: dva.toString(16), shadow: O.dwi_shadow.map((o) => hex(rdw(dw.kobject.add(o)))) };
+	}
+	// Fender: AGX ProbeConfig global, +0x38 IOMemoryMap (sgx reg[1] = 0x201e00000, 0x100000)
+	const fm = iomap(rdq(sl(G.probeConfig).add(O.pc_fender_map)), 0x100000);
+	BLK.fender = { pa: 0x201e00000, va: fm.va, len: fm.len };
+	r.fender = { va: fm.va.toString(16), len: hex(fm.len) };
+	return r;
+}
+
+// MMIO read of one register. width 4 = the kernel memcpy does 4 x ldrb; width 8 = one 64-bit ldr (two regs).
+function mmio(pa, width) {
+	width = width || 4;
+	for (const n in BLK) {
+		const b = BLK[n], off = pa - b.pa;
+		if (off >= 0 && off + width <= b.len) {
+			if (pa % width) throw new Error('unaligned');
+			const a = b.va.add(off);
+			if (!mapped(a, width)) throw new Error('MMIO VA not mapped');
+			const v = new Uint8Array(Kernel.readByteArray(a, width));
+			let s = '';
+			for (let i = width - 1; i >= 0; i--) s += v[i].toString(16).padStart(2, '0');
+			return s;
+		}
+	}
+	throw new Error('PA ' + pa.toString(16) + ' not in a resolved block');
+}
+function peek(list, width) {	// list of PAs; never reads 0x20e01c300 (write-only LLB tunable; hung under Linux)
+	return list.map((pa) => {
+		if (pa === 0x20e01c300) return [pa, 'skipped'];
+		try { return [pa, mmio(pa, width)]; } catch (e) { return [pa, 'ERR ' + e.message]; }
+	});
+}
+
+rpc.exports = {
+	ports, hidsensors, ioreport, pmuid, uclose,
+	kinit, resolve, peek,
+	gfxon() { return (parseInt(mmio(0x20e020320, 4), 16) >>> 4 & 0xf) === 0xf; },	// ps_gfx actual == 0xf
+};
