@@ -243,3 +243,7 @@ Outputs go to the terminal. Keep any dumps in the scratchpad, not the repo.
   0x20e005000, 0x20e200000), one address per boot attempt if it hangs.
 - Careful: `devmem ADDR VALUE` writes. An earlier attempt passed "32"/"64" as a width and wrote 0x20/0x40 to
   ps_gfx and DWI+0 (restored to 0x1 at once; values verified).
+- **64-bit reads (2026-11-18, Linux):** aligned `devmem ADDR w64` works and matches the 32-bit values on
+  0x20e020320 (0x300), 0x20e01a000 (0x333), 0x20e005000 (0x1010), 0x20e200000 (0x3c_00000001), 0x20e200010
+  (0xa0000000_00000070), after `prep` on 0x20e01c200 (0x80000000) and 0x20e01c010 (0x5736d063), and with GFX on
+  on the Fender 0x201e00000 / 0x201e01000 / 0x201e20000 (0). gpuread.py now only allows `--width 8`.
