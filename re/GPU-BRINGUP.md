@@ -520,3 +520,16 @@ not yet known.
   table. Next: confirm the RGX base/size from the ADT `sgx` node, find what iOS's AGX/Fender start does
   between the perf-state request and the first RGX access (the Fender "script" at 0x201e10000, clocks of the
   GPU PLL), and whether the Fender perf state actually started PLL5.
+
+### 8.5 Run 4, 2026-11-18: iBoot hand-off state replayed, RGX still stalls
+- Our boot path skips iBoot's hand-off quiesce (iBoot 0x10b0c): `0x20e023000` = 0x1 and `0x20e01c200` =
+  0x80000000 show it. iOS (XNU) reaches RGX with DVFM off and PLL5 bypassed; the kernel itself never
+  touches the DVFM block, PLL5 or clock muxes, and reads RGX+0x20 directly after ProbeConfig::powerOn.
+- Steps: `prep`, `pmgr`, `bridges`; `0x20e01c200 = 0` (OK); PLL5 read: `5000` 0x1010, `5004` 0x0 (no
+  bypass), `5008` 0x81480348; iBoot's PLL5 quiesce: `5004 |= 1` (-> 0x80000001 at once), `5000 = 0x1010`,
+  `5008 = 0x80480348`; ps_gfx `|= 0x10000000` (AUTO_PM_EN; reads back 0xff); Fender wake: ctl 0x01,
+  NEXT_STATE 0, but **`0x20e01c200` now reads 0x00110100** (the request reached the DVFM block).
+- `0x201000020` (CORE_REVISION) **still hangs**.
+- Left from iBoot's quiesce: `0x20e010308 = 0`, `0x20e032000 = 0`, the 0x31 clock muxes 0x20e010000..0c0 =
+  0x80100000 and the NCOs. Better long-term: a boot path that runs iBoot's own quiesce so Linux starts in
+  XNU's state.

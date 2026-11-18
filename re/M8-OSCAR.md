@@ -947,3 +947,22 @@ Host steps for the morning, most likely first (PMU = D2186 at I2C 0x74, 16-bit r
   (constant low) says nothing about GPIO 11; the pad can only be checked with a probe.
 - Host-side PMU fixes are exhausted; the remaining explanation must be found on the M8 side (firmware
   clock-select semantics) or by an iOS reference capture.
+
+### 7.11 Live register reads with the firmware's 0x18 command (2026-11-18) [C]
+- Cmd **0x18** reads M8 memory: payload `{u32 addr LE, u8 mode (4 = words, 1 = bytes), u8 len}` (20-byte
+  packet); response 0x98, `u32 status` + 16 data bytes (first `len` valid). Cmd **0x19** writes, same
+  header plus the data at payload+6, response 0x99. Dispatcher fw 0x1ffce760 (0x18 -> 0x1ffce98e,
+  0x19 -> 0x1ffce9ba). `oscard` uses them with `OSCARD_PEEK=1` (and `OSCARD_SRC1=1` to rewrite the source).
+- Early init (fw 0x1ffc4050) sets `0x40043104[3:0] = 1`, `0x4004312c |= 0xc0000000`; the RTC start-up
+  (fw 0x1ffc4538) later switches the field to 0xa. iOS logs "RTC poweron delay=60..88us": a clock is
+  present within 2-3 ticks there.
+- **Under Linux:** right after "ready": `0x40040000` = 0 and stays 0 (1 s and 2 s later, also after
+  re-writing the source field to 1); `0x40043104` = **1** (the 0xa write never happened);
+  `0x4004312c` = 0xf000002f; `0x40043000` = 0x02300758. ~10 s after the upload the firmware panics
+  "RTC clock didn't start (3082)" from the boot-init path (lr 1ffc4525 / 1ffc455d / 1ffc760b).
+- **Conclusion:** the M8's 32 kHz domain never ticks at all under Linux, from power-up on, with either
+  source setting. Sections 7.8-7.9's "ticked during init, stopped after 0xa" reading is wrong: the
+  commands are served while the init thread is still waiting for the first tick. The missing piece is
+  hardware: the 32.768 kHz signal into the M8 or the supply of its RTC domain. Next: a full PMU register
+  diff (0x0000..0x07ff) Linux vs. iOS, and the n61 ADT/kext for the M8's rails (an always-on RTC/VBAT
+  supply) and its 32 kHz source.

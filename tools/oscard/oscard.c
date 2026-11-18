@@ -279,6 +279,7 @@ static int send_frame(uint8_t type, uint32_t options, const void *payload, size_
 static int reply_seq = -1;	/* seq of the last command response (type 0x80..0xbf) */
 static int timesync_seen;	/* 0xc5 reports */
 static uint32_t reply_status;
+static uint8_t reply_data[16];	/* bytes 4..19 of the last response payload (after the status) */
 
 static void on_packet(const uint8_t *p, size_t n)
 {
@@ -287,6 +288,9 @@ static void on_packet(const uint8_t *p, size_t n)
 	if (type >= 0x80 && type < 0xc0) {	/* a command's response: echoes its seq, u32 status first */
 		reply_seq = p[12] | p[13] << 8;
 		reply_status = n >= ICPA_HDR + 4 ? (uint32_t)(p[14] | p[15] << 8 | p[16] << 16 | (uint32_t)p[17] << 24) : 0;
+		memset(reply_data, 0, sizeof(reply_data));
+		if (n > ICPA_HDR + 4)
+			memcpy(reply_data, p + ICPA_HDR + 4, n - ICPA_HDR - 4 < 16 ? n - ICPA_HDR - 4 : 16);
 	}
 	const uint8_t *pl = p + ICPA_HDR;
 	size_t pn = n - ICPA_HDR;
@@ -462,6 +466,44 @@ static int time_sync(void)
 	return 0;
 }
 
+/* bring-up: the firmware's register read (0x18) / write (0x19), payload {u32 addr, u8 mode 4, u8 len}
+ * (re/M8-OSCAR.md 7.11). Returns 0 and the word in *v. */
+static int m8_peek(uint32_t a, uint32_t *v)
+{
+	uint8_t r[6] = { a, a >> 8, a >> 16, a >> 24, 4, 4 };
+	if (oscar_send(0x18, 0, r, sizeof(r)))
+		return -1;
+	*v = reply_data[0] | reply_data[1] << 8 | reply_data[2] << 16 | (uint32_t)reply_data[3] << 24;
+	return 0;
+}
+
+static int m8_poke(uint32_t a, uint32_t v)
+{
+	uint8_t r[10] = { a, a >> 8, a >> 16, a >> 24, 4, 4, v, v >> 8, v >> 16, v >> 24 };
+	return oscar_send(0x19, 0, r, sizeof(r));
+}
+
+static void pump(double s);
+static void m8_clockpeek(void)
+{
+	static const uint32_t regs[] = { 0x40040000, 0x40043104, 0x4004312c, 0x40043000 };
+	uint32_t v;
+	for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++)
+		if (!m8_peek(regs[i], &v))
+			LOG("peek %08x = %08x", regs[i], v);
+	pump(1.0);
+	if (!m8_peek(0x40040000, &v))
+		LOG("peek %08x = %08x (1 s later)", 0x40040000, v);
+	if (getenv("OSCARD_SRC1") && !m8_peek(0x40043104, &v)) {	/* back to the start-up 32 kHz source */
+		LOG("poke 40043104 = %08x: status %d", (v & ~0xfu) | 1, m8_poke(0x40043104, (v & ~0xfu) | 1));
+		for (int i = 0; i < 2; i++) {
+			pump(1.0);
+			if (!m8_peek(0x40040000, &v))
+				LOG("peek %08x = %08x (source 1, +%d s)", 0x40040000, v, i + 1);
+		}
+	}
+}
+
 /* iOS's start sequence after the ready report (re/M8-OSCAR.md 7.6), minus the optional debug properties */
 static int m8_init(void)
 {
@@ -483,6 +525,8 @@ static int m8_init(void)
 			time_sync();
 		}
 	}
+	if (getenv("OSCARD_PEEK"))
+		m8_clockpeek();
 	LOG("firmware ready (ping, time sync, AP awake)");
 	return 0;
 }
