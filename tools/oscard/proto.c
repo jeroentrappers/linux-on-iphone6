@@ -1,11 +1,11 @@
 // proto.c - the M8 firmware's sensor commands and reports (re/M8-OSCAR.md section 7).
 // Commands: SetProperty (type 0x04) with one record {u8 device, u32 property, u8 length, value}; devices
 // gyro 0, accel 1, compass 2, system 3, pressure 4. Property 0x00 = report interval in us (0 = off),
-// 0x16 = set to 0 before enabling (10000 before disabling), as iOS. System property 0x1d = "AP awake": the
+// 0x16 = batch interval, 10000 µs (0 makes the firmware discard every sample before its queue). System property 0x1d = "AP awake": the
 // firmware drops every sensor report until it is 1.
 // Reports: 0xc1 gyro, 0xc2 accel, 0xc3 compass, 0xc7 pressure; a payload is a run of records
 // {u8 kind, u8 len, u64 t_us, u16 seq, u32 sub, s32 x, y, z, u32 extra} (pressure: s32 value at +12), values
-// IOFixed 16.16 in g, rad/s, uT and kPa.
+// IOFixed 16.16 in g, deg/s (gyro: one MPU count at ±2000 deg/s = 3996), uT (raw, not hard-iron calibrated) and kPa.
 #include <math.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -32,7 +32,7 @@ void oscar_sensors(bool on)
 	for (unsigned i = 0; i < nd; i++) {
 		if (on && getenv("OSCARD_DEBUG"))
 			oscar_setprop(devs[i], 0x28, 1);
-		oscar_setprop(devs[i], 0x16, on ? 0 : 10000);
+		oscar_setprop(devs[i], 0x16, 10000);	/* batch 10 ms: with 0 the firmware drops every sample before the queue (fw 0x1ffc865c; re/M8-IOS-TRACE.md 11) */
 		oscar_setprop(devs[i], 0x00, on ? INTERVAL_US : 0);
 	}
 }
@@ -72,7 +72,7 @@ void oscar_report(uint8_t type, const uint8_t *p, size_t n)
 				v.accel[0] = x, v.accel[1] = y, v.accel[2] = z;
 				v.have |= OV_ACCEL;
 			} else if (type == 0xc1) {
-				v.gyro[0] = x * 180 / M_PI, v.gyro[1] = y * 180 / M_PI, v.gyro[2] = z * 180 / M_PI;
+				v.gyro[0] = x, v.gyro[1] = y, v.gyro[2] = z;	/* already deg/s: 1 LSB = 3996/65536 = one MPU count at ±2000 deg/s */
 				v.have |= OV_GYRO;
 			} else if (type == 0xc3) {
 				v.mag[0] = x, v.mag[1] = y, v.mag[2] = z;

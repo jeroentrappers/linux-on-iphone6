@@ -349,3 +349,77 @@ samples, enqueued count up, sent stays 0.
   type (vtable +4, fw 0x1ffce618, status 0x2d8 when empty).
 - The time-sync line and the host-wake line play no part in this path (no GPIO access between enqueue
   and sendDataAtPriority) [C for the functions above].
+
+## 9. The stuck active source and the 0xfe stream
+
+Live (Linux): P+0x1c = 0x1fff17a8 and never clears; prio-1 pending byte P+0x11a5 = P+0x1160 + 0x23 + 0x22
+(source index 34); queue list head 0x1fff1e00. Clearing P+0x1c with 0x19 -> no response, ~17 500 0xfe
+reports, M8 dead.
+
+- **What the 0xfe stream was [C]:** sendComplete (fw 0x1ffc7f98) begins with
+  `if (P->active == 0) panic("sendComplete: no active source")` (fw 0x1ffc7f9e..0x1ffc7fac; 0x1ffcdb38 is
+  the panic/printf-panic entry). Panic (fw 0x1ffcda5e..0x1ffcdb34): panic flag byte **0x1fff0054** (1 =
+  already panicking -> "Double panic"), waits 2 s if AP-awake (S+0x14c8) is 0, sends the panic info
+  (0xff), then a **core dump as 0xfe chunks**, then resets. The kext's 0xfe handler (kc 0x84a08a0) reads
+  the chunk as `{u32 addr @+0x0e, u32 base @+0x12, u32 size @+0x16, data @+0x1a}` into "panic-memory-
+  buffer" (<= 1 MiB) and sends nothing back; 0xff (kc 0x84a0734) fills "panic-buffer"/"panic-count". Your
+  chunk header `00 00 fb 1f | 00 00 fb 1f | 00 c0 04 00` = addr 0x1ffb0000, base 0x1ffb0000, size 0x4c000:
+  the whole 304 KiB RAM, 16 bytes per 42-byte report (~19 500 chunks; you saw ~17 500 of them).
+  So **a completion for the in-flight send did arrive right after the clear**: the transport does call
+  sendComplete eventually; clearing P+0x1c turned that completion into a panic.
+- **Transport [C]:** sendDataAtPriority stores the source in P+0x1c *before* the gate checks (fw 0x1ffc800a)
+  and hands the data to an "apci" channel object at **P+0x44 + ch x 0x420** (fw 0x1ffcba20; ch = the
+  source's routing index, `cmp r10, #0` at fw 0x1ffc808c: ch 0 and ch != 0 take different paths). Channel
+  object: +0x18 TX buffer (send refused if 0), +0x20 max size ("apci: tx size %u > %u" panic),
+  +0x134/+0x13c/+0x148/+0x150 TX state. Kick (fw 0x1ffc7e00) sends nothing while P+0x1c != 0, so one
+  send without completion blocks every report source; command responses do not use this path.
+- Not resolved statically: which class 0x1fff17a8 is and which channel it used.
+
+## 10. Correction: the port base is 0x1ffedde8, not 0x1ffede1c
+
+- [C] The image itself initialises the port pointer: word 0x1ffdb918 = **0x1ffedde8** (oscfw.elf data;
+  the port object lies inside the BSS that crt0 fw 0x1ffcf570 zeroes, 0x1ffdddc0..0x1fff4215). The value
+  0x1ffede1c used in sections 7-9 and in the live reads is **P + 0x34** (the busy/AP-awake word), not P.
+  The AP-awake read was right by luck (0x1ffede1d = P+0x35 = 1); every other P-relative read was 0x34 too
+  high. "P+0x1c" read at 0x1ffede38 was really P+0x50; writing 0 there is what crashed the M8 (the panic
+  + 0xfe RAM dump of section 9 still applies to that event).
+- 0x1fff17a8 (vtable 0x1ffdc9f0) is the **baseband-UART RX** object (class strings "uart-rx-int",
+  "uartrx0", name "bbuartrx", fw 0x1ffccd40..0x1ffcd190; the TX sibling vtable 0x1ffdc9d0 is
+  "uart-tx"/"uarttx0"), i.e. a field of the port, not a stuck source; its slot 0 (fw 0x1ffcc8d0) is
+  `bx lr`.
+- Corrected absolute addresses (P = 0x1ffedde8):
+
+| field | address |
+|---|---|
+| active source P+0x1c | 0x1ffede04 |
+| busy P+0x34 / AP-awake P+0x35 / packing P+0x36 | 0x1ffede1c / 1d / 1e |
+| per-prio pending sums P+0x11cc/d0/d4 | 0x1ffeefb4 / b8 / bc |
+| prio-1 pending bytes P+0x1183..0x11a5 (35 sources) | 0x1ffeef6b..0x1ffeef8d |
+| source table P+0x10d4 (35 words) | 0x1ffeeebc..0x1ffeef44 |
+| packet/channel objects P+0x44 + ch x 0x420 | 0x1ffede2c, 0x1ffee24c |
+| raw channels P+0xca4 + ch x 0x15c (fw 0x1ffc7f2a) | 0x1ffeea8c, 0x1ffeebe8 |
+
+Unaffected: stats array 0x1ffef148, queue list head 0x1ffef458, system-service queues, panic flag
+0x1fff0054.
+
+## 11. Why the sensor queues stay empty [C]
+
+- Enqueue fw 0x1ffc865c(Q, type, data, len, arg5, **arg6**): `if (Q->itemsize < len) panic("uhid(%p): wrong
+  packet size")`; then **`if (arg6 && Q+0x14 == 0)` the item is not stored at all** (fw 0x1ffc868e..
+  0x1ffc8692 jumps straight to the notify check, which finds the queue empty and does nothing). Otherwise
+  reserve a slot (fw 0x1ffc3ba2: ring with +0 buffer, +4 item size, +8 bytes, +0xc head, +0x10 tail),
+  copy, and notify as in section 8.
+- Caller fw 0x1ffce2d8 (per report type, the "enqueued" counter is bumped after the call regardless):
+  arg6 = `(record[0] == 0)` (`ldrb lr, [r3]` .. `clz r2, lr; lsr r2, #5`), i.e. **record kind 0 is only
+  kept when the queue has a batch interval**. Q+0x14 is the batch value from Set(dev, 0x16, batch)
+  (fw 0x1ffc87e2 stores it at Q+0x14, deadline = now()).
+- Live: every sensor queue has Q+0x14 = 0 (we send Set(dev,0x16,0)), head = tail = 0: all samples are
+  kind-0 records and are discarded at this test.
+- "dropped" is a different, normal path: the per-client rate limiter fw 0x1ffcb236 (enabled byte +0x14,
+  interval +4, next-due u64 at +0x20 + 8 x slot) rejects samples that arrive before the next due time
+  (sensor ODR above the requested interval); dispatch fw 0x1ffc70ec..0x1ffc7126 counts those.
+- Fix: give each sensor a non-zero batch: **Set(dev, 0x16, 10000)** (iOS's minimum when a client sets a
+  BatchInterval, 7.3) before Set(dev, 0, interval). The queue then stores records, flushes when
+  now() >= deadline or half full, and notifies the port (prio 1).
+- Confirm: accel Q 0x1fff00c0: +0x14 = 0x2710, +0xc/+0x10 move; port sum 0x1ffeefb8 > 0 briefly;
+  stats accel+0x30 (0x1ffef1e8) "sent" counts up; 0xc2 reports arrive (several records per packet).

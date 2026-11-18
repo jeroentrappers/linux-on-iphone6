@@ -1075,3 +1075,13 @@ iOS clock unit 0x40050000..0x40050068: 20000003 00000300 0b000000 0 0 0 0 0000a4
   S+0x60, gyro S+0x450, compass S+0x840, pressure S+0xa50) are empty (head = tail = 0) and never change, while
   'enqueued' attempts and 'dropped' grow: samples are rejected on their way into the queues. `OSCARD_QWALK`
   dumps the queue list.
+
+### 7.17 SENSOR DATA FLOWS (2026-11-18)
+- Cause of the empty queues: the firmware's enqueue (fw 0x1ffc865c) discards kind-0 sample records when the
+  queue's batch interval (Q+0x14, set by Set(dev,0x16,batch)) is 0. Set(dev,0x16,10000) (10 ms, as iOS) fixes
+  it. 'dropped' is the normal per-client rate limiter (sensor faster than the requested interval).
+- With the clock fix (7.16) and batch 10 ms, on a phone lying flat: accel -0.065 0.044 0.996 g, gyro
+  -1.5 -1.6 -0.5 deg/s (bias), mag -274 -11 746 uT (raw, large hard-iron offset; needs calibration in the
+  app), pressure 981.9 hPa.
+- Units: all IOFixed 16.16; gyro is already deg/s (consecutive values differ by 3996 = one MPU count at
+  ±2000 deg/s), not rad/s as assumed before.
