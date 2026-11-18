@@ -540,6 +540,26 @@ static void m8_watch(const char *spec)
 	}
 }
 
+/* bring-up: walk the firmware's report-queue list (head word at HEAD, next at Q+0x2c), 12 words per queue */
+static void m8_qwalk(uint32_t head)
+{
+	uint32_t q, v;
+	if (m8_peek(head, &q))
+		return;
+	for (int n = 0; q && n < 16; n++) {
+		char line[200] = "";
+		uint32_t next = 0;
+		for (int i = 0; i < 12; i++)
+			if (!m8_peek(q + 4 * i, &v)) {
+				snprintf(line + strlen(line), sizeof(line) - strlen(line), " %08x", v);
+				if (i == 11)
+					next = v;
+			}
+		LOG("queue %08x:%s", q, line);
+		q = next;
+	}
+}
+
 static void pump(double s);
 static void m8_clockpeek(void)
 {
@@ -669,6 +689,8 @@ int main(int argc, char **argv)
 		if (running && getenv("OSCARD_WATCH") && now_s() >= wnext) {	/* bring-up: firmware state */
 			wnext = now_s() + 1.0;
 			m8_watch(getenv("OSCARD_WATCH"));
+			if (getenv("OSCARD_QWALK"))
+				m8_qwalk(strtoul(getenv("OSCARD_QWALK"), NULL, 16));
 		}
 		if (getenv("OSCARD_TSYNC") && now_s() >= tsync) {	/* iOS re-syncs every 5 s */
 			tsync = now_s() + 5;

@@ -1069,3 +1069,9 @@ iOS clock unit 0x40050000..0x40050068: 20000003 00000300 0b000000 0 0 0 0 0000a4
   Clearing P+0x1c with 0x19 at init makes the port stream ~17 500 0xfe reports (memory-like payload) and stop
   answering: 0x1fff17a8 is a real in-flight send whose send-complete never arrives. Under investigation
   (re/M8-IOS-TRACE.md section 9).
+- Correction: the port base is P = [0x1ffdb918] = 0x1ffedde8 (earlier reads used P+0x34). The "stuck source"
+  0x1fff17a8 was a misread (bbuartrx object). Corrected reads with sensors on: active source 0, pending sums
+  0, all pending bytes 0: the port is never notified. The sensor queues (system object S = 0x1fff0060; accel
+  S+0x60, gyro S+0x450, compass S+0x840, pressure S+0xa50) are empty (head = tail = 0) and never change, while
+  'enqueued' attempts and 'dropped' grow: samples are rejected on their way into the queues. `OSCARD_QWALK`
+  dumps the queue list.
