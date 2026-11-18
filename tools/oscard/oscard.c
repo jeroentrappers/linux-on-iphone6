@@ -92,7 +92,14 @@ static int m8_reset(int level)	/* 0 = held in reset, 1 = running */
 	uint8_t v;
 	if (pmu_rw(PMU_GPIO5_CFG, 0, &v))
 		return -1;
-	v = (v & 0x05) | (level ? 0x02 : 0);
+	/* "running" = function 2 (bit 4) + high: the PMU then drives its 32.768 kHz clock on this pin, which the
+	 * schematic names PMU_TO_OSCAR_RESET_CLK32K_L (the M8's reset AND 32 kHz input; re/M8-OSCAR.md 7.16).
+	 * Plain high (0x03) releases reset without a clock and the M8's RTC never starts. */
+	v = (v & 0x05) | (level ? 0x12 : 0);
+	/* bring-up: OSCARD_RSTCFG=HEX = the whole cfg byte for "running" (schematic: this pin is
+	 * PMU_TO_OSCAR_RESET_CLK32K_L, the M8's reset AND 32 kHz clock; re/M8-OSCAR.md 7.16) */
+	if (level && getenv("OSCARD_RSTCFG"))
+		v = strtoul(getenv("OSCARD_RSTCFG"), NULL, 16);
 	return pmu_rw(PMU_GPIO5_CFG, 1, &v);
 }
 
@@ -558,7 +565,8 @@ static int m8_init(void)
 		LOG("init: no answer to ping");
 		return -1;
 	}
-	oscar_setprop(3, 0x40, 1);	/* several records per report packet */
+	if (!getenv("OSCARD_NOPACK"))
+		oscar_setprop(3, 0x40, 1);	/* several records per report packet */
 	if (time_sync())
 		return -1;
 
@@ -574,6 +582,12 @@ static int m8_init(void)
 	}
 	if (getenv("OSCARD_PEEK"))
 		m8_clockpeek();
+	if (getenv("OSCARD_IOSINFO")) {	/* as iOS after start: chip id, build string, IRC/baud measurement */
+		uint8_t g1[5] = { 3, 0x29, 0, 0, 0 }, g2[5] = { 3, 0x14, 0, 0, 0 };
+		LOG("getprop 3/0x29: %d", oscar_send(0x0a, 0, g1, sizeof(g1)));
+		LOG("getprop 3/0x14: %d", oscar_send(0x0a, 0, g2, sizeof(g2)));
+		LOG("cmd 0x3c: %d", oscar_send(0x3c, 0, NULL, 0));
+	}
 	LOG("firmware ready (ping, time sync, AP awake)");
 	return 0;
 }
@@ -624,8 +638,12 @@ int main(int argc, char **argv)
 	}
 	status("idle");
 	bool running = false;
-	double check = 0;
+	double check = 0, tsync = now_s() + 5;
 	while (!quit) {
+		if (getenv("OSCARD_TSYNC") && now_s() >= tsync) {	/* iOS re-syncs every 5 s */
+			tsync = now_s() + 5;
+			time_sync();
+		}
 		ssize_t r = rd_some(rxb + rxn, sizeof(rxb) - rxn, 200);
 		if (r > 0) {
 			rxn += r;

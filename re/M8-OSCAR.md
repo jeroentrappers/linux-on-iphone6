@@ -1047,3 +1047,17 @@ iOS clock unit 0x40050000..0x40050068: 20000003 00000300 0b000000 0 0 0 0 0000a4
   **The M8's own configuration is identical; the 32.768 kHz signal on its input is present on iOS and
   missing on Linux. Its source is outside the M8** (PMU, SoC pad, or another chip), and it is not set up by
   any code path in iOS's M8/PMU drivers (re/M8-IOS-TRACE.md).
+
+### 7.16 FOUND: the 32 kHz clock comes in on the M8's reset line (2026-11-18)
+- Schematic (iPhone 6 N61 MLB, page 14 PMU / page 23 OSCAR; local copy only, var/): the PMU pin E17
+  "GPIO6" (= our 0-based PMU GPIO 5, cfg 0x040a) is net **PMU_TO_OSCAR_RESET_CLK32K_L** to the M8's RST*;
+  the M8's own CLK32K/GPIO0[21] pin (E2) is NC. Same pattern as the touch controller
+  (AP_TO_TOUCH_CLK32K_RESET_L on CLKIN/RESET*). The PMU's OUT_32K (E8) feeds Wi-Fi (45_PMU_TO_WLAN_CLK32K).
+- Correction: our PMU GPIO 11 (schematic GPIO12, LLB cfg 0x08) is **AP_TO_I2C0_SCL**, not the M8 clock;
+  patch 0096's "OSCAR_CLK32K" name is wrong (its "wedged the PMU I2C" observation fits an SCL pin).
+- Releasing reset with cfg **0x13** (function 2 = bit 4, plus high) instead of 0x03: counter 0xffffeb20 ->
+  0xffff6678 in 1 s (32.8 kHz), 0x40043104 = 0xa, firmware logs "RTC poweron delay=3us", time sync returns
+  real advancing µs, no panic. cmd 0x3c now answers (expected 12 000 000, measured 12 048 201). oscard's
+  default release is now `(cfg & 5) | 0x12`.
+- Open: after Set(dev,0x16,0) + Set(dev,0,20000) for gyro/accel/compass/pressure (all status 0) no data
+  report arrives (also with 0x40 packing off, with periodic time syncs every 5 s, after 0x3c).
