@@ -503,3 +503,20 @@ not yet known.
 - `gpuprobe table` (ps_gfx on): the first read of `0x20e01c000` **hung the SoC**, as it did with ps_gfx off.
   So the block is not (only) in the GFX power domain: §8 (c)'s placement is wrong, something else gates it.
   Do not read `0x20e01c000..` again until LLB's prerequisite for it is known.
+
+### 8.4 Run 3, 2026-11-18 (n61, Linux): the perf table is readable after LLB's quiesce state
+- Linux leaves two things off that LLB/iBoot keep on (LLB quiesce 0x11154, iBoot hand-off 0x10b0c):
+  **ps_debug** (`0x20e020118`, genpd turns it off as unused; read `0x200`) and **`0x20e023000[11:8]`**
+  (LLB sets `|= 0xf00`; Linux read `0x1`). PCIE/PCIE_AUX/ANS (0x308/0x310/0x318) were already on.
+  `gpuprobe prep` restores both. With prep + `pmgr`, single 32-bit reads of the table work.
+- Table as iBoot left it (fused voltages, no write needed): `0, 0x5736d063, 0x5f24b021, 0x6427d031,
+  0x5736d067, 0x5f24b023, 0x6427d033, 0 x 9`. vidx 0x57/0x5f/0x64 (≈ 872/897/913 mV). `0x20e01c200` =
+  `0x80000000`: DVFM already enabled.
+- An earlier combined read (table + `0x20e01c300`, `0x20e005000..8`, `0x20e02a01c/020`, `0x20e01b000`) hung;
+  the table and `0x20e01c200` are proven fine, so one of the others hangs. Not needed; avoid.
+- `bridges`, `fender-read` (all 0), `fender-wake`: perf ctl `0x01` at once, `+0` = `0x40000000`, NEXT_STATE 0,
+  exactly as in run 1.
+- `id` (`0x201000020`) **still hangs**, so the RGX register stall is not explained by ps_debug or the
+  table. Next: confirm the RGX base/size from the ADT `sgx` node, find what iOS's AGX/Fender start does
+  between the perf-state request and the first RGX access (the Fender "script" at 0x201e10000, clocks of the
+  GPU PLL), and whether the Fender perf state actually started PLL5.

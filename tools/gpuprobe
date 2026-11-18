@@ -1,12 +1,18 @@
 #!/bin/sh
 # gpuprobe - first GPU power-up on the iPhone 6 (re/GPU-BRINGUP.md section 5), one step per call so a hang
 # pins the step. Needs /tmp/devmem. Every poll is bounded.
-# usage: sh gpuprobe pmgr | bridges | table | table-write | dvfs-on | fender-read | fender-wake | id | off
+# usage: sh gpuprobe prep | pmgr | bridges | table | table-write | dvfs-on | fender-read | fender-wake | id | off
 # Order (re/GPU-BRINGUP.md 8.2): pmgr, bridges, table (read, GFX on), [table-write if all zero], dvfs-on,
 # fender-wake, then id ONLY if fender-wake showed a real transition.
 D=/tmp/devmem
 r() { $D $1 | sed 's/.*: //'; }
 case "$1" in
+prep)	# LLB's quiesce state that Linux undoes (re/GPU-BRINGUP.md 8.4): 0x20e023000 |= 0xf00, ps_debug (0x118) on.
+	# Without these, reading the perf table at 0x20e01c000 hangs the SoC.
+	$D 0x20e023000 $(printf 0x%x $(( $(r 0x20e023000) | 0xf00 ))) >/dev/null
+	o=$(r 0x20e020118); $D 0x20e020118 $(printf 0x%x $(( (o & ~0xf) | 0xf ))) >/dev/null
+	i=0; while [ $i -lt 200 ]; do [ $(( ($(r 0x20e020118) >> 4) & 0xf )) = 15 ] && break; usleep 1000; i=$((i+1)); done
+	echo "0x20e023000 $(r 0x20e023000); ps_debug $(r 0x20e020118) after $i ms" ;;
 pmgr)	# ps_gfx to level 0xf (iOS: (old & ~0x30f) | 0xf, no AUTO_PM_EN for the test), poll actual [7:4]
 	o=$(r 0x20e020320); $D 0x20e020320 $(printf 0x%x $(( (o & ~0x30f) | 0xf ))) >/dev/null
 	i=0; while [ $i -lt 200 ]; do v=$(r 0x20e020320); [ $(( (v >> 4) & 0xf )) = 15 ] && break; usleep 1000; i=$((i+1)); done
