@@ -284,3 +284,38 @@ Addresses: 0x40040000 (twice, 1 s apart: must differ), 0x40040004, 0x40043000/04
 0x4004312c, 0x40041000..0c, 0x40045004/08; optionally 0x40050000..0x40050068 (CGU). Avoid 0x40046000
 (hard fault under Linux). If the first byte(s) of `out` look like a status word rather than data, read with
 len 8 and compare against a known value (0x40045004 = 0x8c04075a on this phone).
+
+## 7. After the clock fix: where sensor reports can stop
+
+### 7a. Reset release value, re-checked [C]
+AppleOscarCPU releases reset at 0x84abbb8 with `callPlatformFunction(&0, NULL, NULL)` on
+`function-reset` (data `05000000 01 00 00 02`). PMU GPIO function 0x7ffb1ec: value path ->
+`_setGPIOFunction(pin 5, func = (v != 0) = 0, polarity = byte 0xd = 0)` 0x7ff9fb0 -> cfg = (cfg & 5),
+func 0 adds nothing, polarity 0 flips bit 1 -> **(cfg & 5) | 0x02**. Function 2 (|0x10) is only reached
+through the mode path with mode 3 (alt byte 0xf = 2, 0x7ffb30c), and no AppleOscar call site passes a
+mode (all reset calls in AppleOscarCPU: 0x84ab9c0, 0x84abad0, 0x84abbbc pass a value). So the code says
+iOS writes 0x03, which contradicts 7.16; the clock-out bit must then come from elsewhere on iOS
+(e.g. 0x040b, or PMU behaviour after LLB's 0x01/0x12). Reading 0x040a/0x040b on a running iOS
+(AppleARMIICUserClient) would settle it. Not needed now that 0x13 works.
+
+### 7b. Firmware report path, live-readable state [C]
+- Port object: pointer in RAM at **0x1ffdb918** (loaded by the SetProperty(3,…) handler fw 0x1ffcf16a and
+  by the 0x40 handler). Fields: **P+0x35 AP-awake** (Set(3,0x1d,v): fw 0x1ffcf154 stores v at
+  system+0x14c8, notifies all services (list head at 0x1ffed988, next at +0xc, vtable+0x40), then
+  fw 0x1ffc7a34 `strb (v != 0), [P, #0x35]`); **P+0x36 packing** (Set(3,0x40)).
+- sendDataAtPriority fw 0x1ffc7fc0..: if P+0x35 == 0, every report 0xc0..0xff except 0xc5, 0xf9, 0xfe, 0xff
+  is dropped with status 0x2d7; with P+0x36 != 0, 0xc1..0xc3 records are appended to a pending packet
+  (fw 0x1ffd05e0/0x1ffd090a) instead of being sent at once.
+- Per-device dispatch statistics: array at **0x1ffef148** (pointer also at 0x1ffdb904), 0x70 bytes per
+  device, gyro dev0 +0x000, accel dev1 +0x070, compass dev2 +0x0e0, (dev3 +0x150), pressure dev4 +0x1c0
+  (init fw 0x1ffc854a). In each entry: u32 **+0x20 ints**, **+0x24 samples**, **+0x28 dropped**,
+  **+0x2c enqueued**, **+0x30 sent**; u64 times +0x38 / +0x40 / +0x48 / +0x50 / +0x58; cumulative
+  samples / dropped / sent +0x10 / +0x14 / +0x18 (updaters fw 0x1ffc84f8, 0x1ffc8504, 0x1ffc8516,
+  0x1ffc8528, 0x1ffc8534). The firmware's own "dispatch: ints … samples … dropped … enqueued … sent"
+  print (fw 0x1ffc8948) reads the same words.
+  Writers: ints from the sensor interrupt handlers (fw 0x1ffd594e, 0x1ffd67a8, …); samples from the
+  sensor read paths (fw 0x1ffca10c, 0x1ffca1d0, 0x1ffca370); dropped fw 0x1ffc7126 (dispatch, when no
+  client/queue accepts the sample); enqueued fw 0x1ffce412; sent fw 0x1ffce60a / 0x1ffce714.
+- Time-sync GPIO 81 is an AP output only (AppleOscarCPU 0x84abc8c drives 1, 0x84abcfc drives 0; no
+  interrupt registration on it in the kext) [C]. The kext has no handler that waits for a host-wake
+  line before taking data [M].

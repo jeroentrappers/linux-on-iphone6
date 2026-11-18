@@ -1061,3 +1061,7 @@ iOS clock unit 0x40050000..0x40050068: 20000003 00000300 0b000000 0 0 0 0 0000a4
   default release is now `(cfg & 5) | 0x12`.
 - Open: after Set(dev,0x16,0) + Set(dev,0,20000) for gyro/accel/compass/pressure (all status 0) no data
   report arrives (also with 0x40 packing off, with periodic time syncs every 5 s, after 0x3c).
+- Live pipeline (RAM addresses from re/M8-IOS-TRACE.md section 7, `OSCARD_WATCH`): AP-awake byte (P+0x35,
+  P = [0x1ffdb918] = 0x1ffede1c) = 1, packing 0; all four sensors count interrupts, samples and enqueued
+  reports, but **'sent' stays 0**: reports are queued and never leave. Releasing SoC pin 81 to input does
+  not change it. Open: what drains the report queue.

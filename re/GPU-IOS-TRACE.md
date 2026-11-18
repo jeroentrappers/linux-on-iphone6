@@ -95,3 +95,28 @@ from the code; `keep` = bits preserved, `set` = bits written):
 0x20e00401c: [25:20] cleared, bit 24 set
 ```
 The meaning of the 0x20e022090.. groups is unknown (power-switch / gating timers per block [G]).
+
+## 6. GPU supply (PMU BUCK1) — who sets its voltage
+
+- **No software buck-voltage path exists** [C, negative]:
+  - AppleD2186PMU (kext `0x…7ff4b90..0x…7ffda98`) has no buck setter. Its `buck0`/`buck1`/`buck5`/`buck%d`
+    strings name ADC/sensor channels (`0x…7ff9120..0x…7ff91c0`).
+  - `dwi-buck-control` is read at start (`0x…7ff52e8`) and stored at `+0x1f0`, but nothing reads `+0x1f0`
+    again. The property is absent on n61 anyway.
+  - ApplePMGR has no voltage-change interrupt. The pmgr `events` are only TVM_TEMP_REG0..3, SOCHOT0 and
+    SOCHOT0EvntCnt, and no handler in it writes the PMU.
+  - iBoot's only DWI sender (`0x20768`: `DWI+0x14 = type<<28 | data&0x7ff; DWI+0x10 = 0x71`) is called once,
+    for the backlight (type 0xa). The Linux `apple_dwi_bl` driver writes exactly the same CTL value, 0x71.
+- **What LLB does to the PMU [C]:** only its init tables (LLB 0x26ac0), inside test mode (`0x7000 = 0x1d`):
+  - buck1: `0x0127 = 0x0f`, `0x0128 = 0x3f`, `0x012c = 0x27`;
+  - buck0: `0x010c = 0x77`; buck2: `0x014c = 0x77`; others: `0x016c = 0x76`, `0x018c = 0x77`, `0x01ac = 0x77`.
+  - These match the Linux read-back.
+  - No LLB/iBoot code writes a buck's byte 0/2. So the vsel bytes must come from PMGR DVFM over DWI [M].
+  - Consistent with that: buck0 (CPU) = 0x52 and buck2 (SoC) = 0x4f are live DVFM-style values, while buck1 =
+    0x00 equals GFX DVFM state 0's vidx (entry 0 = 0). Under this reading, buck1 at 0 is the normal
+    "GPU state 0" voltage, not an error, and only a completed GFX transition would raise it [M].
+- **Not code-provable here:**
+  - the D2186 byte layout (byte 0 vs byte 2 as active vs alternate vsel, mode/enable bits);
+  - that 0x0080 is the buck enable mask (0x3f = buck0..5 on is a guess by analogy with the LDO enable
+    registers 0x0082/0x0085 [G]).
+  - The scale is probably the PMGR one, 600 mV + 3.125 mV × vsel [M].

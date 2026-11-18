@@ -514,6 +514,32 @@ static void m8_dump(const char *spec)
 	LOG("dump written to /tmp/m8dump.txt");
 }
 
+/* "ADDR[+N] ..." (hex addr, N words): read and log; ADDR may be '*PTR+OFF' = word at PTR, plus OFF */
+static void m8_watch(const char *spec)
+{
+	uint32_t v;
+	for (char *e, *q = (char *)spec; q && *q; q = e) {
+		int ind = *q == '*';
+		uint32_t a = strtoul(q + ind, &e, 16), off = 0, n = 1;
+		if (ind && *e == '+')
+			off = strtoul(e + 1, &e, 16);
+		if (*e == '/')
+			n = strtoul(e + 1, &e, 0);
+		if (ind) {
+			if (m8_peek(a, &v))
+				break;
+			a = v + off;
+		}
+		char line[200] = "";
+		for (uint32_t i = 0; i < n && i < 16; i++)
+			if (!m8_peek(a + 4 * i, &v))
+				snprintf(line + strlen(line), sizeof(line) - strlen(line), " %08x", v);
+		LOG("watch %08x:%s", a, line);
+		while (*e == ' ')
+			e++;
+	}
+}
+
 static void pump(double s);
 static void m8_clockpeek(void)
 {
@@ -638,8 +664,12 @@ int main(int argc, char **argv)
 	}
 	status("idle");
 	bool running = false;
-	double check = 0, tsync = now_s() + 5;
+	double check = 0, tsync = now_s() + 5, wnext = 0;
 	while (!quit) {
+		if (running && getenv("OSCARD_WATCH") && now_s() >= wnext) {	/* bring-up: firmware state */
+			wnext = now_s() + 1.0;
+			m8_watch(getenv("OSCARD_WATCH"));
+		}
 		if (getenv("OSCARD_TSYNC") && now_s() >= tsync) {	/* iOS re-syncs every 5 s */
 			tsync = now_s() + 5;
 			time_sync();

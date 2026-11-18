@@ -581,3 +581,21 @@ not yet known.
 - So neither the DVFM state nor the perf-state path explains the RGX stall. Open: whether RGX needs a reset
   release / clock enable inside the Fender block (Fender registers other than +0, +0x1000, +0x10000,
   +0x20000), or a GFX-side bit in ps_gfx we do not set.
+
+### 8.9 The GPU supply (schematic + iOS code), 2026-11-18
+- Schematic page 13: **PP_GPU (H7 VDD_GPU, 3.45 A) = PMU BUCK1**; BUCK0 = PP_CPU, BUCK2 = PP_VAR_SOC. The PMU's
+  DWI_DI is on the AP's DWI line shared with the backlight (45_AP_TO_PMU_AND_BL_DWI_DO/CLK); no other
+  AP->PMU GPU-enable line. iOS never writes a buck voltage in software (re/GPU-IOS-TRACE.md section 6):
+  PMGR DVFM hardware drives the bucks over DWI.
+- PMU buck blocks (0x20 bytes from 0x0100): byte 0 = PMGR-driven vsel, 600 mV + 3.125 mV/step (BUCK2 byte 0
+  = 0x4f = SoC DVFM state 3's voltage word). Linux: buck0 0x52, **buck1 0x00 (≈598 mV = GFX state 0)**,
+  buck2 0x4f.
+- GFX state-1 request (normal entry 1 = 0x5736d063): BUCK1 byte 0 stays 0x00, c200 sticks at 0x80110100: the
+  voltage step never reaches the PMU. SoC DVFM state 3 -> 2 -> 3 leaves BUCK2 at 0x4f (state 2's voltage word
+  reads 0x60), also with the DWI backlight driver unbound, so either states 2/3 share that rail's voltage or
+  PMGR's DWI voltage path is dead under Linux. Open: which.
+- A stuck GFX transition left pending crashes the phone after a few minutes (twice): always power the GPU
+  down after a test.
+- Next test (medium risk, not yet run): with GFX up and the Fender woken, I2C 0x74 0x0120 = 0x57 (this chip's
+  fused state-1 voltage, ≈872 mV, below the 0V9/0V95 rail rating), read back 0x0120..0x0123, then RGX
+  0x201000020 [hang risk]; restore 0x0120 = 0.
