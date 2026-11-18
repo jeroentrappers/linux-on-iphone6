@@ -1,5 +1,11 @@
 # M8 motion coprocessor ("Oscar"): hardware, firmware, UART protocol, Linux plan
 
+> **Status (2026-11-18): working.** `tools/oscard` boots the M8 and streams accelerometer, gyro, magnetometer
+> and barometer to `/tmp/motion/now` in Core Motion units; Orchard's Compass app shows them and a calibrated
+> heading. The two keys: the M8's 32.768 kHz clock arrives on its reset line (PMU GPIO 5 released in clock
+> function, cfg `(cfg & 5) | 0x12`; 7.16), and sensors need a non-zero batch interval (7.17). This file is the
+> investigation log; read 7.16-7.18 first.
+
 Static analysis only (nothing run on hardware). Sources: iOS 12.5.8 `ipsw/kernelcache.macho` (kext
 `com.apple.driver.AppleOscar`, AppleOscar-584.230.1), ADT `ipsw/Firmware/all_flash/DeviceTree.n61ap.im4p`
 (`re/tools/adt.py`), the root filesystem DMG `038-87263-058.dmg` (`/usr/standalone/firmware/oscar/`,
@@ -1093,3 +1099,14 @@ iOS clock unit 0x40050000..0x40050068: 20000003 00000300 0b000000 0 0 0 0 0000a4
   converts for display (deg/s, hPa), learns the hard-iron offset from min/max while the phone is turned (prefs
   mag_c[xyz]; long press on the dial resets) and shows the heading like CLHeading (degrees clockwise from
   magnetic north).
+
+### 7.18 Clean-up (2026-11-18)
+- Bring-up tools removed from the tree (still in git history, last present in commit 166f971):
+  tools/m8clock (PMU GPIO 11 sampling; based on the wrong "OSCAR_CLK32K" assumption), tools/m8brk (UART break
+  during rails-off), tools/oscarprobe (shell bring-up with the old UFCON workaround). Restore with
+  `git checkout 166f971 -- tools/<name>`.
+- oscard: iOS's informational queries, 0x3c and the 5 s time sync are now always done; write-capable and
+  obsolete switches removed. Remaining diagnostics are read-only: OSCARD_DUMP, OSCARD_WATCH, OSCARD_QWALK.
+- Sections 1-7.15 above are kept as the record of the investigation; where they disagree with 7.16-7.17
+  (32 kHz clock on the reset line, PMU GPIO 11 = AP_TO_I2C0_SCL, batch 10 ms, gyro in deg/s from the
+  firmware), the later sections are right.

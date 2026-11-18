@@ -19,20 +19,8 @@ enum { DEV_GYRO = 0, DEV_ACCEL = 1, DEV_COMPASS = 2, DEV_SYSTEM = 3, DEV_PRESSUR
 
 void oscar_sensors(bool on)
 {
-	static const uint8_t all[] = { DEV_GYRO, DEV_COMPASS, DEV_PRESSURE, DEV_ACCEL };
-	uint8_t devs[8];
-	unsigned nd = 0;
-	/* bring-up: OSCARD_DEVS=0,2,4 picks the devices, OSCARD_DEBUG=1 sets each one's firmware debug log first */
-	const char *e = getenv("OSCARD_DEVS");
-	for (const char *q = e; q && *q; q++)
-		if (*q >= '0' && *q <= '4' && nd < sizeof(devs))
-			devs[nd++] = *q - '0';
-	if (!e)
-		for (nd = 0; nd < sizeof(all); nd++)
-			devs[nd] = all[nd];
-	for (unsigned i = 0; i < nd; i++) {
-		if (on && getenv("OSCARD_DEBUG"))
-			oscar_setprop(devs[i], 0x28, 1);
+	static const uint8_t devs[] = { DEV_GYRO, DEV_COMPASS, DEV_PRESSURE, DEV_ACCEL };
+	for (unsigned i = 0; i < sizeof(devs); i++) {
 		oscar_setprop(devs[i], 0x16, 10000);	/* batch 10 ms: with 0 the firmware drops every sample before the queue (fw 0x1ffc865c; re/M8-IOS-TRACE.md 11) */
 		oscar_setprop(devs[i], 0x00, on ? INTERVAL_US : 0);
 	}

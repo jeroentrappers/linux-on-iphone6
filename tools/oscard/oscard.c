@@ -1,8 +1,9 @@
 // oscard - the M8 motion coprocessor ("Oscar", NXP LPC18B1 class) on the iPhone 6, for Orchard's Compass app.
 // re/M8-OSCAR.md has the hardware and protocol notes this follows.
 //
-// Boot: the M8 keeps no firmware. Reset it (PMU GPIO5, active low, through the PMU's I2C registers as iOS does),
-// sync with the boot ROM on UART8 (64 x 0x80 until it answers '?'), upload the firmware image unchanged, wait for
+// Boot: the M8 keeps no firmware. Reset it (PMU GPIO5, active low, through the PMU's I2C registers as iOS does);
+// this pin is also the M8's 32.768 kHz clock (schematic: PMU_TO_OSCAR_RESET_CLK32K_L), so "running" puts it in
+// the PMU's clock function, not a plain high level. Then sync with the boot ROM on UART8 (64 x 0x80 until it answers '?'), upload the firmware image unchanged, wait for
 // "OK\r\n" and the firmware's 0xc0 ready report.
 // Run: ICPA packets both ways ("ICPA", type, total length, u32 options, u16 checksum, u16 sequence, payload);
 // the firmware's log packets (0xd0) go to the log, sensor reports update the values.
@@ -15,6 +16,10 @@
 // Status for humans: /tmp/motion/status (state=, firmware=, packets=, errors=).
 //
 // usage: oscard [-f FIRMWARE] [-d /dev/ttySAC8] [-v]
+// Diagnostics (read-only, via the firmware's memory-read command 0x18):
+//   OSCARD_DUMP="START:END ..."   hex ranges after init -> /tmp/m8dump.txt (same format as tools/oscarios)
+//   OSCARD_WATCH="ADDR[/N] *PTR+OFF[/N] ..."   words logged every second while the sensors run
+//   OSCARD_QWALK=1ffef458         also log the firmware's report-queue list (head word address)
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -99,10 +104,6 @@ static int m8_reset(int level)	/* 0 = held in reset, 1 = running */
 	 * schematic names PMU_TO_OSCAR_RESET_CLK32K_L (the M8's reset AND 32 kHz input; re/M8-OSCAR.md 7.16).
 	 * Plain high (0x03) releases reset without a clock and the M8's RTC never starts. */
 	v = (v & 0x05) | (level ? 0x12 : 0);
-	/* bring-up: OSCARD_RSTCFG=HEX = the whole cfg byte for "running" (schematic: this pin is
-	 * PMU_TO_OSCAR_RESET_CLK32K_L, the M8's reset AND 32 kHz clock; re/M8-OSCAR.md 7.16) */
-	if (level && getenv("OSCARD_RSTCFG"))
-		v = strtoul(getenv("OSCARD_RSTCFG"), NULL, 16);
 	return pmu_rw(PMU_GPIO5_CFG, 1, &v);
 }
 
@@ -487,11 +488,6 @@ static int m8_peek(uint32_t a, uint32_t *v)
 	return 0;
 }
 
-static int m8_poke(uint32_t a, uint32_t v)
-{
-	uint8_t r[10] = { a, a >> 8, a >> 16, a >> 24, 4, 4, v, v >> 8, v >> 16, v >> 24 };
-	return oscar_send(0x19, 0, r, sizeof(r));
-}
 
 /* OSCARD_DUMP="START:END ..." (hex): 16-byte reads, same format as tools/oscarios/oscardump.py -> /tmp/m8dump.txt */
 static void m8_dump(const char *spec)
@@ -564,48 +560,6 @@ static void m8_qwalk(uint32_t head)
 }
 
 static void pump(double s);
-static void m8_clockpeek(void)
-{
-	if (getenv("OSCARD_DUMP"))
-		m8_dump(getenv("OSCARD_DUMP"));
-	static const uint32_t regs[] = { 0x40040000, 0x40043104, 0x4004312c, 0x40043000 };
-	uint32_t v;
-	for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++)
-		if (!m8_peek(regs[i], &v))
-			LOG("peek %08x = %08x", regs[i], v);
-	const char *pk = getenv("OSCARD_POKE");	/* "ADDR=VAL ...": bring-up test writes, each read back */
-	for (char *e, *q = (char *)pk; q && *q; q = e) {
-		uint32_t a = strtoul(q, &e, 16), w = *e == '=' ? strtoul(e + 1, &e, 16) : 0;
-		if (!a)
-			break;
-		int st = m8_poke(a, w);
-		LOG("poke %08x = %08x: status %d, reads %08x", a, w, st, m8_peek(a, &v) ? 0xdeadbeef : v);
-		while (*e == ' ')
-			e++;
-	}
-	const char *pa = getenv("OSCARD_PEEKADDRS");	/* "ADDR[+N] ...": extra words to read */
-	for (char *e, *q = (char *)pa; q && *q; q = e) {
-		uint32_t a = strtoul(q, &e, 16), n = *e == '+' ? strtoul(e + 1, &e, 0) : 1;
-		for (uint32_t i = 0; a && i < n; i++)
-			if (!m8_peek(a + 4 * i, &v))
-				LOG("peek %08x = %08x", a + 4 * i, v);
-		while (*e == ' ')
-			e++;
-		if (!a)
-			break;
-	}
-	pump(1.0);
-	if (!m8_peek(0x40040000, &v))
-		LOG("peek %08x = %08x (1 s later)", 0x40040000, v);
-	if (getenv("OSCARD_SRC1") && !m8_peek(0x40043104, &v)) {	/* back to the start-up 32 kHz source */
-		LOG("poke 40043104 = %08x: status %d", (v & ~0xfu) | 1, m8_poke(0x40043104, (v & ~0xfu) | 1));
-		for (int i = 0; i < 2; i++) {
-			pump(1.0);
-			if (!m8_peek(0x40040000, &v))
-				LOG("peek %08x = %08x (source 1, +%d s)", 0x40040000, v, i + 1);
-		}
-	}
-}
 
 /* iOS's start sequence after the ready report (re/M8-OSCAR.md 7.6), minus the optional debug properties */
 static int m8_init(void)
@@ -614,8 +568,7 @@ static int m8_init(void)
 		LOG("init: no answer to ping");
 		return -1;
 	}
-	if (!getenv("OSCARD_NOPACK"))
-		oscar_setprop(3, 0x40, 1);	/* several records per report packet */
+	oscar_setprop(3, 0x40, 1);	/* several records per report packet */
 	if (time_sync())
 		return -1;
 
@@ -623,20 +576,14 @@ static int m8_init(void)
 		LOG("init: AP-awake property refused");
 		return -1;
 	}
-	if (getenv("OSCARD_CLOCKCHECK")) {	/* bring-up: more syncs, 1 s apart, show whether the M8 clock runs */
-		for (int i = 0; i < 2; i++) {
-			pump(1.0);
-			time_sync();
-		}
-	}
-	if (getenv("OSCARD_PEEK"))
-		m8_clockpeek();
-	if (getenv("OSCARD_IOSINFO")) {	/* as iOS after start: chip id, build string, IRC/baud measurement */
-		uint8_t g1[5] = { 3, 0x29, 0, 0, 0 }, g2[5] = { 3, 0x14, 0, 0, 0 };
-		LOG("getprop 3/0x29: %d", oscar_send(0x0a, 0, g1, sizeof(g1)));
-		LOG("getprop 3/0x14: %d", oscar_send(0x0a, 0, g2, sizeof(g2)));
-		LOG("cmd 0x3c: %d", oscar_send(0x3c, 0, NULL, 0));
-	}
+	/* as iOS after start (re/M8-OSCAR.md 7.3 step 8): chip id, build string, and the 0x3c measurement of the
+	 * M8's 12 MHz IRC against its 32 kHz clock (only safe with the clock running; 7.16) */
+	uint8_t g1[5] = { 3, 0x29, 0, 0, 0 }, g2[5] = { 3, 0x14, 0, 0, 0 };
+	oscar_send(0x0a, 0, g1, sizeof(g1));
+	oscar_send(0x0a, 0, g2, sizeof(g2));
+	oscar_send(0x3c, 0, NULL, 0);
+	if (getenv("OSCARD_DUMP"))	/* diagnostics: dump M8 memory ranges (read-only) */
+		m8_dump(getenv("OSCARD_DUMP"));
 	LOG("firmware ready (ping, time sync, AP awake)");
 	return 0;
 }
@@ -689,13 +636,13 @@ int main(int argc, char **argv)
 	bool running = false;
 	double check = 0, tsync = now_s() + 5, wnext = 0;
 	while (!quit) {
-		if (running && getenv("OSCARD_WATCH") && now_s() >= wnext) {	/* bring-up: firmware state */
+		if (running && getenv("OSCARD_WATCH") && now_s() >= wnext) {	/* diagnostics: firmware state */
 			wnext = now_s() + 1.0;
 			m8_watch(getenv("OSCARD_WATCH"));
 			if (getenv("OSCARD_QWALK"))
 				m8_qwalk(strtoul(getenv("OSCARD_QWALK"), NULL, 16));
 		}
-		if (getenv("OSCARD_TSYNC") && now_s() >= tsync) {	/* iOS re-syncs every 5 s */
+		if (now_s() >= tsync) {	/* iOS re-syncs every 5 s */
 			tsync = now_s() + 5;
 			time_sync();
 		}
