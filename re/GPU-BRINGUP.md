@@ -562,3 +562,7 @@ not yet known.
 - The rail-1 buck is not identified: the IPSW ADT has no rail or `dwi-buck-control` property (AppleD2186PMU
   kc 0x…7ff52e8 uses DWI for buck changes only with it). Next offline: AppleD2186PMU `_setBuck`/`start` in
   re/kc.macho for the buck register table.
+- **Result (2026-11-18, fresh boot with clk/pd/regulator_ignore_unused):** prep, pmgr, bridges, c200 =
+  0x80000000, PLL5 0x1010/0x0/0x81480348; `novolt` (entry 1 = 0x0036d067); Fender wake -> c200 **0x80110100**
+  again, PLL5 unchanged. The stall does not depend on the requested voltage being higher; either every
+  GFX transition waits for a rail-1 acknowledgement that never comes, or the blocker is not the voltage.

@@ -986,3 +986,9 @@ Host steps for the morning, most likely first (PMU = D2186 at I2C 0x74, 16-bit r
   suspects, from Linux's boot log: "clk: Disabling unused clocks", "genpd: Disabling unused power domains",
   the regulator core's unused cleanup. Test: boot with `clk_ignore_unused pd_ignore_unused
   regulator_ignore_unused` (`BOOTARGS_EXTRA=... bin/mkblob`) and run `OSCARD_PEEK=1 oscard`.
+- **Linux's unused-resource clean-up is not the cause** (2026-11-18): booted with `clk_ignore_unused
+  pd_ignore_unused regulator_ignore_unused` (dmesg "Not disabling unused clocks / power domains"); the M8
+  still reads counter 0, source 1, and panics "RTC clock didn't start". PMU GPIO 2 / 14 high are the modem's
+  `bb_on` / `bb_ldo` (ADT baseband node), raised by our modem tools as on iOS. The Linux PMU drivers write only
+  GPIO cfg on request (8, 10), IRQ masks (driver disabled on n61), LDO enables, and ldo20 (0x0080 bit 6) for
+  the camera AF. Remaining: PMU writes iOS's AppleD2186PMU makes at start (after LLB), and SoC-side state.
