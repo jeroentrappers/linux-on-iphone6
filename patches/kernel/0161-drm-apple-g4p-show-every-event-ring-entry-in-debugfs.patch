@@ -1,7 +1,7 @@
 From e69f7e5dc33bb49c8240e5655d201d94686a8975 Mon Sep 17 00:00:00 2001
 From: Jeroen Trappers <jeroen.trappers@gmail.com>
 Date: Fri, 20 Nov 2026 22:53:45 +0100
-Subject: [PATCH 3/5] drm/apple-g4p: show every event-ring entry in debugfs
+Subject: [PATCH] drm/apple-g4p: show every event-ring entry in debugfs
  status
 
 Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>

@@ -1,7 +1,7 @@
 From 218b159b13d2220f6a28fcfe3b8a0317ae59c278 Mon Sep 17 00:00:00 2001
 From: Jeroen Trappers <jeroen.trappers@gmail.com>
 Date: Fri, 20 Nov 2026 22:55:39 +0100
-Subject: [PATCH 4/5] drm/apple-g4p: cl_kick= selects the C1 kick value
+Subject: [PATCH] drm/apple-g4p: cl_kick= selects the C1 kick value
  (bring-up)
 
 Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>

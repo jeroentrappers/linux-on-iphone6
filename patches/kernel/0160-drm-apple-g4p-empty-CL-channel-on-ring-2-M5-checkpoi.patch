@@ -1,7 +1,7 @@
 From 732651964f7fd1a145b164f361bc0ba4346caac9 Mon Sep 17 00:00:00 2001
 From: Jeroen Trappers <jeroen.trappers@gmail.com>
 Date: Fri, 20 Nov 2026 22:50:59 +0100
-Subject: [PATCH 2/5] drm/apple-g4p: empty CL channel on ring 2 (M5 checkpoint
+Subject: [PATCH] drm/apple-g4p: empty CL channel on ring 2 (M5 checkpoint
  C1)
 
 Generalise the host->firmware ring push to rings 0..3 and add C1 of
