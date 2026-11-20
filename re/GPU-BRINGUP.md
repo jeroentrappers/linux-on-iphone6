@@ -1230,3 +1230,22 @@ metag objdump; MiniM PC = base + 2 × byte offset). Details and sources: re/META
   address 0x478; PC `0x10005364` is the next instruction. It then copies config `+0x250` (GPC mode), `+0x254`,
   `+0x258`, `+0x274`, … into its globals: the fields GPU-FW-INIT §4 lists. The firmware's own code confirms the
   recipe's root A and config offsets.
+
+### 8.26 M4: "META FW started!" under Linux (2026-11-20) [C]
+Same boot as 8.21 (up 1:06), module n61 `13f03d8e8e70` (shared structures of re/GPU-FW-INIT.md),
+`echo 1 > debugfs apple-g4p/boot`:
+```
+META boot: soft_reset 0x0 mslvctrl1 0x07000040 T0 en 0x201c031 st 0x20008 T1 en 0x201c132 st 0x0
+META boot: firmware ALIVE after 20 ms (1 events, first type 0 payload 0x1002b9e8), roots 0x43200000 0xc0200000
+log msg 0: level 3 seq 0: META FW started! (Aug 19 2025 15:08:11)
+```
+- **The firmware runs and reports alive**: event ring entry type 0 (payload `0x1002b9e8`, a firmware address in
+  t0's data) within 20 ms of the release; log sub-ring 0 has one message, the firmware's own banner with its build
+  date. T0 TXENABLE bit 0 = 1 (running), t0 stack used (20 words written back), T1 not started yet (it is started
+  on demand [M]). No BIF fault, Fender still at perf 1 (idle power-off disabled for bring-up).
+- Structures as GPU-FW-INIT, with GPC mode 0, idle power-off 0, heap 4 buffers and colour matrices 0: none of
+  those were needed for the alive event.
+- `echo 0 > power`: Fender perf 0, ps_gfx 0x300, BUCK1 00, memory freed; phone stable a minute later.
+- **Driver milestone M4 reached.** Next (M5): the host→firmware rings (device control first), a first command and
+  its completion stamp; idle power-off and the AIC SW interrupt (IRQ 0x8a) instead of polling; reading the perf
+  tables from the DT instead of n61 constants.

@@ -5,7 +5,8 @@ Design for a Linux driver for the n61 GPU. Facts come from re/GPU-BRINGUP.md (of
 GPU-BRINGUP 8.20) once PMGR MiscACG (`0x20e032000`) is 1. The earlier RGX hang was MiscACG = 0 (iBoot clears it,
 XNU's `enableACG` sets it, our boot path did not). **M2 reached and verified from a fresh boot** (BRINGUP 8.21):
 the driver sets MiscACG, powers up and logs the core ID. **M3 reached** (BRINGUP 8.23): META runs Apple's firmware from our GPU MMU mapping (t0 halts
-without shared structures). Next: M4 (shared structures, alive event).
+without shared structures). **M4 reached** (BRINGUP 8.26): with the iOS 12 shared structures the firmware posts the alive event and logs
+"META FW started!". Next: M5 (rings, first command).
 
 ## 1. What decides the shape
 
