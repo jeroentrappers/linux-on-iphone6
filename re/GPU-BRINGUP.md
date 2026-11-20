@@ -1299,3 +1299,27 @@ uncached, 0, 1}`, host write index 1, `MTS_SCHEDULE = 0x12`. Run twice, same res
 - **Control: boot only, no C1**: event ring after 0.3 s and 2.3 s holds only the alive event. **The type-4 halt is
   caused by the ring 2 submission**, not by a background lockup timer. Unexplained: this run counted **66
   firmware IRQs (MSLVIRQSTATUS bit 2) within 0.3 s** of boot and none afterwards; the C1 runs counted 2. Open.
+
+### 8.30 M5 C1 passes: post-boot mappings need a GPU MMU invalidate request (2026-11-20) [C]
+Module n61 `ed8fa3d5e9b4` (re/GPU-C1-DEBUG.md): `gart_inval` bumps B#18[0] (root B +0xd0e table, low field) before
+the kick, so the firmware writes `BIF_CTRL_INVAL` (as iOS's `requestGartInval`); `ack_rings` marks the trace and
+statistics rings read after the alive wait and on every firmware IRQ; C1 reads the BIF fault registers live.
+Same boot (up 2:23), power-off + boot before each run:
+
+| | run A `gart_inval=0` | run B `gart_inval=1` |
+|---|---|---|
+| ring 2 read index | 0 after 100 ms | **1 after 50 µs** |
+| channel state `+0x1c / +0x38 / +0x24` | 0 / 0 / 0 | **1 / 1 / 1** |
+| live BIF fault bank 1 MMU / REQ | **`0x1` / `0x583e1c3205010`** → META fault at `0xe1c3205010` | 0 / 0 |
+| events | alive + type 4 (restart request), halt | alive only |
+| trace / statistics ring rd/wr | 0/0, 1/1 | 0/0, 0/0 |
+
+- **Diagnosis confirmed**: without the invalidate, the BIF uses a stale PT cache line for pages mapped after boot,
+  META's first access to the channel state (`+0x1c`, 16-byte block `+0x10`) faults on bank 1, and the firmware's
+  fault recovery posts event type 4 and halts (8.29). With it, the firmware enqueues the channel (`+0x1c`, `+0x38`,
+  `+0x24` = 1) and its CDM scheduler finds no command (ring ctl `+0x30` = 0, empty ring).
+- Rule for the driver: **every mapping change after boot needs `gart_inval` before the next kick** (iOS does it
+  before every CL submission).
+- No IRQ burst in these runs (statistics ring drained to rd = wr = 1 in run A).
+- Next: the iOS capture (re/GPU-FIRST-JOB.md §6.2) before C2/C3, then C2 (a stream with only the end record) and
+  C3 (the empty job: stamp + event 1 + IRQ = M5).

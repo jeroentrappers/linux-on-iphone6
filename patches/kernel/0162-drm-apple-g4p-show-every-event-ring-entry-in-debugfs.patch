@@ -1,0 +1,68 @@
+From e69f7e5dc33bb49c8240e5655d201d94686a8975 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Fri, 20 Nov 2026 22:53:45 +0100
+Subject: [PATCH 3/5] drm/apple-g4p: show every event-ring entry in debugfs
+ status
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p.h        |  1 +
+ drivers/gpu/drm/apple-g4p/g4p_boot.c   |  1 +
+ drivers/gpu/drm/apple-g4p/g4p_fwinit.c | 17 +++++++++++++++++
+ 3 files changed, 19 insertions(+)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index 651106b2c3fa..246ce023cae3 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -110,6 +110,7 @@ int g4p_fwinit_build(struct g4p *g, struct g4p_mmu *mmu, struct g4p_fwinit *fi,
+ void g4p_fwinit_free(struct device *dev, struct g4p_fwinit *fi);
+ bool g4p_fwinit_event(struct g4p_fwinit *fi, u32 *type, u32 *payload);
+ void g4p_fwinit_show_log(struct seq_file *s, struct g4p_fwinit *fi);
++void g4p_fwinit_show_events(struct seq_file *s, struct g4p_fwinit *fi);
+ int g4p_fwinit_ring_push(struct g4p_fwinit *fi, unsigned int ring, const u32 *entry);
+ u32 g4p_fwinit_ring_read_index(struct g4p_fwinit *fi, unsigned int ring);
+ 
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_boot.c b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+index 9a45d2cb0afa..94952141fc5d 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_boot.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+@@ -431,6 +431,7 @@ void g4p_boot_show(struct seq_file *s, struct g4p *g)
+ 	if (b->cl_state.cpu)
+ 		seq_printf(s, "  C1: %d after %u us, ring 2 read %u; chan state +0x1c %u +0x38 %u, ring ctl +0x30 %u\n",
+ 			   b->cl_ret, b->cl_us, b->cl_rd, b->cl_state_1c, b->cl_state_38, b->cl_ring_30);
++	g4p_fwinit_show_events(s, &b->fi);
+ 	g4p_fwinit_show_log(s, &b->fi);
+ 	seq_printf(s, "  boot args: first [0x%08x]=0x%08x\n", ((u32 *)(b->image.cpu + G4P_BOOTARG_OFFSET))[0],
+ 		   ((u32 *)(b->image.cpu + G4P_BOOTARG_OFFSET))[1]);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_fwinit.c b/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
+index 2ef2478a96b5..b4c5ffb365b9 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
+@@ -331,6 +331,23 @@ u32 g4p_fwinit_ring_read_index(struct g4p_fwinit *fi, unsigned int ring)
+ 	return READ_ONCE(*(u32 *)(fi->list_b.cpu + LB_RING_CTL(ring))) & 0xff;
+ }
+ 
++/* every event-ring entry the firmware has written so far (non-destructive): type and payload words */
++void g4p_fwinit_show_events(struct seq_file *s, struct g4p_fwinit *fi)
++{
++	void *b = fi->list_b.cpu;
++	u32 wr = READ_ONCE(*(u32 *)(b + LB_EVENT_CTL + 0x10)) & 0xff;
++
++	seq_printf(s, "  event ring: write %u, host read %u\n", wr, get_unaligned_le32(b + LB_EVENT_CTL) & 0xff);
++	for (u32 i = 0; i < wr; i++) {
++		const void *e = b + LB_EVENT + EVENT_ENTRY * i;
++
++		seq_printf(s, "  event %u:", i);
++		for (unsigned int w = 0; w < EVENT_ENTRY / 4; w++)
++			seq_printf(s, " %08x", get_unaligned_le32(e + 4 * w));
++		seq_putc(s, '\n');
++	}
++}
++
+ /* first messages of log sub-ring 0, as text (§7: message +0 level, +4 seq, +8 time, +0x10 text) */
+ void g4p_fwinit_show_log(struct seq_file *s, struct g4p_fwinit *fi)
+ {
+-- 
+2.47.3
+

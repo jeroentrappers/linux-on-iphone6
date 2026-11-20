@@ -1,0 +1,266 @@
+From 732651964f7fd1a145b164f361bc0ba4346caac9 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Fri, 20 Nov 2026 22:50:59 +0100
+Subject: [PATCH 2/5] drm/apple-g4p: empty CL channel on ring 2 (M5 checkpoint
+ C1)
+
+Generalise the host->firmware ring push to rings 0..3 and add C1 of
+re/GPU-FIRST-JOB.md: a CL channel state (heap 7) and channel ring
+(heap 6) with no commands, one ring 2 entry {2, FW(state), 0, 1} and the
+DM 2 kick (MTS_SCHEDULE = 0x12). debugfs apple-g4p/cl = 1 runs it and
+reports the ring 2 read index and what the firmware wrote into the
+channel state and ring control block (passed in the uncached address
+form, so the host sees it with META's data cache on).
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p.h        |  5 +-
+ drivers/gpu/drm/apple-g4p/g4p_boot.c   | 84 ++++++++++++++++++++++++--
+ drivers/gpu/drm/apple-g4p/g4p_drv.c    | 18 ++++++
+ drivers/gpu/drm/apple-g4p/g4p_fwinit.c | 16 ++---
+ 4 files changed, 109 insertions(+), 14 deletions(-)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index 7b1e41e3f507..651106b2c3fa 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -110,14 +110,15 @@ int g4p_fwinit_build(struct g4p *g, struct g4p_mmu *mmu, struct g4p_fwinit *fi,
+ void g4p_fwinit_free(struct device *dev, struct g4p_fwinit *fi);
+ bool g4p_fwinit_event(struct g4p_fwinit *fi, u32 *type, u32 *payload);
+ void g4p_fwinit_show_log(struct seq_file *s, struct g4p_fwinit *fi);
+-int g4p_fwinit_devctl_push(struct g4p_fwinit *fi, const u32 *entry);
+-u32 g4p_fwinit_devctl_read_index(struct g4p_fwinit *fi);
++int g4p_fwinit_ring_push(struct g4p_fwinit *fi, unsigned int ring, const u32 *entry);
++u32 g4p_fwinit_ring_read_index(struct g4p_fwinit *fi, unsigned int ring);
+ 
+ /* g4p_boot.c */
+ int g4p_boot_start(struct g4p *g);
+ void g4p_boot_free(struct g4p *g);
+ void g4p_boot_show(struct seq_file *s, struct g4p *g);
+ int g4p_boot_devctl_nop(struct g4p *g, u32 type);
++int g4p_boot_cl_c1(struct g4p *g);
+ void g4p_boot_irq_off(struct g4p *g);
+ 
+ 
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_boot.c b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+index b83c497f2b8f..9a45d2cb0afa 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_boot.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+@@ -33,6 +33,9 @@
+ #define RGX_CR_META_SP_MSLVCTRL1_IDLE	(BIT(24) | BIT(26))	/* READY | GBLPORT_IDLE */
+ #define RGX_CR_MTS_SCHEDULE		0x0b00
+ #define RGX_CR_MTS_SCHEDULE_DM0	0x10	/* TASK_COUNTED, DM 0: AGX's kick (0x…8501704) */
++#define RGX_CR_MTS_SCHEDULE_DM2	0x12	/* DM 2 = CL (0x…850122c, re/GPU-FIRST-JOB.md 2.2) */
++
++#define G4P_CHAN_RING_SIZE	144	/* 9 x 16, as AGXChannel::init */
+ #define RGX_CR_META_BOOT		0x0bf8
+ #define RGX_CR_META_SP_MSLVIRQSTATUS	0x0ac8	/* TRIGVECT2 (bit 2): firmware -> host; write 0 = ack (AGX) */
+ #define RGX_CR_BIF_CAT_BASE0		0x1200
+@@ -70,6 +73,10 @@ struct g4p_boot {
+ 	u32 fender_perf;
+ 	u32 devctl_sent, devctl_done, devctl_last_us;
+ 	int irqs;	/* firmware interrupts seen by the end of the alive wait */
++	/* CL channel (re/GPU-FIRST-JOB.md 2.1): state in heap 7, ring ctl + command pointers in heap 6 */
++	struct g4p_bo cl_state, cl_ring;
++	int cl_ret;
++	u32 cl_us, cl_state_1c, cl_state_38, cl_ring_30, cl_rd;
+ 	/* results */
+ 	int ret;
+ 	u64 soft_reset;
+@@ -145,6 +152,8 @@ static int g4p_boot_args(struct g4p *g, struct g4p_boot *b)
+ 
+ static void g4p_boot_free_mem(struct device *dev, struct g4p_boot *b)
+ {
++	g4p_bo_free(dev, &b->cl_state);
++	g4p_bo_free(dev, &b->cl_ring);
+ 	g4p_fwinit_free(dev, &b->fi);
+ 	g4p_bo_free(dev, &b->image);
+ 	g4p_mmu_fini(dev, &b->mmu);
+@@ -314,14 +323,14 @@ int g4p_boot_devctl_nop(struct g4p *g, u32 type)
+ 	perf = readl(g->fender + 0x1000);
+ 	if (!(perf & 0xf) || (perf & BIT(4)))
+ 		return -EIO;	/* GPU not in a running perf state: no RGX access */
+-	wr = g4p_fwinit_devctl_push(&b->fi, entry);
++	wr = g4p_fwinit_ring_push(&b->fi, 3, entry);
+ 	if (wr < 0)
+ 		return wr;
+ 	writel(RGX_CR_MTS_SCHEDULE_DM0, g->rgx + RGX_CR_MTS_SCHEDULE);
+ 	readl(g->rgx + RGX_CR_MTS_SCHEDULE);
+ 	b->devctl_sent++;
+ 	for (b->devctl_last_us = 0; b->devctl_last_us < 100000; b->devctl_last_us += 10) {
+-		if (g4p_fwinit_devctl_read_index(&b->fi) == (u32)wr) {
++		if (g4p_fwinit_ring_read_index(&b->fi, 3) == (u32)wr) {
+ 			b->devctl_done++;
+ 			dev_info(g->dev, "devctl type %u: consumed after %u us (index %d)\n", type, b->devctl_last_us, wr);
+ 			return 0;
+@@ -329,10 +338,74 @@ int g4p_boot_devctl_nop(struct g4p *g, u32 type)
+ 		udelay(10);
+ 	}
+ 	dev_warn(g->dev, "devctl type %u: not consumed in 100 ms (read %u, write %d)\n", type,
+-		 g4p_fwinit_devctl_read_index(&b->fi), wr);
++		 g4p_fwinit_ring_read_index(&b->fi, 3), wr);
+ 	return -ETIMEDOUT;
+ }
+ 
++/*
++ * M5 checkpoint C1 (re/GPU-FIRST-JOB.md 7): an empty CL channel. Channel state + a channel ring with no
++ * commands, one ring 2 entry {2, FW(state), write index 0, first submit}, kick DM 2. Expected: ring 2's
++ * read index advances; the firmware queues the channel (state +0x1c = 1, +0x38 = 1, ring ctl +0x30 = 0)
++ * and its scheduler finds no command (ctl +0x00 == +0x40). Everything the firmware writes back is passed
++ * in the uncached address form so the host sees it (META's data cache is on).
++ */
++int g4p_boot_cl_c1(struct g4p *g)
++{
++	struct g4p_boot *b = g->boot;
++	u32 entry[5] = { 2 };
++	void *st, *ctl;
++	u32 perf;
++	int wr, ret;
++
++	if (!b || !b->alive || !g->powered)
++		return -ENODEV;
++	if (b->cl_state.cpu)
++		return -EBUSY;	/* one C1 per boot */
++	perf = readl(g->fender + 0x1000);
++	if (!(perf & 0xf) || (perf & BIT(4)))
++		return -EIO;
++	ret = g4p_bo_alloc(g->dev, &b->mmu, G4P_HEAP_PRIVATE, 0x80, &b->cl_state);
++	if (!ret)
++		ret = g4p_bo_alloc(g->dev, &b->mmu, G4P_HEAP_SHARED, 0x60 + 4 * G4P_CHAN_RING_SIZE, &b->cl_ring);
++	if (ret)
++		return ret;
++	st = b->cl_state.cpu;
++	ctl = b->cl_ring.cpu;
++	/* resetChannelState: ring ctl indices 0, +0x50 = size; state +0 ctl, +4 pointer array, +0x18 = ~0 */
++	*(u32 *)(ctl + 0x50) = G4P_CHAN_RING_SIZE;
++	*(u32 *)(st + 0x00) = g4p_fw_addr(b->cl_ring.gpuva, false);
++	*(u32 *)(st + 0x04) = g4p_fw_addr(b->cl_ring.gpuva + 0x60, false);
++	*(u32 *)(st + 0x18) = 0xffffffff;
++	wmb();	/* channel objects before the ring entry that names them */
++
++	entry[1] = g4p_fw_addr(b->cl_state.gpuva, false);
++	entry[2] = 0;	/* channel ring write index: no commands */
++	entry[3] = 1;	/* first submission */
++	wr = g4p_fwinit_ring_push(&b->fi, 2, entry);
++	if (wr < 0)
++		return wr;
++	writel(RGX_CR_MTS_SCHEDULE_DM2, g->rgx + RGX_CR_MTS_SCHEDULE);
++	readl(g->rgx + RGX_CR_MTS_SCHEDULE);
++	b->cl_ret = -ETIMEDOUT;
++	for (b->cl_us = 0; b->cl_us < 100000; b->cl_us += 10) {
++		if (g4p_fwinit_ring_read_index(&b->fi, 2) == (u32)wr) {
++			b->cl_ret = 0;
++			break;
++		}
++		udelay(10);
++	}
++	udelay(100);	/* let the scheduler pass run before reading the channel back */
++	rmb();
++	b->cl_rd = g4p_fwinit_ring_read_index(&b->fi, 2);
++	b->cl_state_1c = READ_ONCE(*(u32 *)(st + 0x1c));
++	b->cl_state_38 = READ_ONCE(*(u32 *)(st + 0x38));
++	b->cl_ring_30 = READ_ONCE(*(u32 *)(ctl + 0x30));
++	dev_info(g->dev, "C1: ring 2 entry %s after %u us (read %u, write %d); chan state +0x1c %u +0x38 %u, ring ctl +0x30 %u +0x00 %u +0x10 %u\n",
++		 b->cl_ret ? "NOT consumed" : "consumed", b->cl_us, b->cl_rd, wr, b->cl_state_1c, b->cl_state_38,
++		 b->cl_ring_30, READ_ONCE(*(u32 *)ctl), READ_ONCE(*(u32 *)(ctl + 0x10)));
++	return b->cl_ret;
++}
++
+ void g4p_boot_show(struct seq_file *s, struct g4p *g)
+ {
+ 	struct g4p_boot *b = g->boot;
+@@ -354,7 +427,10 @@ void g4p_boot_show(struct seq_file *s, struct g4p *g)
+ 		   b->alive_ms, b->nr_events, b->ev_type, b->ev_payload, b->roots[0], b->roots[1]);
+ 	seq_printf(s, "  irq %d: %d during the alive wait, %d total\n", g->irq, b->irqs, atomic_read(&g->irq_count));
+ 	seq_printf(s, "  devctl: %u sent, %u consumed (last %u us), read index %u\n", b->devctl_sent, b->devctl_done,
+-		   b->devctl_last_us, g4p_fwinit_devctl_read_index(&b->fi));
++		   b->devctl_last_us, g4p_fwinit_ring_read_index(&b->fi, 3));
++	if (b->cl_state.cpu)
++		seq_printf(s, "  C1: %d after %u us, ring 2 read %u; chan state +0x1c %u +0x38 %u, ring ctl +0x30 %u\n",
++			   b->cl_ret, b->cl_us, b->cl_rd, b->cl_state_1c, b->cl_state_38, b->cl_ring_30);
+ 	g4p_fwinit_show_log(s, &b->fi);
+ 	seq_printf(s, "  boot args: first [0x%08x]=0x%08x\n", ((u32 *)(b->image.cpu + G4P_BOOTARG_OFFSET))[0],
+ 		   ((u32 *)(b->image.cpu + G4P_BOOTARG_OFFSET))[1]);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drv.c b/drivers/gpu/drm/apple-g4p/g4p_drv.c
+index 969e31fad0b9..2e056b41f73c 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drv.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drv.c
+@@ -303,6 +303,23 @@ static int g4p_devctl_set(void *data, u64 val)
+ }
+ DEFINE_DEBUGFS_ATTRIBUTE(g4p_devctl_fops, NULL, g4p_devctl_set, "%llu\n");
+ 
++/* M5 checkpoints: echo 1 > cl runs C1 (empty CL channel, re/GPU-FIRST-JOB.md 7) */
++static int g4p_cl_set(void *data, u64 val)
++{
++	struct g4p *g = data;
++	int ret;
++
++	if (!experimental)
++		return -EPERM;
++	if (val != 1)
++		return -EINVAL;
++	mutex_lock(&g->lock);
++	ret = g4p_boot_cl_c1(g);
++	mutex_unlock(&g->lock);
++	return ret;
++}
++DEFINE_DEBUGFS_ATTRIBUTE(g4p_cl_fops, NULL, g4p_cl_set, "%llu\n");
++
+ /* ------------------------------------------------------------------------------------------------ */
+ /* probe: map and parse only, no register access */
+ 
+@@ -376,6 +393,7 @@ static int g4p_probe(struct platform_device *pdev)
+ 	debugfs_create_file("firmware", 0400, g->debugfs, g, &g4p_firmware_fops);
+ 	debugfs_create_file("boot", 0200, g->debugfs, g, &g4p_boot_fops);
+ 	debugfs_create_file("devctl", 0200, g->debugfs, g, &g4p_devctl_fops);
++	debugfs_create_file("cl", 0200, g->debugfs, g, &g4p_cl_fops);
+ 	dev_info(dev, "bound; GPU left off (power-up: experimental=1, debugfs apple-g4p/power)\n");
+ 	return 0;
+ }
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_fwinit.c b/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
+index 579028d3df3b..2ef2478a96b5 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
+@@ -304,21 +304,21 @@ bool g4p_fwinit_event(struct g4p_fwinit *fi, u32 *type, u32 *payload)
+ }
+ 
+ /*
+- * Queue one 0x14-byte entry on the device-control ring (list B #13 ctl, #17 ring; re/GPU-FW-PROTO.md):
+- * ctl +0x00 = firmware read index, +0x10 = host write index, 256 entries. Returns the new write index,
+- * or -EBUSY when the ring is full. The caller kicks the firmware afterwards.
++ * Queue one 0x14-byte entry on host->firmware ring @ring (0 TA, 1 3D, 2 CL, 3 device control; list B
++ * #10..#13 ctl, #14..#17 entries; re/GPU-FW-PROTO.md): ctl +0x00 = firmware read index, +0x10 = host write
++ * index, 256 entries. Returns the new write index, or -EBUSY when the ring is full. The caller kicks.
+  */
+-int g4p_fwinit_devctl_push(struct g4p_fwinit *fi, const u32 *entry)
++int g4p_fwinit_ring_push(struct g4p_fwinit *fi, unsigned int ring, const u32 *entry)
+ {
+ 	void *b = fi->list_b.cpu;
+-	void *ctl = b + LB_RING_CTL(3);
++	void *ctl = b + LB_RING_CTL(ring);
+ 	u32 rd = READ_ONCE(*(u32 *)ctl) & 0xff;
+ 	u32 wr = get_unaligned_le32(ctl + 0x10) & 0xff;
+ 
+ 	if (((wr + 1) & 0xff) == rd)
+ 		return -EBUSY;
+ 	for (unsigned int i = 0; i < 5; i++)
+-		w32(b, LB_RING(3) + 0x14 * wr + 4 * i, entry[i]);
++		w32(b, LB_RING(ring) + 0x14 * wr + 4 * i, entry[i]);
+ 	wmb();	/* the entry before the index that publishes it */
+ 	wr = (wr + 1) & 0xff;
+ 	w32(ctl, 0x10, wr);
+@@ -326,9 +326,9 @@ int g4p_fwinit_devctl_push(struct g4p_fwinit *fi, const u32 *entry)
+ 	return wr;
+ }
+ 
+-u32 g4p_fwinit_devctl_read_index(struct g4p_fwinit *fi)
++u32 g4p_fwinit_ring_read_index(struct g4p_fwinit *fi, unsigned int ring)
+ {
+-	return READ_ONCE(*(u32 *)(fi->list_b.cpu + LB_RING_CTL(3))) & 0xff;
++	return READ_ONCE(*(u32 *)(fi->list_b.cpu + LB_RING_CTL(ring))) & 0xff;
+ }
+ 
+ /* first messages of log sub-ring 0, as text (§7: message +0 level, +4 seq, +8 time, +0x10 text) */
+-- 
+2.47.3
+

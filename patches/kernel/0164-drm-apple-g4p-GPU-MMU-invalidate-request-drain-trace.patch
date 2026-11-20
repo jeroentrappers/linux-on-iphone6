@@ -1,0 +1,196 @@
+From ed8fa3d5e9b44ffd8ef8bd1b2ac7de09556165fd Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Fri, 20 Nov 2026 23:09:26 +0100
+Subject: [PATCH 5/5] drm/apple-g4p: GPU MMU invalidate request, drain
+ trace/statistics rings
+
+Pages mapped after boot are not seen by the firmware until the BIF PT
+cache and TLB are invalidated; like iOS's requestGartInval, bump the
+per-context word B#18[0] before the kick so the firmware writes
+BIF_CTRL_INVAL (gart_inval=, default on). The firmware blocks with
+interrupts masked once the trace or statistics ring is full, so mark
+them read after the alive wait and on every firmware IRQ (ack_rings=).
+C1 now also reads the BIF fault registers and EVENT_STATUS live.
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p.h        |  4 +++
+ drivers/gpu/drm/apple-g4p/g4p_boot.c   | 42 +++++++++++++++++++++++++-
+ drivers/gpu/drm/apple-g4p/g4p_drv.c    |  2 ++
+ drivers/gpu/drm/apple-g4p/g4p_fwinit.c | 30 ++++++++++++++++++
+ 4 files changed, 77 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index 246ce023cae3..50fa8ab62a8f 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -111,6 +111,9 @@ void g4p_fwinit_free(struct device *dev, struct g4p_fwinit *fi);
+ bool g4p_fwinit_event(struct g4p_fwinit *fi, u32 *type, u32 *payload);
+ void g4p_fwinit_show_log(struct seq_file *s, struct g4p_fwinit *fi);
+ void g4p_fwinit_show_events(struct seq_file *s, struct g4p_fwinit *fi);
++void g4p_fwinit_gart_inval(struct g4p_fwinit *fi);
++void g4p_fwinit_ack_trace_stats(struct g4p_fwinit *fi);
++u32 g4p_fwinit_ring_ctl(struct g4p_fwinit *fi, unsigned int which, unsigned int off);
+ int g4p_fwinit_ring_push(struct g4p_fwinit *fi, unsigned int ring, const u32 *entry);
+ u32 g4p_fwinit_ring_read_index(struct g4p_fwinit *fi, unsigned int ring);
+ 
+@@ -121,6 +124,7 @@ void g4p_boot_show(struct seq_file *s, struct g4p *g);
+ int g4p_boot_devctl_nop(struct g4p *g, u32 type);
+ int g4p_boot_cl_c1(struct g4p *g);
+ void g4p_boot_irq_off(struct g4p *g);
++void g4p_boot_irq_rings(struct g4p *g);
+ 
+ 
+ #endif
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_boot.c b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+index d0fb02a465a6..a62264ca7e91 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_boot.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+@@ -40,6 +40,14 @@
+ static unsigned int cl_kick = RGX_CR_MTS_SCHEDULE_DM2;
+ module_param(cl_kick, uint, 0644);
+ MODULE_PARM_DESC(cl_kick, "MTS_SCHEDULE value for the C1 kick (bring-up experiments; AGX uses 0x12 for CL)");
++
++static bool gart_inval = true;
++module_param(gart_inval, bool, 0644);
++MODULE_PARM_DESC(gart_inval, "ask the firmware to invalidate the GPU MMU caches after post-boot mappings");
++
++static bool ack_rings = true;
++module_param(ack_rings, bool, 0644);
++MODULE_PARM_DESC(ack_rings, "consume the trace/statistics rings so the firmware does not block on them");
+ #define RGX_CR_META_BOOT		0x0bf8
+ #define RGX_CR_META_SP_MSLVIRQSTATUS	0x0ac8	/* TRIGVECT2 (bit 2): firmware -> host; write 0 = ack (AGX) */
+ #define RGX_CR_BIF_CAT_BASE0		0x1200
+@@ -80,7 +88,8 @@ struct g4p_boot {
+ 	/* CL channel (re/GPU-FIRST-JOB.md 2.1): state in heap 7, ring ctl + command pointers in heap 6 */
+ 	struct g4p_bo cl_state, cl_ring;
+ 	int cl_ret;
+-	u32 cl_us, cl_state_1c, cl_state_38, cl_ring_30, cl_rd;
++	u32 cl_us, cl_state_1c, cl_state_38, cl_ring_30, cl_rd, cl_state_24;
++	u64 cl_fault[4], cl_event_status;
+ 	/* results */
+ 	int ret;
+ 	u64 soft_reset;
+@@ -173,6 +182,13 @@ void g4p_boot_irq_off(struct g4p *g)
+ 	}
+ }
+ 
++/* from the IRQ handler: keep the host-bound trace/statistics rings drained */
++void g4p_boot_irq_rings(struct g4p *g)
++{
++	if (ack_rings && g->boot->fi.list_b.cpu)
++		g4p_fwinit_ack_trace_stats(&g->boot->fi);
++}
++
+ /* only once the GPU is powered off: until then it may still access these pages */
+ void g4p_boot_free(struct g4p *g)
+ {
+@@ -265,6 +281,8 @@ int g4p_boot_start(struct g4p *g)
+ 			usleep_range(10000, 11000);
+ 	}
+ 	b->irqs = atomic_read(&g->irq_count);
++	if (ack_rings)
++		g4p_fwinit_ack_trace_stats(&b->fi);
+ 
+ 	/* RGX reads only while the Fender still reports a non-zero perf state with no request pending */
+ 	b->fender_perf = readl(g->fender + 0x1000);
+@@ -381,6 +399,8 @@ int g4p_boot_cl_c1(struct g4p *g)
+ 	*(u32 *)(st + 0x04) = g4p_fw_addr(b->cl_ring.gpuva + 0x60, false);
+ 	*(u32 *)(st + 0x18) = 0xffffffff;
+ 	wmb();	/* channel objects before the ring entry that names them */
++	if (gart_inval)	/* new pages after boot: the BIF has a stale PT line (re/GPU-C1-DEBUG.md) */
++		g4p_fwinit_gart_inval(&b->fi);
+ 
+ 	entry[1] = g4p_fw_addr(b->cl_state.gpuva, false);
+ 	entry[2] = 0;	/* channel ring write index: no commands */
+@@ -404,6 +424,19 @@ int g4p_boot_cl_c1(struct g4p *g)
+ 	b->cl_state_1c = READ_ONCE(*(u32 *)(st + 0x1c));
+ 	b->cl_state_38 = READ_ONCE(*(u32 *)(st + 0x38));
+ 	b->cl_ring_30 = READ_ONCE(*(u32 *)(ctl + 0x30));
++	b->cl_state_24 = READ_ONCE(*(u32 *)(st + 0x24));
++	/* live MMU fault state after C1 (b->fault[] is the boot-time snapshot) */
++	perf = readl(g->fender + 0x1000);
++	if ((perf & 0xf) && !(perf & BIT(4))) {
++		b->cl_fault[0] = readq(g->rgx + RGX_CR_BIF_FAULT_BANK0_MMU);
++		b->cl_fault[1] = readq(g->rgx + RGX_CR_BIF_FAULT_BANK0_REQ);
++		b->cl_fault[2] = readq(g->rgx + RGX_CR_BIF_FAULT_BANK1_MMU);
++		b->cl_fault[3] = readq(g->rgx + RGX_CR_BIF_FAULT_BANK1_REQ);
++		b->cl_event_status = readq(g->rgx + RGX_CR_EVENT_STATUS);
++	}
++	dev_info(g->dev, "C1: gart_inval %d; live BIF fault 0x%llx/0x%llx 0x%llx/0x%llx, event_status 0x%llx; state +0x24 %u\n",
++		 gart_inval, b->cl_fault[0], b->cl_fault[1], b->cl_fault[2], b->cl_fault[3], b->cl_event_status,
++		 b->cl_state_24);
+ 	dev_info(g->dev, "C1 (kick 0x%02x): ring 2 entry %s after %u us (read %u, write %d); chan state +0x1c %u +0x38 %u, ring ctl +0x30 %u +0x00 %u +0x10 %u\n",
+ 		 cl_kick & 0xff, b->cl_ret ? "NOT consumed" : "consumed", b->cl_us, b->cl_rd, wr, b->cl_state_1c, b->cl_state_38,
+ 		 b->cl_ring_30, READ_ONCE(*(u32 *)ctl), READ_ONCE(*(u32 *)(ctl + 0x10)));
+@@ -435,6 +468,13 @@ void g4p_boot_show(struct seq_file *s, struct g4p *g)
+ 	if (b->cl_state.cpu)
+ 		seq_printf(s, "  C1: %d after %u us, ring 2 read %u; chan state +0x1c %u +0x38 %u, ring ctl +0x30 %u\n",
+ 			   b->cl_ret, b->cl_us, b->cl_rd, b->cl_state_1c, b->cl_state_38, b->cl_ring_30);
++	seq_printf(s, "  trace ring rd %u wr %u, statistics ring rd %u wr %u\n", g4p_fwinit_ring_ctl(&b->fi, 0, 0),
++		   g4p_fwinit_ring_ctl(&b->fi, 0, 0x10), g4p_fwinit_ring_ctl(&b->fi, 1, 0),
++		   g4p_fwinit_ring_ctl(&b->fi, 1, 0x10));
++	if (b->cl_state.cpu)
++		seq_printf(s, "  C1 live: BIF fault 0x%llx/0x%llx 0x%llx/0x%llx event_status 0x%llx state +0x24 %u\n",
++			   b->cl_fault[0], b->cl_fault[1], b->cl_fault[2], b->cl_fault[3], b->cl_event_status,
++			   b->cl_state_24);
+ 	g4p_fwinit_show_events(s, &b->fi);
+ 	g4p_fwinit_show_log(s, &b->fi);
+ 	seq_printf(s, "  boot args: first [0x%08x]=0x%08x\n", ((u32 *)(b->image.cpu + G4P_BOOTARG_OFFSET))[0],
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drv.c b/drivers/gpu/drm/apple-g4p/g4p_drv.c
+index 2e056b41f73c..82d7e5b7f43f 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drv.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drv.c
+@@ -176,6 +176,8 @@ static irqreturn_t g4p_irq(int irq, void *data)
+ 		return IRQ_NONE;
+ 	writel(0, g->rgx + 0x0ac8);	/* AGXMetaFirmware::clearOutstandingFirmwareInterrupts */
+ 	atomic_inc(&g->irq_count);
++	if (g->boot)	/* memory only: the firmware blocks once the trace/statistics rings are full */
++		g4p_boot_irq_rings(g);
+ 	wake_up(&g->irq_wq);
+ 	return IRQ_HANDLED;
+ }
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_fwinit.c b/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
+index b4c5ffb365b9..18cdfab64d70 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
+@@ -331,6 +331,36 @@ u32 g4p_fwinit_ring_read_index(struct g4p_fwinit *fi, unsigned int ring)
+ 	return READ_ONCE(*(u32 *)(fi->list_b.cpu + LB_RING_CTL(ring))) & 0xff;
+ }
+ 
++/*
++ * Tell the firmware the GPU page tables changed (re/GPU-C1-DEBUG.md): at each kick it compares root B's
++ * per-context word B#18[0] with its own copy and, on a change in the low field, invalidates the BIF PT
++ * cache and TLB (BIF_CTRL_INVAL 0x9), as iOS's AGXFirmware::requestGartInval arranges.
++ */
++void g4p_fwinit_gart_inval(struct g4p_fwinit *fi)
++{
++	void *p = fi->list_b.cpu + LB_CTX_U32;
++	u32 v = get_unaligned_le32(p);
++
++	w32(p, 0, (v & ~0xfffu) | ((v + 1) & 0xfff));
++	wmb();	/* before the kick that makes the firmware compare it */
++}
++
++/* host-bound rings the firmware blocks on when full (trace B#3, statistics B#4): mark everything read */
++void g4p_fwinit_ack_trace_stats(struct g4p_fwinit *fi)
++{
++	void *b = fi->list_b.cpu;
++
++	w32(b, LB_TRACE_CTL, READ_ONCE(*(u32 *)(b + LB_TRACE_CTL + 0x10)));
++	w32(b, LB_STAT_CTL, READ_ONCE(*(u32 *)(b + LB_STAT_CTL + 0x10)));
++}
++
++u32 g4p_fwinit_ring_ctl(struct g4p_fwinit *fi, unsigned int which, unsigned int off)
++{
++	static const u32 ctl[] = { LB_TRACE_CTL, LB_STAT_CTL };
++
++	return READ_ONCE(*(u32 *)(fi->list_b.cpu + ctl[which] + off));
++}
++
+ /* every event-ring entry the firmware has written so far (non-destructive): type and payload words */
+ void g4p_fwinit_show_events(struct seq_file *s, struct g4p_fwinit *fi)
+ {
+-- 
+2.47.3
+
