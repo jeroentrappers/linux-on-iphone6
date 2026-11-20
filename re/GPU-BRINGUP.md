@@ -1178,3 +1178,32 @@ apple-g4p/firmware` on the phone and `re/tools/g4pfw_layout.py` on the host prin
 
 The 4 KiB alignment between regions is ours; AGX's exact padding and the GPU-virtual placement come with the MMU
 work (re/GPU-META-BOOT.md).
+
+### 8.23 M3: META runs Apple's firmware under Linux (2026-11-20) [C]
+Same boot as 8.21 (up 33 min), module n61 `be96daf22c40`, `insmod apple-g4p.ko experimental=1`,
+`echo 1 > debugfs apple-g4p/boot`: M2 power-up (ID 0x30a00), image at DMA `0x800cc0000` (0x24000) mapped at GPU
+VA 0xe1c0000000 (PC `0x80a96b000`), 39 boot args (3 × 4 segment writes + the 27 LDR CONFIG writes; the payload has
+27 in total, not 4 + 27 as GPU-META-BOOT §3 says, so the terminator is at +0x138 and the root pointer at +0x140),
+direct boot sequence (GPU-META-BOOT §6), 100 ms. **No hang, no BIF fault** (banks 0/1 all 0), SOFT_RESET 0,
+MSLVCTRL1 `0x07000040`.
+
+Slave-port reads afterwards (ctrl regs via MSLVCTRL0/DATAX; core regs via TXUXXRXRQ `0x0480fff8` / RXDT `…fff0`):
+
+| what | value | meaning |
+|---|---|---|
+| MMCU segment 0 BASE/LIMIT/OUTA0/OUTA1 | `0x10000f02 / 0x0001d000 / 0xc0001000 / 0x7e1` | **the boot stub walked our list**; segment 1 BASE `0x20000f02` too |
+| `0x04830600` LOCAL_EBCTRL, `0x04830200` DCPART0, T0/T1 PRIVEXT | `0xc0c0`, `0x80000007`, `0x80` / `0x80` | LDR CONFIG writes applied (`0x04830028` reads `0x66` after writing 6; `0x04800070` reads 0) |
+| T0 TXENABLE / TXSTATUS | `0x0201c032` / `0x005e0008` | thread 0 **stopped** (bit 0 = 0) after running |
+| **T0 PC / PCX / A0StP (SP)** | **`0x10005364`** / 0 / `0x1001c110` | t0 ran the main firmware (entry 0x10000000) and pushed 0x20 bytes (SP0 `0x1001c0f0`) |
+| T1 TXENABLE / TXSTATUS, PC | `0x0201c132` / 0, PC 0 | t1 never started (t0 starts it) |
+| MTS_GARTEN_WRAPPER_CONFIG `0xb50`, META_BOOT, CAT_BASE0 | 1, 1, PC phys | Apple writes no garten config; reset value 1 works |
+
+- **The GPU MMU, image layout, segment set-up and boot sequence are right: META executes Apple's firmware.** t0
+  halts at `0x10005364`, most likely on the zero root pointers at image+0xff8 (M4 provides them) [M].
+- The "stack words written" check reads 0 because the LDR config turns on META's data cache (DCACHE_CTRL = 1) and
+  the stack had not been written back to the (non-cacheable) DMA buffer. Read SP through the core-register port
+  instead.
+- `echo 0 > power`: powered down, boot memory freed, ps_gfx 0x300, BUCK1 00, phone stable.
+- Next (M4): the shared structures of GPU-META-BOOT §4 (lists A/B in heaps 7/6, config, event and log rings, PIO
+  windows in heap 8) and root A/B at image+0xff8; then poll the event ring for type 0 (alive). Decoding what t0
+  does at `0x10005364` (META ISA) would tell which root field it wanted.
