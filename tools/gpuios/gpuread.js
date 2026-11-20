@@ -426,7 +426,98 @@ function agxcap(portname, opts) {
 	return r;
 }
 
+// capture 2: GPU VA -> CPU through the GPU page tables (stock Rogue: PC u32[1024] VA[39:30], PD u64[512] VA[29:21],
+// PT u64[512] VA[20:12], 4 KiB pages; re/GPU-META-BOOT.md 1.2) and XNU's linear map (kva = pa + LIN, found below).
+let LIN = null;	// kernel VA - physical address for DRAM
+const pcAddr = (e) => uint64((e >>> 4) >>> 0).shl(12);	// PC entry -> PD physical
+const tblAddr = (e) => e.and(uint64('0xfffffff000'));	// PD/PT entry -> next physical
+function kva(pa) { return pa.add(LIN); }
+function u32at(a) { return rdw(a) >>> 0; }
+function pcValid(kv) {	// a 4 KiB page that looks like a page catalogue: some VALID entries, all others zero
+	let valid = 0;
+	for (let i = 0; i < 1024; i++) {
+		const e = u32at(kv.add(4 * i));
+		if (e === 0) continue;
+		if ((e & 1) !== 1 || (e & 0xe) !== 0) return -1;
+		valid++;
+	}
+	return valid;
+}
+function gartinit(portname, ctx) {
+	if (TASK === null) throw new Error('resolve() first');
+	const ac = portobj(TASK, portname).kobject;
+	if (!rdq(ac).equals(sl(G.vtAccelG4P))) throw new Error('AGXAcceleratorG4P_B0 vtable mismatch');
+	const fw = rdq(ac.add(0xd58));
+	const b19 = rdq(fw.add(0x3d0));	// list B #19: per-context page-catalogue physical addresses (u64 x 8)
+	const pcs = [];
+	for (let i = 0; i < 8; i++) pcs.push(rdq(b19.add(8 * i)));
+	const pc0 = pcs[0];
+	const r = { b19: b19.toString(16), pcs: pcs.map((x) => x.toString(16)), candidates: [] };
+	if (LIN === null) {
+		const gart = rdq(ac.add(0x150));
+		r.gart = gart.toString(16);
+		for (let o = 0; o < 0x400 && LIN === null; o += 8) {
+			const p = rdq(gart.add(o));
+			if (!kptr(p) || !p.and(0xfff).equals(0) || !mapped(p, 0x1000)) continue;
+			const v = pcValid(p);
+			if (v <= 0) continue;
+			const lin = p.sub(pc0);
+			// cross-check: a valid PC entry's PD must map to a page of valid-or-zero PD entries
+			let ok = false;
+			for (let i = 0; i < 1024 && !ok; i++) {
+				const e = u32at(p.add(4 * i));
+				if (!(e & 1)) continue;
+				const pd = pcAddr(e).add(lin);
+				if (!mapped(pd, 0x1000)) break;
+				let good = 0, bad = 0;
+				for (let j = 0; j < 512; j++) {
+					const d = rdq(pd.add(8 * j));
+					if (d.equals(0)) continue;
+					if (d.and(1).equals(1)) good++; else bad++;
+				}
+				ok = good > 0 && bad === 0;
+			}
+			r.candidates.push({ off: hex(o), p: p.toString(16), valid: v, ok });
+			if (ok) LIN = lin;
+		}
+	}
+	r.lin = LIN === null ? null : LIN.toString(16);
+	return r;
+}
+function gartwalk(pcPhys, va) {	// -> CPU kernel VA of GPU VA, or null
+	const v = uint64(va);
+	const pc = kva(uint64(pcPhys));
+	if (!mapped(pc, 0x1000)) return null;
+	const pce = u32at(pc.add(4 * v.shr(30).and(0x3ff).toNumber()));
+	if (!(pce & 1)) return null;
+	const pd = kva(pcAddr(pce));
+	if (!mapped(pd, 0x1000)) return null;
+	const pde = rdq(pd.add(8 * v.shr(21).and(0x1ff).toNumber()));
+	if (!pde.and(1).equals(1) || !pde.and(0xe).equals(0)) return null;	// 4 KiB pages only
+	const pt = kva(tblAddr(pde));
+	if (!mapped(pt, 0x1000)) return null;
+	const pte = rdq(pt.add(8 * v.shr(12).and(0x1ff).toNumber()));
+	if (!pte.and(1).equals(1)) return null;
+	return kva(tblAddr(pte)).add(v.and(0xfff));
+}
+function gartread(portname, ctx, list) {	// list: [[gpuva, len], ...], each inside one 4 KiB page
+	// DISABLED: the heuristic linear-map offset and mapped() do not make physmap reads safe; this panicked iOS
+	// (GPU-BRINGUP 8.32). Re-enable only with a proven gPhysBase/gVirtBase and PAs bounded to DRAM.
+	throw new Error('gartread disabled: unsafe physmap reads (see re/GPU-BRINGUP.md 8.32)');
+	const g = gartinit(portname, ctx);
+	if (LIN === null) return { init: g, err: 'linear map offset not found' };
+	const pc = g.pcs[ctx];
+	const out = list.map(([va, n]) => {
+		const c = gartwalk('0x' + pc, va);
+		if (c === null) return [va, 'unmapped'];
+		const m = Math.min(n, 0x1000 - (parseInt(va, 16) & 0xfff));
+		return [va, c.toString(16), khex(c, m)];
+	});
+	return { init: g, data: out };
+}
+
 rpc.exports = {
+	gartread,
 	agxcap,
 	rgxpeek,
 	ports, hidsensors, ioreport, pmuid, uclose,

@@ -1340,3 +1340,16 @@ firmware object, CDM pool, CL ring, A#3 and stamps. Data in `var/gpu-cap/` (not 
   proof that the CDM skips them). Next: capture 2 reads the GPU memory behind these addresses (stream, PDS,
   context buffers) with a GART walk. RGX CDM registers not read: the jobs are so short that the RGX gate (Fender
   perf state) was always closed between them.
+
+### 8.32 Capture 2 panicked iOS: page-level backing is not checked by mapped() (2026-11-20) [C]
+`gpucapture2.py` → `gpuread.js gartread` (GPU page-table walk, linear-map offset found heuristically from
+pointers in AGX's GART object `accel+0x150`) panicked iOS on its first read; the user recovered the phone via DFU.
+Panic log (`var/ios-panic/panic-2026-11-20-231942.ips`, not in git): `Kernel data abort`, **ESR `0x96000007`
+(translation fault, level 3), FAR `0xfffffff00da44000`**, panicked task frida-server. The page-aligned FAR is a
+page the walk tried to read (a candidate pointer from the GART object or a page derived from it): unmapped,
+although `mapped()` (`mach_vm_region_recurse`) accepted it.
+- Lesson: `mapped()` checks VM *ranges*, not per-page backing. It is only safe for objects known to be live
+  (vtable-checked kernel objects, as in `agxcap`), never for heuristic pointers or PA-derived VAs. `gartread` is
+  disabled in `gpuread.js` until a walk uses a proven phys→virt offset, DRAM-bounded PAs and a per-page residency
+  check (e.g. `mach_vm_page_query` on the kernel task) on a known-good page first.
+- Capture 1's values (8.31) are unaffected.
