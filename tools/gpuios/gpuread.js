@@ -17,6 +17,7 @@ const G = {
 	probeConfig: '0xfffffff008a89e58',    // AGX ProbeConfig global object (map 0x...84e8a60)
 	vtT7000PMGR: '0xfffffff0076010e8',    // AppleT7000PMGR vtable (alloc 0x...853be18, size 0x60b0)
 	vtIOMemoryMap: '0xfffffff0074a3320',  // IOMemoryMap vtable (ctor 0x...7d6478c; vt+0x70 = ldr x0,[x0,#0x28])
+	vtAccelG4P: '0xfffffff0075f8c88',     // AGXAcceleratorG4P_B0 vtable (re/GPU-FW-INIT.md header)
 };
 const O = {
 	p_next: 0x0, p_task: 0x10, p_pid: 0x60, p_comm: 0x250,
@@ -290,12 +291,14 @@ function iomap(mm, want) {	// validate an IOMemoryMap*, return {va, len}
 }
 
 const BLK = {};
+let TASK = null;	// task of the user-side host process, set by resolve()
 let RGX = null;	// kept out of BLK so peek()/mmio() can never reach it	// name -> {pa, va (UInt64), len}
 function resolve(pid, ports) {
 	const r = {};
 	const proc = findproc(pid);
 	if (proc === null) throw new Error('pid ' + pid + ' not in allproc');
 	const task = rdq(proc.add(O.p_task));
+	TASK = task;
 	r.proc = proc.toString(16); r.task = task.toString(16); r.comm = kstr(proc.add(O.p_comm), 17);
 	// PMGR: AppleT7000PMGR, regMaps[0] "PMGR" (0x20e000000, 0x40000)
 	const pm = portobj(task, ports.AppleT7000PMGR);
@@ -374,7 +377,57 @@ function rgxpeek(offs) {
 	return { gate: g, regs, after: rgxgate() };
 }
 
+// iOS capture for re/GPU-FIRST-JOB.md 6.2: read-only dumps of the AGX firmware object, CDM command pool,
+// CL ring, CDM DM state, stamps and the CDM registers. Bytes come back as hex; the host saves them under var/.
+function khex(a, n) {
+	if (!mapped(a, n)) return 'unmapped ' + a.toString(16);
+	const v = new Uint8Array(Kernel.readByteArray(a, n));
+	let o = '';
+	for (const b of v) o += b.toString(16).padStart(2, '0');
+	return o;
+}
+function agxcap(portname, opts) {
+	opts = opts || {};
+	if (TASK === null) throw new Error('resolve() first');
+	const ac = portobj(TASK, portname).kobject;
+	if (!rdq(ac).equals(sl(G.vtAccelG4P))) throw new Error('AGXAcceleratorG4P_B0 vtable mismatch');
+	const fw = rdq(ac.add(0xd58));
+	const r = { accel: ac.toString(16), fw: fw.toString(16) };
+	r.fw_obj = khex(fw, 0xb10);
+	// CDM command pool (this+0x900 CPU base, +0x910 slot size, +0x918 count, +0x91c next)
+	const base = rdq(fw.add(0x900)), slot = rdw(fw.add(0x910)), count = rdw(fw.add(0x918)), next = rdw(fw.add(0x91c));
+	r.cdm_pool = { base: base.toString(16), slot: hex(slot), count, next };
+	r.cdm_slots = {};
+	if (kptr(base) && slot > 0 && slot <= 0x2000 && count > 0 && count <= 4096) {
+		const nslots = Math.min(opts.slots || 4, count);
+		for (let i = 1; i <= nslots; i++) {
+			const k = (next - i + count) % count;
+			r.cdm_slots[k] = khex(base.add(k * slot), Math.min(slot, 0x400));
+		}
+	}
+	// CL ring (B#12 ctl at this+0x2f0, B#16 entries at this+0x2f8), CDM DM state A#3 (this+0x208)
+	r.ring2_ctl = khex(rdq(fw.add(0x2f0)), 0x30);
+	r.ring2 = khex(rdq(fw.add(0x2f8)), 0x14 * 32);
+	r.a3 = khex(rdq(fw.add(0x208)), 0x8c0);
+	// stamps: accel+0xd48 / +0xd50 CPU
+	r.stamp0 = khex(rdq(ac.add(0xd48)), 0x400);
+	r.stamp1 = khex(rdq(ac.add(0xd50)), 0x400);
+	// CDM registers, only while the GPU runs (same gate as rgxpeek)
+	if (RGX !== null) {
+		const g = rgxgate();
+		r.rgx_gate = g;
+		if (g.ok) {
+			const offs = [];
+			for (let o = 0x478; o <= 0x4e8; o += 8) offs.push(o);
+			offs.push(0x1240, 0x1248, 0x1318, 0x1320);
+			r.rgx = offs.map((o) => [o, khex(RGX.va.add(o), 8)]);
+		}
+	}
+	return r;
+}
+
 rpc.exports = {
+	agxcap,
 	rgxpeek,
 	ports, hidsensors, ioreport, pmuid, uclose,
 	kinit, resolve, peek,

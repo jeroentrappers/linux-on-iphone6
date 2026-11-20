@@ -1323,3 +1323,20 @@ Same boot (up 2:23), power-off + boot before each run:
 - No IRQ burst in these runs (statistics ring drained to rd = wr = 1 in run A).
 - Next: the iOS capture (re/GPU-FIRST-JOB.md §6.2) before C2/C3, then C2 (a stream with only the end record) and
   C3 (the empty job: stamp + event 1 + IRQ = M5).
+
+### 8.31 iOS capture 1: the CDM command of a real 1x1x1 compute job (2026-11-20) [C]
+Jailbroken iOS 12.5.8, `tools/gpuios/gpucapture.py` (read-only): `gpucompute.js` in SpringBoard compiles
+`out[0] = 0x1234` from source (`newLibraryWithSource`) and dispatches it 1x1x1 every 100 ms (36/36 results
+`0x1234`); `gpuread.js agxcap` resolves `AGXAcceleratorG4P_B0` via powerd's port (vtable check) and dumps the
+firmware object, CDM pool, CL ring, A#3 and stamps. Data in `var/gpu-cap/` (not in git).
+- CDM pool: CPU `0xfffffff002e9a000`, **slot 0x2c0, 110 slots**, next advances one per job.
+- Newest command (field names of re/GPU-FIRST-JOB.md §3.1): type 3; **ctx 2**; `+0x0c` = an FW address in the shared
+  heap; `+0x18` = `0x20100003`; `+0x1c` = 0; stream base `+0x68` = GPU VA `0x1002b6010` (heap 0); `+0x70` = two u32
+  `0xde0`, `0xdf0`; `+0x78` = `0x1002a4000`; per-core `+0x80..+0x98` = 0; command stream `+0x1e8` = FW
+  `0x43306d00`, size `+0x1ec` = 0xc0; resume `+0x1f0` = 0; context PDS `+0x1f4/+0x1fc` = `0x1002b0000/…04`; stamp
+  `+0x260/+0x264` = FW addresses (heaps 6/7), value `+0x268` = `0x21`, index `+0x26c` = 11; `+0x278` = `0x3000e6b`,
+  `+0x27c` = 0x20, `+0x280` = `0x21b`, `+0x28c` = an FW address.
+- **iOS never sends zero terminate/context program fields**, so the empty job needs real PDS programs (or a
+  proof that the CDM skips them). Next: capture 2 reads the GPU memory behind these addresses (stream, PDS,
+  context buffers) with a GART walk. RGX CDM registers not read: the jobs are so short that the RGX gate (Fender
+  perf state) was always closed between them.
