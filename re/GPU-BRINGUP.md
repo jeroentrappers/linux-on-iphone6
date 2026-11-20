@@ -967,3 +967,65 @@ with another provider) -> powerOn `0x…84e8ce4`: PMGR gate calls, then, only if
 `+0x1000 = 0x11`, spin on `+0x1000` bit 4 (no timeout), `delay(10)`. Then RGX base -> accel +0xc78 and slot 0xae8
 reads RGX +0x20/+0x18 (`0x…850b8dc`). The AGXFenderCommon object is created later (FW init `0x…84f67e0`; its init
 `0x…850b934` touches no MMIO). So nothing in the iOS probe writes the Fender that Linux's sequence lacks [C].
+
+### 8.15 PMGR 0x20e022xxx bit 31 and 0x20e023004 (offline, 2026-11-20)
+Offline: LLB/iBoot 4513.270.14 (decrypted, scratchpad), kc `re/dis/pmgr.s`, `t7kpmgr.s`, n61 ADT (IPSW
+DeviceTree), m1n1-src, hoolock-linux, and the samples in `var/gpu-diff/` (1 iOS idle, 3 + 10 iOS busy, Linux idle
+and on). Nothing ran on the phone.
+
+**What the 0x20e022000 + 0x10·n block is [C for XNU's model, M for the address].** ApplePMGR has a "PwrGate" register
+family: `pwrgate-regs` ADT entries (reg, offset, validRegsMask, 12 B each; parsed at `0x…8525494`), **stride 0x10 per
+index** (`_setPwrGateSleepDepth` `0x…853152c`: `addr = group.offset + index << 4`), register name `PWR_%s_CFG0`,
+**SLEEP_DEPTH = CFG0[29:28]** (`bfi w0, w8, #28, #2` at `0x…8531714`). That matches this block's layout (+0 CFG0,
++4/+8 timer-like fields, +0xc status). **n61's pmgr node has no `pwrgate-regs`** [C, IPSW ADT key list], so
+`_pwrGateRegGroupCount` = 0 and XNU never touches the block. The T7000 register-group table (`0x…853bff8`, setter
+`0x…8524ed0` (group, reg, offset)) names only: 0 ISPRef0ClkCfg `0x10218`, 1 Touch `0x1e000`, 3 SOCTVM `0x2d000`,
+5 `0x30000`, 6 MiscACG `0x32000`, 11 DPE0Cfg (reg 3 + 0x190). No immediate `0x22xxx`/`0x23xxx` offset exists in
+ApplePMGR or AppleT7000PMGR [C, negative for immediate forms; PS/perf/bridge accesses go through other tables].
+
+**Who writes it [C].** LLB tunables `0x11b8c` and iBoot `0x113f8`: `0x20e022000 &= ~bit31` (index 0 only).
+LLB clock init `0x10d20..0x11040` (base `0x20e022090`): the 0x090..0x190 programming of 8.12/IOS-TRACE 5, preserving
+[31:30]; same base also writes `+0xf84..+0xf90` = `0x20e023014..020` = `0xbb81ac05` and `0x20e022300 = 0x111` (+0x270).
+Nothing in LLB, iBoot, XNU's PMGR kexts, m1n1 (`src/pmgr.c` touches PS regs only) or hoolock (`pmgr-pwrstate.c`:
+PS regs only; DT has no node in 0x22000..0x23fff) sets or clears bit 31 of 0x090..0x190 [C, negative]. Our DFU/pongo
+path does not run LLB at all (consistent with 8.12: `0x20e023000[11:8]` never set), yet the fields hold LLB's values
+on both systems: reset defaults equal LLB's values or the ROM sets them [G].
+
+**What the bits do (from 16 samples) [M].** Bit 30 together with `+0xc[26:25] = 3` tracks "domain powered down",
+exactly (16/16 samples):
+
+| group | bit 30 = 1 when | domain [M] |
+|---|---|---|
+| 0x0e0 | ISP `0x2d0` (and ISPSENS0/1 `0x210/0x218`) actual = 0 | ISP |
+| **0x150** | ps_gfx `0x320` actual = 0 | **GFX** |
+| 0x140, 0x160 | ANS `0x318` and SEP `0x400` actual = 0 (they move together in these samples) | ANS / SEP (which one is open) |
+| 0x0d0, 0x0f0, 0x100, 0x120, 0x170..0x190 | always 1 on both | domains off on both |
+| 0x090, 0x0a0, 0x0b0, 0x0c0, 0x130 | always 0 on both | domains never seen off |
+
+So **0x0e0 is not the GPU group** (it follows the ISP); the GPU's power gate is **0x150**, and under Linux it opens
+and closes as on iOS (idle `0xc9040300`, GPU on `0x89040300`, bit 31 set in both). Bit 31 matches a sticky
+"has power-gated since reset" flag [G, the best fit]: set on Linux exactly in groups that are off now or were cycled
+(0x0c0 is on but was cycled), clear in 0x090/0x0a0/0x0b0/0x140, whose domains Linux has never powered down, and clear
+on both systems for 0x130 (never gated). iOS goes through sleep and display-off cycles that gate more domains. LLB's
+`&= ~bit31` on index 0 is then a clear of that flag, or a separate enable for index 0 only [G].
+- On the RGX path? 0x150 (GFX) behaves the same on both systems. The four differing groups never show bit 30 on either
+  system, so their domains stay powered on both. None is plausibly a missing fabric segment [M]. An "SF/SMX" PS cannot
+  be behind them as far as the samples show: SMX/SF PS (`0x290`, `0x298`) read on (f) on both systems.
+
+**0x20e023000 block [C for writes, M meaning].** m1n1 calls it `PMGR_VOLTAGE_CTL_OFF_T7000` and writes
+`0x20e023000 = 1` in `cpufreq_init` (`src/cpufreq.c`, payload stage; commit "Add Apple A7-A11...": "iBoot boots us
+with voltage changes seemingly disabled"). So bit 0 is the voltage-change enable, and m1n1's plain write would also
+clear LLB's `[11:8]` (prep) bits. +0x4 and +0x10 hold 9-bit values (iOS +0x4 0x146..0x155, +0x10 0x14a..0x19c; Linux
++0x10 0x152, +0x4 0) that look like voltage codes [G: ~2.5 mV steps would put them at 0.8 to 1.03 V]. +0x14..+0x20
+are LLB constants. No code writes +0x4 (LLB, iBoot, kc, m1n1, hoolock) [C, negative]. So +0x4 is a hardware readout
+of a channel that Linux has not exercised since reset, for example the SoC DVFM or the CPU path as iOS drives it [G].
+It is not on the GFX supply path: GFX voltage is BUCK1 over DWI, and test B/C showed it arrives under Linux.
+
+**Conclusion.** These four bits and 0x20e023004 are **status that follows other activity**, not configuration that
+Linux is missing [M]. No evidence-based write sequence makes Linux match iOS, and none is expected to help RGX.
+- Do not write bit 31 of 0x090/0x0a0/0x0b0/0x140. If it is an enable, it could let the PMGR power-gate an unknown
+  domain under a running Linux (risk: hang). If it is a sticky flag, the write is a no-op or a W1C.
+- Optional read-only check, safe: read 0x20e022000..0x20e022088 and 0x20e022140 under Linux before and after one
+  `gpuprobe on/off` cycle and one ISP- or display-domain off/on cycle that Linux already does. Bit 31 appearing on a
+  group whose bit 30 went 1 at least once confirms the sticky-flag reading.
+- The GPU leads stay as in 8.13/8.14: the RGX read hangs with a correctly powered GFX island (0x150 bit 30 = 0).
