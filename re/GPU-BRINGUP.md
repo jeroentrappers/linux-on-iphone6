@@ -1353,3 +1353,21 @@ although `mapped()` (`mach_vm_region_recurse`) accepted it.
   disabled in `gpuread.js` until a walk uses a proven phys→virt offset, DRAM-bounded PAs and a per-page residency
   check (e.g. `mach_vm_page_query` on the kernel task) on a known-good page first.
 - Capture 1's values (8.31) are unaffected.
+
+### 8.33 M5 C2: the firmware takes the command but reads its pointer as 0 (2026-11-20, open) [C]
+New Linux boot (image 22:30 with the DT IRQ; driver binds without `fw_irq`). C1 still passes (40 µs; root B
+`agf_disable_all_context_switch = 1` does not disturb boot or C1). C2 (n61 `232a3133befc` + changes below): one CDM
+command, command stream = end record, channel ring `ptr[0] = FW(cmd)`, host write index ctl `+0x40 = 1`, ring 2
+entry `{2, FW(state), 1, 0}`, `gart_inval`, kick `0x12`:
+- ring 2 read 1 / write 2, channel read 0, no stamp, no IRQ, **no BIF fault, no event**; **T0 stopped** (TXENABLE
+  bit 0 clear, TXSTATUS `0x005e0005`), PC `0x10006644`.
+- Scheduler `fw:0x10006404` (decoded): channel state in `D1.5`, ring ctl = `[state+0]`, **read index = ctl `+0x20`,
+  end index = ctl `+0x30`** (the enqueue step copies ring 2 entry `+8` there); for each index it loads
+  `ptr = [[state+4] + 4*idx]`, D-cache-invalidates `[ptr, ptr+4)` (`fw:0x10028220`, `DCACHE` loop) and reads the
+  command type `[ptr]`. Registers at the stop: `D1.5 = 0xc3205000` (state), `D1.6 = 0` (index), **`D0.5 = 0` (the
+  pointer it read)**; TXCATCH0–3 = 0. So the firmware began entry 2 (ring 2 read index advances only afterwards),
+  read `ptr[0]` as 0 and faulted on address 0.
+- Not the cause (each tried once, same result): command + stream in heap 7 with the cached FW form (as iOS; now the
+  default), shared/private heaps mapped `SLC_BYPASS` instead of `CC` (now the default, `slc_bypass=`).
+- Next, evidence before more changes: read back from Linux the channel state `+0/+4`, ring ctl and `ptr[0]` after
+  C2 (host view), and the same addresses through the META slave port's memory access (firmware view).
