@@ -1075,3 +1075,34 @@ via `logRestartMsg`) has static tables of inclusive `[start, end]` RGX offset pa
   0xa18, 0xac8`, 8-byte), mapped from AGX ProbeConfig +0x30, each sample gated in the same RPC on ps_gfx = 0xf and
   Fender perf ctl state != 0 with bit 4 clear, and the gate re-read after. Keep the GPU busy while it runs. Risk: if
   iOS powers the GPU down between gate and read (microseconds), iOS hangs and needs a hard reset.
+
+### 8.18 RGX reads on iOS under load (live, 2026-11-20): the core answers in the same PMGR/Fender state [C]
+Jailbroken iOS 12.5.8, frida-server. `tools/gpuios/gpuload.py` / `gpuload.js` keep the GPU busy from SpringBoard
+(Metal, 8 clear-only render passes of a 2048x2048 BGRA8 target per command buffer, back to back: about 450 passes/s,
+"Apple A8 GPU"; plain `objc_msgSend`, Frida 17 has no ObjC bridge). `gpuread.py rgx` refuses to read unless the load
+runs. 5 of 5 samples, gate open before and after each, no hang:
+
+| RGX | value | meaning |
+|---|---|---|
+| +0x0 CLK_CTRL | `0xa02aaa002a2aaaaa` | clocks mostly AUTO (0b10 fields), set by the firmware |
+| +0x8 CLK_STATUS | `0xc3702551` | |
+| +0x18 CORE_ID | `0x011b0405` | [15:8] = 4 (AGX `readChipInfo`: clusters = (4 + 3) / 4) |
+| +0x20 CORE_REVISION | `0x00030a00` | **major 3, minor 10** (AGX accepts minor 8 or 10) |
+| +0x28..+0x40, +0x100 SOFT_RESET, +0xa10, +0xac8 | 0 | |
+| +0xa18 META_SP_MSLVCTRL1 | `0x07000040` | slave port idle/ready |
+
+Gate state at read time: ps_gfx `0x3ff`, Fender +0 `0x40000000`, +0x1000 = 1, +0x10/+0x14 = 0. **That is the state
+Linux reaches (8.16), where the same read hangs.** Notes:
+- AGX `readChipInfo` (iOS 10, `0x57088`) reads `+0x20` then `+0x18` with **32-bit `ldr w`**, like Linux: access width
+  is ruled out. (These Frida reads were 64-bit.)
+- PMGR PS + power-gate diff repeated with the GPU confirmed on (`var/gpu-diff/ios-load.txt`, 6/6 samples ps_gfx
+  0x3ff) against Linux GPU-on: only device domains (UARTs, USB, display, SEP), fabric domains differ only in the W1C
+  flags [9:8], GFX group 0x150 identical. The earlier `ios-busy.txt` had the GPU off in all samples; `ios-busy2`
+  had it on in 6 of 7.
+- Both systems boot iBoot → pongo, so a pre-kernel difference is unlikely; something XNU sets before the AGX probe
+  is the lead. **The earlier diff had no clock registers.** iOS clock state (`tools/gpuios/clock-regs.txt`, 153
+  addresses: muxes `0x20e010000..0x20e0103f8`, PLLs, `0x20e01b000`, MiscACG `0x20e032000`, `0x20e02d0xx`) is in
+  `var/gpu-diff/ios-load-clk.txt` / `ios-idle-clk.txt`: all stable idle vs load except mux `0x20e0100bc` bit 8
+  (toggles with GPU activity: a clock-active status [M]). MiscACG `0x20e032000` = 1 on iOS (iBoot's quiesce writes 0).
+- Next: the same list under Linux (`pmgrdiff.sh clock-regs.txt`, GPU off and after the power-up of 8.16, no RGX) and
+  diff. A mux or MiscACG difference is the first register-path candidate.

@@ -29,6 +29,8 @@ ap.add_argument('--width', type=int, default=8, choices=[8])	# 4 = byte loads: h
 ap.add_argument('--n', type=int, default=5)
 ap.add_argument('--dwi-end', type=lambda x: int(x, 0), default=0x20, help='read DWI 0x20e200000 up to this offset')
 ap.add_argument('--list', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pmgr-diff-regs.txt'), help='regs: address list file')
+ap.add_argument('--load-host', default='SpringBoard', help='rgx: process that runs the Metal load (gpuload.js)')
+ap.add_argument('--passes', type=int, default=8, help='rgx: clear passes per command buffer')
 ap.add_argument('--fender', action='store_true', help='also read Fender regs (only while ps_gfx is on)')
 a = ap.parse_args()
 
@@ -75,8 +77,20 @@ if a.cmd == 'regs':	# one pass over the list file (8-byte reads), for the iOS-vs
     u.uclose(); us.detach(); ks.detach(); sys.exit(0)
 if a.cmd == 'rgx':	# Rogue offsets inside Apple's G4 familyRegRegions (0x0-0x8, 0x18-0x40, 0x100, 0xa00-0xaf8)
     OFFS = [0x0, 0x8, 0x18, 0x20, 0x28, 0x30, 0x38, 0x40, 0x100, 0xa10, 0xa18, 0xac8]
-    got = 0; i = 0
+    ls = dev.attach(a.load_host); lsc = ls.create_script(open(os.path.join(here, 'gpuload.js')).read())
+    lsc.on('message', lambda m, d: print('load msg', m, flush=True)); lsc.load(); L = lsc.exports_sync
+    show('gpu load start', L.start(a.passes)); time.sleep(2); s0 = L.stats(); show('gpu load after 2 s', s0)
+    def stopload():
+        try: show('gpu load stop', L.stop()); ls.detach()
+        except Exception as e: print('load stop failed', e)
+    if not s0['run'] or s0['n'] <= a.passes:
+        stopload(); u.uclose(); us.detach(); ks.detach(); sys.exit('GPU load not running: no RGX reads')
+    got = 0; i = 0; last = s0['n']
     while i < a.n * 20 and got < a.n:
+        st = L.stats()
+        if not st['run'] or st['n'] == last:
+            print(f'GPU load stalled {st}: stopping before any further RGX read', flush=True); break
+        last = st['n']
         r = k.rgxpeek(OFFS); i += 1
         if r['regs'] is None:
             print(f'-- {time.strftime("%H:%M:%S")} gate closed {r["gate"]}', flush=True); time.sleep(0.25); continue
@@ -84,7 +98,7 @@ if a.cmd == 'rgx':	# Rogue offsets inside Apple's G4 familyRegRegions (0x0-0x8, 
         print(f'-- sample {got} {time.strftime("%H:%M:%S")} gate {r["gate"]} after {r["after"]}', flush=True)
         for o, v in r['regs']: print(f'rgx+{o:04x} {v}', flush=True)
         time.sleep(0.5)
-    u.uclose(); us.detach(); ks.detach(); sys.exit(0)
+    stopload(); u.uclose(); us.detach(); ks.detach(); sys.exit(0)
 GATE = [0x20e023000, 0x20e020118]	# Linux: the GFX DVFM block (0x20e01c...) hung unless [11:8] == 0xf and ps_debug on
 for i in range(a.n):
     g = dict(k.peek(GATE, 8))
