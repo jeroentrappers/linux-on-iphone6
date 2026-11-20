@@ -3,7 +3,8 @@
 Design for a Linux driver for the n61 GPU. Facts come from re/GPU-BRINGUP.md (offline), re/GPU-IOS-READS.md
 (live iOS) and re/GPU-IOS-TRACE.md. Status 2026-11-20: **power-up works and RGX answers** (CORE_REVISION 0x30a00, CORE_ID 0x11b0405:
 GPU-BRINGUP 8.20) once PMGR MiscACG (`0x20e032000`) is 1. The earlier RGX hang was MiscACG = 0 (iBoot clears it,
-XNU's `enableACG` sets it, our boot path did not). M2 is reachable.
+XNU's `enableACG` sets it, our boot path did not). **M2 reached and verified from a fresh boot** (BRINGUP 8.21):
+the driver sets MiscACG, powers up and logs the core ID. Next: M3 (firmware load, META boot).
 
 ## 1. What decides the shape
 

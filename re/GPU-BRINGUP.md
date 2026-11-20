@@ -1148,3 +1148,16 @@ step) [M]. iBoot's quiesce writes `0x20e032000 = 0` (8.5); the pongo/Linux path 
 - Consequences: MiscACG must be on before any RGX access. It belongs to PMGR/SoC init (boot path or the PMGR
   driver), not the GPU driver; until then apple-g4p can set it (or refuse RGX while it reads 0). Lesson: the "full"
   PMGR diff (8.12) only covered PS and power-gate registers; a diff is only as good as its address list.
+
+### 8.21 Verified from a fresh boot with the driver (2026-11-20) [C]
+Image `m1n1-linux.bin` 20:42 (kernel n61 `a929c91a2e45`, patch 0153: GPU node with `misc-acg`). Forced restart
+(Power+Home) into DFU, `bin/boot`. Before anything: `0x20e032000` = 0 (iBoot's quiesce), ps_gfx 0x300, BUCK1 00.
+`insmod apple-g4p.ko experimental=1`, `echo 1 > debugfs apple-g4p/power`:
+```
+apple-g4p 201000000.gpu: PMGR MiscACG was off (0x00000000), enabled (0x00000001)
+apple-g4p 201000000.gpu: core revision 0x00030a00 (major 3 minor 10 maint 0) id 0x011b0405 (4)
+apple-g4p 201000000.gpu: powered up: Fender ctrl 0x40000000 perf 0x00000001 next 0x00000000
+```
+BUCK1 0x57 while up; `echo 0`: powered down, ps_gfx 0x300, BUCK1 00. Two more on/off cycles back to back give the
+same ID. Phone stable 3 min afterwards. **Driver milestone M2 is reached:** the GPU powers on and identifies itself
+under Linux. (A forced restart resets the SoC; MiscACG is PMGR state, not PMU, so it needs no power cut.)
