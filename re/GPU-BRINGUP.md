@@ -1217,3 +1217,16 @@ undecodable words; t0's halt site `0x10005364` likewise. binutils has no MiniM (
 encoding) support (`opcodes/metag-dis.c`: no MiniM), and the regular halfword pattern of the code fits MiniM [M], or
 an ISA revision binutils does not know [G]. So the halt reason has to come from the host side (re/GPU-FW-INIT.md)
 and experiments, not from disassembly, unless a MiniM decoder turns up.
+
+### 8.25 MiniM decoded: why t0 halted in M3 (offline, 2026-11-20) [C]
+The firmware is META **MiniM** (T0/T1 `TXPRIVEXT = 0x80` = MINIM enable, from the LDR config). Decoder:
+`re/tools/minimdis.py` (MiniM → core expansion ported from Imagination's QEMU fork, printed through binutils 2.31.1
+metag objdump; MiniM PC = base + 2 × byte offset). Details and sources: re/META-MINIM.md.
+- **Boot stub** (`0xc0000000`, 20 insns, all decoded): `A0FrP = 0xc0000200`; loop `GETD reg / GETD value /
+  TST / TSTEQ / SETDNE [reg],value / BNE` until `{0,0}`; `D0Re0 = 1`, `D1Re0` = the slot after the terminator
+  (our tail pointer `0xc0000ff8`), argument registers cleared, jump to `0x10000008`. Exactly our list format.
+- **t0 halt site:** the function at `0x10005358` gets root A in `D1Ar1` and first does `GETD D0Ar6,[D1Re0+#1144]`
+  = **root A + 0x478 = the config pointer** (GPU-FW-INIT §2.1). With the root pair at 0 that load faulted on
+  address 0x478; PC `0x10005364` is the next instruction. It then copies config `+0x250` (GPC mode), `+0x254`,
+  `+0x258`, `+0x274`, … into its globals: the fields GPU-FW-INIT §4 lists. The firmware's own code confirms the
+  recipe's root A and config offsets.
