@@ -1371,3 +1371,32 @@ entry `{2, FW(state), 1, 0}`, `gart_inval`, kick `0x12`:
   default), shared/private heaps mapped `SLC_BYPASS` instead of `CC` (now the default, `slc_bypass=`).
 - Next, evidence before more changes: read back from Linux the channel state `+0/+4`, ring ctl and `ptr[0]` after
   C2 (host view), and the same addresses through the META slave port's memory access (firmware view).
+
+### 8.34 M5: the firmware completes a command; the empty CDM job reaches the hardware (2026-11-20) [C]
+**Correction to 8.30/8.33:** C1 (a ring 2 entry for a channel with an empty ring) **kills T0**: after C1, T0 is
+stopped at PC `0x10006644` with `D0.5 = 0` (checked: running after boot, stopped right after C1, still stopped
+200 ms later). The scheduler `fw:0x10006404` fetches the current command pointer `ptr[ctl+0x20]` for an enqueued
+channel even with no command (iOS never submits an empty channel). 8.30's "C1 passes" checked the ring 2 read
+index and the channel-state writes only, and every C2/C3 run in 8.33 ran C1 first, so they tested a dead
+firmware: the address-form, SLC and stale-MMU hypotheses of 8.33 were never actually tested (slave-port reads
+showed command, pointer array and channel state correct in memory and through META). Fix: set the channel up
+without submitting it; the first ring 2 entry carries the command, first-submit flag 1 (n61, `g4p_cl_channel`).
+Job memory now comes from an arena mapped before the firmware boots; commands and streams in heap 7 with the
+cached FW form, as iOS; shared/private heaps SLC-bypass (`slc_bypass`).
+
+| | C2: command stream = end record only | C3: six records, CDM control stream = STREAM_TERMINATE, program fields 0 |
+|---|---|---|
+| ring 2 / channel read index | 1 / **1** (180 µs) | 1 / 0 |
+| stamp `0x5a5a0001` | **written** | not written |
+| events | **type 1, mask bit 0** (our stamp index), `+0x18 = 0x43207000` | **type 4** (restart request), `+0x20 = 8`, `+0x24 = 0x81058181`, `+0x28 = 0x1001b5a8` (in the CDM kick handler) |
+| IRQs after the job | **1** | 1 |
+| BIF fault | none | **bank 0: MMU `0x1`, REQ `0x4080000000000`: read at GPU VA 0, tag 8** |
+| T0 afterwards | running (`0x0201c031`) | running (`0x0201c031`, status `0x00030000`) |
+
+- **C2 proves the whole firmware command path**: host channel, ring 2, scheduler, command interpreter, stamp writer,
+  event type 1 and the host IRQ (M5's protocol part).
+- **C3 shows the firmware programs and kicks the CDM, and the hardware fetches from address 0**: the zero terminate
+  / context program fields (`+0x18`, `+0x70`, `+0x78`, `+0x1f4/+0x1fc`). iOS fills them (8.31). So an empty CDM
+  stream still needs real PDS programs (the plan's C4 question, answered).
+- Next: the PDS programs iOS uses (terminate `+0x70` = `{0xde0, 0xdf0}`, `+0x18 = 0x20100003`, context PDS), from the
+  user-space Metal driver (AGXMetal, offline) rather than more kernel reads (8.32).
