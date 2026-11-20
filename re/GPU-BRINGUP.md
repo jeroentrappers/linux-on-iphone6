@@ -1266,3 +1266,14 @@ devctl type 9: consumed after 10 us (index 6)
   uncached shared heap visible to the host. Clean power-down afterwards (ps_gfx 0x300, BUCK1 00).
 - Next: a command with an effect (e.g. type 3 DeviceSetGARTPhysical, or the perf-counter sampler 4..8), the IRQ path
   (GPU-FW-PROTO Q6), then the first channel submission (TA/3D/CL) for a real job.
+
+### 8.28 Firmware interrupt: AIC 0x86 (2026-11-20) [C]
+- Line identified on the hardware (same boot, up 2:20): after the alive event, RGX `MSLVIRQSTATUS (0x0ac8)` =
+  `0x4` (TRIGVECT2, firmware → host), `MSLVIRQENABLE (0x0ad0)` = `0x4` already (no host write needed), AIC raw
+  line state `0x20e104210` (IRQs 0x80–0x9f) = `0x40` = **IRQ 0x86**. Writing `0x0ac8 = 0` (AGX
+  `clearOutstandingFirmwareInterrupts`) clears both. Settles GPU-FW-PROTO open item 2.
+- Driver (n61, patch 0159): `interrupts = <AIC_IRQ 0x86 IRQ_TYPE_LEVEL_HIGH>` on the GPU node; handler checks bit 2,
+  writes 0, counts, wakes the alive wait; the IRQ is enabled only between a boot and the power-off. For images
+  without the property, `fw_irq=0x86` maps the AIC line itself.
+- Test on the running (older) image with `fw_irq=0x86`: `alive 1 after 10 ms`, **1 IRQ during the alive wait**
+  (virq 74); clean power-down.
