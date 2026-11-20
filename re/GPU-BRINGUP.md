@@ -1293,3 +1293,9 @@ uncached, 0, 1}`, host write index 1, `MTS_SCHEDULE = 0x12`. Run twice, same res
   machine (config `+0x254` lockup detection = 1, timer period 1 ms) [M].
 - Open: why the CL kick does not drain ring 2 (`fw:0x10005268(2)` "may process" gate? `0x0b10` semantics?), and
   whether the lockup path is the cause or the consequence. Clean power-down after each run.
+- **Experiment: C1 with `cl_kick=0x10`** (DM 0, the kick that drains device control): identical failure (ring 2 read
+  index 0, type-4 event with `+0x24 = 0x81818181`, halt); `0x0b10` reads `0x10`. So the DM index of the kick is not
+  the cause.
+- **Control: boot only, no C1**: event ring after 0.3 s and 2.3 s holds only the alive event. **The type-4 halt is
+  caused by the ring 2 submission**, not by a background lockup timer. Unexplained: this run counted **66
+  firmware IRQs (MSLVIRQSTATUS bit 2) within 0.3 s** of boot and none afterwards; the C1 runs counted 2. Open.
