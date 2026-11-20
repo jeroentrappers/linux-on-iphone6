@@ -1161,3 +1161,20 @@ apple-g4p 201000000.gpu: powered up: Fender ctrl 0x40000000 perf 0x00000001 next
 BUCK1 0x57 while up; `echo 0`: powered down, ps_gfx 0x300, BUCK1 00. Two more on/off cycles back to back give the
 same ID. Phone stable 3 min afterwards. **Driver milestone M2 is reached:** the GPU powers on and identifies itself
 under Linux. (A forced restart resets the SoC; MiscACG is PMGR state, not PMU, so it needs no power cut.)
+
+### 8.22 M3 step 1: firmware parsed and laid out under Linux (2026-11-20) [C]
+`drivers/gpu/drm/apple-g4p/g4p_fw.c` (patch 0154): `request_firmware("apple/agx-g4p-b0.ldr")` (the user's own
+extraction, copied to the phone's `/lib/firmware`, never committed), AGXMetaFirmware's rules (3.3). `debugfs
+apple-g4p/firmware` on the phone and `re/tools/g4pfw_layout.py` on the host print the same: 91 blocks (71 load,
+12 zero, 5 comment), 27 boot args (the CONFIG list of 3.2), threads t1 0x20000000/sp 0x20001518 and t0
+0x10000000/sp 0x1001c0f0, image 0x24000 bytes:
+
+| region | META range | image offset | CRC32 (host = phone) |
+|---|---|---|---|
+| 2 (bootloader, 0x4/0xc) | 0x40000000..0x40000038 | +0x0 | 0xbac43bcf |
+| 0 (t0 code/data) | 0x10000000..0x1001d0f0 | +0x1000 | 0x64c58447 |
+| 1 (t1) | 0x20000000..0x20002518 | +0x1f000 | 0x014314b4 |
+| 3 (0x6/0xe local+global data) | 0x60000000..0x60002000 | +0x22000 | 0x5e061309 |
+
+The 4 KiB alignment between regions is ours; AGX's exact padding and the GPU-virtual placement come with the MMU
+work (re/GPU-META-BOOT.md).
