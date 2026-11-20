@@ -18,13 +18,15 @@ DWI = list(range(0x20e200000, 0x20e200020, 4))
 FENDER = [0x201e00000, 0x201e01000, 0x201e01004, 0x201e20000]
 
 ap = argparse.ArgumentParser()
-ap.add_argument('cmd', choices=['cheap', 'kinit', 'mmio'])
+ap.add_argument('cmd', choices=['cheap', 'kinit', 'mmio', 'regs'])
 ap.add_argument('sec', nargs='?', type=float, default=2.0)
 ap.add_argument('--host', default='powerd', help='user-side host process (IOKit already initialised)')
 ap.add_argument('--allow-kernel-base', action='store_true', help="fall back to Frida's Kernel.base search")
 ap.add_argument('--slide')
 ap.add_argument('--width', type=int, default=8, choices=[8])	# 4 = byte loads: hung PMGR under Linux (re/GPU-IOS-READS.md)
 ap.add_argument('--n', type=int, default=5)
+ap.add_argument('--dwi-end', type=lambda x: int(x, 0), default=0x20, help='read DWI 0x20e200000 up to this offset')
+ap.add_argument('--list', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pmgr-diff-regs.txt'), help='regs: address list file')
 ap.add_argument('--fender', action='store_true', help='also read Fender regs (only while ps_gfx is on)')
 a = ap.parse_args()
 
@@ -57,8 +59,25 @@ show('kinit', r)
 if not r.get('ok') or a.cmd == 'kinit':
     u.uclose(); us.detach(); ks.detach(); sys.exit(0 if r.get('ok') else 1)
 show('resolve', k.resolve(p['pid'], p['ports']))
+if a.cmd == 'regs':	# one pass over the list file (8-byte reads), for the iOS-vs-Linux PMGR diff
+    L = [int(l.split()[0], 16) for l in open(a.list) if l.strip() and not l.startswith('#')]
+    bad = [x for x in L if x % 8 or 0x20e01c000 <= x < 0x20e01d000 or 0x20e02a000 <= x < 0x20e02b000]
+    if bad: sys.exit('refusing unsafe addresses: ' + ' '.join(hex(x) for x in bad))
+    FND = lambda x: 0x201e00000 <= x < 0x201f00000
+    for i in range(a.n):
+        on = k.gfxon() if any(FND(x) for x in L) else None	# Fender reads only while ps_gfx is on
+        print(f'-- sample {i} {time.strftime("%H:%M:%S")} ps_gfx_on={on}', flush=True)
+        for pa, v in k.peek([x for x in L if on or not FND(x)], 8):
+            print(f'{pa:09x} {v}', flush=True)
+        time.sleep(1)
+    u.uclose(); us.detach(); ks.detach(); sys.exit(0)
+GATE = [0x20e023000, 0x20e020118]	# Linux: the GFX DVFM block (0x20e01c...) hung unless [11:8] == 0xf and ps_debug on
 for i in range(a.n):
-    regs = PMGR + DWI
+    g = dict(k.peek(GATE, 8))
+    try: dvfm_ok = (int(g[0x20e023000], 16) & 0xf00) == 0xf00 and (int(g[0x20e020118], 16) >> 4 & 0xf) == 0xf
+    except ValueError: dvfm_ok = False
+    regs = [x for x in PMGR if dvfm_ok or not (0x20e01c000 <= x < 0x20e01d000)] + list(range(0x20e200000, 0x20e200000 + a.dwi_end, 4))
+    print(f'gate 0x20e023000 {g[0x20e023000]} ps_debug {g[0x20e020118]} -> gfx dvfm reads {"on" if dvfm_ok else "SKIPPED"}', flush=True)
     on = k.gfxon()
     if a.fender and on: regs = regs + FENDER
     if a.width == 8: regs = sorted(set(x & ~7 for x in regs if (x & ~7) != 0x20e01c300))

@@ -1,0 +1,22 @@
+# GPU Fender registers (sgx reg[1], 0x201e00000) for the iOS-vs-Linux diff (re/GPU-BRINGUP.md 8.14). 8-byte aligned,
+# read with one 64-bit load each. Only pairs whose BOTH 32-bit halves the AGX kext itself reads (AGX only ever uses
+# 32-bit ldr on the Fender; a 64-bit load here is ours, not Apple's). No Fender register has a read side effect in
+# the kext's use: +0x14 is write-1-to-clear (read, then status&7 written back), so reading it is harmless.
+#   0x201e00010  +0x10 TIMER_POWER_INT_ENABLE | +0x14 TIMER_POWER_INT_STATUS (dump 0x...850b960, slots 0x20/0x28/0x48/0x80)
+#   0x201e01000  +0x1000 VCM_PERF_STATE_CONTROL | +0x1004 VCM_PERFORMANCE_NEXT_STATE (dump; perf/idle polls)
+#   0x201e10000.. script slots +0x10000..+0x10034: read back (ldr wzr) after every record write, slots 0xb0..0xc0;
+#                the first GPC firmware boot writes 14 words (3x 64-bit SOFT_RESET + META_BOOT). Linux writes
+#                only +0x10000 (0xffff0000); iOS should show the boot script here.
+# Left out (one half never read by the kext; read these with a 32-bit load instead):
+#   +0x0 TIMER_SLEEP_CONTROL (read) / +0x4 (never accessed);  +0x8 TIMER_KICK_STATUS (read) / +0xc (never accessed)
+# Never add: 0x201e20000 (+0x20000 VCM_PERF_STATE_OVERRIDE, read by the dump, but +0x20004 is never accessed and a
+# write there hung), anything in +0x2000..+0xffff or past +0x10034.
+0x201e00010
+0x201e01000
+0x201e10000
+0x201e10008
+0x201e10010
+0x201e10018
+0x201e10020
+0x201e10028
+0x201e10030

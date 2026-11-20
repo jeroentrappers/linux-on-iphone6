@@ -31,6 +31,8 @@ const O = {
 
 /* ---------- helpers ---------- */
 const libsys = (n, r, a) => new NativeFunction(Module.getGlobalExportByName(n), r, a);
+// Kernel.readCString on iOS 12 does not stop at the NUL: read raw bytes and cut there
+const kstr = (a, n) => { const b = new Uint8Array(Kernel.readByteArray(a, n)); let o = ''; for (const c of b) { if (c === 0) break; o += String.fromCharCode(c); } return o; };
 const hex = (v) => (typeof v === 'number' ? '0x' + (v >>> 0).toString(16) : '0x' + v.toString(16));
 function modfn(mod, name, ret, args) {
 	let m = Process.findModuleByName(mod.split('/').pop());
@@ -122,8 +124,8 @@ function hidsensors(page, usage) {	// AppleARMPMUPowerSensor etc.: [{product, lo
 let R = null;
 function rinit() {
 	if (R) return R;
-	const lib = '/usr/lib/libIOReport.dylib';
-	const f = (n, r, a) => modfn(lib, n, r, a);
+	// iOS 12: no libIOReport.dylib; powerd carries IOReport* itself, so look the exports up globally
+	const f = (n, r, a) => { const p = Module.findGlobalExportByName(n); return p === null ? null : new NativeFunction(p, r, a); };
 	R = {
 		CopyChannelsInGroup: f('IOReportCopyChannelsInGroup', 'pointer', ['pointer', 'pointer', 'uint64', 'uint64', 'uint64']),
 		CreateSubscription: f('IOReportCreateSubscription', 'pointer', ['pointer', 'pointer', 'pointer', 'uint64', 'pointer']),
@@ -231,11 +233,13 @@ function kinit(opts) {
 	// validate: Mach-O header at the slid base, kernproc->p_pid == 0, p_comm == "kernel_task",
 	// kernproc->task == kernel_task, kernel_task->bsd_info == kernproc
 	const base = UNSLID_BASE.add(slide);
-	if (Kernel.readU32(base) !== 0xfeedfacf) { r.err = 'no Mach-O header at slid base'; K = null; return r; }
+	const magic = Kernel.readU32(base) >>> 0;
+	r.magic = magic.toString(16);
+	if (magic !== 0xfeedfacf) { r.err = 'no Mach-O header at slid base'; K = null; return r; }
 	const kp = rdq(sl(G.kernproc)), kt = rdq(sl(G.kernel_task));
 	r.kernproc = kp.toString(16); r.kernel_task = kt.toString(16);
 	const ok = kptr(kp) && kptr(kt) && Kernel.readU32(kp.add(O.p_pid)) === 0 &&
-		Kernel.readCString(kp.add(O.p_comm), 16) === 'kernel_task' &&
+		kstr(kp.add(O.p_comm), 16) === 'kernel_task' &&
 		rdq(kp.add(O.p_task)).equals(kt) && rdq(kt.add(O.t_bsd)).equals(kp);
 	if (!ok) { r.err = 'kernproc/kernel_task cross-check failed: offsets or slide wrong'; K = null; return r; }
 	r.ok = true;
@@ -291,13 +295,13 @@ function resolve(pid, ports) {
 	const proc = findproc(pid);
 	if (proc === null) throw new Error('pid ' + pid + ' not in allproc');
 	const task = rdq(proc.add(O.p_task));
-	r.proc = proc.toString(16); r.task = task.toString(16); r.comm = Kernel.readCString(proc.add(O.p_comm), 17);
+	r.proc = proc.toString(16); r.task = task.toString(16); r.comm = kstr(proc.add(O.p_comm), 17);
 	// PMGR: AppleT7000PMGR, regMaps[0] "PMGR" (0x20e000000, 0x40000)
 	const pm = portobj(task, ports.AppleT7000PMGR);
 	r.pmgr = { port: pm.port.toString(16), bits: hex(pm.pbits), kotype: pm.pbits & 0xfff, obj: pm.kobject.toString(16) };
 	if (!rdq(pm.kobject).equals(sl(G.vtT7000PMGR))) throw new Error('PMGR kobject vtable mismatch');
 	const m0 = pm.kobject.add(O.pmgr_maps);
-	const nm = Kernel.readCString(rdq(m0), 8), mm = iomap(rdq(m0.add(0x10)), 0x40000);
+	const nm = kstr(rdq(m0), 8), mm = iomap(rdq(m0.add(0x10)), 0x40000);
 	const va = rdq(m0.add(0x18)), len = rdw(m0.add(0x20)), regidx = rdw(m0.add(8));
 	if (nm !== 'PMGR' || !va.equals(mm.va) || len !== 0x40000) throw new Error('PMGR regMap[0] check failed: ' + nm);
 	BLK.pmgr = { pa: 0x20e000000, va, len };
@@ -345,5 +349,7 @@ function peek(list, width) {	// list of PAs; never reads 0x20e01c300 (write-only
 rpc.exports = {
 	ports, hidsensors, ioreport, pmuid, uclose,
 	kinit, resolve, peek,
-	gfxon() { return (parseInt(mmio(0x20e020320, 4), 16) >>> 4 & 0xf) === 0xf; },	// ps_gfx actual == 0xf
+	// ps_gfx actual == 0xf. One aligned 8-byte read (width 4 = byte loads in XNU memcpy, which hung PMGR);
+	// 0x20e020320 is 8-aligned, so its 32 bits are the low half
+	gfxon() { return (parseInt(mmio(0x20e020320, 8).slice(-8), 16) >>> 4 & 0xf) === 0xf; },
 };

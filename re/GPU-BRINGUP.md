@@ -604,3 +604,366 @@ not yet known.
   voltage alone is not enough: the GFX DVFM transition (and with it PLL5, the core clock) must complete.
   The voltage was never the only gap; the open question is why PMGR's GFX DVFM transition does not complete
   (its voltage command does not reach the PMU over DWI, and/or its ack/PLL step).
+
+### 8.10 DWI: iOS vs Linux (offline, 2026-11-20)
+Sources: kc `AppleS5L8940XDWI` (`0x…88e5c04..0x…88e66ec`, AppleS5L8940X-166.200.1), ADT `arm-io/dwi`, LLB/iBoot
+4513.270.14 (decrypted, scratchpad only). Names and offsets only.
+
+**Every software writer of the DWI page [C]** (only the dwi node maps 0x20e200000; pmgr's 16 reg ranges do not cover it):
+
+| who | where | writes |
+|---|---|---|
+| LLB `dwi_init` | LLB 0x17854 (struct 0x27360: base, 24 MHz, 2500 ns, clocks 0x24/0x8d) | `+0 = ((ceil(f/24M)-1)<<16) \| 1` = 0x1; `+4 = f_MHz*2500/1000` = **0x3c** (2.5 us) |
+| iBoot `dwi_send` | iBoot 0x20768 (only caller 0x1ed9c, backlight) | `+0x14 = type<<28 \| data&0x7ff`; `+0x10 = 0x71` |
+| XNU `start` | `0x…88e5e78..e9c` | `+0 = [+0xb0]`, `+0x50 = [+0xb4]`, `+0x4 = [+0xbc]`, `+0x14 = 0`, `+0x10 = 0x41` |
+| XNU `callPlatformFunction("IOPlatformActiveAction")` | `0x…88e60ac..ec` (every wake) | same five writes as start, same order |
+| XNU `sendWLED(val, wait, ver)` | `0x…88e63fc` (via `AppleS5L8940XDWIBacklightFunction` `0x…88e664c`) | wait=1: lock, poll `+0x10` bit0, `+0x14 = cmd`, `+0x10 = 0x71`; **wait=0: `+0x44 = cmd`, `+0x40 = 0x71`** (no poll). ver 1: cmd = `0xa0000000 \| v&0x7ff`; ver 0: `0x20000000 \| (v&3)<<9 \| v>>2` |
+| XNU `setVoltage(buck, idx, us)` | `0x…88e6184` (via `AppleS5L8940XDWIVoltageFunction`) | cmd = `0x30000000 \| 1<<(24+buck) \| vsel<<(8*buck)`; buck == soc-buck: `+0x24 = cmd`, `+0x30 = us*24/nclk`, `+0x20 = 0x71`; else `+0x14`/`+0x10 = 0x71` |
+| Linux `apple_dwi_bl` | reg 0x20e200010 | `+0x14 = 0xa0000000 \| v`, `+0x10 = 0x1071` (not 0x71: bit 12 extra; reads back 0x70) |
+
+No code anywhere writes +0x08/+0x0c, +0x48/+0x4c, +0x54..+0x6c or +0x70..+0x7c [C, negative over kc, LLB, iBoot].
+
+**Where the values come from [C]** (start `0x…88e5c40..e24`, ADT `arm-io/dwi`): `dwi-version`=1 -> +0xa8 (WLED cmd
+format); `nclk-div`=1 (default 1) and `polarity-config`=1 -> `+0 = (nclk-1)<<16 | polarity` = 0x1;
+`lockout-us`=5 (default 5) -> `+4 = 5*24` = **0x78**; `str-delay`=0x1f40 = 8000 us (default 0x2ee00) ->
+`+0x50 = 8000*24/nclk` = **0x2ee00**; `soc-buck` absent -> 2; `voltages-buck0..2` absent -> **buck mask 0**, so
+setVoltage always fails; no ADT `function-*` uses `'dwiV'`; only `function-backlight_update = <dwi 'dwiB' 1>`.
+`_waitTransaction` timeout 200 ms (`0x…88e5e38`). No interrupt handler, no PMGR hook. The ADT has no rail/
+DWI property in pmgr (its only voltage keys are `voltage-states0/1`, CLPC's, and `dvd-*`); D2186 `dwi-buck-control`
+is absent (8.7).
+
+**Readings of the unwritten registers [M]:** +0x08/+0x0c always equal +0x04 (0x78 iOS, 0x3c after LLB's single
++0x04 write) and +0x50..+0x6c all equal +0x50 (0x2ee00 iOS, 0 Linux) although only +0x04/+0x50 are written:
+aliases (partial decode) or write-broadcast, not per-requester slots. +0x1c/+0x4c read 1 once their channel
+has sent (Linux never used +0x40: 0), +0x2c stays 0 (soc-buck channel never used on either side): per-channel
+"done" status [M]. +0x70..+0x7c = 1 on both, nothing writes them [C], meaning unknown.
+
+**Channel layout [M from code use]:**
+
+| block | regs | user on iOS | user on Linux |
+|---|---|---|---|
+| global | +0 clock div/polarity, +4 (+8, +c) lockout ticks, +0x50 (..+0x6c) str-delay ticks | start/wake | LLB only (+0, +4) |
+| ch0 | +0x10 CTL, +0x14 DATA, +0x1c status | start's 0x41 "flush" only; WLED with wait=1 (not seen live) | iBoot backlight, `apple_dwi_bl` |
+| ch1 | +0x20 CTL, +0x24 DATA, +0x30 post-delay ticks | software buck change for `soc-buck` only (disabled on n61) | unused |
+| ch2 | +0x40 CTL, +0x44 DATA, +0x4c status | **backlight** (live 0xa00006e9) | unused |
+
+CTL: bit0 = go/busy (self-clears; poll in `0x…88e6370`), 0x40 = LE data, 0x30 = set by every send and left
+latched (Linux +0x10 = 0x70; iOS +0x10 = 0x40 because nothing sends on ch0 after start's 0x41).
+
+**Hardware DVFM (CPU/SoC/GFX) [C negative, M]:** no iOS, LLB or iBoot code sends a buck voltage, so PMGR DVFM
+drives the PMU over DWI in hardware, through a port not visible in this page (the kernel's wait formula
+`0x…88e62e4..630c` counts pending packets on ch1/ch2 plus lockout, consistent with a shared serial link
+arbitrated in hardware). No register in DWI (written by anyone) or in the PMGR ranges names a requester-to-
+channel mapping, and PMGR is already identical to iOS (Q2). So **the GFX requester is not configured by iOS in
+software**; the only iOS-vs-Linux DWI differences are: lockout 0x78 vs 0x3c, str-delay 0x2ee00 vs 0, ch0 CTL
+0x40 vs 0x70 (+0x14 0 vs 0xa0000000), backlight on ch2 vs ch0. The CPU and SoC DVFM complete with the Linux
+DWI state, which argues against a global DWI setting as the GFX-only blocker [M]; the str-delay = 0 case
+(e.g. a settle/start timer that a GFX rail power-up needs, while iOS shows buck1 dropping to ~0 V between
+frames) is the one plausible GFX-specific link [G].
+
+**Write sequence to match iOS (ps_dwi on, before the Fender wake / any GFX DVFM request, no CPU DVFS change
+in flight, e.g. before cpufreq probes) [M]:**
+1. `+0x00 = 0x00000001` (already so);
+2. `+0x50 = 0x0002ee00`; read back +0x54..+0x6c (expect all 0x2ee00 = alias proof);
+3. `+0x04 = 0x00000078`; read back +0x08/+0x0c (expect 0x78);
+4. `+0x14 = 0`; `+0x10 = 0x41`; poll +0x10 bit0 clear (200 ms max) -> expect 0x40;
+5. backlight thereafter on ch2: `+0x44 = 0xa0000000 | v`, `+0x40 = 0x71` (DT reg 0x20e200040, CTL 0x71 not
+   0x1071), never on ch0 again; re-run 1-4 after every resume (iOS does it on IOPlatformActiveAction).
+Then GFX DVFM as in 8.6.
+
+Risks: step 4 sends a zero data word on the PMU/backlight link (iOS does it every boot and wake: low [M]);
+changing lockout with a CPU voltage packet in flight (do it early); the WLED IC may also latch a stale command
+when ch0 is reused, so do step 5 before re-enabling the backlight; unknown bit 12 of the Linux SEND value.
+If GFX still sticks at 0x80110100 with this state, DWI is ruled out and the blocker is on the PMGR/PMU side
+(e.g. buck1 enable/ack), not in this page. Not yet read: DWI +0x80..+0xfff on iOS and Linux (cheap compare).
+
+#### Test A result (2026-11-20, Linux, fresh boot): DWI timing is not the blocker
+- DWI +0x50 = 0x2ee00 and +0x04 = 0x78 (iOS values). Read back: +0x08/+0x0c follow +0x04 and +0x54..+0x6c follow
+  +0x50 (aliases, as 8.10 inferred) [C].
+- Then prep, pmgr (ps_gfx 0x300 -> 0x3ff), bridges, Fender wake (perf ctl 0x1 at once, Fender +0 0x40000000,
+  +0x1004 0): **c200 0x80000000 -> 0x80110100, stuck** (also after 200 ms); BUCK1 00 00 40 40; PLL5 unchanged.
+  Same as without the DWI change.
+- `gpuprobe off` (c200 &= ~bit31, Fender perf 0x10, ps_gfx off) then left c200 = 0x00000000 (not 0x00110100
+  as with c200 = 0 alone in 8.7).
+- Remaining iOS-vs-Linux differences, for test B: iOS never sets prep (0x20e023000[11:8], ps_debug); with the
+  GPU on, iOS shows Fender +0 = **0x60000000** (Linux 0x40000000) and +0x1004 = **1** (Linux 0).
+
+### 8.11 iOS GPU power-up, traced (2026-11-20)
+Offline only: kc `../ipsw/kernelcache.macho` (`re/dis/agx.s`, `pmgr.s`, `t7kpmgr.s`), LLB/iBoot 4513.270.14
+(decrypted, scratchpad), live ADT `var/m8-ios/20261118-080730/live-adt.txt`, `var/agxfw/`. Nothing ran on the phone.
+
+**Q1. Every software write to the Fender (`0x201e00000`, mapped only by AGX from sgx `reg[1]`; no PMGR
+`reg` range, LLB or iBoot code touches `0x201e…`) [C]:**
+
+| off | value | who / where | when |
+|---|---|---|---|
+| +0x10000 | `0xffff0000` | ProbeConfig::powerOn `0x…84e8d78` (skipped if `has-kf`) | probe, before +0 |
+| +0x0 | `0x40000000` | powerOn `0x…84e8d80`; Fender slot 0x50 `0x…850bff8` from bootFirmware `0x…8500c34`, `0x…8500a08` (after override(1)), stop/recovery `0x…8502e9c` | probe; every FW boot |
+| +0x0 | value from a FW shared table (`[+0x350] + idx*0x2c + 4`) | slot 0x60 `0x…850c1cc`, only caller `0x…8502fc4` | FW stop/recovery, after META stop + `SOFT_RESET = 0x08000000` |
+| +0x1000 | `0x11` then poll bit 4 (no timeout) | powerOn `0x…84e8d88` | probe |
+| +0x1000 | `s \| 0x10` after waiting bit 4 = 0 (30 s) | slot 0x10 `setGPCPerformanceState` `0x…8508a28`: s=1 `0x…8500744` (FW boot), s=0 `0x…8500808`, `0x…84ffff4`, `0x…8502ff8` | boot / power-off |
+| +0x20000 | `n << 5`; if n: poll bit 5 set, then +0x1000 bit 4 clear | slot 0x58 `0x…850c00c`: n=0 before setGPC (boot/off), n=1 at `0x…8500a00` | FW paths only |
+| +0x10 | `\|= 1/2/4` (type 0/1/2); **type 3 writes 0** (jump table `0x…8508ce8`, correcting 4.1) | slot 0x20 `0x…8508c08`: 3 at boot `0x…8500c2c`/`0x…85028cc`, 0-or-3 at `0x…84fb858` | |
+| +0x14 | `7`; or `status & 7` write-back | slot 0x78 `0x…850c208` (before every `MTS_SCHEDULE = 0x10`), slot 0x28 `0x…8508cf8` | per kick / IRQ |
+| +0x10000.. | script records, end `0xffff0000` | slots 0xa0..0xc0 (§1.5) | FW boot |
+
+- **+0x1004 (NEXT_STATE) is never written by the kernel**; only the dump `0x…850ba78` reads it [C]. +0x2000..+0x4fff:
+  no kernel access [C].
+- **Bit 29 of +0 is never written by the kernel** [C]. The kernel *reads* it: slot 0x70 `0x…850c1e8` = `+0[29]`;
+  before an `MTS_SCHEDULE` kick with perf state 0 (`0x…8500e7c..ef0`) it requires +0 != 0, then `+0[29]` or `+0x14[1]`,
+  else logs "About to write MTS_SCHEDULE without **SNOOP** set!". Slot 0x98 `0x…850c2ac` ("GPU asleep") needs
+  `(+0 & 0x60000000) == 0x60000000`, `+0x1000[4] == 0`, perf state 0 and `+0x8 == 0`. So bit 29 = SNOOP (Fender
+  wakes the GPU on a host MTS kick) [C name, M meaning].
+- The kernel hands the firmware a **"FenderRegs" window of 0x5000 bytes** (`configureDevice` `0x…84e53fc`), i.e.
+  +0..+0x4fff incl. +0x1000/+0x1004, but not the script or override. With no other writer, **+0 bit 29 and +0x1004 = 1
+  on iOS are written by the AGX firmware** (or the Fender itself) [M]. The firmware strings show only
+  `agfPollFenderReg`; no META disassembler here, so the firmware writes are not decoded [G for values].
+- Reading of the iOS values [M]: +0 `0x60000000` = enabled + SNOOP armed; +0x1000 [3:0] = current state (0 idle,
+  1 busy); +0x1004 = 1 = state for the next snoop wake. All three are firmware run-time state. **None is needed for
+  the probe-time CORE_REVISION read**: iOS reads RGX at probe with exactly +0 = `0x40000000`, +0x1004 untouched,
+  before any firmware exists.
+
+**Q2. iOS GPU power-up order [C unless marked]:**
+1. LLB (once per boot): GFX perf table `0x20e01c000+0x10*i` (`0x…1157c` writer), poll `0x20e005000[25]`=0,
+   `0x20e005004 &= ~1`, `0x20e005008 |= 1<<24`, `0x20e01c200 |= 1<<31`, `0x20e01b000 &= ~(1<<29)` (LLB `0x10b28..0x10b80`;
+   x21 = `0x20e01a068`, +0xf98). `0x20e01c300 = 0x40000001` (`0x11ca8`). PLL5 is not in LLB's `pll_config`
+   (`0x115b8`) calls. Both the iOS and the Linux runs boot through checkra1n/pongo, and both read `0x20e023000` = 0x1,
+   ps_debug off, PLL5 `0x1010/0/0x81480348`, so they start from the same state [M].
+2. XNU AGX probe → ProbeConfig::powerOn: clock-gate on → PMGR `_enableDeviceGated(0x7c)`: PS auto-min 0,
+   `ps_gfx = (v & ~0x30f) | 0xf`, poll [7:4] = 0xf (192 ms), `|= 1<<28` (separate write), bridge 10 then 11, SoC-tuner
+   nub notification (MCC mode only). Power-gate call is read-only.
+3. Fender: +0x10000 = `0xffff0000`, +0 = `0x40000000`, +0x1000 = `0x11`, spin on bit 4, 10 µs. Then **RGX +0x20, +0x18
+   directly**: nothing waits on DVFM, PLL5 or a voltage.
+4. Later, firmware boot: +0x10 = 0, +0 = `0x40000000`, script, override 0, `setGPCPerformanceState(1)`; then the FW
+   runs its own DVFS (ADT `gpu-perf-*`/`gpu-pwr-*` PID parameters and `perf-states` {Hz, mV} are copied into the
+   FW data, `0x…84e2340..`, `0x…84f6968..`).
+- **Who requests the GFX perf state: only the Fender** (kernel via +0x1000 at probe/boot/off, FW afterwards) [C for
+  the kernel side, M for the FW]. The Fender passes it to PMGR GFX DVFM in hardware (Linux: the wake changes c200) [M].
+- **No software writes `0x20e01c2xx` or the GFX table at run time** [C, negative]: no `0x1c000`/`0x1c200` offsets in
+  ApplePMGR/AppleT7000PMGR; `AppleT7000PMGR::setPerfState` `0x…853cbf4..` handles only domain 1 (SoC, `0x1a000`, wait
+  bit 31 for 0x2ee00 ticks) and 2 (CPU, CCC +0x20), else panics; ADT `perf-domains` = SOC, CPU; no GPU perf
+  domain; `perf-regs` = one group at PMGR+0x28000 (not GFX). AGX reads `perf-states` only into its FW data.
+
+**Q3. What completes a GFX DVFM transition: not provable statically** [G]. Facts: by analogy with SoC DVFM
+`0x1a000` (`0x333` settled: req/cur/target nibbles equal), Linux c200 `0x80110100` reads as target [11:8] = 1,
+current [7:4] = 0, Fender request [23:16] = 0x11 [M]. On iOS, GPU idle = OFF with BUCK1 at 0 V, and PLL5 control
+bit 30 is seen set transiently: so a 0→1 transition on iOS turns the rail on and relocks PLL5 every frame [M].
+Candidates, in order: (a) the GFX voltage request over the hardware DWI path not completing (8.9: BUCK2 also did not
+follow a SoC state change under Linux; Linux `apple_dwi_bl` uses CTL `0x1071`, iOS never sets bit 12) [G];
+(b) prep (`0x20e023000[11:8]`, ps_debug) perturbing the DVFM, since it was set in every run that read c200 [G];
+(c) PLL5 relock under DVFM [G]. Power domains: sgx `clock-gates` = `power-gates` = {0x7c}; GFX has no parents, no power
+or perf domain, no clock mux; ps_gfx is on in Linux. No other PMGR domain is GPU-specific [C].
+
+**Q4. Sequence for Linux (= iOS probe order) and checks:**
+```
+0  fresh boot; no prep; no reads of 0x20e01c000.. before step 3
+1  ps_gfx 0x20e020320 = (v & ~0x30f) | 0xf ; poll [7:4]==0xf (<=200 ms) ; then |= 1<<28   check: R32 = 0x3ff-ish
+2  W 0x201f00018 = 0x80010004 ; bridge-settings-11 x32 at 0x201f80000           check: read back
+3  W 0x201e10000 = 0xffff0000 ; W 0x201e00000 = 0x40000000 ; W 0x201e01000 = 0x11 ; poll bit4 (<=100 ms) ; udelay 10
+   check: +0 = 0x40000000, +0x1000 = 0x1, +0x14, +0x8
+4  diagnostic only: prep AFTER step 3, then R 0x20e01c200; [7:4] == 1 means the transition completed
+5  only if [7:4] == 1: R32 0x201000020
+off: W 0x201e01000 = 0x10, poll bit4; ps_gfx level 0 (never leave a pending transition: 8.9 crash)
+```
+Do not: write +0x1004, +0 bit 29, +0x20000 (FW-run-time/FW-boot state, not probe); set prep before the wake; read
+`0x20e01c300`, `0x20e02a01c/020` (8.4 combined-read hang), or any PMGR register with byte loads; read RGX
+`0x201000000` unless step 4 shows the transition complete. Variant worth running: the same with `apple_dwi_bl` never
+bound since boot plus the 8.10 DWI writes, to test (a).
+
+#### Test B result (2026-11-20, Linux; this power cycle began with a full power-off; no GPU writes before)
+- Baseline as iOS: ps_gfx 0x300, 0x20e023000 0x1, ps_debug 0x200 (no prep). DWI as LLB (+4 0x3c, +0x50 0).
+- ps_gfx = (v & ~0x30f) | 0xf -> 0x3ff at once; then |= bit 28 (AUTO_PM_EN, as iOS): reads back **0x000000ff**
+  (bits 9:8 gone, bit 28 not visible; iOS shows 0x3ff with the GPU on). Bridges 10, 11. Fender wake as before
+  (perf ctl 0x1 at once, +0 0x40000000, +0x1004 0).
+- Then prep (only to read c200): **c200 0x80110100, stuck** (also 200 ms later); PLL5 unchanged.
+- **New: BUCK1 0x0120 = 0x57, 0x0122 = 0x57** (fused P1 voltage, ≈872 mV). In test A (prep before the wake) it
+  stayed 00, and nothing wrote 0x0120 by hand since the power-off. So without prep the GFX voltage command does
+  reach the PMU over DWI: candidate (a) of 8.11 is answered for the request direction [M: one run].
+- `gpuprobe off`: c200 0, ps_gfx 0x300; BUCK1 keeps 0x57 (the PMU holds the last vsel).
+- Remaining: what [23:16] = 0x11 waits for after the voltage is set (PLL5 relock, a DWI/PMU ack, or AUTO_PM_EN /
+  ps_gfx 0xff vs iOS 0x3ff). Prep before the wake blocks the voltage step, so never apply it before the wake.
+
+### 8.12 GFX DVFM completion (LLB, ps_gfx bits), 2026-11-20
+Offline: LLB/iBoot 4513.270.14 (decrypted, scratchpad), kc `re/dis/pmgr.s`, `t7kpmgr.s`, hoolock
+`drivers/pmdomain/apple/pmgr-pwrstate.c`. Nothing ran on the phone.
+
+**LLB order (one pass per boot) [C]:** tunables `0x11b78` (from `0xe510`, unconditional): `0x20e022000 &= ~bit31`,
+thermal block `0x20e02b0xx`, CCC `0x20223xxxx`, **`0x20e01c300 = 0x40000001`** (`0x11ca8`), `0x2022300f0 = 2`,
+`0x20e02d004..014`. Then clock init `0x107b4`: quiesce `0x11154` (`0x20e023000 |= 0xf00`, `c200 = 0`,
+`0x20e032000 = 0`, `0x20e010308 = 0`, SoC DVFM -> state 0, PLL0/2/3/4/5: poll +0 bit25, `+4 |= 1`, poll +4 bit31 set,
+`+0 = 0x1010`, `+8 = 0x80480348`), CPU table (CCC `0x202220078..`), SoC table (`0x20e01a030..0x20e01a10c`),
+GFX table (`0x1157c`, 16 words), PLL5 steps `0x10b28..0x10b74`, **`0x20e01b000 &= ~bit29`** (`0x10b80`), PLL0/1/4
+via `pll_config` `0x115b8`, `0x20e011000..0x20e015000 |= bit31`, **SoC `0x20e01a000 = 3`, poll [31:16] == 0**, muxes.
+- LLB never requests a GFX state and never reads c200; no LLB, iBoot or XNU code polls c200 or any `0x20e01c2xx`
+  [C, negative]. iBoot only reads the table (`0x117c0`, ADT perf-states). Nothing clears `0x20e023000[11:8]` after
+  LLB/iBoot set it, yet iOS and Linux read 0x1 [C both]: so our boot path's first stage is not this LLB, or the bits
+  do not stick [G].
+- The only completion signal software ever uses for a GFX transition is **Fender `+0x1000` bit 4 clearing**
+  (ProbeConfig::powerOn, setGPCPerformanceState) [C]. Under Linux it clears at once.
+
+**PLL register bits (from LLB's use) [C use, M name]:**
+
+| reg | bit | meaning |
+|---|---|---|
+| +0 | 31 / 29 / 25 | enable / load new M,P,S (`pll_config` writes `|0x20000000`) / busy (polled 0 before and after) |
+| +0 | [20:12] [8:4] [3:0] | fb M, pre P, post S; f = 24 MHz·M/P/(S+1) (same fields as the GFX table word) |
+| +4 | 0 / 31 | bypass request / bypass active (quiesce polls 31 set after `|=1`; `pll_config` polls 31 clear after `&=~1`) |
+| +4 | 30 | not used by any code; seen transiently on iOS at P1 [G: hardware relock under DVFM] |
+| +8 | 24 | set only for PLL5, only before `c200 |= bit31`: "PLL owned by DVFM" [M]; bit 27 set by `pll_config` for PLL4 |
+
+PLL5 +0 = 0x1010 has enable clear and LLB never enables it: the GFX DVFM drives PLL5 through a path the
+software registers do not show, which is why iOS at P1 also reads 0x1010/0/0x81480348 [M].
+
+**c200 layout, evidence only:**
+
+| field | Linux value after the wake | evidence |
+|---|---|---|
+| [31] | 1 | software enable: LLB sets, quiesce clears, idle 0x80000000 stable, `gpuprobe off` clears [C write, M meaning] |
+| [23:16] | 0x11 | equals the Fender request word (bit 4 req + state 1) [M]; not cleared by writing c200 = 0 (8.7) [C]; read 0 after DVFM off + Fender 0x10 + ps_gfx off (test A) [C] |
+| [11:8] | 1 | on SoC `0x1a000` [11:8] is the **current** state (LLB quiesce indexes the table with it) [C for SoC]; for GFX current-or-target [M] |
+| [7:4], [3:0] | 0 | SoC [3:0] = software target; GFX has no software target [M] |
+
+So **0x80110100 is not proven stuck.** By the SoC analogy [11:8] = 1 says state 1 is current, the Fender ack says
+done, and test B shows the state-1 voltage arrived. The "in progress" reading of [23:16] rests only on LLB's SoC poll
+of [31:16] (where bit 31 is the pending bit: kc `perfStateChangePending` `0x…853cdc8` = `0x1a000` bit 31), but on
+c200 bit 31 is the enable, so the layouts differ [M]. iOS c200 at P1 was never read (needs prep). [G either way.]
+
+**SoC/CPU vs GFX [C writes, M meaning]:** SoC is requested by software ([3:0]) and completes by bit 31; GFX is requested
+by the Fender in hardware. The GFX path gets three extras SoC lacks: c200[31], PLL5 +8[24] with bypass off, and c300
+(+ the `0x20e01b000[29]` clear right after, shared or GFX-specific unknown). No voltage-ack enable, DWI response
+config, PLL mux or per-domain enable exists in any write to `0x20e01a/1b/1c` for either domain [C, negative]. c300 sits
+among thermal/throttle tunables (kc also has an unused-by-us `kRegGroupGPUTrigCtl` in `ApplePMGR::enableThrottler`)
+[G: GPU throttle/trigger config, not a completion gate]. All of this is already in place under Linux.
+
+**ps_gfx `0x20e020320` [C]:** hoolock: 31 RESET, 28 AUTO_ENABLE, [27:24] PS_AUTO, [19:16] PS_MIN, 11 PARENT_OFF,
+10 DEV_DISABLE, 9 WAS_CLKGATED, 8 WAS_PWRGATED (W1C), [7:4] actual, [3:0] target. iOS `_setPSLevel` (`0x…852a1a8..a374`):
+no-op if target, bit 28 and `v & 0x40000400 == 0` already match; if bit 28 set, require target 0xf and write
+`v & ~0x10000300` first; write `(v & ~0x30f) | level`, plus `0x300` (clear flags) only when level <= 0xe; poll
+[7:4] (0x2ee00 ticks); if level 0xf and auto: write `(v & ~0x300) | bit28`; then clear bit 30, then bit 10 if set.
+- Our `0x100003ff` cleared both flags (W1C) -> 0xff: harmless. Bit 28 reads 0 on Linux **and** iOS (iOS writes it and
+  reads 0x3ff) [C]: not readable on T7000 [M]. iOS 0x3ff = flags set by hardware gating between frames, i.e. AUTO is
+  effective on iOS [M]. Cheap check under Linux: after the bit-28 write, flags reappearing (0xff -> 0x3ff) would show
+  auto-PM gating the GPU (and an RGX read while gated would hang).
+
+**Next experiment (one sequence, test-B order, no prep before the wake) [M]:** tells "stuck" from "done".
+```
+0 fresh boot; DWI as LLB; no prep; nothing GPU before
+1 ps_gfx (v & ~0x30f) | 0xf, poll [7:4]; then (v & ~0x300) | bit28 (as iOS; flags untouched); bridges 10, 11
+2 Fender +0x10000 = 0xffff0000, +0 = 0x40000000, +0x1000 = 0x11, poll bit4 (100 ms)
+3 I2C 0x74 0x0120..0123 (expect 57 00 57 ..); R 0x20e005004; R ps_gfx (0x0ff or 0x3ff?)
+4 wait 200 ms; Fender +0x1000 = 0x10 (request state 0, DVFM still enabled), poll bit4 (100 ms)
+5 I2C 0x0120..0123: vsel back to 0x00 => PMGR accepted a new transition, so 0->1 had completed
+6 prep; R 0x20e01c200: 0x80100000 / 0x80000000 => [23:16] is a request mirror, [11:8] current
+7 off: c200 &= ~bit31 (only after step 4), ps_gfx level 0
+```
+- If 5 and 6 show completion: the DVFM is not the RGX blocker; next is RGX read right after step 2 with flags
+  watched (auto-PM gate), not more PMGR work.
+- If bit 4 never clears in step 4 or BUCK1 stays 0x57: the sequencer is stuck after the voltage step (PLL5/settle);
+  the next lead is the c300/`0x20e01b000[29]` pair (compare iOS 8-byte reads of `0x20e01b000`, safe on Linux).
+- Risks: never read `0x20e01c300`, `0x20e02a01c/020` with others, PMGR by bytes, RGX `0x201000000` here; do not leave
+  a pending transition (8.9 crash): always step 7; the Fender 0x10 request with DVFM on is new (low-medium).
+
+#### Test C result (2026-11-20, Linux, fresh power-on): GFX DVFM transitions DO complete [C]
+- Clean baseline after a full power-off: 0x20e023000 0x1, ps_debug 0x200, ps_gfx 0x300, BUCK1 0x0120 = 00.
+- ps_gfx (v & ~0x30f) | 0xf -> 0x3ff; then (v & ~0x300) | bit 28 -> reads 0x3ff (as iOS). Bridges 10, 11.
+  Fender wake (perf 0x11 -> 0x1 at once): **BUCK1 00 -> 0x57** (0x0122 0x57), set by PMGR. PLL5 +4 = 0.
+- 200 ms later Fender perf = 0x10 (state 0, DVFM still on): ack at once, **BUCK1 0x57 -> 00** (0x0122 0x40).
+- Then prep, c200 = **0x80000000** (state 0). So c200 0x80110100 seen in every earlier run means "state 1 is
+  current" (8.12's reading), **not a stuck transition**. `gpuprobe off` -> c200 0, ps_gfx 0x300, BUCK1 00.
+- Consequences: (1) "prep" before the wake is what kept the voltage from being sent (tests A/B). (2) The GFX
+  DVFM path works under Linux: voltage up and down over DWI, perf states via the Fender. (3) PLL5 does not move
+  for P1, as on iOS. (4) So the 11-18 RGX hang has another cause; open candidates: ps_gfx AUTO_ENABLE (bit 28,
+  set in the iOS-state run of 8.6) letting the hardware clock-/power-gate an idle core (iOS shows the gated flags
+  0x300 set between frames), or prep, or the GPU clock itself.
+
+#### Test D result (2026-11-20, Linux): RGX read hangs without prep too
+- Control first: the same boot type idled ~10 min without a crash, so the crash a few minutes after test C came
+  from test C or what it left (prep left on; the Fender state-0 request with DVFM on) [M].
+- Fresh boot, clean baseline (no prep, BUCK1 00). iOS order: ps_gfx on -> 0x3ff, (v & ~0x300) | bit 28 (reads
+  0x3ff), bridges 10/11, Fender wake (perf 0x1, +0 0x40000000), BUCK1 00 -> 0x57. Then one 32-bit read of RGX
+  CORE_REVISION 0x201000020: **the SoC hangs** (no return, no shell; USB gadget still enumerated).
+- So prep is not the cause. Differences left between this and iOS's probe-time read: ps_gfx AUTO_ENABLE (bit 28
+  set here; iOS sets it too, but may read RGX before the hardware gates an idle core), the GPU clock source
+  (PLL5 untouched both on iOS and here), and anything iOS's AGX probe does before its first RGX read that the
+  traces have not listed yet. Next test candidate: the same without bit 28 (ps_gfx stays forced on).
+
+#### Test E result (2026-11-20, Linux, drivers/gpu/drm/apple-g4p): iOS timing does not help
+- Fresh boot, image with the gpu@201000000 node; `insmod apple-g4p.ko experimental=1 unsafe_rgx=1` binds without
+  any register access (BUCK1 00, GPU off). `echo 1 > debugfs apple-g4p/power`: genpd ps_gfx on (target 0xf, then
+  AUTO_ENABLE, as iOS), bridges 10/11, Fender wake, then CORE_REVISION / CORE_ID read 10 us later in the same
+  function (iOS AGX probe order). **The SoC hangs**, as in test D.
+- Ruled out now: prep, PMGR state (full PS + LLB clock-group diff iOS vs Linux shows no GPU difference; var/gpu-diff/),
+  read timing. Open: the MMIO memory type of the RGX mapping (Linux maps the soc bus non-posted; check what AGX
+  asks for), and whether the access stalls or raises an SError (pin the read to one CPU so the other survives).
+- Driver note: log the power-up state before the RGX read, so a hang still leaves the last good step in dmesg.
+
+### 8.13 RGX mapping memory type (offline, 2026-11-20)
+Question: does iOS map RGX (sgx reg[0], `0x201000000`, 0x100000) posted (Device-nGnRE) while Linux uses
+non-posted (Device-nGnRnE)? **Answer: no. iOS maps RGX and Fender as Device-nGnRnE, the same as Linux** [C chain,
+M for the vm_object glue in between].
+- AGX `ProbeConfig::map` `0x…84e8a60`: `provider->vt0x3c8(reg[+0xc], w2 = 0)` at `0x…84e8a90..a98` -> +0x30 (RGX)
+  and `provider->vt0x3c8(reg[+0xd], w2 = 0)` at `0x…84e8ab8..ac0` -> +0x38 (Fender). **options = 0
+  (kIOMapDefaultCache)** for both [C]. They are the only vt 0x3c8 calls in AGX; the other `getDeviceMemoryWithIndex`
+  (vt 0x3c0) calls at `0x…84e87bc/87ec/8870` only read physical addresses (`0x…7d64b48`) [C].
+- vt 0x3c8 in the provider vtable (AppleARMIODevice `0x…74d49a0`) = `0x…7d0d2a4` = IOService::mapDeviceMemoryWithIndex:
+  `getDeviceMemoryWithIndex(index)` (vt 0x3c0), then tail call `range->vt0xe0(options)` (map) [C code, M name].
+- Default cache mode is resolved in IOGeneralMemoryDescriptor::memoryReferenceCreate (`0x…7d5e250..2a8`, panic
+  string "phys is kIODefaultCache" `0x…7255077`): if `_flags[30:28]` is 0, `pagerFlags = pmap_cache_attributes(pa >>
+  PAGE_SHIFT)` (`0x…7813278`), then CACHE_INHIB(4) ? (EARLY_ACK(0x20) ? mode 6 kIOPostedWrite : GUARDED(1) ? mode 1
+  kIOInhibitCache : mode 4 WriteCombine) : (WRITE_THROUGH(8) ? mode 2 : mode 3). So kIOPostedWrite = 6 in this XNU [C].
+  Mode -> pager flags table `0x…7018590` indexed by mode^4: WC 6, CopybackInner 2, **Posted 0x27**, **Inhibit 7**,
+  WT 0xb, Copyback 2; mode 0/7 panic [C].
+- `pmap_cache_attributes` `0x…7813278`: pa inside the `pmap-io-ranges` window -> binary search, miss -> 7; outside
+  DRAM -> **7 (VM_WIMG_IO)** [C]. The ranges come from ADT `/defaults` `pmap-io-ranges` (parser `0x…7815710`,
+  strings `0x…72580f9` "/defaults", `0x…7214a4d`); **n61's `/defaults` has no `pmap-io-ranges`** (DeviceTree.n61ap
+  im4p) [C]. So RGX and Fender -> wimg 7 -> kIOInhibitCache -> pager flags 7 -> object wimg 7 [M: device pager
+  copies flags & 0xff into wimg_bits, matches the table values].
+- pmap wimg -> PTE (pmap_enter_options, jump table `0x…7812e7c`, code `0x…7812508..568`) [C]:
+  wimg 0x7 and 0x17 -> AttrIndx 3 | PXN | UXN; **0x27 (POSTED) -> AttrIndx 5**; 0x6 (WCOMB) -> 1; 0xb (WTHRU) -> 2,
+  SH 2; 0x12 (INNERWBACK) -> 4, SH 3; else -> 0, SH 2.
+- MAIR_EL1 (`0x…767f264..298`) [C]: idx0 0xff (WB), idx1 0x44 (Normal-NC), idx2 0xbb (WT), **idx3 0x00
+  (Device-nGnRnE)**, idx4 0x4f, **idx5 0x04 (Device-nGnRE)**.
+- Result: **RGX: options 0 -> VM_WIMG_IO -> AttrIndx 3 -> Device-nGnRnE. Fender: same.** Linux's `nonposted-mmio`
+  (nGnRnE) matches iOS for both blocks; the memory type is not the cause of the CORE_REVISION hang.
+- Other kexts: of ~93 `vt0x3c8` call sites in the kernelcache, ~90 pass options 0 and 3 pass 0x100
+  (kIOMapInhibitCache, same result) at `0x…845e604` (camera/torch kext region), `0x…88ec674`, `0x…8909a1c`; none
+  passes 0x600 (kIOMapPostedWrite) [C for the `ldr x8,[x8,#0x3c8]` pattern; other call forms not searched]. With no
+  `pmap-io-ranges` either, iOS 12 on T7000 maps no IOKit device memory posted [M]. A8 has no PCIe to compare.
+- Next: the hang is an access that never completes (or an SError) on a correctly typed mapping. Remaining
+  candidates are in 8.12/test E: the GPU clock, AUTO_ENABLE gating, or a probe step before the first RGX read.
+
+### 8.14 Fender read list (offline, 2026-11-20)
+Offline: kc `re/dis/agx.s`, Fender vtable (`G4P_B0::AGXFenderCommon`, slot 0 = `0x…850b934` init, base at obj +0x10).
+Nothing ran on the phone. Output: `tools/gpuios/fender-regs.txt`.
+
+**Every Fender read in AGXG4P [C]** (all 32-bit `ldr w`; no 64-bit Fender access exists):
+
+| off | name (dump strings) | readers |
+|---|---|---|
+| +0x0 | `AGX_CR_FNDR_TIMER_SLEEP_CONTROL` | dump slot 0x38 `0x…850b988`; snapshot slot 0x40 `0x…850bfc0`; read-back after slot 0x50/0x60 writes; slot 0x68 `0x…850c1e0` (raw; slot 0x70 takes bit 29); slot 0x90 `0x…850c290` (`[31:30] == 1`); idle slot 0x98 `0x…850c2c8` (`& 0x60000000`) |
+| +0x8 | `AGX_CR_FNDR_TIMER_KICK_STATUS` | dump `0x…850b9b8`; idle slot 0x98 `0x…850c3c4` (must be 0). Never written |
+| +0x10 | `AGX_CR_FNDR_TIMER_POWER_INT_ENABLE` | dump `0x…850b9e8`; slot 0x20 RMW `0x…8508c1c`; slot 0x48 `0x…8508d38` (bit 0) |
+| +0x14 | `AGX_CR_FNDR_TIMER_POWER_INT_STATUS` | dump `0x…850ba18`; slot 0x80 `0x…850c220`; slot 0x28 `0x…8508d04` then writes `status & 7` back (W1C, so the read has no side effect [M]); read-back after slot 0x78 (`= 7`) |
+| +0x1000 | `AGX_CR_FNDR_VCM_PERF_STATE_CONTROL` | dump `0x…850ba48`; snapshot `0x…850bfa4`; slot 0x10 poll bit 4 `0x…8508a54`; slot 0x18 `[3:0]` `0x…8508bf4` (only if obj+0xc powered); slot 0x58 `0x…850c078`; idle `0x…850c2dc`; ProbeConfig powerOn/off polls `0x…84e8d8c`, `0x…84e7fa8`, `0x…84e8094`, `0x…84e1d54` |
+| +0x1004 | `AGX_CR_FNDR_VCM_PERFORMANCE_NEXT_STATE` | dump `0x…850ba78` only |
+| +0x10000+4n | (script) | `ldr wzr` read-back after every record word, slots 0xb0 `0x…850c418`, 0xb8, 0xc0 (`0x…850c444..510`). First GPC FW boot (`0x…8500c54..cd0`, via 64-bit write `0x…850184c` -> slot 0xc0, 4 words; 32-bit META_BOOT -> 2 words) fills +0x10000..+0x10034 at least |
+| +0x20000 | `AGX_CR_FNDR_VCM_PERF_STATE_OVERRIDE` | dump `0x…850bab0`; snapshot `0x…850bf80`; slot 0x58 poll bit 5 `0x…850c040` |
+
+- Corrections: the dump is slot 0x38 at `0x…850b960` (`0x…850ba78` is its +0x1004 load); Apple's name for **+0x0 is
+  TIMER_SLEEP_CONTROL** (4.1 already used it for the `0x40000000` write); +0x10000 is the script, not a named register.
+- Never accessed by the kext: +0x4, +0xc, +0x18..+0xfff, +0x1008.., +0x2000..+0xffff, +0x20004 [C, negative over
+  the Fender vtable and the 5 ProbeConfig Fender users; the FW gets +0..+0x4fff and may touch more, G].
+- Read side effects: none found. No register is popped or read-to-clear in the kext's use (+0x8 and +0x14 are read
+  repeatedly by idle/IRQ paths) [M].
+- 64-bit list (`fender-regs.txt`, 9 lines): `0x201e00010`, `0x201e01000`, `0x201e10000..0x201e10030`. +0x0 and +0x8
+  are proven readable but their upper halves (+0x4, +0xc) are not: read them with 32-bit loads only. +0x20000 is out
+  (+0x20004 unread; write hung). Our 64-bit load is not an access width Apple uses on this block [G: low risk, PMGR
+  reads the same way].
+
+**Fender writes iOS does before its first RGX read [C].** Probe `0x…84f3c00` -> ProbeConfig::init `0x…84e8024`
+(readDeviceTree, synthetizeConfig, map: no Fender access; the power-off branch `0x…84e8064..` runs only on a re-init
+with another provider) -> powerOn `0x…84e8ce4`: PMGR gate calls, then, only if GPC (`+0x12` bit 2) and `+0xf`:
+`+0x10000 = 0xffff0000`, `+0x0 = 0x40000000` (both skipped with `has-kf`, `+0x12` bit 3; plain `str`, no read-back),
+`+0x1000 = 0x11`, spin on `+0x1000` bit 4 (no timeout), `delay(10)`. Then RGX base -> accel +0xc78 and slot 0xae8
+reads RGX +0x20/+0x18 (`0x…850b8dc`). The AGXFenderCommon object is created later (FW init `0x…84f67e0`; its init
+`0x…850b934` touches no MMIO). So nothing in the iOS probe writes the Fender that Linux's sequence lacks [C].

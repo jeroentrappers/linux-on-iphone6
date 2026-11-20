@@ -247,3 +247,44 @@ Outputs go to the terminal. Keep any dumps in the scratchpad, not the repo.
   0x20e020320 (0x300), 0x20e01a000 (0x333), 0x20e005000 (0x1010), 0x20e200000 (0x3c_00000001), 0x20e200010
   (0xa0000000_00000070), after `prep` on 0x20e01c200 (0x80000000) and 0x20e01c010 (0x5736d063), and with GFX on
   on the Fender 0x201e00000 / 0x201e01000 / 0x201e20000 (0). gpuread.py now only allows `--width 8`.
+
+## iOS reference results (2026-11-20, iOS 12.5.8, checkra1n, `gpuread.py`)
+Kernel access, as found on the phone:
+- checkra1n does set TASK_DYLD_INFO size = kernel slide (panic log of 2026-11-18 15:34: slide 0x4a00000 = dyld size).
+  Our panic that boot was a probe of the **unslid** base 0xfffffff007004000 (unmapped). Never read guessed kernel VAs.
+- The kernelcache is not in `Kernel.enumerateRanges` (one reserved `---` region from 0xfffffff014800000).
+- `Kernel.readU32` returns a signed number (`>>> 0` needed); `Kernel.readCString` does not stop at NUL (`kstr`).
+- `gfxon()` used width 4 (byte loads, hung PMGR under Linux): now one 8-byte read.
+
+IOReport / HID (`cheap`): GPU idle = OFF and "PMU buck1" 0 V. Home-screen swiping uses **only P1**, about 20-35 %
+of the time, OFF otherwise; single buck1 readings 0.075 / 0.509 / 0.151 V while busy (rail ramps per frame).
+
+MMIO (`mmio`, 8-byte reads; GFX DVFM block 0x20e01c... skipped because iOS does not set the prep bits):
+
+| register | iOS idle | iOS GPU on (10 samples) |
+|---|---|---|
+| 0x20e023000 | `0x1` ([11:8] = 0; +4 = 0x146..0x14b) | same: **iOS does not use prep** |
+| ps_debug 0x20e020118 | `0x200` (off) | same |
+| ps_gfx 0x20e020320 | `0x300` | `0x3ff` |
+| PLL5 0x20e005000/04/08/0c | `0x1010 / 0 / 0x81480348 / 0x081c8385` | unchanged; 0x…004 bit 30 seen in 2 of 10 |
+| SoC DVFM 0x20e01a000 | `0x333` | `0x333` |
+| Fender +0 / +0x1000 / +0x1004 / 0x201e20000 | - | `0x60000000` / `0` or `1` / `1` or `0` / `0` |
+
+DWI 0x20e200000 (iOS, GPU on; no change idle vs busy):
+
+| off | value | off | value |
+|---|---|---|---|
+| +0x00 | 0x1 | +0x40 | 0x70 |
+| +0x04/08/0c | 0x78 each | +0x44 | **0xa00006e9** (backlight SET_BRIGHTNESS) |
+| +0x10 | 0x40 | +0x48 | 0 |
+| +0x14 | 0 | +0x4c | 1 |
+| +0x18 | 0 | +0x50..0x6c | 0x2ee00 each |
+| +0x1c | 1 | +0x70..0x7c | 1 each |
+| +0x20..0x3c | 0 | | |
+
+Differences against Linux (from the 2026-11-18 Linux reads; full Linux DWI dump pending):
+- DWI +0x04: iOS 0x78, Linux 0x3c (LLB). AppleS5L8940XDWI::start writes +0x4, +0x50 and +0x0 from its shadows.
+- **iOS sends the backlight on the +0x40/+0x44 channel; Linux `apple_dwi_bl` writes brightness commands to
+  +0x10/+0x14** (Linux: +0x10 0x70, +0x14 0xa0000000), the channel iOS leaves idle (+0x14 = 0, +0x10 = 0x41).
+- Linux `prep` (0x20e023000 |= 0xf00, ps_debug on) is not iOS state; it was in place in every stuck GFX run.
+- PLL5 does not move at P1 on iOS, so "PLL5 changed" was a wrong success criterion.
