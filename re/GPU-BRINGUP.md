@@ -1207,3 +1207,13 @@ Slave-port reads afterwards (ctrl regs via MSLVCTRL0/DATAX; core regs via TXUXXR
 - Next (M4): the shared structures of GPU-META-BOOT §4 (lists A/B in heaps 7/6, config, event and log rings, PIO
   windows in heap 8) and root A/B at image+0xff8; then poll the event ring for type 0 (alive). Decoding what t0
   does at `0x10005364` (META ISA) would tell which root field it wanted.
+
+### 8.24 META disassembly attempt (offline, 2026-11-20): binutils metag does not decode Apple's firmware [C]
+GNU binutils 2.31.1 (last release with `--target=metag-linux`; built locally in the scratchpad, `objdump -D -b
+binary -m metag --adjust-vma=…` on `var/agxfw/seg_*.bin`; `fw.elf` has no section headers, so `-d` prints nothing).
+The output is not meaningful for any segment: the boot stub (`0xc0000000`, which the hardware runs first) decodes to
+`ADD TXCATCH0…`, `XOR PC,D0.18,#0xd0`, and t0/t1 entry points to `ADD TXENABLE,…`-style nonsense with many
+undecodable words; t0's halt site `0x10005364` likewise. binutils has no MiniM (META's compressed 16/32-bit
+encoding) support (`opcodes/metag-dis.c`: no MiniM), and the regular halfword pattern of the code fits MiniM [M], or
+an ISA revision binutils does not know [G]. So the halt reason has to come from the host side (re/GPU-FW-INIT.md)
+and experiments, not from disassembly, unless a MiniM decoder turns up.
