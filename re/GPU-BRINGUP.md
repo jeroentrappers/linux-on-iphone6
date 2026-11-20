@@ -1268,7 +1268,7 @@ devctl type 9: consumed after 10 us (index 6)
   (GPU-FW-PROTO Q6), then the first channel submission (TA/3D/CL) for a real job.
 
 ### 8.28 Firmware interrupt: AIC 0x86 (2026-11-20) [C]
-- Line identified on the hardware (same boot, up 2:20): after the alive event, RGX `MSLVIRQSTATUS (0x0ac8)` =
+- Line identified on the hardware (same boot, up about 1:50): after the alive event, RGX `MSLVIRQSTATUS (0x0ac8)` =
   `0x4` (TRIGVECT2, firmware → host), `MSLVIRQENABLE (0x0ad0)` = `0x4` already (no host write needed), AIC raw
   line state `0x20e104210` (IRQs 0x80–0x9f) = `0x40` = **IRQ 0x86**. Writing `0x0ac8 = 0` (AGX
   `clearOutstandingFirmwareInterrupts`) clears both. Settles GPU-FW-PROTO open item 2.
@@ -1277,3 +1277,19 @@ devctl type 9: consumed after 10 us (index 6)
   without the property, `fw_irq=0x86` maps the AIC line itself.
 - Test on the running (older) image with `fw_irq=0x86`: `alive 1 after 10 ms`, **1 IRQ during the alive wait**
   (virq 74); clean power-down.
+
+### 8.29 M5 C1 (empty CL channel): ring 2 not consumed; firmware posts a restart request and halts (2026-11-20) [C]
+Same boot (up 2:05), module n61 `732651964f7f` (+ event dump). `echo 1 > boot` (alive after 10 ms, IRQ seen), then
+`echo 1 > cl`: CL channel state (heap 7) + empty channel ring (heap 6, size 144), ring 2 entry `{2, FW(state)
+uncached, 0, 1}`, host write index 1, `MTS_SCHEDULE = 0x12`. Run twice, same result:
+- **Ring 2 read index stays 0 for 100 ms**; channel state `+0x1c`/`+0x38` and ring ctl `+0x30` untouched. RGX
+  `0x0b10` reads `0x12` afterwards (the kick reached the MTS). No BIF fault.
+- **A second firmware IRQ** and **event 1 = type 4** (GPU fault / restart request): `+0xc = 0xffffffff` (no
+  context), `+0x24 = 0x81818181`, rest 0.
+- T0 still enabled, PC `0x10029268` = `B` to itself at the end of `fw:0x100290a4` (inline event build, host IRQ via
+  `META 0x04820010`, `TXMASKI` masked, spin): a deliberate halt.
+- Caller chain: `fw:0x10005068` → `fw:0x1000f538` (state word `[arg]`: if 2, query DMs 0/1/2 with `0x10002c60`,
+  count, then `0x10002b3c(0)` == 0 → tail call to the halt). Looks like the lockup-detection / recovery state
+  machine (config `+0x254` lockup detection = 1, timer period 1 ms) [M].
+- Open: why the CL kick does not drain ring 2 (`fw:0x10005268(2)` "may process" gate? `0x0b10` semantics?), and
+  whether the lockup path is the cause or the consequence. Clean power-down after each run.
