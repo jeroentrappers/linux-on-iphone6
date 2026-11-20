@@ -1249,3 +1249,20 @@ log msg 0: level 3 seq 0: META FW started! (Aug 19 2025 15:08:11)
 - **Driver milestone M4 reached.** Next (M5): the host→firmware rings (device control first), a first command and
   its completion stamp; idle power-off and the AIC SW interrupt (IRQ 0x8a) instead of polling; reading the perf
   tables from the DT instead of n61 constants.
+
+### 8.27 M5 step 1: the firmware takes commands from the host (2026-11-20) [C]
+Same boot (up 1:30), module n61 `ff872b677b25`. `echo 1 > boot` (alive after 20 ms, as 8.26), then
+`echo 9 > devctl` ×2, 10, 11, 9, 9: each writes a 0x14-byte device-control entry (type only, payload 0) to list B
+#17 slot *n*, sets the host write index (#13 +0x10), kicks `MTS_SCHEDULE (0x0b00) = 0x10`, and polls the firmware
+read index (#13 +0x00):
+```
+devctl type 9: consumed after 20 us (index 1)    ... type 10 (index 3), type 11 (index 4) ...
+devctl type 9: consumed after 10 us (index 6)
+```
+- **6 of 6 consumed in 10–40 µs.** The firmware's dispatcher (`fw:0x1000328c`, re/GPU-FW-PROTO.md, checked in the
+  MiniM listing: types 9–11 branch to `0x100033d4`, which only advances the read index) ran for each kick. No BIF
+  fault, no event, T0 still running, Fender perf 1, no new log message.
+- The host→firmware path is proven: ring layout from GPU-FW-INIT, the MTS kick, and firmware writes to the
+  uncached shared heap visible to the host. Clean power-down afterwards (ps_gfx 0x300, BUCK1 00).
+- Next: a command with an effect (e.g. type 3 DeviceSetGARTPhysical, or the perf-counter sampler 4..8), the IRQ path
+  (GPU-FW-PROTO Q6), then the first channel submission (TA/3D/CL) for a real job.

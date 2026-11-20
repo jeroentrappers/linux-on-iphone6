@@ -1,0 +1,190 @@
+From ff872b677b25dba0eb18e7ae943cc241f7a83315 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Fri, 20 Nov 2026 22:15:27 +0100
+Subject: [PATCH] drm/apple-g4p: device-control ring and kick, no-op command
+ (M5 step 1)
+
+Queue 0x14-byte entries on the device-control ring (list B #13/#17),
+kick the firmware with MTS_SCHEDULE = 0x10 as AGX does, and wait for
+the firmware read index. debugfs apple-g4p/devctl accepts only the
+types the firmware's dispatcher consumes without action (9..11), so the
+read index catching up is the whole response (re/GPU-FW-PROTO.md).
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p.h        |  3 ++
+ drivers/gpu/drm/apple-g4p/g4p_boot.c   | 43 ++++++++++++++++++++++++++
+ drivers/gpu/drm/apple-g4p/g4p_drv.c    | 16 ++++++++++
+ drivers/gpu/drm/apple-g4p/g4p_fwinit.c | 28 +++++++++++++++++
+ 4 files changed, 90 insertions(+)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index 5e10087f363c..181e714b4f5e 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -104,11 +104,14 @@ int g4p_fwinit_build(struct g4p *g, struct g4p_mmu *mmu, struct g4p_fwinit *fi,
+ void g4p_fwinit_free(struct device *dev, struct g4p_fwinit *fi);
+ bool g4p_fwinit_event(struct g4p_fwinit *fi, u32 *type, u32 *payload);
+ void g4p_fwinit_show_log(struct seq_file *s, struct g4p_fwinit *fi);
++int g4p_fwinit_devctl_push(struct g4p_fwinit *fi, const u32 *entry);
++u32 g4p_fwinit_devctl_read_index(struct g4p_fwinit *fi);
+ 
+ /* g4p_boot.c */
+ int g4p_boot_start(struct g4p *g);
+ void g4p_boot_free(struct g4p *g);
+ void g4p_boot_show(struct seq_file *s, struct g4p *g);
++int g4p_boot_devctl_nop(struct g4p *g, u32 type);
+ 
+ 
+ #endif
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_boot.c b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+index be6329ce6e65..de0b1af543f6 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_boot.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+@@ -30,6 +30,8 @@
+ #define RGX_CR_META_SP_MSLVCTRL0_RD	BIT(0)
+ #define RGX_CR_META_SP_MSLVCTRL1	0x0a18
+ #define RGX_CR_META_SP_MSLVCTRL1_IDLE	(BIT(24) | BIT(26))	/* READY | GBLPORT_IDLE */
++#define RGX_CR_MTS_SCHEDULE		0x0b00
++#define RGX_CR_MTS_SCHEDULE_DM0	0x10	/* TASK_COUNTED, DM 0: AGX's kick (0x…8501704) */
+ #define RGX_CR_META_BOOT		0x0bf8
+ #define RGX_CR_BIF_CAT_BASE0		0x1200
+ #define RGX_CR_BIF_FAULT_BANK0_MMU	0x12b0
+@@ -64,6 +66,7 @@ struct g4p_boot {
+ 	u32 nr_events, ev_type, ev_payload;
+ 	unsigned int alive_ms;
+ 	u32 fender_perf;
++	u32 devctl_sent, devctl_done, devctl_last_us;
+ 	/* results */
+ 	int ret;
+ 	u64 soft_reset;
+@@ -267,6 +270,44 @@ int g4p_boot_start(struct g4p *g)
+ 	return 0;
+ }
+ 
++/*
++ * M5 step 1: one device-control no-op. Types 9..11 (RDE*) are only consumed by the firmware's dispatcher
++ * (fw 0x1000328c: they branch to 0x100033d4, which advances the read index), so the response to check is
++ * the firmware read index catching up with ours.
++ */
++int g4p_boot_devctl_nop(struct g4p *g, u32 type)
++{
++	struct g4p_boot *b = g->boot;
++	u32 entry[5] = { type };
++	u32 perf;
++	int wr;
++
++	if (type < 9 || type > 11)
++		return -EINVAL;
++	if (!b || !b->alive || !g->powered)
++		return -ENODEV;
++	perf = readl(g->fender + 0x1000);
++	if (!(perf & 0xf) || (perf & BIT(4)))
++		return -EIO;	/* GPU not in a running perf state: no RGX access */
++	wr = g4p_fwinit_devctl_push(&b->fi, entry);
++	if (wr < 0)
++		return wr;
++	writel(RGX_CR_MTS_SCHEDULE_DM0, g->rgx + RGX_CR_MTS_SCHEDULE);
++	readl(g->rgx + RGX_CR_MTS_SCHEDULE);
++	b->devctl_sent++;
++	for (b->devctl_last_us = 0; b->devctl_last_us < 100000; b->devctl_last_us += 10) {
++		if (g4p_fwinit_devctl_read_index(&b->fi) == (u32)wr) {
++			b->devctl_done++;
++			dev_info(g->dev, "devctl type %u: consumed after %u us (index %d)\n", type, b->devctl_last_us, wr);
++			return 0;
++		}
++		udelay(10);
++	}
++	dev_warn(g->dev, "devctl type %u: not consumed in 100 ms (read %u, write %d)\n", type,
++		 g4p_fwinit_devctl_read_index(&b->fi), wr);
++	return -ETIMEDOUT;
++}
++
+ void g4p_boot_show(struct seq_file *s, struct g4p *g)
+ {
+ 	struct g4p_boot *b = g->boot;
+@@ -286,6 +327,8 @@ void g4p_boot_show(struct seq_file *s, struct g4p *g)
+ 	seq_printf(s, "  fender perf after boot 0x%08x\n", b->fender_perf);
+ 	seq_printf(s, "  alive %d after %u ms, %u events (type %u payload 0x%x), roots 0x%08x 0x%08x\n", b->alive,
+ 		   b->alive_ms, b->nr_events, b->ev_type, b->ev_payload, b->roots[0], b->roots[1]);
++	seq_printf(s, "  devctl: %u sent, %u consumed (last %u us), read index %u\n", b->devctl_sent, b->devctl_done,
++		   b->devctl_last_us, g4p_fwinit_devctl_read_index(&b->fi));
+ 	g4p_fwinit_show_log(s, &b->fi);
+ 	seq_printf(s, "  boot args: first [0x%08x]=0x%08x\n", ((u32 *)(b->image.cpu + G4P_BOOTARG_OFFSET))[0],
+ 		   ((u32 *)(b->image.cpu + G4P_BOOTARG_OFFSET))[1]);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drv.c b/drivers/gpu/drm/apple-g4p/g4p_drv.c
+index 5ecd63889e7e..b1f05b43502a 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drv.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drv.c
+@@ -249,6 +249,21 @@ static int g4p_boot_set(void *data, u64 val)
+ }
+ DEFINE_DEBUGFS_ATTRIBUTE(g4p_boot_fops, NULL, g4p_boot_set, "%llu\n");
+ 
++/* M5: echo 9 > devctl queues a device-control no-op (types 9..11 only) and waits for the firmware */
++static int g4p_devctl_set(void *data, u64 val)
++{
++	struct g4p *g = data;
++	int ret;
++
++	if (!experimental)
++		return -EPERM;
++	mutex_lock(&g->lock);
++	ret = g4p_boot_devctl_nop(g, val);
++	mutex_unlock(&g->lock);
++	return ret;
++}
++DEFINE_DEBUGFS_ATTRIBUTE(g4p_devctl_fops, NULL, g4p_devctl_set, "%llu\n");
++
+ /* ------------------------------------------------------------------------------------------------ */
+ /* probe: map and parse only, no register access */
+ 
+@@ -309,6 +324,7 @@ static int g4p_probe(struct platform_device *pdev)
+ 	debugfs_create_file("status", 0400, g->debugfs, g, &g4p_status_fops);
+ 	debugfs_create_file("firmware", 0400, g->debugfs, g, &g4p_firmware_fops);
+ 	debugfs_create_file("boot", 0200, g->debugfs, g, &g4p_boot_fops);
++	debugfs_create_file("devctl", 0200, g->debugfs, g, &g4p_devctl_fops);
+ 	dev_info(dev, "bound; GPU left off (power-up: experimental=1, debugfs apple-g4p/power)\n");
+ 	return 0;
+ }
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_fwinit.c b/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
+index 4759a711f459..579028d3df3b 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
+@@ -303,6 +303,34 @@ bool g4p_fwinit_event(struct g4p_fwinit *fi, u32 *type, u32 *payload)
+ 	return true;
+ }
+ 
++/*
++ * Queue one 0x14-byte entry on the device-control ring (list B #13 ctl, #17 ring; re/GPU-FW-PROTO.md):
++ * ctl +0x00 = firmware read index, +0x10 = host write index, 256 entries. Returns the new write index,
++ * or -EBUSY when the ring is full. The caller kicks the firmware afterwards.
++ */
++int g4p_fwinit_devctl_push(struct g4p_fwinit *fi, const u32 *entry)
++{
++	void *b = fi->list_b.cpu;
++	void *ctl = b + LB_RING_CTL(3);
++	u32 rd = READ_ONCE(*(u32 *)ctl) & 0xff;
++	u32 wr = get_unaligned_le32(ctl + 0x10) & 0xff;
++
++	if (((wr + 1) & 0xff) == rd)
++		return -EBUSY;
++	for (unsigned int i = 0; i < 5; i++)
++		w32(b, LB_RING(3) + 0x14 * wr + 4 * i, entry[i]);
++	wmb();	/* the entry before the index that publishes it */
++	wr = (wr + 1) & 0xff;
++	w32(ctl, 0x10, wr);
++	wmb();	/* the index before the kick */
++	return wr;
++}
++
++u32 g4p_fwinit_devctl_read_index(struct g4p_fwinit *fi)
++{
++	return READ_ONCE(*(u32 *)(fi->list_b.cpu + LB_RING_CTL(3))) & 0xff;
++}
++
+ /* first messages of log sub-ring 0, as text (§7: message +0 level, +4 seq, +8 time, +0x10 text) */
+ void g4p_fwinit_show_log(struct seq_file *s, struct g4p_fwinit *fi)
+ {
+-- 
+2.47.3
+
