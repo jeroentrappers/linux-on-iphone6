@@ -1051,3 +1051,27 @@ Script `tools/gpuios/fstat.sh` (no prep, no RGX, no c200; 32-bit reads only). Na
   Linux turns off as unused (next: test D with `pd_ignore_unused clk_ignore_unused`), an RGX-side reset or
   clock the Fender does not cover, or the read itself raising an SError (pin to one CPU).
 - No crash after this cycle (power-down complete, BUCK1 back to 00).
+
+### 8.17 Apple's own RGX register dump lists (offline, iOS 10 AGX kext, 2026-11-20)
+Source: the unstripped iOS 10.0 AGX kext (re/GPU-PRIOR-WORK.md Q2), local scratchpad only. File offset = VM address
+for `__TEXT,__const`. `agxkHalPrintAgxInfoG4` (used by `AGXAcceleratorG4P_B0::printAGXInfo`, the restart/hang dump
+via `logRestartMsg`) has static tables of inclusive `[start, end]` RGX offset pairs [C data, M meaning]:
+- **`sRegisterExclusionList` = `[0x4600, 0x4650]`, `[0x6318, 0x6318]`** (both copies of the G4 helper and G3_B0
+  are identical; G5 excludes `[0x6300]`, `[0x6310, 0x6318]`). Neither range is in upstream `pvr_rogue_cr_defs.h`,
+  so these are Apple/implementation registers that are unsafe or side-effecting to read.
+- `familyRegRegions` (dumped): `0x0-0x8, 0x18-0x40, 0x50-0x60, 0xe0-0xe8, 0x100, 0x120-0x160, 0x170-0x1c8,
+  0x200-0x220, 0x230, 0x240-0x2e0, 0x2f8-0x4d0, 0x600-0x660, ..., 0xa00-0xaf8, ..., 0x3800-0x38a0, ...,
+  0x4000-0x4010, ..., 0x4600-0x4650 (then excluded), 0x6000-0x6110, ..., 0xb000-0xb020, 0xe000-0xe048, 0xe100-0xe2f8`.
+  Indirect regions (G4 family): selector `0x8000` / `0x8030` with windows `0x40d8-0x4108`, `0x4178-0x4180`,
+  `0x45d8`, `0x41b8`, `0x8100-0x8120`, `0x8148-0x8168`, `0xe000-0xe048`, `0xe080`, `0xe100-0xe2f8`; G4P_B0 adds
+  `0x8000: 0xe088`.
+- **So CORE_ID (0x18) and CORE_REVISION (0x20) are in Apple's normal dump set**, and CLK_CTRL (0x0) is the first
+  register it reads. The hang at the first RGX read is not a "forbidden register" problem; any offset in the
+  regions above is a fair first read once the core answers at all.
+- Related difference seen earlier (GPU-IOS-READS: iOS GPU on): **Fender +0 = 0x60000000 on iOS** (bit 29 =
+  `isSnoopEnabled`), 0x40000000 under Linux after the probe write. iOS sets bit 29 later (not in the probe); a
+  coherency/snoop enable, not obviously a register-path gate, but it is the one Fender difference left.
+- Next (prepared): `tools/gpuios/gpuread.py rgx` reads RGX on jailbroken iOS (`0x0, 0x8, 0x18-0x40, 0x100, 0xa10,
+  0xa18, 0xac8`, 8-byte), mapped from AGX ProbeConfig +0x30, each sample gated in the same RPC on ps_gfx = 0xf and
+  Fender perf ctl state != 0 with bit 4 clear, and the gate re-read after. Keep the GPU busy while it runs. Risk: if
+  iOS powers the GPU down between gate and read (microseconds), iOS hangs and needs a hard reset.

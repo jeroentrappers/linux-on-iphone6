@@ -289,7 +289,8 @@ function iomap(mm, want) {	// validate an IOMemoryMap*, return {va, len}
 	return { va, len };
 }
 
-const BLK = {};	// name -> {pa, va (UInt64), len}
+const BLK = {};
+let RGX = null;	// kept out of BLK so peek()/mmio() can never reach it	// name -> {pa, va (UInt64), len}
 function resolve(pid, ports) {
 	const r = {};
 	const proc = findproc(pid);
@@ -319,6 +320,10 @@ function resolve(pid, ports) {
 	const fm = iomap(rdq(sl(G.probeConfig).add(O.pc_fender_map)), 0x100000);
 	BLK.fender = { pa: 0x201e00000, va: fm.va, len: fm.len };
 	r.fender = { va: fm.va.toString(16), len: hex(fm.len) };
+	// RGX: the same ProbeConfig, +0x30 IOMemoryMap (sgx reg[0] = 0x201000000, 0x100000). Only rgxpeek() reads it.
+	const gm = iomap(rdq(sl(G.probeConfig).add(O.pc_gpu_map)), 0x100000);
+	RGX = { pa: 0x201000000, va: gm.va, len: gm.len };
+	r.rgx = { va: gm.va.toString(16), len: hex(gm.len) };
 	return r;
 }
 
@@ -346,7 +351,31 @@ function peek(list, width) {	// list of PAs; never reads 0x20e01c300 (write-only
 	});
 }
 
+// RGX read gated in the same call: ps_gfx actual 0xf, Fender perf ctl (+0x1000) state != 0 and no request
+// pending (bit 4). An RGX read with the core power-gated hangs the SoC (Linux 11-18), so the gate is checked
+// right before the reads and again after. Offsets must lie in Apple's own G4 dump regions (re/GPU-BRINGUP 8.17).
+function rgxgate() {
+	const ps = parseInt(mmio(0x20e020320, 8).slice(-8), 16) >>> 0;
+	if ((ps >>> 4 & 0xf) !== 0xf) return { ok: false, ps: hex(ps) };
+	const f = mmio(0x201e01000, 8), pc = parseInt(f.slice(-8), 16) >>> 0;
+	const f0 = mmio(0x201e00000, 8), f10 = mmio(0x201e00010, 8);
+	return { ok: (pc & 0xf) !== 0 && (pc & 0x10) === 0, ps: hex(ps), f1000: f, f0: f0, f10_14: f10 };
+}
+function rgxpeek(offs) {
+	if (RGX === null) throw new Error('resolve() first');
+	const g = rgxgate();
+	if (!g.ok) return { gate: g, regs: null };
+	const regs = offs.map((o) => {
+		if (o % 8 || o < 0 || o + 8 > RGX.len) return [o, 'refused'];
+		const v = new Uint8Array(Kernel.readByteArray(RGX.va.add(o), 8));
+		let s = ''; for (let i = 7; i >= 0; i--) s += v[i].toString(16).padStart(2, '0');
+		return [o, s];
+	});
+	return { gate: g, regs, after: rgxgate() };
+}
+
 rpc.exports = {
+	rgxpeek,
 	ports, hidsensors, ioreport, pmuid, uclose,
 	kinit, resolve, peek,
 	// ps_gfx actual == 0xf. One aligned 8-byte read (width 4 = byte loads in XNU memcpy, which hung PMGR);

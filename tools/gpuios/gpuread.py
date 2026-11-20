@@ -5,6 +5,8 @@
 #   gpuread.py kinit [--allow-kernel-base | --slide HEX]   kernel task port, slide, offset cross-checks only
 #   gpuread.py mmio  [--allow-kernel-base | --slide HEX] [--width 8] [--n N] [--fender]
 #                                   resolve PMGR/DWI/Fender mappings and read the register list N times
+#   gpuread.py rgx [--n N]          RGX core regs (CORE_ID, CORE_REVISION, ...) N times, each gated on ps_gfx +
+#                                   the Fender perf state in the same call. Keep the GPU busy. Hang risk if the gate races.
 # Read-only: no kernel or register writes. MMIO reads go through the kernel memcpy (doc 3); test the access width
 # under Linux first.
 import argparse, json, os, sys, time, frida
@@ -18,7 +20,7 @@ DWI = list(range(0x20e200000, 0x20e200020, 4))
 FENDER = [0x201e00000, 0x201e01000, 0x201e01004, 0x201e20000]
 
 ap = argparse.ArgumentParser()
-ap.add_argument('cmd', choices=['cheap', 'kinit', 'mmio', 'regs'])
+ap.add_argument('cmd', choices=['cheap', 'kinit', 'mmio', 'regs', 'rgx'])
 ap.add_argument('sec', nargs='?', type=float, default=2.0)
 ap.add_argument('--host', default='powerd', help='user-side host process (IOKit already initialised)')
 ap.add_argument('--allow-kernel-base', action='store_true', help="fall back to Frida's Kernel.base search")
@@ -70,6 +72,18 @@ if a.cmd == 'regs':	# one pass over the list file (8-byte reads), for the iOS-vs
         for pa, v in k.peek([x for x in L if on or not FND(x)], 8):
             print(f'{pa:09x} {v}', flush=True)
         time.sleep(1)
+    u.uclose(); us.detach(); ks.detach(); sys.exit(0)
+if a.cmd == 'rgx':	# Rogue offsets inside Apple's G4 familyRegRegions (0x0-0x8, 0x18-0x40, 0x100, 0xa00-0xaf8)
+    OFFS = [0x0, 0x8, 0x18, 0x20, 0x28, 0x30, 0x38, 0x40, 0x100, 0xa10, 0xa18, 0xac8]
+    got = 0; i = 0
+    while i < a.n * 20 and got < a.n:
+        r = k.rgxpeek(OFFS); i += 1
+        if r['regs'] is None:
+            print(f'-- {time.strftime("%H:%M:%S")} gate closed {r["gate"]}', flush=True); time.sleep(0.25); continue
+        got += 1
+        print(f'-- sample {got} {time.strftime("%H:%M:%S")} gate {r["gate"]} after {r["after"]}', flush=True)
+        for o, v in r['regs']: print(f'rgx+{o:04x} {v}', flush=True)
+        time.sleep(0.5)
     u.uclose(); us.detach(); ks.detach(); sys.exit(0)
 GATE = [0x20e023000, 0x20e020118]	# Linux: the GFX DVFM block (0x20e01c...) hung unless [11:8] == 0xf and ps_debug on
 for i in range(a.n):
