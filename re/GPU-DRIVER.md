@@ -1,9 +1,9 @@
 # A8 GPU (PowerVR "G4P", GX6450 class): Linux driver design
 
 Design for a Linux driver for the n61 GPU. Facts come from re/GPU-BRINGUP.md (offline), re/GPU-IOS-READS.md
-(live iOS) and re/GPU-IOS-TRACE.md. Status 2026-11-20: **power-up works up to the Fender** (ps_gfx, bridges, Fender perf
-states; PMGR's GFX DVFM moves the GPU rail BUCK1 up and down; GPU-BRINGUP test C). Not yet known: when the Rogue
-core is safe to read (the 11-18 RGX read hung). Everything that touches RGX waits on that.
+(live iOS) and re/GPU-IOS-TRACE.md. Status 2026-11-20: **power-up works and RGX answers** (CORE_REVISION 0x30a00, CORE_ID 0x11b0405:
+GPU-BRINGUP 8.20) once PMGR MiscACG (`0x20e032000`) is 1. The earlier RGX hang was MiscACG = 0 (iBoot clears it,
+XNU's `enableACG` sets it, our boot path did not). M2 is reachable.
 
 ## 1. What decides the shape
 
@@ -61,7 +61,8 @@ identifies itself under Linux".
 
 ## 5. Open questions (blocking which milestone)
 
-1. When RGX is clocked and safe to read (M2): AUTO_ENABLE gating vs. clock; GFX DVFM itself works (test C).
+1. ~~When RGX is safe to read~~: after MiscACG = 1 + ps_gfx + bridges + Fender wake (BRINGUP 8.20). Open: where
+   MiscACG gets set (boot path / PMGR driver) and whether the rest of enableACG/enableTVM is needed later.
 2. Whether the bridges belong to the GPU node or to PMGR (both work for M1); upstream has no bridge concept.
 3. The firmware init struct and boot arguments Apple's driver passes (M4): `AGXMetaFirmware`, `agxk_fwc_meta.cpp`.
 4. How the Fender's sleep timer and perf states (VCM) interact with runtime PM (M5).

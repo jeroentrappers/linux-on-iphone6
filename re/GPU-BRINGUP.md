@@ -1133,3 +1133,18 @@ step) [M]. iBoot's quiesce writes `0x20e032000 = 0` (8.5); the pongo/Linux path 
   Apple SoCs the bus-side clock requests may depend on it [G].
 - Next test (writes, hang risk): fresh boot, `0x20e032000 = 1` only, read the muxes (does bit 8 follow?), then the
   8.16 power-up and one RGX CORE_REVISION read. If bit 8 does not follow, find its writer in XNU first.
+
+### 8.20 RGX answers under Linux once MiscACG is on (live, 2026-11-20) [C]
+**The cause of the RGX hang (11-18 .. test E) is PMGR MiscACG `0x20e032000` = 0.** iBoot's quiesce clears it, XNU's
+`ApplePMGR::enableACG(true)` sets it back (8.19), our pongo/Linux path never did.
+- Same boot as 8.19 (Linux up, GPU cycled once by `fclk.sh`): `devmem 0x20e032000 1` (reads back 1). The clock
+  muxes start showing bit 8 (9 of the muxes that iOS has it on; one shows a transient bit 30): bit 8 is a dynamic
+  per-clock status driven by auto clock gating [M]. Phone stable.
+- `tools/gpuios/facg.sh`: ps_gfx on + AUTO_ENABLE, bridges 10/11, Fender wake (perf ack 0 ms, +0x14 = 2, BUCK1 0x57),
+  then 32-bit reads: **CORE_REVISION `0x00030a00`, CORE_ID `0x011b0405`**, identical to iOS (8.18). No hang. Then
+  Fender perf 0x10 (+0x14 = 3), ps_gfx off (`0x300`), BUCK1 00.
+- Not set yet (iOS differs, not needed for the ID read): enableACG's ACC (CPU complex) part (`+0xdc000`, `+0x40304`,
+  `+0x40308`), SOCTVM `0x20e02d000`, `0x20e011000..15000` bits 21:20, `0x20e012000`, `0x20e01b000` bit 0.
+- Consequences: MiscACG must be on before any RGX access. It belongs to PMGR/SoC init (boot path or the PMGR
+  driver), not the GPU driver; until then apple-g4p can set it (or refuse RGX while it reads 0). Lesson: the "full"
+  PMGR diff (8.12) only covered PS and power-gate registers; a diff is only as good as its address list.
