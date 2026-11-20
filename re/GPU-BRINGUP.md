@@ -1029,3 +1029,25 @@ Linux is missing [M]. No evidence-based write sequence makes Linux match iOS, an
   `gpuprobe on/off` cycle and one ISP- or display-domain off/on cycle that Linux already does. Bit 31 appearing on a
   group whose bit 30 went 1 at least once confirms the sticky-flag reading.
 - The GPU leads stay as in 8.13/8.14: the RGX read hangs with a correctly powered GFX island (0x150 bit 30 = 0).
+
+### 8.16 Fender status after the wake (Linux, 2026-11-20): the GPU does report wake-up [C]
+Script `tools/gpuios/fstat.sh` (no prep, no RGX, no c200; 32-bit reads only). Names from the iOS 10 AGX kext
+(re/GPU-PRIOR-WORK.md Q2): +0 TimerSleepControl, +0x14 TimerPowerInterruptStatus, `didGPUWakeUp` = +0x14 bit 1 [M].
+
+| step | +0 | +8 | +0x14 | +0x1000 | +0x1004 | BUCK1 |
+|---|---|---|---|---|---|---|
+| ps_gfx 0x3ff + AUTO_ENABLE, bridges | 0 | 0 | 0 | 0 | 0 | 00 |
+| ConfigRAM 0xffff0000, +0 = 0x40000000 | 0x40000000 | 0 | 0 | 0 | 0 | 00 |
+| perf 0x11 (ack 0 ms), +0 / +10 / +110 ms | 0x40000000 | 0 | **0x2** | 0x1 | 0 | 57 |
+| perf 0x10 (ack 0 ms) | 0x40000000 | 0 | **0x3** | 0 | 0 | 00 |
+| ps_gfx off | | | | | | 00 (ps_gfx 0x300) |
+
+- **+0x14 bit 1 sets on the wake and stays**, bit 0 sets on the sleep request: the GPU side answers the Fender
+  both ways. The bits latch (W1C per the kext); the driver should clear +0x14 before each request and wait for
+  the bit. +0x1000 reads back the current state (1 after 0x11, 0 after 0x10). +8 stays 0, which matches
+  `isPoweredOffWaitingForKicks` expecting `+8 == 0`.
+- So the wake-up completes as far as the Fender can tell, with the rail at 0x57. "The wake never finishes" is
+  ruled out as the RGX-hang cause. What is left is on the CPU-to-RGX register path: a fabric/NoC domain or clock
+  Linux turns off as unused (next: test D with `pd_ignore_unused clk_ignore_unused`), an RGX-side reset or
+  clock the Fender does not cover, or the read itself raising an SError (pin to one CPU).
+- No crash after this cycle (power-down complete, BUCK1 back to 00).
