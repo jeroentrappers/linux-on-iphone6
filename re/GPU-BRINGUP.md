@@ -1106,3 +1106,30 @@ Linux reaches (8.16), where the same read hangs.** Notes:
   (toggles with GPU activity: a clock-active status [M]). MiscACG `0x20e032000` = 1 on iOS (iBoot's quiesce writes 0).
 - Next: the same list under Linux (`pmgrdiff.sh clock-regs.txt`, GPU off and after the power-up of 8.16, no RGX) and
   diff. A mux or MiscACG difference is the first register-path candidate.
+
+### 8.19 Clock registers, iOS vs Linux (live, 2026-11-20): Linux runs without XNU's clock set-up [C data, M meaning]
+Linux: `tools/gpuios/pmgrdiff.sh clock-regs.txt` with the GPU off, and `fclk.sh` (the 8.16 power-up, the clock read
+while woken, power-down; no RGX). Linux off and on are identical, so nothing below follows the GPU power state.
+`var/gpu-diff/linux-{off,on}-clk.txt` vs `ios-{load,idle}-clk.txt`:
+
+| register | iOS | Linux |
+|---|---|---|
+| every clock mux `0x20e010000..0x20e0100c4` | **bit 8 set** (in each 32-bit half that is enabled) | bit 8 clear, otherwise the same |
+| `0x20e010208` / `0x20e010218` | `0x80000109` / `0x80000128` (bit 8) | `0x80000009` / `0x80000028` |
+| `0x20e011000 / 013000` | `0x80008000` | `0x80308000` |
+| `0x20e012000` | `0x80000000` | `0` |
+| `0x20e014000 / 015000` | `0x80000000` | `0x80308000` |
+| `0x20e01b000` | `0x151` | `0x150` |
+| `0x20e02d000` (SOCTVM group) | `1` | `0` |
+| **`0x20e032000` (MiscACG)** | **`1`** | **`0`** |
+
+XNU code [C, `re/dis/pmgr.s`]: **`ApplePMGR::enableACG(bool)`** (`0x…852fc44`): ACC map (map 1) `+0xdc000 |= 1`,
+`+0x40304 |= bit 28`, `+0x40308 |= bit 28`, then PMGR `_regGroups[kRegGroupMiscACG]` (`0x20e032000`) `|= 1`.
+`ApplePMGR::enableTVM(rail, …)` (`0x…852fdc8`) sets the SOCTVM group (`0x20e02d000 |= 1`) and ACC `+0x48 |= 1`.
+enableACG does not write the mux bit 8, so bit 8 is likely a status that follows auto clock gating (or another XNU
+step) [M]. iBoot's quiesce writes `0x20e032000 = 0` (8.5); the pongo/Linux path never sets it back.
+- Reading: on iOS the SoC runs with auto clock gating (ACG) on, under Linux it is off. ACG off should mean "clocks
+  not gated", which does not obviously explain a hung RGX read, but it is the first global difference found, and on
+  Apple SoCs the bus-side clock requests may depend on it [G].
+- Next test (writes, hang risk): fresh boot, `0x20e032000 = 1` only, read the muxes (does bit 8 follow?), then the
+  8.16 power-up and one RGX CORE_REVISION read. If bit 8 does not follow, find its writer in XNU first.
