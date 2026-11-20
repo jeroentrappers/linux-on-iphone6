@@ -2,8 +2,11 @@
 // re/M8-OSCAR.md has the hardware and protocol notes this follows.
 //
 // Boot: the M8 keeps no firmware. Reset it (PMU GPIO5, active low, through the PMU's I2C registers as iOS does);
-// this pin is also the M8's 32.768 kHz clock (schematic: PMU_TO_OSCAR_RESET_CLK32K_L), so "running" puts it in
-// the PMU's clock function, not a plain high level. Then sync with the boot ROM on UART8 (64 x 0x80 until it answers '?'), upload the firmware image unchanged, wait for
+// this pin is also the M8's 32.768 kHz clock (schematic: PMU_TO_OSCAR_RESET_CLK32K_L). Two stages, exactly the
+// sequence that worked (re/M8-OSCAR.md 7.19): 1) release plain high (0x03, as iOS's code does) and boot: from
+// power-up only this gets a boot ROM answer, but the M8's RTC has no clock; 2) reset again, release in the PMU's
+// clock function (0x13) and boot again: now the RTC runs. The clock release alone never worked from power-up.
+// Each boot: sync with the boot ROM on UART8 (64 x 0x80 until it answers '?'), upload the firmware image unchanged, wait for
 // "OK\r\n" and the firmware's 0xc0 ready report.
 // Run: ICPA packets both ways ("ICPA", type, total length, u32 options, u16 checksum, u16 sequence, payload);
 // the firmware's log packets (0xd0) go to the log, sensor reports update the values.
@@ -95,16 +98,31 @@ static int pmu_rw(unsigned reg, int write, uint8_t *v)
 	return r;
 }
 
-static int m8_reset(int level)	/* 0 = held in reset, 1 = running */
+enum { RST_HOLD, RST_PLAIN, RST_CLOCK };
+static int m8_reset(int how)
 {
 	uint8_t v;
 	if (pmu_rw(PMU_GPIO5_CFG, 0, &v))
 		return -1;
-	/* "running" = function 2 (bit 4) + high: the PMU then drives its 32.768 kHz clock on this pin, which the
-	 * schematic names PMU_TO_OSCAR_RESET_CLK32K_L (the M8's reset AND 32 kHz input; re/M8-OSCAR.md 7.16).
-	 * Plain high (0x03) releases reset without a clock and the M8's RTC never starts. */
-	v = (v & 0x05) | (level ? 0x12 : 0);
+	/* RST_PLAIN = high (0x03): reset released, no clock; the boot ROM answers from power-up.
+	 * RST_CLOCK = function 2 (bit 4) + high (0x13): the PMU drives its 32.768 kHz clock on the pin, the M8's RTC
+	 * runs (re/M8-OSCAR.md 7.16), but only after a RST_PLAIN boot (7.19). */
+	v = (v & 0x05) | (how == RST_PLAIN ? 0x02 : how == RST_CLOCK ? 0x12 : 0);
 	return pmu_rw(PMU_GPIO5_CFG, 1, &v);
+}
+
+/* PMU state that the M8 start depends on, logged so a regression shows in /tmp/oscard.log (7.19) */
+static void pmu_log(const char *when)
+{
+	static const unsigned regs[] = { 0x040a, 0x040b, 0x0444, 0x0082, 0x0085 };
+	char b[96];
+	int n = 0;
+	for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+		uint8_t v = 0;
+		int e = pmu_rw(regs[i], 0, &v);
+		n += snprintf(b + n, sizeof(b) - n, " %04x=%s%02x", regs[i], e ? "ERR" : "", v);
+	}
+	LOG("PMU %s:%s", when, b);
 }
 
 /* ---------------- UART ---------------- */
@@ -179,7 +197,7 @@ static uint8_t *load_file(const char *path, size_t *n)
 	return b;
 }
 
-static int m8_boot(void)
+static int m8_boot(int release)
 {
 	size_t fwn;
 	uint8_t *fw = load_file(fw_path, &fwn);
@@ -194,14 +212,14 @@ static int m8_boot(void)
 	}
 	status("booting");
 	/* reset pulse, then the boot ROM sync: 64 x 0x80 every ms until '?' (iOS gives up after 10 s) */
-	if (m8_reset(0)) {
+	if (m8_reset(RST_HOLD)) {
 		LOG("PMU GPIO5: I2C failed");
 		free(fw);
 		return -1;
 	}
 	usleep(1000);
 	tcflush(tty, TCIOFLUSH);
-	m8_reset(1);
+	m8_reset(release);
 	uint8_t s64[64], buf[256];
 	memset(s64, 0x80, sizeof(s64));
 	int ok = 0;
@@ -211,7 +229,7 @@ static int m8_boot(void)
 		ok = r > 0 && memchr(buf, '?', r);
 	}
 	if (!ok) {
-		LOG("boot ROM: no '?' within 10 s");
+		LOG("boot ROM: no '?' within 10 s (release %s)", release == RST_CLOCK ? "clock 0x13" : "plain 0x03");
 		free(fw);
 		return -1;
 	}
@@ -562,7 +580,7 @@ static void m8_qwalk(uint32_t head)
 static void pump(double s);
 
 /* iOS's start sequence after the ready report (re/M8-OSCAR.md 7.6), minus the optional debug properties */
-static int m8_init(void)
+static int m8_init(int full)	/* full = 0: the minimal start of stage 1 (no clock yet) */
 {
 	if (oscar_send(0x00, 0, NULL, 0) < 0) {	/* ping */
 		LOG("init: no answer to ping");
@@ -576,6 +594,8 @@ static int m8_init(void)
 		LOG("init: AP-awake property refused");
 		return -1;
 	}
+	if (!full)
+		return 0;
 	/* as iOS after start (re/M8-OSCAR.md 7.3 step 8): chip id, build string, and the 0x3c measurement of the
 	 * M8's 12 MHz IRC against its 32 kHz clock (only safe with the clock running; 7.16) */
 	uint8_t g1[5] = { 3, 0x29, 0, 0, 0 }, g2[5] = { 3, 0x14, 0, 0, 0 };
@@ -619,15 +639,25 @@ int main(int argc, char **argv)
 	mkdir(DIR_, 0755);
 	if (tty_open())
 		return 1;
+	pmu_log("at start");
 	for (int tries = 0;; tries++) {
-		if (!m8_boot()) {
+		/* stage 1: plain release (the boot ROM answers from power-up; RTC unclocked) */
+		if (!m8_boot(RST_PLAIN)) {
 			pump(0.6);	/* the boot log and the 0xc0 ready report */
-			if (!m8_init())
-				break;
+			if (!m8_init(0)) {
+				LOG("stage 1 done (plain release); now the clock release");
+				/* stage 2: reset, clock release, boot again (RTC runs) */
+				if (!m8_boot(RST_CLOCK)) {
+					pump(0.6);
+					if (!m8_init(1))
+						break;
+				}
+			}
 		}
 		if (tries == 2) {
+			pmu_log("after failing");
 			status("failed");
-			m8_reset(0);
+			m8_reset(RST_HOLD);
 			return 1;
 		}
 		sleep(1);
@@ -666,7 +696,7 @@ int main(int argc, char **argv)
 	}
 	if (running)
 		oscar_sensors(false);
-	m8_reset(0);	/* back in reset: no firmware drawing power while nobody uses it */
+	m8_reset(RST_HOLD);	/* back in reset: no firmware drawing power while nobody uses it */
 	status("stopped");
 	return 0;
 }

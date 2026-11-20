@@ -1,6 +1,9 @@
 # M8 motion coprocessor ("Oscar"): hardware, firmware, UART protocol, Linux plan
 
-> **Status (2026-11-18): working.** `tools/oscard` boots the M8 and streams accelerometer, gyro, magnetometer
+> **Status (2026-11-20): REGRESSED on cold boot, see 7.19.** The 0x13-only release below was only ever verified
+> on an M8 that had already been booted with 0x03 in the same session; from power-up it gets no boot ROM answer.
+>
+> **Status (2026-11-18): working (in-session).** `tools/oscard` boots the M8 and streams accelerometer, gyro, magnetometer
 > and barometer to `/tmp/motion/now` in Core Motion units; Orchard's Compass app shows them and a calibrated
 > heading. The two keys: the M8's 32.768 kHz clock arrives on its reset line (PMU GPIO 5 released in clock
 > function, cfg `(cfg & 5) | 0x12`; 7.16), and sensors need a non-zero batch interval (7.17). This file is the
@@ -1110,3 +1113,26 @@ iOS clock unit 0x40050000..0x40050068: 20000003 00000300 0b000000 0 0 0 0 0000a4
 - Sections 1-7.15 above are kept as the record of the investigation; where they disagree with 7.16-7.17
   (32 kHz clock on the reset line, PMU GPIO 11 = AP_TO_I2C0_SCL, batch 10 ms, gyro in deg/s from the
   firmware), the later sections are right.
+
+### 7.19 Regression: the M8 never answers on a cold boot since the clean-up (2026-11-20)
+Symptom: oscard at boot (image 11-18 11:36) logs "boot ROM: no '?' within 10 s" x3, UART8 rx 0, on three boots,
+also after a full power-off, also started by hand later, also with 0x0444 = 0x0f. Rails on (0x0085 0x37,
+0x0082 0xbe), GPIO5 0x13 while booting. Ruled out by the session record: the image's bootargs (cold boots
+without `*_ignore_unused` worked on 11-17 21:05 and 11-18 05:40), DT 0151 (names only), a wedged M8 (power-off
+did not help), 0x0444 (set to 0x0f: no change), the m8clock tool (only `sample`, read-only, ever ran).
+
+How the M8 really came up on 11-18 (reconstructed from the session's command log, not from memory):
+
+| when (UTC) | how oscard ran | GPIO5 release | result |
+|---|---|---|---|
+| 11-17 21:05, 11-18 05:40 and every later boot | image's oscard at boot (old default) | `(cfg&5)\|0x02` = 0x03 | boot ROM '?', firmware runs, "RTC clock didn't start" |
+| 11-18 09:54 and all later successes (Compass) | by hand, `OSCARD_RSTCFG=13`, **after** the boot-time 0x03 run in the same session | 0x13 | boot ROM '?', RTC runs, sensors |
+| 11-18 10:34 clean-up | 0x13 made the only release | 0x13 | tested only on that already-running session |
+| 11-20, 3 cold boots | image's oscard at boot | 0x13 first | **no '?'** |
+
+Facts: 0x13 never worked as the first release after power-up; 0x03 always gave the boot ROM; the iOS code
+releases with 0x03 (re/M8-IOS-TRACE.md 7a) after cycling ldo16/18/4, and where iOS's 32 kHz comes from is still
+open. Other PMU writes in the 11-18 power cycle (they persist across AP reboots, only a power loss clears them):
+0x002e pulse 01/00 (06:36), 0x0444 = 0x0f (08:43), ldo4/16/18 off-on (08:44, 08:45), BUCK1 0x0120 (10:06+, GPU).
+Lesson: a fix is only verified from a cold power-on with the shipped image; record every PMU write per power cycle.
+
