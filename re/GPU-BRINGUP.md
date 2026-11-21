@@ -1559,3 +1559,21 @@ C7 (`echo 7 > cl`): that iOS structure on Linux — K0 (PDS-only, usc_common_sha
 `{0x800, 3}` via doutw, K1 = iOS's kick (doutw temp0 → vi0, doutu exe 0x600, temps 2) running the Apple-compiled
 `out[0] = 0x1234` USC program, loaded at run time from `/lib/firmware/agx-g4p-c7-usc.bin` (user's own capture, never
 in git, like the firmware).
+
+### 8.42 C7 on Linux: the Apple USC program runs; its store is not visible yet (2026-11-21) [C]
+- C7 as in 8.41 (shared registers = `{0x800, 3}`): job completes (stamp, event 1), `PERF_COMPUTE_CYCLE` 0x1fa (C6:
+  ~0x118), no fault, but `0x300000800` stays 0 and no `0x1234` appears in the page above `+0x700`.
+- Shared registers `{0x10000, 3}`: **read** fault, MCU group PDS_USC, at `0x3_0001_0000`; distinct values per register:
+  read fault at `0x10e00` = **sh14** (low) with sh15 as the high word (`0x10f00`, bits 32..39 = 0). So the shader's
+  memory access uses the 64-bit address in sh14/sh15. An argument table behind that address with distinct unmapped
+  entries gives **no** fault: the shader does not dereference it, so sh14/15 is the buffer address itself, and the read
+  is most likely the line fill of its `st.writeback` store. The data is not in memory after the job: a cache
+  (MCU/USC side; the page is mapped SLC-bypass) is not written back.
+- Mesa ends compute jobs with a fence kernel (PDS-only, `KERNEL0.fence`, sd_type PDS, usc_common_shared, the fence
+  terminate program). Adding it (`c7_fence=1`) **hangs** the job (1 s, firmware restart event), also with
+  `RGX_CR_MCU_FENCE` (`0x1740`, reads 0 in every run) programmed by the host to DM compute + a scratch line
+  (`c7_mcu_fence=1`; reads back `0x2e1c0252f00`).
+- Stopped probing here (research before trial). Next: capture iOS's **complete compute control stream** for one
+  dispatch from SpringBoard's memory (user space: Metal builds it; find it by the kernel words that reference the
+  captured slot's kick data), with its per-dispatch PDS data, to copy the kernel sequence, the fence/flush handling and
+  the shared-register loading exactly.
