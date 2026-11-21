@@ -1464,3 +1464,11 @@ it ran from zeros and hung; a halt there does not help (it is not just a code fe
   `d1880000 d18c0000 c1100001 db000000`, `0xd1800000|…`, `0xd8000000|…`, `0xfc000002|…`, halt) — Apple's counterpart of
   Mesa `pvr_pds.c`, stripped. The kernelcache has no symbol table either (`gPhysBase`/`gVirtBase` not exported), so a
   safe iOS GPU-memory read still needs `phystokv` located by pattern first (memory rule, 8.32).
+
+### 8.37 The CDM's first PDS task comes from the context-state buffer (2026-11-21) [C]
+`c4_prog=4 c4_pattern=1`: context-state buffer word *i* = `0x10000 + 0x10·i`, PDS offset 0 unmapped → BIF fault
+`0x56e0300010000` = read, MCU/PDSRW (sub-tag 0x16), **VA `0x3_0001_0000` = word 0**. So on every kick (fresh, `cmd+0x1f0
+= 0`) the CDM starts a PDS task whose address is **word 0 of `CDM_CONTEXT_STATE_BASE`'s buffer**; with a zeroed buffer
+that is PDS offset 0 (8.35 var 2, 8.36 tests D/E). The buffer is not scratch: iOS's command also points into it
+(`+0x21c = 0x1002a408c` = buffer + 0x8c). Next: a valid program there (`c4_pattern=2`: words 0..2 = fence-terminate
+code, data, PDS1), then what iOS keeps in the buffer.
