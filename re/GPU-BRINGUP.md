@@ -1688,3 +1688,21 @@ One Linux boot (kernel #9), `tools/gpulinux/g4psession`, module reloaded between
 Open (research next, offline): list A #6 `+0x0` (`accel[0x1b40]`, the other heap-4 buffer, a "BRN44455" mapping
 seeded by the kernel) is still 0; whether the A8 USC needs it for stores/fences is the next static question
 (AGX `createBRN44455Mapping`, and the USC programs of block 3/4 decoded with the new 470-kernel corpus).
+
+### 8.47 Offline: list A #6 `+0x0` (BRN44455) is a geometry-only workaround (2026-11-22) [C]/[M]
+- iOS 10 AGX (`createHardwareMappings` G4P_B0 `k10:0x5696c`): three heap-4 mappings, options `0x40007`:
+  `createBRN44455Mapping` → `accel+0x1a10` (one zeroed page, cache mode `|3`), `createBorderColorMapping` →
+  `+0x1a18`, `createFenceBufferMapping` → `+0x1a20` (one zeroed page, cache mode `|2`; `getFenceBufferGPUAddress`).
+  List A #6 = {BRN44455 page, fence buffer} (iOS 12 `accel[0x1b40]`/`[0x1b50]`) [C]. 8.46's `mcu_fence_va`
+  provides the second one.
+- Firmware use of the first: power-up path `0x1002bbbc` → `0x10003080` → `0x1002681c` (only when list A #1 `+0x8`
+  ≠ 0): writes RGX `0xc00`–`0xd20` and puts the page address in `0xc38` (64-bit), with two kick/poll steps
+  (`0xcb8`, `0xc68` bit 0) [C]. `0xc00..0xc18` = `TE_AA`, `TE_MTILE1/2`, `TE_SCREEN` (mainline
+  `pvr_rogue_cr_defs_client.h`); the rest is the TE/PPP block (Mesa `cr.xml` order: `TE_PSG`,
+  `TE_PSGREGION_ADDR`, `TE_TPC_ADDR`, …) [M]. DDK 1.6: `FIX_HW_BRN_44455` = a dummy region-header init with
+  `TE_PSGREGION_ADDR` loaded first, carried in the TA (geometry) command (`RGXFWIF_BRN44455_TAREGISTERS`; mainline
+  `rogue_fwif_dummy_rgnhdr_init_geom_regs`) [C source, M meaning].
+- So it is a **tiling/geometry** workaround and not the compute store problem. Remaining M6 candidates: whether the
+  C7 USC program (and iOS's block-4 instruction) decode as we think — needs instruction boundaries of Apple's USC
+  encoding, i.e. R2 on the 470-kernel corpus (8.45) — and the per-dispatch shared-register data iOS DMAs from PDS
+  `0x14040` (not captured: not in the code-heap chunks).
