@@ -1400,3 +1400,34 @@ cached FW form, as iOS; shared/private heaps SLC-bypass (`slc_bypass`).
   stream still needs real PDS programs (the plan's C4 question, answered).
 - Next: the PDS programs iOS uses (terminate `+0x70` = `{0xde0, 0xdf0}`, `+0x18 = 0x20100003`, context PDS), from the
   user-space Metal driver (AGXMetal, offline) rather than more kernel reads (8.32).
+
+### 8.35 C3 fault decoded: the CDM needs its context-state buffer, then PDS programs (2026-11-21) [C]
+**Correction to 8.34:** the C3 fault is not a PDS fetch. Decoded with the Rogue DDK `_RGXDecodeBIFReqTags`
+(TI `ti-img-rogue-driver`, `services/server/devices/rogue/rgxdebug.c`; BVNC 4.x configs have no
+`XE_MEMORY_HIERARCHY`, so the non-XE table applies), `REQ_STATUS 0x4080000000000` = read, **tag 8 (CDM), sub-tag
+0 ("Control Stream")**, address 0. Also corrected: on a fresh kick `fw:0x10021434` loads `CDM_CONTEXT_PDS0/1`
+(`0x4a8/0x4b0`) from `cmd+0x224/+0x22c` (record 2 word 9 = `FW(cmd)+0x1f0`, offsets +52/+56/+60), not from
+`+0x1f4/+0x1fc`; the resume path `fw:0x1002169c` uses `cmd+0x244/+0x24c` and pulses `0x490`.
+
+Three Linux runs, each a fresh firmware boot, CDM registers read after the job (`g4p_boot_cl_job`, read only):
+
+| run | change | `0x498` | `0x480` | BIF fault bank 0 (decoded) |
+|---|---|---|---|---|
+| C3 | none | `0xe1c0251000` = the base sent | 0 | CDM control stream, read, VA 0 |
+| `c3_var=1` | stream base = unmapped `0xe1c2f00000` | `0xe1c2f00000` | 0 | **unchanged**: CDM control stream, VA 0 |
+| `c3_var=2` | `cmd+0x78` = zeroed heap-6 buffer | `0xe1c0251000` | `0xe1c0252800` | **moved**: `0x54e0300000000` = read, tag 0xE (MCU), sub-tag 0x14 (group PDSRW, burst lower 128 bits), **VA `0x3_0000_0000`** |
+
+- The firmware passes the stream base unchanged (`0x498` reads back what `cmd+0x68` holds), so META cache
+  coherency is not involved. With base 0 in `CDM_CONTEXT_STATE_BASE` the CDM faults at 0 before it fetches the
+  stream (var 1). **`cmd+0x78` must point to a context-state buffer even for a fresh kick** (iOS: `0x1002a4000`).
+- With that buffer the CDM moves on to a PDS access at `0x3_0000_0000` = PDS offset 0: the zero
+  `CDM_TERMINATE_PDS` (`cmd+0x70`) relative to a PDS execution base of `0x3_0000_0000` (DDK: `sPDSExecBase`,
+  programmed by the firmware into `PDS_EXEC_BASE`). iOS's `+0x70` = code `0xde0`, data `0xdf0` (Mesa `cr.xml`
+  `CDM_TERMINATE_PDS`: code bits 4..31, data bits 36..63, both << 4) fits a PDS heap at `0x3_0000_0000`.
+- iOS's `+0x18 = 0x20100003` decodes (Mesa `CDM_TERMINATE_PDS1`) as pds_seq_dep, common_shared, fence, data size 1:
+  exactly Mesa's **fence-terminate** program setup (`pvr_compute_ctx_ws_static_state_init`,
+  `pvr_pds_generate_fence_terminate_program`). The CDM stream end word is the same as Mesa's: iOS
+  `-[AGXA8ComputeContext deferredEndEncoding]` (AGXMetalA8 `0x1a170bc84`) writes `0x80000000`.
+- Next (C4): map a PDS page at GPU VA `0x3_0000_0000` in context 0, put a fence-terminate program there (Mesa
+  encoding), set `+0x70`/`+0x18` as iOS, keep `+0x78`. Open: whether the firmware sets `PDS_EXEC_BASE` from a
+  config field or a constant.
