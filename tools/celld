@@ -61,12 +61,13 @@ want_tether() { [ -e $C/tether ]; }
 usbdev() { printf '/dev/bus/usb/%03d/%03d' "$(cat /sys/bus/usb/devices/1-1/busnum 2>/dev/null)" "$(cat /sys/bus/usb/devices/1-1/devnum 2>/dev/null)"; }
 
 # ---- modem power ----
-up=0 keep_pid= holder_pid= tel_pid= backoff=30 next_try=0
+up=0 keep_pid= holder_pid= tel_pid= gnss_pid= backoff=30 next_try=0
 stop_helpers() {
 	[ -n "$keep_pid" ] && kill $keep_pid 2>/dev/null
 	[ -n "$holder_pid" ] && kill $holder_pid 2>/dev/null
 	[ -n "$tel_pid" ] && kill $tel_pid 2>/dev/null
-	keep_pid= holder_pid= tel_pid=
+	[ -n "$gnss_pid" ] && kill $gnss_pid 2>/dev/null
+	keep_pid= holder_pid= tel_pid= gnss_pid=
 }
 
 # SMS + voice calls (tools/telephonyd) on control channel 7; a stray one from an earlier session goes first
@@ -75,6 +76,14 @@ tel_start() {
 	for p in $(pidof telephonyd); do kill $p 2>/dev/null; done
 	setsid $B/telephonyd -u "$(usbdev):7" >> /tmp/telephonyd.log 2>&1 &
 	tel_pid=$!
+}
+
+# GPS (tools/gnssd, re/GPS.md) on control channel 5: runs the GNSS engine only while Orchard's GPS app keeps /tmp/gps/want
+gnss_start() {
+	[ -x $B/gnssd ] || return 0
+	for p in $(pidof gnssd); do kill $p 2>/dev/null; done
+	setsid $B/gnssd -u "$(usbdev):5" >> /tmp/gnssd.log 2>&1 &
+	gnss_pid=$!
 }
 
 modem_up() {
@@ -96,6 +105,7 @@ modem_up() {
 	setsid $B/bbact -u "$(usbdev):9" keep > $S/keep.log 2>&1 &
 	keep_pid=$!
 	tel_start
+	gnss_start
 	up=1 backoff=30
 	log "modem: up (keep $keep_pid, hsic_ready $holder_pid)"
 	return 0
@@ -339,6 +349,9 @@ while :; do
 		poll
 		if [ -n "$tel_pid" ] && ! kill -0 $tel_pid 2>/dev/null; then
 			log "telephonyd: exited, restarting"; tel_start
+		fi
+		if [ -n "$gnss_pid" ] && ! kill -0 $gnss_pid 2>/dev/null; then
+			log "gnssd: exited, restarting"; gnss_start
 		fi
 		if want_data && [ $state = registered ]; then
 			if [ $data != on ]; then

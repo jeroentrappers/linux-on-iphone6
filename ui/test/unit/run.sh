@@ -19,6 +19,7 @@ run cam_conv_test "$T/cam_conv_test.c" "$S/cam_conv.c" "$T/cam_conv_ref.c"
 run cam_src_test "$T/cam_src_test.c" "$S/cam_conv.c"	# (includes cam_src.c itself, behind a pretend /dev/isp0)
 run cam_dev_test "$T/cam_dev_test.c" "$S/cam_dev.c" "$S/cam_conv.c"
 run memo_test "$T/memo_test.c" "$S/memo.c"
+run nmea_test "$T/nmea_test.c" "$S/nmea.c" -lm
 # + ffmpeg lut3d vs the real filters when they are here (local only, never in git)
 run cam_lut_test "$T/cam_lut_test.c" "$S/cam_lut.c" -lm "$O" ${LUT_WARM:-} ${LUT_VIVID:-}
 run ico_fuzz_replay -DICO_FUZZ_MAIN "$T/ico_fuzz.c" "$S/ico.c" "$T"/../web/icons/*/favicon.ico "$T"/ico_corpus/*

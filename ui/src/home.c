@@ -22,11 +22,11 @@ static lv_obj_t *home, *wall, *clock_face, *cal_face;
 static lv_obj_t *sheet, *sheet_ta, *results;
 static int cal_mday = -1;
 
-static const app_t *grid_apps[] = { &app_phone, &app_messages, &app_contacts, &app_clock, &app_notes, &app_calc, &app_web, &app_weather, &app_camera, &app_memos, &app_compass };
+static const app_t *grid_apps[] = { &app_phone, &app_messages, &app_contacts, &app_clock, &app_notes, &app_calc, &app_web, &app_weather, &app_camera, &app_memos, &app_compass, &app_gps };
 static const app_t *dock_apps[] = { &app_terminal, &app_music, &app_files, &app_settings };
 static const app_t *all_apps[] = { &app_terminal, &app_music, &app_files, &app_settings,
 				   &app_phone, &app_messages, &app_contacts,
-				   &app_clock, &app_notes, &app_calc, &app_web, &app_weather, &app_camera, &app_memos, &app_compass };
+				   &app_clock, &app_notes, &app_calc, &app_web, &app_weather, &app_camera, &app_memos, &app_compass, &app_gps };
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 static lv_obj_t *grid_icons[N(grid_apps)], *dock_icons[N(dock_apps)];
 

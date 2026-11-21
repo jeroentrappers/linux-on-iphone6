@@ -62,6 +62,7 @@ extern const app_t app_terminal, app_settings, app_calc, app_music, app_clock, a
 extern const app_t app_web, app_weather;	/* app_web.c, app_weather.c: internet apps (net.c) */
 extern const app_t app_camera;	/* app_camera.c: the A8 ISP's /dev/isp0 (cam_*.c) */
 extern const app_t app_compass;	/* app_compass.c: the M8 motion coprocessor's sensors (tools/oscard) */
+extern const app_t app_gps;	/* app_gps.c: the modem's GNSS as NMEA in /tmp/gps/nmea (nmea.c, re/GPS.md) */
 extern const app_t app_memos;	/* app_memos.c: Voice Memos (the codec's mics on ALSA hw:0,2; memo.c) */
 /* Optional "Full Site" renderer hook: none ships with this project. app_web.c declares it weak and only shows its
  * menu items when a build links one in (it would push a page in the open app). */

@@ -186,6 +186,16 @@ writes into a 1 MiB pipe and each recording logs its overrun count (`memos: reco
 voice (`ORCHARD_MEMOS=fake`, default in sdl / snap; `=busy` / `=nomic` = the alerts); `test/memos/run.sh B` runs
 the real process path against stand-in arecord / aplay / amixer; `test/unit/memo_test.c` = WAV / names / meter.
 
+GPS (`app_gps.c` + `nmea.c`): fix state, a sky view (elevation rings, satellites placed by azimuth / elevation,
+coloured by signal: red < 20, yellow < 30, green ≥ 30 dB-Hz, grey untracked; filled = used in the fix, a bar under the
+number = GLONASS), signal bars per satellite and Latitude / Longitude / Altitude / Speed / Course / UTC time cards.
+Source: `/tmp/gps/nmea` = one epoch of NMEA sentences (GGA, RMC, GSA, GSV, any talker), rewritten atomically by the
+GNSS daemon (`tools/gnssd`, the modem's QMI PDS service, `re/GPS.md`); the app keeps `/tmp/gps/want` while open,
+redraws only when the file's mtime changes (1 s timer, idle while dark) and shows "No Data" after 5 s without one.
+A cold receiver reports satellites without elevation / azimuth: they only show as bars. Previews: `ORCHARD_GPS=fake`
+(default in sdl / snap: a synthetic GPS + GLONASS sky, fix after 4 s); `=real` + `ORCHARD_GPS_DIR` shows a saved
+epoch. Unit test: `test/unit/nmea_test.c` (incl. the MDM9625's decimal SNR and empty positions).
+
 ## App contract
 ```c
 const app_t app_foo = { .name = "Foo", .glyph = G_..., .icon = IC_..., .open = app_open, .close = app_close };

@@ -10,8 +10,8 @@ below refer to it). Modem background: `re/BASEBAND.md`, `re/HANDOFF-BASEBAND.md`
 - **No positions in git**: iOS captures contain Wi-Fi/cell positions (0x0038) and any real fix is the user's location.
   Test data in `ui/test/unit/nmea_test.c` uses made-up coordinates; keep it that way.
 - Commit as `Jeroen Trappers <jeroen.trappers@gmail.com>`; no tool/assistant attribution anywhere.
-- Committed so far: these notes, `re/GPS.md` and `re/tools/gps/`. The code (`tools/gnssd`, the `tools/celld` and
-  `bin/mkblob` changes, the Orchard GPS app and its test) is still uncommitted in the working tree.
+- The code is committed too: `tools/gnssd` (source + build script, not the binary), celld / mkblob, the Orchard GPS app
+  and its unit test.
 
 ## What exists
 | piece | where | state |
