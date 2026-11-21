@@ -1515,3 +1515,23 @@ data = the ST descriptor (dword address << 2, count 1 at bit 40, source temp 0, 
 
 First GPU-written memory under Linux. Next (M6): a USC kernel — the PDS program kicks a USC task (DOUTU) that stores
 the word; needs a USC binary for this core.
+
+### 8.40 M6: the USC runs, but Mesa's pco encoding is not what this USC expects (2026-11-21) [C]
+Host toolchain (scratchpad, not in git): Mesa main built with `-Dvulkan-drivers=imagination -Dtools=drm-shim,imagination
+-Dimagination-uscgen-devices=gx6250`, a small Vulkan app on the PowerVR drm-shim (`PVR_SHIM_DEVICE_BVNC=4.40.2.51`,
+`PCO_DEBUG_PRINT=cs,binary`, `PVR_DEBUG=cs`). Local-only patches: advertise `bufferDeviceAddress`, env switch to skip
+`pco_nir_compute_instance_check`. Shader: store 0x1234 to a constant pointer `0x300000800`. Mesa's compute PDS program
+(disassembled with Mesa's PDS disassembler): two doutd, doutw of the local/workgroup IDs, **doutu** with the USC task
+control (exe offset bits 2..31, temps/4 at bit 35).
+
+C6 (`echo 6 > cl`): PDS = `doutw const[2].64 → vi0/vi1 = 0` (control `0x80000002`), `doutu const[0].64` (end), halt;
+USC binary in the PDS page at `+0x600`; KERNEL0 `0x100a` (unified 1, pds data 2, target any), KERNEL8 max instances 1.
+- `c6_probe=1` (exe offset on an unmapped page): BIF fault `0x6340300001610` = read, **tag 4 = USC** (cache line 0x23),
+  `0x3_0000_1610` → **USC code base = `0x3_0000_0000`** (same as PDS; iOS has one "CodeHeap") and the USC is kicked.
+- Normal run (guarded or guard-free binary): job completes, no fault, **no store** anywhere in the page.
+- Guard-free binary, first instruction's imm32 (`r3 = 0x800`) patched to `0x1800`: USC **read** fault at
+  `0x3_0000_1e10` = code start + 0x10 + 0x1800; with `0x10000`: no fault. The hardware treats that field as a
+  **branch/jump offset**, not an immediate load: **pco's encoding for 4.40.2.51 does not match the A8 USC** (Mesa's 6XT
+  support is partial; the J96 effort reports A8 shader encoding matching the A10's, i.e. Apple's).
+Next: a real A8 USC binary as reference — AGXMetalA8's built-in USC programs (offline), or a Metal kernel compiled on
+iOS and read from user-space memory (safe: no kernel reads).
