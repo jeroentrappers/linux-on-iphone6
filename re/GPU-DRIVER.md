@@ -74,3 +74,5 @@ identifies itself under Linux".
 
 `hoolock-linux/drivers/gpu/drm/apple-g4p/` (out of tree for now; no upstream submission without asking).
 DT: `arch/arm64/boot/dts/apple/t7000.dtsi` node `gpu@201000000`, `status = "disabled"` until M1 works.
+
+- 2026-11-21: **M5 reached** — an empty CDM compute job completes on Linux (stamp, event type 1, IRQ; GPU-BRINGUP 8.38).

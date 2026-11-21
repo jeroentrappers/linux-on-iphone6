@@ -1472,3 +1472,25 @@ it ran from zeros and hung; a halt there does not help (it is not just a code fe
 that is PDS offset 0 (8.35 var 2, 8.36 tests D/E). The buffer is not scratch: iOS's command also points into it
 (`+0x21c = 0x1002a408c` = buffer + 0x8c). Next: a valid program there (`c4_pattern=2`: words 0..2 = fence-terminate
 code, data, PDS1), then what iOS keeps in the buffer.
+- 8.37 follow-up: with the fence-terminate program in words 0..2 the faults move as CDM **control-stream** words would
+  (word 1 = `KERNEL1.data_addr`, word 2 = `KERNEL2.code_addr`, Mesa `cdm.xml`): `0x40d0320100000` = PDS code fetch at
+  word 2's `0x20100000`; with words swapped, `0x55e0320100000` = PDSRW read at word 1's `0x20100000`. Mesa `lls.xml`:
+  `CDM_CONTEXT_RESUME_BUFFER_SIZE = 72` — the "context state" buffer is the **CDM resume control stream**, which this
+  core executes on every kick; a zeroed buffer is a COMPUTE_KERNEL block with null PDS programs.
+
+### 8.38 M5: the empty compute job completes on Linux (2026-11-21) [C]
+C4 with the CDM resume buffer (`cmd+0x78`) holding one **`STREAM_TERMINATE` (`0x80000000`)** (`c4_pattern=3`, now the
+default): **stamp `0x5a5a0001` after 260 µs** (both stamp copies), channel read index 1, event **type 1 mask bit 0**,
+1 IRQ, **no BIF fault**, `CDM_CONTEXT_STORE_STATUS = 1`, `PERF_COMPUTE_PHASE = 1`, `PERF_COMPUTE_CYCLE = 0x7c`, T0
+running. Reproduced three times (each a fresh firmware boot after a GPU power cycle, module reload on the running
+Linux), with both PDS page layouts (page at `0x3_0000_0000` and at `+0x1000`) and Mesa's fence-terminate program.
+
+What an empty CDM job needs on this core (all host-built; values from the iOS capture 8.31 where noted):
+1. channel set up without an empty submission; command and stream in heap 7 (cached FW form), first ring 2 entry
+   carries the command (8.34);
+2. `cmd+0x68` control stream = `STREAM_TERMINATE`;
+3. `cmd+0x78` = a 16-byte-aligned resume buffer (72 bytes) starting with `STREAM_TERMINATE` (8.37/8.38);
+4. `cmd+0x70` / `+0x18` = fence-terminate PDS program (Mesa = iOS) on a page in the PDS heap at GPU VA
+   `0x3_0000_0000`, PDS1 `0x20100003` (8.36);
+5. stamp record `cmd+0x260..+0x26c` (8.34).
+Next: M6, a 1x1x1 kernel that stores a word (a COMPUTE_KERNEL block, PDS data/code + USC binary).
