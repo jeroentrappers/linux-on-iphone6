@@ -30,6 +30,12 @@ const KERNELS = {
 };
 let dev = null, q = null, buf = null;
 const pipes = {};
+/* extra kernels: out[0] = constant c (any 32-bit value), named 'c:<hex>' */
+function kernelSrc(name) {
+	if (name.startsWith('c:'))
+		return 'kernel void g4p_k(device uint *out [[buffer(0)]]) { out[0] = 0x' + name.slice(2) + 'u; }';
+	return KERNELS[name];
+}
 
 function errtext(errp) {
 	const e = errp.readPointer();
@@ -42,7 +48,7 @@ function pipeline(name) {
 	if (pipes[name]) return pipes[name];
 	const errp = Memory.alloc(8);
 	errp.writePointer(NULL);
-	const src = '#include <metal_stdlib>\nusing namespace metal;\n' + KERNELS[name] + '\n';
+	const src = '#include <metal_stdlib>\nusing namespace metal;\n' + kernelSrc(name) + '\n';
 	const lib = msg(dev, 'newLibraryWithSource:options:error:', 'pointer', ['pointer', 'pointer', 'pointer'], nsstr(src), NULL, errp);
 	if (lib.isNull()) throw new Error('newLibraryWithSource: ' + errtext(errp));
 	const f = must(msg(lib, 'newFunctionWithName:', 'pointer', ['pointer'], nsstr('g4p_k')), 'newFunctionWithName');
@@ -57,7 +63,7 @@ const FENCE = '01 00 10 c1 00 00 00 db 01 00 08 c1 05 00 00 f0 00 00 00 d3';	/* 
 function find() {
 	const out = [];
 	for (const r of Process.enumerateRanges({ protection: 'r--', coalesce: false })) {
-		if (r.file || r.size > 0x20000000) continue;
+		if (r.file || r.size > 0x1000000 || r.protection.indexOf('w') < 0) continue;	/* the heap is rw-, small */
 		let hits;
 		try { hits = Memory.scanSync(r.base, r.size, FENCE); } catch (e) { continue; }
 		if (hits.length)

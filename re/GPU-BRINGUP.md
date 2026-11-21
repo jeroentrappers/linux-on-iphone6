@@ -1535,3 +1535,27 @@ USC binary in the PDS page at `+0x600`; KERNEL0 `0x100a` (unified 1, pds data 2,
   support is partial; the J96 effort reports A8 shader encoding matching the A10's, i.e. Apple's).
 Next: a real A8 USC binary as reference — AGXMetalA8's built-in USC programs (offline), or a Metal kernel compiled on
 iOS and read from user-space memory (safe: no kernel reads).
+
+### 8.41 iOS code-heap capture: Apple's USC encoding and compute dispatch layout (2026-11-21) [C]
+User-space only (`tools/gpuios/gpucodeheap.py`, `gpucodeheap2.py`; dumps in `var/gpu-cap/codeheap*`, not in git):
+SpringBoard's code heap is one **64 KB rw- mapping** (`0x10320c000` / `0x102c84000`), found by the fence-terminate PDS
+program at `+0x460` and `+0xaa0`. 27 kernels `out[0] = C` (C = single bits, `0xffff`, `0xffffffff`, `0x5678`,
+`0xabcdef01`, …), all returning C; one kernel = a 0x280-byte slot:
+
+| slot offset | contents |
+|---|---|
+| `+0x000` | USC program, 0x52 bytes (0x54 for constants > 16 bits), padded with `c000` |
+| `+0x100` | PDS shared-register loader: `doutd const[0].64, const[4]`; `doutd const[2].64, const[6]` (end) — per-dispatch data elsewhere |
+| `+0x180` | PDS kick: `bra if !if1 +2; halt; doutw temp[0].64 → const[2]; doutu const[0].64 (end); halt` |
+| `+0x200` | kick data: doutu exe offset (= slot code offset), `0x10` (temps 2 at bit 35), doutw control `0x80000000` |
+
+**USC immediate encoding (Apple's, not pco's)**: only the constant's instruction changes. Short form (≤ 16 bits): imm
+bits 0..5 → byte 34 bits 1..6; 6/7/8 → byte 36 bits 1/2/3; 9 → byte 31 bit 5; 10 → byte 36 bit 4; 11/12/13 → byte 37
+bits 4/5/6; 14/15 → byte 36 bits 6/7. Long form (> 16 bits): byte 36 bit 0 set, two more bytes: byte 38 = bits 16..23,
+byte 39 = bits 24..31 with bit 24 moved to byte 37 bit 7 (byte 39 bit 0 fixed 1). Consistent for all 27 samples.
+Mesa's PDS encoder reproduces iOS's `doutw temp[0].64, const[2]` exactly (`0xf0024001`): the PDS ISA is shared.
+
+C7 (`echo 7 > cl`): that iOS structure on Linux — K0 (PDS-only, usc_common_shared) fills the 16 shared registers with
+`{0x800, 3}` via doutw, K1 = iOS's kick (doutw temp0 → vi0, doutu exe 0x600, temps 2) running the Apple-compiled
+`out[0] = 0x1234` USC program, loaded at run time from `/lib/firmware/agx-g4p-c7-usc.bin` (user's own capture, never
+in git, like the firmware).
