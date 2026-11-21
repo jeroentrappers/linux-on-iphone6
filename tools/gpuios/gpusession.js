@@ -236,7 +236,7 @@ function cpipe(src, name) {
 function newbuf(len, init) {
 	const b = must(msg(dev, 'newBufferWithLength:options:', 'pointer', ['uint64', 'uint64'], U(len), U(0)), 'newBuffer');
 	const c = msg(b, 'contents');
-	if (init) Memory.writeByteArray(c, unhex(init)); else Memory.writeByteArray(c, new ArrayBuffer(len));
+	if (init) c.writeByteArray(unhex(init)); else c.writeByteArray(new ArrayBuffer(len));
 	return b;
 }
 function newtex(t) {
@@ -250,7 +250,7 @@ function newtex(t) {
 	if (t.init) {
 		const bpp = t.bpp || 4;
 		const data = Memory.alloc(t.w * t.h * bpp);
-		Memory.writeByteArray(data, unhex(t.init));
+		data.writeByteArray(unhex(t.init));
 		msg(tx, 'replaceRegion:mipmapLevel:withBytes:bytesPerRow:', 'void', REGION.concat(['uint64', 'pointer', 'uint64']),
 		    [U(0), U(0), U(0), U(t.w), U(t.h), U(1)], U(t.level || 0), data, U(t.w * bpp));
 	}
@@ -288,7 +288,7 @@ function runk(spec) {
 				msg(enc, 'setComputePipelineState:', 'void', ['pointer'], cpipe(spec.src, d.fn));
 				bufs.forEach((b, i) => msg(enc, 'setBuffer:offset:atIndex:', 'void', ['pointer', 'uint64', 'uint64'], b, U(0), U(i)));
 				for (const b of spec.bytes || []) {
-					const m = Memory.alloc(b.data.length / 2); Memory.writeByteArray(m, unhex(b.data));
+					const m = Memory.alloc(b.data.length / 2); m.writeByteArray(unhex(b.data));
 					msg(enc, 'setBytes:length:atIndex:', 'void', ['pointer', 'uint64', 'uint64'], m, U(b.data.length / 2), U(b.idx));
 				}
 				(spec.textures || []).forEach((t, i) => msg(enc, 'setTexture:atIndex:', 'void', ['pointer', 'uint64'], texs[i], U(t.idx)));
@@ -380,10 +380,10 @@ function render(spec) {
 			texs.forEach((t, i) => msg(enc, 'setFragmentTexture:atIndex:', 'void', ['pointer', 'uint64'], t, U(i)));
 			if (smp) msg(enc, 'setFragmentSamplerState:atIndex:', 'void', ['pointer', 'uint64'], smp, U(0));
 			for (const d of spec.draws) {
-				const v = Memory.alloc(d.verts.length / 2); Memory.writeByteArray(v, unhex(d.verts));
+				const v = Memory.alloc(d.verts.length / 2); v.writeByteArray(unhex(d.verts));
 				msg(enc, 'setVertexBytes:length:atIndex:', 'void', ['pointer', 'uint64', 'uint64'], v, U(d.verts.length / 2), U(0));
 				if (d.fbytes) {
-					const f = Memory.alloc(d.fbytes.length / 2); Memory.writeByteArray(f, unhex(d.fbytes));
+					const f = Memory.alloc(d.fbytes.length / 2); f.writeByteArray(unhex(d.fbytes));
 					msg(enc, 'setFragmentBytes:length:atIndex:', 'void', ['pointer', 'uint64', 'uint64'], f, U(d.fbytes.length / 2), U(0));
 				}
 				msg(enc, 'drawPrimitives:vertexStart:vertexCount:instanceCount:', 'void', ['uint64', 'uint64', 'uint64', 'uint64'],

@@ -74,7 +74,7 @@ def from_spec(spec, base):
 
 # ---------- C7 as a C8 job (g4p_c7_stream, c7_mode 2) ----------
 def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, k1_hi=0x10, set25d=None,
-       mcu_fence=False, timeout_ms=1000):
+       mcu_fence=False, timeout_ms=1000, k8=1 << 27, k1_kernel1=0x500 | 2 << 2, tail=None):
     """heap: K0 loader 0x300/0x380, K1 kick 0x400/0x500, USC 0x600, table word pair; stream: K0, K1, terminate.
     table = the PDS-page offset loaded into every shared-register pair; 8.42: the shader uses sh14/sh15 as the
     buffer address itself, so this is where the store should land (C7 c7_mode 2 puts {0x800, 3} there)."""
@@ -91,13 +91,46 @@ def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, 
     j.heap(table, u32s([0x800, 0x3]))
     k0 = 1 << 18 | 6 << 2 if k0_kernel0 is None else k0_kernel0
     k1 = (1 << 12 | 1 << 8 | 1 << 2 | (0 if k1_target_all else 1 << 1)) if k1_kernel0 is None else k1_kernel0
-    j.stream([k0, 0x380 | 1 << 1, 0x300, 0, 0, 0, 1 << 27,
-              k1, 0x500 | 2 << 2, 0x400, 0, 0, 0, 1 << 27, 0x80000000])
+    blocks = [k0, 0x380 | 1 << 1, 0x300, 0, 0, 0, k8, k1, k1_kernel1, 0x400, 0, 0, 0, k8]
+    if tail:
+        blocks += tail(j)
+    j.stream(blocks + [0x80000000])
     if set25d is not None:
         j.cmd(0x25d, bytes([set25d]))
     if mcu_fence:
         j.reg(0x1740, 2 << 40 | 0x300000f00)	# DM compute, a scratch line in the heap window
     return j
+
+# ---------- iOS's end of a compute command (GPU-BRINGUP 8.45) ----------
+# The captured CDM stream (var/gpu-cap/cdm-*/) has, after the loader + kick of the dispatch: a PDS-only kernel that
+# kicks a one-instruction USC program (heap 0xe80, PDS code 0xf40, data 0xfc0), then a fence kernel (KERNEL0 bit 0)
+# whose PDS program is "c2c00002; halt; doutc; halt" (0x40, data 0x50). Offsets as iOS's (they don't collide with C7).
+IOS_K8 = 0x40000000
+
+def ios_tail(heap, flush=True, fence=True, k8=IOS_K8, fence_k1=0x54):
+    """heap = iOS code heap bytes (PDS offset 0 = heap offset 0); returns a tail(j) for c7()"""
+    def tail(j):
+        w = []
+        if flush:
+            j.heap(0xe80, heap[0xe80:0xec0]).heap(0xf40, heap[0xf40:0xf50]).heap(0xfc0, heap[0xfc0:0xfd0])
+            w += [0x4, 0xfc0 | 0xa, 0xf40, 0, 0, 0, k8]
+        if fence:
+            j.heap(0x40, heap[0x40:0x50]).heap(0x50, heap[0x50:0x60])
+            w += [0x7, fence_k1, 0x40, 0, 0, 0, k8]
+        return w
+    return tail
+
+def plan_ios(usc, heap):
+    P = []
+    P.append(('ios-tail', c7(usc, tail=ios_tail(heap)), 'C7 + iOS flush USC kernel + iOS fence kernel'))
+    P.append(('ios-flush', c7(usc, tail=ios_tail(heap, fence=False)), 'C7 + iOS flush USC kernel only'))
+    P.append(('ios-fence', c7(usc, tail=ios_tail(heap, flush=False)), 'C7 + iOS fence kernel only (expect the 8.42 hang?)'))
+    P.append(('ios-tail-k8', c7(usc, k8=IOS_K8, tail=ios_tail(heap)), 'as ios-tail, KERNEL8 0x40000000 on all blocks'))
+    P.append(('ios-tail-words', c7(usc, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500, tail=ios_tail(heap)),
+              'as ios-tail-k8 + kick KERNEL0 0x2106 (unified 2) and KERNEL1 sd_type none, as iOS'))
+    P.append(('ios-tail-p2', c7(usc, table=0x2000, tail=ios_tail(heap)), 'ios-tail with the buffer on its own page'))
+    P.append(('ios-tail-25d', c7(usc, set25d=1, tail=ios_tail(heap)), 'ios-tail + cmd+0x25d = 1'))
+    return P
 
 def plan(usc):
     """the job set for one Linux session (re/GPU-SESSIONS.md L-session): every job is one power cycle"""
@@ -146,6 +179,7 @@ def main():
     c.add_argument('--set25d', type=lambda x: int(x, 0)); c.add_argument('--table', type=lambda x: int(x, 0), default=0x900)
     c.add_argument('--k1-target-all', action='store_true'); c.add_argument('--mcu-fence', action='store_true')
     p = sp.add_parser('plan'); p.add_argument('--usc', default=DEF_USC); p.add_argument('dir')
+    p.add_argument('--ios-heap', help='codeheap.bin of an iOS CDM capture: add the iOS-tail jobs first')
     s = sp.add_parser('show'); s.add_argument('mem'); s.add_argument('--job')
     d = sp.add_parser('dump'); d.add_argument('job')
     a = ap.parse_args()
@@ -161,7 +195,10 @@ def main():
         os.makedirs(a.dir, exist_ok=True)
         pages = 1
         with open(os.path.join(a.dir, 'list'), 'w') as f:
-            for name, j, why in plan(usc):
+            jobs = plan(usc)
+            if a.ios_heap:
+                jobs = plan_ios(usc, open(a.ios_heap, 'rb').read()) + jobs
+            for name, j, why in jobs:
                 open(os.path.join(a.dir, name + '.bin'), 'wb').write(j.bytes())
                 pages = max(pages, (j.heap_end() + 0xfff) // 0x1000)
                 f.write('%s\t%s\n' % (name, why))

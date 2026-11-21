@@ -1618,3 +1618,31 @@ streams and window. Host: `tools/gpulinux/g4pjob.py` (build/plan/show), `g4psess
 cycle per job in one Linux boot). The 8 C7 variants planned are listed in `GPU-SESSIONS.md` §2; the job images reproduce
 C7's heap and stream word for word (checked with `g4pjob.py dump`). Builds with W=1, no warnings; not run on the
 device yet.
+
+### 8.45 iOS: the complete compute control stream of one dispatch, with a flush kernel and a fence (2026-11-22) [C]
+iOS session (checkra1n, SpringBoard user space only, `tools/gpuios/gpucdmcap.py --const 0x1234`; dumps in
+`var/gpu-cap/cdm-20261122-002035/`, not in git). Code heap = one 64 KB rw- range; **heap offset = PDS/USC offset**
+(the kernel's slot at heap `0x1bc0` is referenced as code `0x1cc0` / `0x1d40` by the stream). The stream itself is
+a separate range (`0x104ea0000`), 5 kernel blocks of 7 words + `STREAM_TERMINATE`:
+
+| # | KERNEL0 | KERNEL1 | KERNEL2 (code) | KERNEL8 | program |
+|---|---|---|---|---|---|
+| 1 | `0x00040008` (common 1, pds data 2) | `0x14042` (data 0x14040, common_shared) | `0x1cc0` | `0x40000000` | our loader: `doutd const[0].64, const[4]`; `doutd const[1].64, const[6]` (end) |
+| 2 | `0x00002106` (unified **2**, temps 1, data 1, any) | `0x1dc0` (sd_type **none**) | `0x1d40` | `0x40000000` | our kick: `c2c00002; halt; doutw temp0 → vi0; doutu (cc, end) {0x1bc0, 0x10}` |
+| 3 | `0x00040008` | `0x190a` (data 0x1900, sd_type USC, common_shared) | `0x1880` | `0x40000000` | `doutd` from `0x1_0000_0000` (12 dwords), then doutu USC `0x1300` (a longer program, stores 1.0 constants) |
+| 4 | `0x00000004` (PDS only, data 1) | `0xfca` (data 0xfc0, USC, common_shared) | `0xf40` | `0x40000000` | `c2c00002; halt; doutu (cc, end) {0xe80, 0x10}`: USC at `0xe80` = **one instruction** `01 40 01 00 c0 00` |
+| 5 | `0x00000007` (**fence**, data 1, any) | `0x54` (data 0x50, sd_type PDS) | `0x40` | `0x40000000` | `c2c00002; halt; doutc; halt` |
+
+Corrections and consequences:
+- 8.43 was wrong that a dispatch's stream ends with loader + kick + terminate. Blocks 3–5 come from code outside
+  `dispatchThreadgroups:`/`endEncoding` (the command-buffer end path, not yet located statically). iOS **does** end a
+  compute command with a fence kernel. Before it, it runs a one-instruction USC program, most likely the USC-side
+  flush/fence emit that the CDM fence waits for. That fits both Linux results: our store stays in a cache with no
+  such program (8.42), and Mesa's fence kernel with no USC fence emitted ahead of it waits forever (8.42, `c7_fence`).
+- KERNEL8 is `0x40000000` (max instances field 8) on every block, not `1 << 27`; the kick has unified size 2 and no
+  sd_type. iOS's fence block has no `usc_common_shared` and a 4-instruction program (Mesa's has 5).
+- PDS `doutu` with bit 27 (`cc`) after a `c2c00002` guard: the kick only fires on the predicated lane.
+
+Linux jobs built from this (`g4pjob.py plan --ios-heap …/codeheap.bin`: iOS bytes copied from the capture at build
+time): `ios-tail` (C7 + blocks 4 + 5), `ios-flush` (+ 4 only), `ios-fence` (+ 5 only), `ios-tail-k8`, `ios-tail-words`
+(iOS's KERNEL0/1/8 words), `ios-tail-p2`, `ios-tail-25d`. Block 3 is left out for now: it DMAs from an iOS GPU VA.
