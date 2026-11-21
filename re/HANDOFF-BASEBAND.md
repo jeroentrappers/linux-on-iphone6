@@ -65,3 +65,8 @@ ModemManager/libqmi integration, SMS (WMS on its own QMUX channel on iOS), voice
 - iOS collection (jailbroken via `sudo dl/checkra1n -c`, SSH on usbmux port 44 via `inetcat`): `bin/bbcollect`.
 - Pin semantics (ADT flags: bit 8 = active-high, low byte = default 1 output / 0 input): bb_rst 114 is only
   ever driven low or left as input; radio_on 128 is a power-key style low pulse; reset_det 126 low = in reset.
+
+## Note 2026-11-21: periodic modem resets
+One overnight boot (2026-11-20 22:25 → 11-21 09:21): stable for 73 min, then `modem: lost (reset_det low …)` 68 times,
+every ~7.5-15 min, each recovered by celld in ~28 s. Cause unknown; gnssd (GPS, idle PDS client on if 5) was running.
+Details and test plan: `re/GPS.md` §10, `re/HANDOFF-GPS.md` open item 1.

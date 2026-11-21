@@ -54,7 +54,8 @@ in C on LVGL.
 | s2idle suspend | 🚧 | Enters and resumes (timer/button wake) in tests. Not used automatically; small power gain so far. |
 | Headphone codec (CS42L67) | 🚧 | Driver does mic capture. Headphone-jack playback is untested. |
 | GPU (PowerVR) | ❌ | Research only. All rendering is in software. |
-| Baseband / cellular | ❌ | Research only (Qualcomm modem on HSIC). No calls, SMS or data. |
+| Baseband / cellular | ✅ | Qualcomm MDM9625 on HSIC, firmware loaded over Sahara by Linux. SIM, network registration, calls (MCA3 voice PCM), SMS and mobile data (LTE). Firmware and EFS from your own iOS. |
+| GPS | 🚧 | The GNSS receiver is inside the Qualcomm modem; `tools/gnssd` runs it over QMI PDS and Orchard's GPS app shows satellites and signal live. Time assistance works; XTRA (predicted orbits) only with an older file. No fix yet (window tests only). See `re/GPS.md`. |
 | NFC | 🚧 | Chip powers up and answers NCI; its firmware refuses reader/poll mode. Not usable. |
 | Orchard apps | ✅ | Shell and apps run on hardware; see [Orchard](#orchard). |
 
@@ -470,7 +471,7 @@ hidden.
 - Wake on charger plug-in is not working yet.
 - The flash driver is upstream WIP; it cannot be unloaded, so the
   read-only vs. writable choice is fixed for each boot.
-- NFC, cellular and headphone playback do not work.
+- NFC, GPS and headphone playback do not work.
 - **Not all patches are upstream-ready.** Some kernel patch subjects are marked
   `LOCAL`, `WIP` or are debug-only (for example `0062 … tsl2583: LOCAL:
   ignore_chip_id`, `0112`/`0113 … ISP … test module (WIP …)`, `0053`/`0056 …
