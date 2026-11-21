@@ -8,6 +8,9 @@ the driver sets MiscACG, powers up and logs the core ID. **M3 reached** (BRINGUP
 without shared structures). **M4 reached** (BRINGUP 8.26): with the iOS 12 shared structures the firmware posts the alive event and logs
 "META FW started!". Next: M5 (rings, first command).
 
+**Full-stack target design (Vulkan/GL/CL, UAPI, compiler, RE plan, Rust): re/GPU-STACK-DESIGN.md.** This file keeps
+the milestone record and the safety rules.
+
 ## 1. What decides the shape
 
 | fact | consequence |
