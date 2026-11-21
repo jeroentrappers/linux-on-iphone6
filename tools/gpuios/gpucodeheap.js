@@ -102,6 +102,25 @@ rpc.exports = {
 		}
 	},
 	find() { return find(); },
+	/* every 4-byte-aligned occurrence of a u32 in this process's small rw- anonymous ranges, with context */
+	scan32(value, ctx) {
+		const pat = [0, 8, 16, 24].map(sh => ('0' + ((value >>> sh) & 0xff).toString(16)).slice(-2)).join(' ');
+		const out = [];
+		for (const r of Process.enumerateRanges({ protection: 'rw-', coalesce: false })) {
+			if (r.file || r.size > 0x1000000) continue;
+			let hits;
+			try { hits = Memory.scanSync(r.base, r.size, pat); } catch (e) { continue; }
+			for (const h of hits) {
+				if (h.address.and(3).toInt32() !== 0) continue;
+				const lo = h.address.sub(ctx).compare(r.base) < 0 ? r.base : h.address.sub(ctx);
+				const hi = h.address.add(ctx).compare(r.base.add(r.size)) > 0 ? r.base.add(r.size) : h.address.add(ctx);
+				out.push({ addr: h.address.toString(), range: r.base.toString(), start: lo.toString(),
+					   bytes: Array.from(new Uint8Array(lo.readByteArray(hi.sub(lo).toInt32()))) });
+				if (out.length >= 32) return out;
+			}
+		}
+		return out;
+	},
 	dump(base, len) {
 		const b = ptr(base);
 		/* only inside a range this process has mapped readable */
