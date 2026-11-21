@@ -76,3 +76,4 @@ identifies itself under Linux".
 DT: `arch/arm64/boot/dts/apple/t7000.dtsi` node `gpu@201000000`, `status = "disabled"` until M1 works.
 
 - 2026-11-21: **M5 reached** — an empty CDM compute job completes on Linux (stamp, event type 1, IRQ; GPU-BRINGUP 8.38).
+- 2026-11-21: **M6a** — a 1x1x1 compute kernel (PDS-only) stores 0x1234 to GPU memory on Linux (GPU-BRINGUP 8.39); RGX 0x480 is the CDM control stream base.

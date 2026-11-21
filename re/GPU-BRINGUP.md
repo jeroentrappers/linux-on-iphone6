@@ -1494,3 +1494,24 @@ What an empty CDM job needs on this core (all host-built; values from the iOS ca
    `0x3_0000_0000`, PDS1 `0x20100003` (8.36);
 5. stamp record `cmd+0x260..+0x26c` (8.34).
 Next: M6, a 1x1x1 kernel that stores a word (a COMPUTE_KERNEL block, PDS data/code + USC binary).
+
+### 8.39 M6a: a compute kernel writes memory (PDS only, no USC) (2026-11-21) [C]
+**Correction to GPU-FIRST-JOB §3.2 and 8.35–8.38:** `RGX 0x0480` (from `cmd+0x78`, tagged [G] "context state base") is
+the **CDM control stream base on this core**: with the stream at `0x498` (`cmd+0x68`) unmapped, a job whose `0x480`
+buffer holds a STREAM_TERMINATE completes without any fault (`0x498` is never fetched). So 8.37's "resume buffer" is
+simply the control stream, and the zeroed-buffer faults were a zero COMPUTE_KERNEL block. iOS fits: `cmd+0x78 =
+0x1002a4000` with the stream end pointer `0x1002a408c` (`cmd+0x21c`); what `0x498`/`cmd+0x68` holds on iOS
+(`0x1002b6010`) is still open.
+
+C5 (`echo 5 > cl`): the `0x480` stream = `KERNEL0 = 0x106` (pds temps 1, pds data 1 × 16 B, usc target any),
+`KERNEL1` = PDS data offset, `KERNEL2` = PDS code offset, `KERNEL3..5 = 0` (1 × 1 × 1), `KERNEL8 = 0`, then
+`STREAM_TERMINATE` (Mesa `cdm.xml`, `pvr_compute_generate_control_stream`). PDS program (Mesa
+`pvr_rogue_pds_encode.h`): `d18048d0` limm temp0, #0x1234; `d0800000` st const64[0]; `d1000000` wdf; `d3000000` halt;
+data = the ST descriptor (dword address << 2, count 1 at bit 40, source temp 0, write-through).
+- Destination in heap 6 (`0xe1c0252010`): BIF fault `0x36e21c0252000` = **write**, MCU/PDSRW, `0x21c0252000` — the
+  PDS ST address is 36 dword bits = **38-bit byte address**; the firmware heaps (`0xe1…`) are out of its reach.
+- Destination in the PDS page (`0x3_0000_0800`): **the word reads `0x00001234`**, stamp `0x5a5a0001` after 260 µs,
+  event type 1, no fault; `PERF_COMPUTE_CYCLE` 0x10e–0x123 (empty job 0x7c). Reproduced twice (fresh firmware boot each).
+
+First GPU-written memory under Linux. Next (M6): a USC kernel — the PDS program kicks a USC task (DOUTU) that stores
+the word; needs a USC binary for this core.
