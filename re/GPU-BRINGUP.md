@@ -1577,3 +1577,35 @@ in git, like the firmware).
   dispatch from SpringBoard's memory (user space: Metal builds it; find it by the kernel words that reference the
   captured slot's kick data), with its per-dispatch PDS data, to copy the kernel sequence, the fence/flush handling and
   the shared-register loading exactly.
+
+### 8.43 Offline: how Metal builds a compute dispatch (AGXMetalA8) and what the firmware does with `cmd+0x25d` (2026-11-21) [C]
+Static reading of AGXMetalA8 (iOS 12.5.8 dyld cache, `-[AGXA8ComputeContext …]` → C++ encoder) and the firmware
+listing (`minimdis`). No device run.
+- **One dispatch = exactly two CDM kernel blocks, no fence kernel.** `dispatchThreadgroups:` → emitter
+  `0x1a170afd0` reserves `0x38` bytes (2 × 7 words) in the stream (`0x1a170bafc`; on overflow it chains with a
+  `0x40000000 | addr` link word) and the block writer `0x1a16ed908` fills them. `endEncoding` →
+  `0x1a170bc48` appends only `STREAM_TERMINATE` (`0x80000000`). The `dispatchWaitFlush`, `dispatchFlushInvalidate`,
+  `dispatchFlushOnly`, `dispatchInvalidateOnly` and `dispatchFenceOnly` methods are **empty (`ret`) on A8**. So iOS does
+  not make stores visible from the control stream: our C7 stream shape (loader + kick) is the right one, and
+  Mesa's fence kernel (which hangs here, 8.42) is not what iOS does.
+- **Block words come from the pipeline object**, precomputed by Apple's compiler and driver:
+  - block 1 (shared-register loader): KERNEL0 = pipeline `+1668`; KERNEL1 = per-dispatch PDS data address (allocated
+    from the encoder's data heap, encoder `+160/+184`) | pipeline `+1672` low 4 bits (sd_type, common_shared);
+    KERNEL2..5 = pipeline `+0x68c..+0x69b`; KERNEL8 = pipeline `+1692`;
+  - block 2 (kick): KERNEL0 = (pipeline `+1696` & `0xf803ffff`) | usc_common_size from the threadgroup-memory length
+    (`(len + 63) / 64` at bit 18); KERNEL1/2 = u64 pipeline `+0x6a4`; KERNEL3..5 = threadgroups − 1; KERNEL8 =
+    max instances << 27 | (tg dim A − 1) << 18 | (tg dim B − 1) << 9 | (tg dim C − 1). For a 1 × 1 × 1 group
+    max instances = 1, as C7 uses.
+  So iOS's exact KERNEL0 values (temps, unified/common sizes, usc target) are still unknown and come with the
+  session capture (re/GPU-SESSIONS.md, compute cases): the stream and its PDS data are in SpringBoard memory.
+- **`cmd+0x25d` (iOS 1, ours 0)**: the kernel copies it from byte `+0x98` of the user command (`0x…84edf78`), which
+  AGXMetalA8 ORs per dispatch from pipeline byte `+168` (`0x1a170b2b8`); `+0x99` ← pipeline `+1950`. It reaches CDM
+  kick record word 10 and finish record word 5 (GPU-FIRST-JOB §4), but **neither firmware handler reads it**: the kick
+  handler `fw:0x1001b130` uses args 0–5, 8 and 11; the finish handler `fw:0x1001b31c` uses args 0–3 and 6–8. Unlikely
+  to be the missing flush in this firmware. It costs nothing to set as iOS does in the next Linux session.
+- Encoder bookkeeping that may matter: per dispatch the emitter ORs pipeline resource masks into encoder
+  `+5708/+5712` and sets encoder `+5716` bits 0/1 (`0x1a170b240..0x1a170b2a4`), consumed when the command buffer is
+  submitted (fields of the user→kernel command, which the session's IOConnect log records).
+- Remaining M6 candidates, in order: (1) iOS's real KERNEL0/KERNEL8 and loader data (capture); (2) a field of the
+  user→kernel compute command (IOConnect log) that selects an end-of-job cache flush in the firmware; (3) the
+  `st.writeback` store actually needs a USC-side `wdf`/fence in the shader, which Apple's binary has, so likely not.
