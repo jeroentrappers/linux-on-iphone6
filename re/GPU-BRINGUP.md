@@ -1431,3 +1431,27 @@ Three Linux runs, each a fresh firmware boot, CDM registers read after the job (
 - Next (C4): map a PDS page at GPU VA `0x3_0000_0000` in context 0, put a fence-terminate program there (Mesa
   encoding), set `+0x70`/`+0x18` as iOS, keep `+0x78`. Open: whether the firmware sets `PDS_EXEC_BASE` from a
   config field or a constant.
+
+### 8.36 C4: context-state buffer + fence-terminate PDS; the CDM hangs on a program at PDS offset 0 (2026-11-21) [C]
+C4 = C3 + `cmd+0x78` (zeroed context-state buffer) + one page mapped before boot at GPU VA `0x3_0000_0000` (a second
+PC/PD/PT window, `g4p_mmu_map_page`) holding Mesa's fence-terminate program at `+0x100` (data `+0x200`), `cmd+0x70` =
+`0x0000020000000100`, `cmd+0x18 = 0x20100003`.
+- **iOS uses the same program.** AGXMetalA8 `__const 0x1a171e350` = `c1100001 db000000 c1080001 f0000005`; the copy at
+  `0x1a16937a8` appends `w27 = 0xd3000000` (halt, `0x1a16935dc`): byte-identical to Mesa's
+  `pvr_pds_generate_fence_terminate_program` (encoded with `pvr_rogue_pds_encode.h`).
+- The capture (8.31) shows iOS's other non-zero CDM fields: `+0x224/+0x228/+0x22c` = code `0xdc0`, data `0x14000`,
+  PDS1 `0x28800005` (fresh-kick `CDM_CONTEXT_PDS0/1`), `+0x244/+0x248/+0x24c` = `0xa80`, `0x14020`, `0x00900004`
+  (resume path), `+0x1f4..+0x213` = four u64 `0x1002b0000 + 4i`, `+0x25c..+0x25e` = `00 01 00` (desc+0x151 = 1).
+
+| run | change | fault | outcome |
+|---|---|---|---|
+| C4 `c4_prog=0` (Mesa program) | | none | CDM busy 1 s (`PERF_COMPUTE_CYCLE` ~0x161e0000), no COMPUTE_FINISHED, op 0x101 waits on DM flag bit 2, firmware restart event (`+0x28 = 0x1001c0f0`) |
+| `c4_prog=1` (doutc; halt) | | none | same |
+| test A: `c3_var=1` | stream base unmapped | **none** | same: the CDM never fetches the stream |
+| test B: `c4_prog=2` | terminate code on an unmapped page | **none** | same: the terminate program is never reached |
+| test C: `c4_prog=3` | halt at PDS offset 0 | none | same |
+| test D: `c4_prog=4` | page at `+0x1000`, offset 0 unmapped | **PDSRW read `0x3_0000_0000`** (as 8.35 var 2) | same |
+
+So before it fetches the stream the CDM sends a PDS task whose **data segment is at PDS offset 0**: with the page mapped
+it ran from zeros and hung; a halt there does not help (it is not just a code fetch). The zero `CDM_CONTEXT_PDS0`
+(`0x4a8`, from `cmd+0x224`) is the candidate; iOS fills it with a real program (store/load, code `0xdc0`).
