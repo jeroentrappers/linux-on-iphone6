@@ -1455,3 +1455,12 @@ PC/PD/PT window, `g4p_mmu_map_page`) holding Mesa's fence-terminate program at `
 So before it fetches the stream the CDM sends a PDS task whose **data segment is at PDS offset 0**: with the page mapped
 it ran from zeros and hung; a halt there does not help (it is not just a code fetch). The zero `CDM_CONTEXT_PDS0`
 (`0x4a8`, from `cmd+0x224`) is the candidate; iOS fills it with a real program (store/load, code `0xdc0`).
+- **Test E** (`c4_prog=4 c4_ctx=1`): `cmd+0x224/+0x22c` → `0x4a8 = 0x0000140000001300`, `0x4b0 = 0x28000003` (a halt
+  program in the page), offset 0 unmapped: **the PDSRW read at `0x3_0000_0000` stays**. So the offset-0 task is not
+  `CDM_CONTEXT_PDS0`. The firmware writes neither `CDM_CONTEXT_LOAD_PDS0/1` (`0x4d8/0x4e0`) nor other CDM program
+  registers (its only `+#1240` access is not RGX; the resume path reuses `0x4a8/0x4b0` with a `0x490` pulse). Open:
+  which register (or PDS-global state) points at PDS offset 0, and what iOS keeps there.
+- AGXMetalA8 contains its own PDS program generator (`0x1a1718000..0x1a171a000`, constants `0x1a171e2e0..0x1a171e3d0`:
+  `d1880000 d18c0000 c1100001 db000000`, `0xd1800000|…`, `0xd8000000|…`, `0xfc000002|…`, halt) — Apple's counterpart of
+  Mesa `pvr_pds.c`, stripped. The kernelcache has no symbol table either (`gPhysBase`/`gVirtBase` not exported), so a
+  safe iOS GPU-memory read still needs `phystokv` located by pattern first (memory rule, 8.32).
