@@ -1,6 +1,7 @@
 #!/bin/sh
 # g4prun.sh DIR - on the phone (Linux): run the apple-g4p job set in DIR, one GPU power cycle per job.
-# DIR (from tools/gpulinux/g4psession): apple-g4p.ko, list (name<TAB>why), NAME.bin job images, heap_pages, fw/
+# DIR (from tools/gpulinux/g4psession): apple-g4p.ko, list (name<TAB>why), NAME.bin job images, heap_pages,
+# optional modparams (extra insmod parameters, e.g. mcu_fence_va=0x300003c00), fw/
 # (the user's own firmware + C7 USC capture, copied to /lib/firmware). Results: DIR/out/NAME.{ret,mem,status,dmesg}.
 # Every job ends with the GPU powered off; the loop stops at the first failed boot or if the GPU stays powered.
 dir=${1:-/tmp/g4p}; out=$dir/out; D=/sys/kernel/debug/apple-g4p
@@ -12,7 +13,7 @@ if [ -d $D ]; then
 	echo 0 > $D/power
 	rmmod apple_g4p || { echo "rmmod failed"; exit 1; }
 fi
-insmod $dir/apple-g4p.ko experimental=1 heap_pages=$(cat $dir/heap_pages) || { echo "insmod failed"; exit 1; }
+insmod $dir/apple-g4p.ko experimental=1 heap_pages=$(cat $dir/heap_pages) $(cat $dir/modparams 2>/dev/null) || { echo "insmod failed"; exit 1; }
 off() { echo 0 > $D/power; [ "$(cat $D/power)" = 0 ] || { echo "GPU still powered: stop"; exit 1; }; }
 run() {	# name, cl value
 	dmesg -c > /dev/null

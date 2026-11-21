@@ -10,6 +10,7 @@ if [ "$1" = --jobs ]; then cp "$2"/* $S/g4p/; else
 	H=$(ls -d $P/var/gpu-cap/cdm-*/codeheap.bin 2>/dev/null | tail -1)	# the newest iOS CDM capture (8.45)
 	python3 $P/tools/gpulinux/g4pjob.py plan ${H:+--ios-heap $H} $S/g4p > /dev/null
 fi
+[ -n "$G4P_MODPARAMS" ] && echo "$G4P_MODPARAMS" > $S/g4p/modparams	# e.g. G4P_MODPARAMS=mcu_fence_va=0x300003c00
 cp $P/hoolock-linux/drivers/gpu/drm/apple-g4p/apple-g4p.ko $P/tools/gpulinux/g4prun.sh $S/g4p/
 cp $P/var/agxfw/payload.ldr $S/g4p/fw/agx-g4p-b0.ldr
 cp $P/var/agxfw/usc-store-c7.bin $S/g4p/fw/agx-g4p-c7-usc.bin

@@ -1664,3 +1664,27 @@ Same iOS session, continued:
   one connection, then selector 1 with a 32-byte input on another).
 - Tool fixes on the way: Frida 17 API (`ptr.writeByteArray`), region bases keyed in hex (snapshots compared
   nothing before), slot finder independent of the temps word.
+
+### 8.46 Linux: the iOS per-dispatch tail on C7, and the MCU fence buffer (2026-11-22) [C]
+One Linux boot (kernel #9), `tools/gpulinux/g4psession`, module reloaded between sets (no DFU restart); results in
+`var/gpu-lin/session-20261122-*` (not in git). 18 jobs per set, one GPU power cycle each, GPU off after every job.
+- C8 harness: `c7-replica` behaves exactly like `echo 7` (completes, no fault, no store). All C7 variants (cmd+0x25d,
+  buffer on its own page / page 1, kick target, doutu temps, `MCU_FENCE` from the host) complete with no store.
+- iOS's tail on C7: every job with the fence kernel (block 5) **hangs** — `ios-tail3` (blocks 3–5), `ios-tail`,
+  `ios-fence`, the KERNEL-word and placement variants — GPU busy (`PERF_COMPUTE_CYCLE` ~`0x15e8_0000`,
+  `SIDEKICK_IDLE 0x7a`), no fault. `ios-flush` (block 4, the one-instruction USC program, no fence) completes; no
+  store. iOS's PDS guard `c2c00002` = `bra !if1, +2` (setc keep): only the coefficient-sync task halts, so block 4's
+  USC program does run.
+- **MCU fence buffer:** the firmware programs `RGX_CR_MCU_FENCE` itself at every kick (fw `0x10021924`):
+  `(addr & ~31) | DM bits` and `0x1720 |= 0x20`, with `addr` = the u64 at `[[A1GbP+116]] + 8`, copied at boot
+  (fw `0x10000abc` → `0x10022bfc`) from **list A #6** (`root A +0x474`; GPU-FW-INIT §2.4: `+0x8` = GPU VA of
+  `accel[0x1b50]`, a small zeroed heap-4 buffer; also config `+0x4a8`). Our driver left it 0, so the firmware wrote
+  `MCU_FENCE = 0`. New module parameter `mcu_fence_va` (patch 0175): with `0x300003c00` the firmware programs
+  `MCU_FENCE = 0x203_0000_3c00` (DM 2 = compute) at the kick, but the fence still hangs and the fence page stays 0.
+- Window PTE flags (`heap_pte`: SLC bypass / cache-coherent / SLC cached): no difference.
+- Firmware globals can now be read back from host memory: `c8mem` appends the image (`0x40000`), list A (`0x80000`)
+  and list B (`0xc0000`); `A1GbP = 0x10018540` → image offset `0x1000 + (fwaddr − 0x10000000)`.
+
+Open (research next, offline): list A #6 `+0x0` (`accel[0x1b40]`, the other heap-4 buffer, a "BRN44455" mapping
+seeded by the kernel) is still 0; whether the A8 USC needs it for stores/fences is the next static question
+(AGX `createBRN44455Mapping`, and the USC programs of block 3/4 decoded with the new 470-kernel corpus).
