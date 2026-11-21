@@ -86,6 +86,17 @@ Checklist:
 4. `tools/gpulinux/g4psession`. Each job is a firmware boot (alive in 10–20 ms) plus at most its timeout (1 s).
 5. When one job set's results suggest the next, run `g4psession --jobs DIR` again in the same boot.
 
+Jobs from the iOS capture (8.45), run first when `var/gpu-cap/cdm-*/codeheap.bin` exists:
+
+| job | change against C7 | question |
+|---|---|---|
+| ios-tail3 | + iOS's per-dispatch tail, blocks 3, 4, 5 (block 3 DMA from a zero page) | does the store become visible? |
+| ios-tail3-words | + iOS's KERNEL0/1/8 words for the dispatch | the same, closest to iOS |
+| ios-tail | + blocks 4 (flush USC) and 5 (fence) | is block 3 needed? |
+| ios-flush | + block 4 only | is the fence needed? |
+| ios-fence | + block 5 only | does the fence alone still hang (8.42)? |
+| ios-tail-k8, ios-tail-words, ios-tail-p2, ios-tail-25d | word, placement and `cmd+0x25d` variants of ios-tail | |
+
 Planned job set (offline-decidable, before the iOS capture):
 
 | job | change against C7 | question |

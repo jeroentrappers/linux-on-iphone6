@@ -152,7 +152,41 @@ def step_corpus():
             say('corpus', i, '/', len(cases), name, '%.0fs' % (time.time() - t0),
                 'slots', len(rec.get('slots', [])), rec.get('exception', '')[:80])
 
-steps = {'info': step_info, 'compute': step_compute, 'render': step_render, 'tex': step_tex, 'corpus': step_corpus}
+# ---------- pipeline words of every corpus kernel + one dump of all code-heap regions (8.45) ----------
+def step_pipes():
+    path = os.path.join(out, 'pipes.jsonl')
+    have = set()
+    if os.path.exists(path):
+        for line in open(path):
+            have.add(json.loads(line)['name'])
+    f = open(path, 'a')
+    cases = [(n, s) for n, s in gpucorpus.compute_cases()] + [(n, s) for n, s, m in gpucorpus.corpus()]
+    for i, (name, spec) in enumerate(cases):
+        if name in have:
+            continue
+        rec = {'name': name}
+        try:
+            l = L()
+            rec['result'] = l.runk(spec)
+            rec['pipes'] = [l.pipeinfo(spec['src'], d['fn']) for d in sorted({d['fn']: d for p in spec['passes'] for d in p}.values(), key=lambda d: d['fn'])]
+        except Exception as e:
+            rec['exception'] = str(e)
+            if 'detached' in str(e) or 'destroyed' in str(e) or isinstance(e, frida.TransportError):
+                S['L'] = None; time.sleep(10)
+        f.write(json.dumps(rec) + '\n'); f.flush()
+        if i % 50 == 0:
+            say('pipes', i, '/', len(cases), name, rec.get('exception', '')[:80])
+    d = os.path.join(out, 'heap'); os.makedirs(d, exist_ok=True)
+    l = L(); n = 0
+    for r in l.tagged(0x1000000):
+        if not (r['prot'] & 2) or r['size'] > 0x400000:
+            continue
+        b = l.dump(r['base'], r['size'])
+        if b'\x02\x00\xc0\xc2' in b or b'\x03\x00\xc0\xc2' in b:
+            open(os.path.join(d, '%s-%x.bin' % (r['base'], r['size'])), 'wb').write(b); n += 1
+    say('pipes: dumped', n, 'code-heap regions')
+
+steps = {'pipes': step_pipes, 'info': step_info, 'compute': step_compute, 'render': step_render, 'tex': step_tex, 'corpus': step_corpus}
 for st in a.steps.split(','):
     say('### step', st)
     try:

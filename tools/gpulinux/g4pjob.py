@@ -107,10 +107,18 @@ def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, 
 # whose PDS program is "c2c00002; halt; doutc; halt" (0x40, data 0x50). Offsets as iOS's (they don't collide with C7).
 IOS_K8 = 0x40000000
 
-def ios_tail(heap, flush=True, fence=True, k8=IOS_K8, fence_k1=0x54):
-    """heap = iOS code heap bytes (PDS offset 0 = heap offset 0); returns a tail(j) for c7()"""
+def ios_tail(heap, flush=True, fence=True, k8=IOS_K8, fence_k1=0x54, block3=False, dma_src=0x300003000):
+    """heap = iOS code heap bytes (PDS offset 0 = heap offset 0); returns a tail(j) for c7().
+    block3: iOS's first tail kernel too (8.45): PDS 0x1880 = doutd 12 dwords -> common store, doutu USC 0x1300
+    (1234 bytes); its DMA source is a GPU-only iOS buffer at 0x1_0000_0000, replaced by dma_src (a zero page)."""
     def tail(j):
         w = []
+        if block3:
+            d = bytearray(heap[0x1900:0x1920])
+            d[0:8] = struct.pack('<Q', dma_src)
+            j.heap(0x1300, heap[0x1300:0x17d2]).heap(0x1880, heap[0x1880:0x1890]).heap(0x1900, bytes(d))
+            j.heap(dma_src - PDS_VA, bytes(0x40))
+            w += [0x40008, 0x1900 | 0xa, 0x1880, 0, 0, 0, k8]
         if flush:
             j.heap(0xe80, heap[0xe80:0xec0]).heap(0xf40, heap[0xf40:0xf50]).heap(0xfc0, heap[0xfc0:0xfd0])
             w += [0x4, 0xfc0 | 0xa, 0xf40, 0, 0, 0, k8]
@@ -122,6 +130,9 @@ def ios_tail(heap, flush=True, fence=True, k8=IOS_K8, fence_k1=0x54):
 
 def plan_ios(usc, heap):
     P = []
+    P.append(('ios-tail3', c7(usc, tail=ios_tail(heap, block3=True)), 'C7 + iOS\'s whole per-dispatch tail (blocks 3, 4, 5; block 3 DMA from a zero page)'))
+    P.append(('ios-tail3-words', c7(usc, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500, tail=ios_tail(heap, block3=True)),
+              'ios-tail3 with iOS\'s dispatch words (KERNEL8 0x40000000, kick KERNEL0 0x2106, sd_type none)'))
     P.append(('ios-tail', c7(usc, tail=ios_tail(heap)), 'C7 + iOS flush USC kernel + iOS fence kernel'))
     P.append(('ios-flush', c7(usc, tail=ios_tail(heap, fence=False)), 'C7 + iOS flush USC kernel only'))
     P.append(('ios-fence', c7(usc, tail=ios_tail(heap, flush=False)), 'C7 + iOS fence kernel only (expect the 8.42 hang?)'))

@@ -61,7 +61,7 @@ function regions() {
 		const base = a.readU64(), size = s.readU64();
 		if (info.add(48).readU32()) { depth = d.readU32() + 1; addr = base; continue; }	/* is_submap */
 		depth = d.readU32();
-		out.push({ base: base.toString(), size: size.toNumber(), prot: info.readS32(), maxprot: info.add(4).readS32(),
+		out.push({ base: '0x' + base.toString(16), size: size.toNumber(), prot: info.readS32(), maxprot: info.add(4).readS32(),
 			   tag: info.add(20).readU32(), share: info.add(47).readU8() });
 		addr = base.add(size);
 	}
@@ -86,22 +86,21 @@ function tagged(maxSize) {
 	return regions().filter(r => r.tag === t && (r.prot & 1) && r.size <= maxSize);
 }
 const seen = {};
+/* slots = 0x40-aligned offsets o whose kick data (o + 0x200) starts with exe offset o and ends with a doutw
+   control word that has LAST set; the temps word in between varies with the kernel (8.41, 8.45) */
 function newslots() {
 	const out = [];
-	for (const r of tagged(0x1000000)) {
-		let hits;
-		try { hits = Memory.scanSync(ptr(r.base), r.size, '10 00 00 00 00 00 00 80'); } catch (e) { continue; }
-		for (const h of hits) {
-			const o = h.address.sub(ptr(r.base)).toInt32() - 4;	/* kick data word 0 = slot offset */
-			if (o < 0x200 || (o & 0x3f)) continue;
-			const slot = ptr(r.base).add(o - 0x200);
-			const key = slot.toString();
+	for (const r of tagged(0x100000)) {
+		let b;
+		try { b = ptr(r.base).readByteArray(r.size); } catch (e) { continue; }
+		const w = new Uint32Array(b);
+		for (let o = 0x40; o + 0x280 <= r.size; o += 0x40) {
+			if (w[(o + 0x200) >> 2] !== o || !(w[(o + 0x208) >> 2] & 0x80000000)) continue;
+			const key = r.base + '+' + o.toString(16);
 			if (seen[key]) continue;
-			let b;
-			try { b = slot.readByteArray(0x280); } catch (e) { continue; }
-			const w0 = new Uint32Array(b, 0x200, 1)[0];
 			seen[key] = true;
-			out.push({ addr: key, region: r.base, off: o - 0x200, kick0: w0, bytes: hex(b) });
+			out.push({ addr: ptr(r.base).add(o).toString(), region: r.base, off: o, kick1: w[(o + 0x204) >> 2],
+				   bytes: hex(b.slice(o, o + 0x280)) });
 		}
 	}
 	return out;
@@ -401,7 +400,43 @@ function render(spec) {
 	});
 }
 
+
+/* ---------- pipeline object -> kick words (8.43: KERNEL1/2 of the kick = u64 at pipeline +0x6a4) ----------
+   The C++ pipeline may hang off the ObjC object, so the object and the blocks its first 0x100 pointer slots point
+   at are searched for {kick data, kick code} pairs that the code heap confirms (code starts c2c00002, data[2] has
+   the doutw LAST bit, data[0] = a USC offset in the heap). */
+function pipeinfo(src, name) {
+	/* 8.45: ObjC pipeline +0x30 -> C++ pipeline; +1668 loader KERNEL0, +1672 KERNEL1 flags, +0x68c loader code,
+	   +1692 KERNEL8, +1696 kick KERNEL0, +0x6a4 kick data, +0x6a8 kick code. Offsets are PDS/USC heap offsets;
+	   the heap is 64 KB chunks mapped separately in user space: the chunk holding the kick code is the 64 KB
+	   tagged region with a PDS guard (c2c0000x) at offset & 0xffff. USC and data are taken from that chunk. */
+	const p = cpipe(src, name);
+	const c = p.add(0x30).readPointer();
+	const w = new Uint32Array(c.add(1668).readByteArray(48));
+	const kdata = w[(0x6a4 - 1668) / 4], kcode = w[(0x6a8 - 1668) / 4], lcode = w[(0x68c - 1668) / 4];
+	const r = { pipe: p.toString(), words1668: Array.from(w) };
+	let chunk = null;
+	for (const t of tagged(0x10000)) {
+		if (t.size !== 0x10000 || !(t.prot & 2)) continue;
+		try {
+			if (((ptr(t.base).add(kcode & 0xffff).readU32() & 0xfffffff0) >>> 0) === 0xc2c00000) { chunk = t.base; break; }
+		} catch (e) {}
+	}
+	r.chunk = chunk;
+	if (!chunk) return r;
+	const cb = ptr(chunk), hi = kcode & ~0xffff;
+	const rd = (o, n) => ((o & ~0xffff) === hi) ? hex(cb.add(o & 0xffff).readByteArray(Math.min(n, 0x10000 - (o & 0xffff)))) : null;
+	r.loader_code = rd(lcode, 0x40);
+	r.kick_data = rd(kdata, 0x80);
+	r.kick_code = rd(kcode, 0x80);
+	const exe = cb.add(kdata & 0xffff).readU32();
+	r.usc_off = exe;
+	r.usc = rd(exe, 0x800);
+	return r;
+}
+
 rpc.exports = {
+	pipeinfo(src, name) { return pipeinfo(src, name); },
 	setup() {
 		Module.load('/System/Library/Frameworks/Metal.framework/Metal');
 		dev = must(new NativeFunction(ex('MTLCreateSystemDefaultDevice'), 'pointer', [])(), 'MTLCreateSystemDefaultDevice');

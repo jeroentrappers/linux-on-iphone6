@@ -6,7 +6,10 @@
 set -e
 P=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
 S=$P/var/gpu-lin/session-$(date +%Y%m%d-%H%M%S); mkdir -p $S/g4p/fw
-if [ "$1" = --jobs ]; then cp "$2"/* $S/g4p/; else python3 $P/tools/gpulinux/g4pjob.py plan $S/g4p > /dev/null; fi
+if [ "$1" = --jobs ]; then cp "$2"/* $S/g4p/; else
+	H=$(ls -d $P/var/gpu-cap/cdm-*/codeheap.bin 2>/dev/null | tail -1)	# the newest iOS CDM capture (8.45)
+	python3 $P/tools/gpulinux/g4pjob.py plan ${H:+--ios-heap $H} $S/g4p > /dev/null
+fi
 cp $P/hoolock-linux/drivers/gpu/drm/apple-g4p/apple-g4p.ko $P/tools/gpulinux/g4prun.sh $S/g4p/
 cp $P/var/agxfw/payload.ldr $S/g4p/fw/agx-g4p-b0.ldr
 cp $P/var/agxfw/usc-store-c7.bin $S/g4p/fw/agx-g4p-c7-usc.bin

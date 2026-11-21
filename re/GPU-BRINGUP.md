@@ -1645,4 +1645,22 @@ Corrections and consequences:
 
 Linux jobs built from this (`g4pjob.py plan --ios-heap …/codeheap.bin`: iOS bytes copied from the capture at build
 time): `ios-tail` (C7 + blocks 4 + 5), `ios-flush` (+ 4 only), `ios-fence` (+ 5 only), `ios-tail-k8`, `ios-tail-words`
-(iOS's KERNEL0/1/8 words), `ios-tail-p2`, `ios-tail-25d`. Block 3 is left out for now: it DMAs from an iOS GPU VA.
+(iOS's KERNEL0/1/8 words), `ios-tail-p2`, `ios-tail-25d`. Block 3 DMAs from an iOS GPU-only buffer (`0x1_0000_0000` is not mapped in SpringBoard: GPU VAs are not user
+VAs); the `ios-tail3*` jobs include it with the source pointed at a zero page in the heap window.
+
+Same iOS session, continued:
+- **The tail follows every dispatch.** Three dispatches in one encoder give [loader, kick, 3, 4, 5] × 3, then
+  `STREAM_TERMINATE` (stream `0x10bac8000`); so blocks 3–5 are the per-dispatch barrier that makes a dispatch's
+  stores visible before the next one, not an end-of-command-buffer step.
+- **Pipeline object:** ObjC `MTLComputePipelineState` `+0x30` → the C++ pipeline of 8.43. Its words at `+1668`:
+  loader KERNEL0 `0x40008`, flags `2`, loader code, 0, 0, 0, KERNEL8 `0x40000000`, kick KERNEL0 `0x2106`, kick data,
+  kick code (`gpusession.js pipeinfo`).
+- **Code heap layout:** 64 KB chunks at heap offsets `0x0`, `0x134000`, `0x148000`, … (`0x14000` apart), each mapped
+  separately in user space; `tools/gpuios/gpupipes.py` solves the chunk → user mapping from the kick-code guards.
+- **USC corpus (R2):** 470 kernels (14 compute cases + 456 corpus; 3 half `fast_*` aborted in Apple's compiler) with
+  pipeline words, PDS loader/kick code and data, the USC program (82–1600 bytes, median 324) and iOS's outputs:
+  `var/gpu-cap/session-20261122-002509/kernels.jsonl` (not in git). Also in that session: 14 compute, 14 render and
+  7 texture cases with changed pages, new regions and the IOConnect calls (a compute command buffer = selector 0 on
+  one connection, then selector 1 with a 32-byte input on another).
+- Tool fixes on the way: Frida 17 API (`ptr.writeByteArray`), region bases keyed in hex (snapshots compared
+  nothing before), slot finder independent of the temps word.
