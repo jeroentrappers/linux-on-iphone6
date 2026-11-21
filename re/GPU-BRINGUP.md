@@ -1609,3 +1609,12 @@ listing (`minimdis`). No device run.
 - Remaining M6 candidates, in order: (1) iOS's real KERNEL0/KERNEL8 and loader data (capture); (2) a field of the
   user→kernel compute command (IOConnect log) that selects an end-of-job cache flush in the firmware; (3) the
   `st.writeback` store actually needs a USC-side `wdf`/fence in the shader, which Apple's binary has, so likely not.
+
+### 8.44 Offline: C8, a data-driven job harness for the batched Linux session (2026-11-21) [C]
+Kernel patch 0174 (`4808d6497d5d`): `echo 8 > cl` runs a job image `/lib/firmware/agx-g4p-job.bin` (records for the
+code-heap window, CDM stream, command fields, allow-listed registers) on top of C7's wiring; `heap_pages` grows the
+PDS page into a window of up to 32 pages at `0x300000000`; `debugfs apple-g4p/c8mem` reads back command, stamps,
+streams and window. Host: `tools/gpulinux/g4pjob.py` (build/plan/show), `g4psession` + `g4prun.sh` (one GPU power
+cycle per job in one Linux boot). The 8 C7 variants planned are listed in `GPU-SESSIONS.md` §2; the job images reproduce
+C7's heap and stream word for word (checked with `g4pjob.py dump`). Builds with W=1, no warnings; not run on the
+device yet.

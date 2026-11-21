@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+# g4pjob.py - job images for the apple-g4p C8 harness (echo 8 > debugfs apple-g4p/cl) and readback decoding.
+# re/GPU-SESSIONS.md. The kernel side is g4p_c8_job() in drivers/gpu/drm/apple-g4p/g4p_boot.c.
+#
+#   g4pjob.py build SPEC.json -o JOB.bin        generic: records from a JSON spec (see below)
+#   g4pjob.py c7 [--usc FILE] [opts] -o JOB.bin the C7 job (8.41/8.42) as records, with the variant knobs
+#   g4pjob.py plan [--usc FILE] DIR             the planned job set for the next Linux session + DIR/list
+#   g4pjob.py show MEM.bin [--job JOB.bin]      decode a c8mem readback (stamps, timestamps, output, heap diff)
+#
+# Spec JSON: {"timeout_ms": 1000, "flags": 0, "records": [
+#   {"t": "heap", "off": 0x600, "file": "x.bin"} | {"t": "heap", "off": 0x900, "u32": [0x800, 3]} |
+#   {"t": "stream", "off": 0, "u32": [...]} | {"t": "cmd", "off": 0x25d, "hex": "01"} |
+#   {"t": "reg", "off": 0x1740, "u64": 0x...}]}   (numbers may be strings like "0x600")
+#
+# Apple-generated inputs (USC programs, iOS heaps) are read from var/ at build time and only end up in the job
+# images, which live under var/ too (gitignored): nothing Apple-made goes into git.
+import argparse, json, os, struct, sys
+
+MAGIC = 0x4a503447
+T = {'heap': 1, 'stream': 2, 'cmd': 3, 'reg': 4}
+TN = {v: k for k, v in T.items()}
+PDS_VA = 0x300000000
+HEAP_MEM = 0x10000	# c8mem layout: cmd 0x0, misc 0x1000, stream 0x2000, cdm 0x3000, heap window 0x10000
+STAMP = 0x5a5a0001
+here = os.path.dirname(os.path.abspath(__file__)); repo = os.path.dirname(os.path.dirname(here))
+DEF_USC = os.path.join(repo, 'var', 'agxfw', 'usc-store-c7.bin')
+
+num = lambda x: int(x, 0) if isinstance(x, str) else int(x)
+u32s = lambda ws: struct.pack('<%dI' % len(ws), *[w & 0xffffffff for w in ws])
+
+class Job:
+    def __init__(s, timeout_ms=1000, flags=0):
+        s.timeout_ms, s.flags, s.recs = timeout_ms, flags, []
+    def add(s, t, off, data):
+        s.recs.append((T[t], off, bytes(data))); return s
+    def heap(s, off, data): return s.add('heap', off, data)
+    def stream(s, ws, off=0): return s.add('stream', off, u32s(ws))
+    def cmd(s, off, data): return s.add('cmd', off, data)
+    def reg(s, r, v): return s.add('reg', r, struct.pack('<Q', v))
+    def bytes(s):
+        b = struct.pack('<4I', MAGIC, 1, s.flags, s.timeout_ms)
+        for t, off, d in s.recs:
+            if t == 3 and ((off < 0x1f0 and off + len(d) > 0x1e8) or (off < 0x270 and off + len(d) > 0x260)):
+                raise SystemExit('cmd record 0x%x+%d touches the harness fields' % (off, len(d)))
+            if t == 2 and off + len(d) > 0x700:
+                raise SystemExit('stream too long')
+            b += struct.pack('<3I', t, off, len(d)) + d + b'\0' * (-len(d) % 4)
+        return b
+    def heap_end(s):
+        return max([off + len(d) for t, off, d in s.recs if t == 1] + [0x1000])
+
+def parse(b):
+    m, v, flags, to = struct.unpack_from('<4I', b)
+    assert m == MAGIC and v == 1, 'not a G4PJ v1 image'
+    j, p = Job(to, flags), 16
+    while p < len(b):
+        t, off, n = struct.unpack_from('<3I', b, p); p += 12
+        j.recs.append((t, off, b[p:p + n])); p += n + (-n % 4)
+    return j
+
+def from_spec(spec, base):
+    j = Job(num(spec.get('timeout_ms', 1000)), num(spec.get('flags', 0)))
+    for r in spec['records']:
+        if 'file' in r:
+            d = open(os.path.join(base, r['file']), 'rb').read()
+        elif 'u32' in r:
+            d = u32s([num(x) for x in r['u32']])
+        elif 'u64' in r:
+            d = struct.pack('<Q', num(r['u64']))
+        else:
+            d = bytes.fromhex(r['hex'])
+        j.add(r['t'], num(r['off']), d)
+    return j
+
+# ---------- C7 as a C8 job (g4p_c7_stream, c7_mode 2) ----------
+def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, k1_hi=0x10, set25d=None,
+       mcu_fence=False, timeout_ms=1000):
+    """heap: K0 loader 0x300/0x380, K1 kick 0x400/0x500, USC 0x600, table word pair; stream: K0, K1, terminate.
+    table = the PDS-page offset loaded into every shared-register pair; 8.42: the shader uses sh14/sh15 as the
+    buffer address itself, so this is where the store should land (C7 c7_mode 2 puts {0x800, 3} there)."""
+    j = Job(timeout_ms)
+    k0c = [0xf0100001 + i * 0x10101 for i in range(8)] + [0xd3000000]
+    k0d = [0] * 24
+    for i in range(8):
+        k0d[2 * i], k0d[2 * i + 1] = table, 0x3	# sh14/15 (and every pair) = the buffer address
+        k0d[16 + i] = 0x10000000 | (2 * i) << 13 | 2 | (0x80000000 if i == 7 else 0)
+    j.heap(0x300, u32s(k0c)).heap(0x380, u32s(k0d))
+    j.heap(0x400, u32s([0xf0024001, 0xf4000002, 0xd3000000]))
+    j.heap(0x500, u32s([0x600, k1_hi, 0x80000000, 0]))	# doutu exe 0x600; hi word 0x10 as iOS (temps 2)
+    j.heap(0x600, usc)
+    j.heap(table, u32s([0x800, 0x3]))
+    k0 = 1 << 18 | 6 << 2 if k0_kernel0 is None else k0_kernel0
+    k1 = (1 << 12 | 1 << 8 | 1 << 2 | (0 if k1_target_all else 1 << 1)) if k1_kernel0 is None else k1_kernel0
+    j.stream([k0, 0x380 | 1 << 1, 0x300, 0, 0, 0, 1 << 27,
+              k1, 0x500 | 2 << 2, 0x400, 0, 0, 0, 1 << 27, 0x80000000])
+    if set25d is not None:
+        j.cmd(0x25d, bytes([set25d]))
+    if mcu_fence:
+        j.reg(0x1740, 2 << 40 | 0x300000f00)	# DM compute, a scratch line in the heap window
+    return j
+
+def plan(usc):
+    """the job set for one Linux session (re/GPU-SESSIONS.md L-session): every job is one power cycle"""
+    P = []
+    P.append(('c7-replica', c7(usc), 'harness check: must behave as echo 7 (completes, no fault, no store)'))
+    P.append(('c7-25d', c7(usc, set25d=1), 'cmd+0x25d = 1 as iOS sets it from the pipeline (8.43)'))
+    # same shader, sh14/15 pointing at other places: a separate page (heap_pages >= 3), a line-aligned
+    # address in page 0, and the misc-like page 1 offset 0
+    P.append(('c7-out-p2', c7(usc, table=0x2000), 'buffer address 0x300002000: own page, nothing else on it'))
+    P.append(('c7-out-p1-40', c7(usc, table=0x1040), 'buffer at 0x300001040'))
+    P.append(('c7-k1-all', c7(usc, k1_target_all=True), 'kick KERNEL0 usc target all (K0 already all)'))
+    P.append(('c7-k1-hi20', c7(usc, k1_hi=0x20), 'doutu high word 0x20 (more temps) instead of iOS 0x10'))
+    P.append(('c7-mcufence', c7(usc, mcu_fence=True), 'RGX_CR_MCU_FENCE programmed, no fence kernel'))
+    P.append(('c7-25d-out-p2', c7(usc, set25d=1, table=0x2000), 'both'))
+    return P
+
+# ---------- readback ----------
+def show(mem, job=None):
+    u = lambda o: struct.unpack_from('<I', mem, o)[0]
+    q = lambda o: struct.unpack_from('<Q', mem, o)[0]
+    print('stamps   misc+0 0x%08x misc+4 0x%08x (%s)' % (u(0x1000), u(0x1004), 'done' if u(0x1000) == STAMP else 'NOT done'))
+    print('cmd ts   +0x280 %016x +0x288 %016x +0x28c %08x' % (q(0x280), q(0x288), u(0x28c)))
+    heap = mem[HEAP_MEM:]
+    print('heap     %d KiB; word at 0x300000800 = 0x%08x' % (len(heap) // 1024, u(HEAP_MEM + 0x800)))
+    exp = bytearray(len(heap))
+    # the default page content (g4p_boot_pds_page): halt at +0x300, fence terminate at +0x100
+    struct.pack_into('<I', exp, 0x300, 0xd3000000)
+    struct.pack_into('<5I', exp, 0x100, 0xc1100001, 0xdb000000, 0xc1080001, 0xf0000005, 0xd3000000)
+    if job:
+        for t, off, d in job.recs:
+            if t == 1 and off + len(d) <= len(exp):
+                exp[off:off + len(d)] = d
+    diffs = [o for o in range(0, len(heap), 4) if heap[o:o + 4] != exp[o:o + 4]]
+    print('heap words differing from %s: %d' % ('the job input' if job else 'the default page', len(diffs)))
+    for o in diffs[:64]:
+        print('  0x3%08x  0x%08x (was 0x%08x)' % (o, struct.unpack_from('<I', heap, o)[0], struct.unpack_from('<I', exp, o)[0]))
+    for v in (0x1234,):
+        hits = [o for o in range(0, len(mem), 4) if u(o) == v]
+        print('0x%x at c8mem offsets: %s' % (v, ' '.join('0x%x' % h for h in hits[:16]) or 'none'))
+
+def main():
+    ap = argparse.ArgumentParser()
+    sp = ap.add_subparsers(dest='cmd', required=True)
+    b = sp.add_parser('build'); b.add_argument('spec'); b.add_argument('-o', required=True)
+    c = sp.add_parser('c7'); c.add_argument('--usc', default=DEF_USC); c.add_argument('-o', required=True)
+    c.add_argument('--set25d', type=lambda x: int(x, 0)); c.add_argument('--table', type=lambda x: int(x, 0), default=0x900)
+    c.add_argument('--k1-target-all', action='store_true'); c.add_argument('--mcu-fence', action='store_true')
+    p = sp.add_parser('plan'); p.add_argument('--usc', default=DEF_USC); p.add_argument('dir')
+    s = sp.add_parser('show'); s.add_argument('mem'); s.add_argument('--job')
+    d = sp.add_parser('dump'); d.add_argument('job')
+    a = ap.parse_args()
+    if a.cmd == 'build':
+        j = from_spec(json.load(open(a.spec)), os.path.dirname(os.path.abspath(a.spec)))
+        open(a.o, 'wb').write(j.bytes())
+    elif a.cmd == 'c7':
+        j = c7(open(a.usc, 'rb').read(), table=a.table, set25d=a.set25d, k1_target_all=a.k1_target_all,
+               mcu_fence=a.mcu_fence)
+        open(a.o, 'wb').write(j.bytes())
+    elif a.cmd == 'plan':
+        usc = open(a.usc, 'rb').read()
+        os.makedirs(a.dir, exist_ok=True)
+        pages = 1
+        with open(os.path.join(a.dir, 'list'), 'w') as f:
+            for name, j, why in plan(usc):
+                open(os.path.join(a.dir, name + '.bin'), 'wb').write(j.bytes())
+                pages = max(pages, (j.heap_end() + 0xfff) // 0x1000)
+                f.write('%s\t%s\n' % (name, why))
+        open(os.path.join(a.dir, 'heap_pages'), 'w').write('%d\n' % pages)
+        print(open(os.path.join(a.dir, 'list')).read() + 'heap_pages %d' % pages)
+    elif a.cmd == 'show':
+        show(open(a.mem, 'rb').read(), parse(open(a.job, 'rb').read()) if a.job else None)
+    elif a.cmd == 'dump':
+        j = parse(open(a.job, 'rb').read())
+        print('timeout %d ms flags 0x%x' % (j.timeout_ms, j.flags))
+        for t, off, dd in j.recs:
+            ws = struct.unpack('<%dI' % (len(dd) // 4), dd[:len(dd) // 4 * 4]) if len(dd) >= 4 else ()
+            print('%-6s 0x%05x %4d  %s' % (TN.get(t, t), off, len(dd), ' '.join('%08x' % w for w in ws[:16]) or dd.hex()))
+
+if __name__ == '__main__':
+    main()

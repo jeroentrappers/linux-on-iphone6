@@ -1,0 +1,34 @@
+#!/bin/bash
+# g4psession [--plan | --jobs DIR] - one Linux-side GPU session (re/GPU-SESSIONS.md): build the job set, send it
+# with the module and the user's own firmware/USC capture to the phone, run tools/gpulinux/g4prun.sh there (one
+# GPU power cycle per job, no DFU restart), pull the results back and decode them.
+# Output: var/gpu-lin/session-<time>/ (gitignored: it holds Apple-made firmware and code).
+set -e
+P=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+S=$P/var/gpu-lin/session-$(date +%Y%m%d-%H%M%S); mkdir -p $S/g4p/fw
+if [ "$1" = --jobs ]; then cp "$2"/* $S/g4p/; else python3 $P/tools/gpulinux/g4pjob.py plan $S/g4p > /dev/null; fi
+cp $P/hoolock-linux/drivers/gpu/drm/apple-g4p/apple-g4p.ko $P/tools/gpulinux/g4prun.sh $S/g4p/
+cp $P/var/agxfw/payload.ldr $S/g4p/fw/agx-g4p-b0.ldr
+cp $P/var/agxfw/usc-store-c7.bin $S/g4p/fw/agx-g4p-c7-usc.bin
+(cd $S && tar cf g4p.tar g4p && rm -rf g4p/fw)
+n=$(wc -l < $S/g4p/list)
+(cd $S && timeout 30 python3 -m http.server 8642 --bind 172.16.43.2 > /dev/null 2>&1 &); sleep 1
+$P/bin/ph "cd /tmp && rm -rf g4p && wget -q -O g4p.tar http://172.16.43.2:8642/g4p.tar && tar xf g4p.tar && rm g4p.tar && ls g4p | wc -l" 20
+$P/bin/ph "sh /tmp/g4p/g4prun.sh /tmp/g4p 2>&1 | tee /tmp/g4p/run.log" $((20 + 8 * (n + 1))) | tee $S/run.log
+python3 - $S/out.tar <<'PY' &
+import socket, sys
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("172.16.43.2", 9000)); s.listen(1); s.settimeout(30)
+c, _ = s.accept(); data = b""
+while (d := c.recv(1 << 20)): data += d
+open(sys.argv[1], "wb").write(data)
+PY
+sleep 0.5
+$P/bin/ph "cd /tmp/g4p && tar cf /tmp/g4p-out.tar out run.log && nc 172.16.43.2 9000 < /tmp/g4p-out.tar; rm -f /tmp/g4p-out.tar" 30 > /dev/null; wait
+rm -f $S/g4p.tar
+(cd $S && tar xf out.tar && rm out.tar)
+for m in $S/out/*.mem; do
+	name=$(basename $m .mem); echo "=== $name"; grep -h . $S/out/$name.ret
+	j=$S/g4p/$name.bin; [ -f $j ] && python3 $P/tools/gpulinux/g4pjob.py show $m --job $j || python3 $P/tools/gpulinux/g4pjob.py show $m
+done | tee $S/summary.txt
+echo "saved $S"
