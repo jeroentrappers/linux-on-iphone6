@@ -15,6 +15,8 @@
 #include "xf_vert.h"
 #include "tex_vert.h"
 #include "tex_frag.h"
+#include "texcol_vert.h"
+#include "texcol_frag.h"
 
 #define CHECK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { printf("%s -> %d\n", #x, _r); return 1; } } while (0)
 
@@ -158,7 +160,9 @@ int main(void)
 		/* G4PVK_TRI=3: position scaled and moved by push constants (scale 0.5, offset +0.25 in x) */
 		const int xform = getenv("G4PVK_TRI")[0] == '3';
 		/* G4PVK_TRI=4: a full-target quad sampling a 16 x 16 linear RGBA8 texture (nearest, clamp) */
-		const int textured = getenv("G4PVK_TRI")[0] == '4' || getenv("G4PVK_TRI")[0] == '5';
+		/* G4PVK_TRI=6: uv from the position in the vertex shader, texture x a vertex colour (1, 0.5, 1, 1) */
+		const int texcol = getenv("G4PVK_TRI")[0] == '6';
+		const int textured = getenv("G4PVK_TRI")[0] == '4' || getenv("G4PVK_TRI")[0] == '5' || texcol;
 		/* G4PVK_TRI=5: the same with an optimal-tiling texture uploaded from a staging buffer (rows padded to 24
 		 * texels: a strided copy), and read back with vkCmdCopyImageToBuffer */
 		const int upload = getenv("G4PVK_TRI")[0] == '5';
@@ -168,7 +172,12 @@ int main(void)
 						    { 1, -1, 0, 1, 1, 0, 0, 0 }, { 1, 1, 0, 1, 1, 1, 0, 0 }, { -1, 1, 0, 1, 0, 1, 0, 0 } };
 		static const float tri[3][8] = { { -0.5f, -0.5f, 0, 1, 1, 0, 0, 1 }, { 0.5f, -0.5f, 0, 1, 0, 1, 0, 1 },
 						 { 0, 0.5f, 0, 1, 0, 0, 1, 1 } };
-		const float (*verts)[8] = textured ? tverts : tri;
+		static float cverts[6][8];
+		for (unsigned i = 0; i < 6; i++) {
+			memcpy(cverts[i], tverts[i], 16);
+			cverts[i][4] = 1; cverts[i][5] = 0.5f; cverts[i][6] = 1; cverts[i][7] = 1;
+		}
+		const float (*verts)[8] = texcol ? (const float (*)[8])cverts : textured ? tverts : tri;
 		const size_t vsize = textured ? sizeof(tverts) : sizeof(tri);
 		VkBufferCreateInfo vbi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = vsize,
 					   .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT };
@@ -187,11 +196,11 @@ int main(void)
 		vkUnmapMemory(dev, vmem);
 		VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 		VkShaderModule vsm, fsm;
-		smi.codeSize = textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
-		smi.pCode = textured ? tex_vert_spv : colour ? col_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
+		smi.codeSize = texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
+		smi.pCode = texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
-		smi.codeSize = textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
-		smi.pCode = textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
+		smi.codeSize = texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
+		smi.pCode = texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -371,8 +380,14 @@ int main(void)
 			unsigned ok = 0, shown = 0;
 			for (unsigned y = 0; y < 64; y++)
 				for (unsigned x = 0; x < 64; x++) {
-					const uint32_t v = px[y * lay.rowPitch / 4 + x], e = 0xff800000 | (16 * (y / 4)) << 8 | 16 * (x / 4);
-					ok += v == e;
+					const uint32_t v = px[y * lay.rowPitch / 4 + x],
+						       e = 0xff800000 | (texcol ? 8 : 16) * (y / 4) << 8 | 16 * (x / 4);
+					int good = 1;
+					for (int b = 0; b < 32; b += 8) {
+						const int dd = (int)((v >> b) & 0xff) - (int)((e >> b) & 0xff);
+						good &= texcol ? dd >= -1 && dd <= 1 : dd == 0;
+					}
+					ok += good;
 					if (v != e && shown++ < 4)
 						printf("  (%u,%u) = %08x want %08x\n", x, y, v, e);
 				}

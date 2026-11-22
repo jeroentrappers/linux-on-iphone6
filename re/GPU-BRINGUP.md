@@ -3150,6 +3150,19 @@ rectangles take the 9.31 buffer path. `G4PVK_TRI=5`: an optimal-tiling 16 × 16 
 buffer with 24-texel rows, sampled (**4096/4096 exact**) and read back with `vkCmdCopyImageToBuffer`
 (**256/256 exact**). Transfers, compute and triangles unchanged.
 
+### 9.35 Varyings and fragment ALU forms (2026-11-22) [C]
+`tools/libg4p/g4pvar` renders the vertex-colour triangle with iOS's program (`0118 a100 0104 0004`: four components
+straight into the output registers as f16) as the reference and compares variants:
+- `1118 (0x8100 | 2r) <coefficient index>` iterates two f32 components into r, r+1; components are 4 coefficients
+  apart (pco's `cf4` = R, `cf12` = B): **two 2-component iterates (cf4, cf12) + four packs = the reference, 4096/4096**.
+- `0118 (0xa100 | 2r) 0104 0004`: four components as f16 pairs into r, r+1 (moved to the outputs: identical); the
+  four-component f32 forms tried (`0118 8108 [0104] 0004`) do not write.
+- Fragment ALU in bank 1: `0199 d (a << 2 | (0x01 | b << 2) << 8) op` — fadd (`0044`) gives R + G exactly, fmul
+  (`0048`) R · G; the bank-3 form (`3199`) reads other registers.
+pco's encoder: 1–4 component iterates as pairs (an odd last component through a scratch pair and a move).
+`G4PVK_TRI=6`: uv from the position in the vertex shader (two varyings), texture × vertex colour in the fragment
+shader: **4096/4096 within ±1**.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
