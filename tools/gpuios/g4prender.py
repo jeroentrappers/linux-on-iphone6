@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+# g4prender.py - generate the firmware TA (0x580) and 3D (0x8c0) commands of a render pass from parameters
+# (re/GPU-BRINGUP.md 9.03): one colour target, no depth/stencil, BGRA8 PBE words by default. Field layout and the
+# size formulas from 9.01 (gfxcmdclass.py over the 91 captured passes); `check` compares against every capture.
+#   g4prender.py check DIR       generated vs captured words, per case
+import struct, sys, os
+
+def clog2(n):
+    return max(0, (n - 1).bit_length())
+
+def te(w, h):
+    tx, ty = (w + 31) // 32, (h + 31) // 32
+    mx, my = max(16, (tx + 15) & ~15), max(16, (ty + 15) & ~15)
+    return tx, ty, mx, my
+
+def gen_ta(p):
+    """p: dict with w, h, stream, tilebuf, scr38, scr50, scr58, scr470, pmhdr, pmentry, node, chan3d, shobj, stamp_fw,
+    stamp_cfw, seq (stamp value), ctr (dict of the counter words, optional)"""
+    c = bytearray(0x580)
+    W = lambda o, v: struct.pack_into('<I', c, o, v & 0xffffffff)
+    Q = lambda o, v: struct.pack_into('<Q', c, o, v)
+    w, h = p['w'], p['h']
+    tx, ty, mx, my = te(w, h)
+    W(0x004, 2); W(0x00c, p['shobj']); W(0x010, 3); W(0x014, p['pmhdr']); W(0x018, p['pmentry'])
+    W(0x028, 0x1e3ce508); W(0x02c, 0x1e3ce508)
+    Q(0x030, p['tilebuf']); Q(0x038, p['scr38']); W(0x048, 0x88); Q(0x050, p['scr50']); Q(0x058, p['scr58'])
+    for o, v in ((0x060, 0x22000802), (0x064, 0x14005), (0x068, 0x680), (0x070, 0x410), (0x074, 0x690),
+                 (0x078, 0x20800802), (0x07c, 0x14021), (0x080, 0x280), (0x088, 0x410), (0x08c, 0x290), (0x090, 0x440)):
+        W(o, v)
+    Q(0x0a0, p['stream'])
+    W(0x3ac, 0x88); W(0x3b0, 2)
+    W(0x3b4, (((w + 15) & ~15) - 1) | (h - 1) << 16)
+    W(0x3b8, (tx - 1) | (ty - 1) << 12)
+    W(0x3bc, mx << 16 | mx << 8 | mx * 3 // 4); W(0x3c0, my << 16 | my << 8 | my * 3 // 4); W(0x3c4, mx * my // 16)
+    W(0x3c8, 0x22000)
+    Q(0x44c, p['scr38']); W(0x454, p.get('ta454', 0x8000)); W(0x45c, p['node']); W(0x460, 0xc0); W(0x464, p['chan3d'])
+    Q(0x470, p['scr470']); Q(0x490, p['scr50'])
+    W(0x534, p['stamp_cfw']); W(0x538, p['stamp_fw']); W(0x53c, p['seq']); W(0x540, 0xf)
+    for o, v in p.get('ctr', {}).items():
+        W(o, v)
+    return bytes(c)
+
+def gen_3d(p):
+    """p as gen_ta plus node3d, scr68, scr70, bg (data, code), eot (data, code), stamp3d_fw/cfw, pbe (4 words)"""
+    c = bytearray(0x8c0)
+    W = lambda o, v: struct.pack_into('<I', c, o, v & 0xffffffff)
+    Q = lambda o, v: struct.pack_into('<Q', c, o, v)
+    w, h = p['w'], p['h']
+    tx, ty, mx, my = te(w, h)
+    W(0x000, 1); W(0x004, 2); W(0x00c, p['node3d']); W(0x010, 0x140); W(0x014, p['shobj'])
+    W(0x018, p['pmhdr']); W(0x01c, p['pmentry']); Q(0x020, p['tilebuf']); W(0x028, 0x88)
+    W(0x034, (mx // 4) << 16 | my // 4); W(0x038, 5 * mx * my // 16); W(0x060, 0x88)
+    Q(0x068, p['scr68']); Q(0x070, p['scr70']); W(0x0a8, 5 * mx * my // 64)
+    W(0x0b0, p['bg'][0]); W(0x0b4, p['bg'][1]); W(0x0c0, 0x20030); W(0x0c8, 0x800000); W(0x0cc, 0x800000)
+    pbe = p.get('pbe', (0x60a00000, 0x2000001))
+    size = (clog2(h) << 28 | (h - 1), clog2(w) << 28 | (w - 1))
+    for base in (0x118, 0x4c0, 0x540):	# render target 0, then empty slots {0x40, 0, 0, 0x4000}
+        W(base, pbe[0]); W(base + 4, pbe[1]); W(base + 8, size[0]); W(base + 12, size[1])
+        for k in range(1, 8):
+            W(base + 0x10 * k, 0x40); W(base + 0x10 * k + 12, 0x4000)
+    W(0x3a8, (mx // 4) << 16 | my // 4); W(0x3ac, 0x3f800000); W(0x3b0, 0x300); W(0x3b8, 0x1f); W(0x3bc, 0x2000)
+    W(0x3c0, 0x20040); W(0x3c4, 0x202); W(0x3c8, 0x1700f); W(0x3cc, 0x1fc); W(0x3d4, 0x1200)
+    Q(0x498, p['scr70']); Q(0x4a8, p['scr68'])
+    W(0x5b0, 0x40)
+    W(0x5c0, p['bg'][0]); W(0x5c4, p['bg'][1]); W(0x5d0, 0x20030); W(0x5d8, 0x800000); W(0x5dc, 0x800000)
+    W(0x5f0, p['eot'][0]); W(0x5f4, p['eot'][1]); W(0x600, 0x20000); W(0x608, 0x1800000); W(0x60c, 0x800000)
+    W(0x670, 0x20040); W(0x674, 0x2000); W(0x678, 0x202); W(0x684, 0x20040); W(0x688, 0x2000); W(0x68c, 0x202)
+    W(0x698, 0x3f800000); W(0x69c, 0x300); W(0x6a0, 2)
+    W(0x858, 1); W(0x870, p['stamp3d_cfw']); W(0x874, p['stamp3d_fw']); W(0x878, p['seq']); W(0x87c, 0x10)
+    for o, v in p.get('ctr3d', {}).items():
+        W(o, v)
+    return bytes(c)
+
+TA_CTR = (0x468, 0x51c, 0x54c, 0x550, 0x558)
+TD_CTR = (0x850, 0x888, 0x88c, 0x8a0, 0x8ac)
+
+def params_from_capture(ta, td, w, h):
+    """the parameters (pointers, counters) of a captured pass, for the comparison"""
+    R = lambda b, o: struct.unpack_from('<I', b, o)[0]
+    RQ = lambda b, o: struct.unpack_from('<Q', b, o)[0]
+    return dict(w=w, h=h, shobj=R(ta, 0xc), pmhdr=R(ta, 0x14), pmentry=R(ta, 0x18), tilebuf=RQ(ta, 0x30),
+                scr38=RQ(ta, 0x38), scr50=RQ(ta, 0x50), scr58=RQ(ta, 0x58), stream=RQ(ta, 0xa0), node=R(ta, 0x45c),
+                chan3d=R(ta, 0x464), scr470=RQ(ta, 0x470), stamp_cfw=R(ta, 0x534), stamp_fw=R(ta, 0x538),
+                seq=R(ta, 0x53c), ta454=R(ta, 0x454), ctr={o: R(ta, o) for o in TA_CTR},
+                node3d=R(td, 0xc), scr68=RQ(td, 0x68), scr70=RQ(td, 0x70), bg=(R(td, 0xb0), R(td, 0xb4)),
+                eot=(R(td, 0x5f0), R(td, 0x5f4)), stamp3d_cfw=R(td, 0x870), stamp3d_fw=R(td, 0x874),
+                pbe=(R(td, 0x118), R(td, 0x11c)), ctr3d={o: R(td, o) for o in TD_CTR})
+
+if __name__ == '__main__' and sys.argv[1] == 'check':
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import json, gfxsnap, gfxring
+    S = gfxsnap.Session(sys.argv[2])
+    for c in S.order:
+        if not c.startswith('B-') or c.startswith('B-compute') or c in ('B-idle', 'B-final'):
+            continue
+        try:
+            j = json.load(open(os.path.join(S.d, c + '.json')))
+            ta_f = gfxring.entries(S, c, 'ta')[-1]
+            td_f = [x for x in gfxring.entries(S, c, '3d') if struct.unpack('<I', S.read(c, 0, gfxsnap.fw2gpu(x), 4))[0] != 4][-1]
+        except Exception:
+            continue
+        ta = S.read(c, 0, gfxsnap.fw2gpu(ta_f), 0x580); td = S.read(c, 0, gfxsnap.fw2gpu(td_f), 0x8c0)
+        # target size: from the 3D PBE size words
+        R = lambda b, o: struct.unpack_from('<I', b, o)[0]
+        h = (R(td, 0x120) & 0xffffff) + 1; w = (R(td, 0x124) & 0xffffff) + 1
+        p = params_from_capture(ta, td, w, h)
+        out = []
+        for name, gen, cap in (('TA', gen_ta(p), ta), ('3D', gen_3d(p), td)):
+            d = [o for o in range(0, len(cap), 4) if gen[o:o + 4] != cap[o:o + 4]]
+            out.append('%s %d diff%s' % (name, len(d), (' ' + ' '.join('+%x:%x/%x' % (o, R(gen, o), R(cap, o)) for o in d[:8])) if d else ''))
+        print('%-28s %4dx%-4d %s' % (c, w, h, ' | '.join(out)))

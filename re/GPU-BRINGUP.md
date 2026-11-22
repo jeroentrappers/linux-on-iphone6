@@ -2627,3 +2627,19 @@ end-of-tile one has two DOUTDs before: `f0060000 f0080100 f40a0200 d3000000`, lo
 - **end of tile**: one 52-halfword prefix in every case (`211c 6800 004d`, two `0199 …` / `5130 0948 0070` address
   computations, four `419e`/`019a … 004c` groups, `591a 4100 0100 0188 0100 8000 004d`), the same format pack and the
   same emit. B-load's background program (load action = load) is the prefix + emit: the prefix is a pixel fetch [M].
+
+### 9.03 Generated TA and 3D commands match every simple capture (2026-11-22) [C]
+`tools/gpuios/g4prender.py` builds both firmware commands from parameters (`gen_ta`, `gen_3d`); `check DIR` compares
+them with every captured pass (pointers and the per-submission counter words taken from the capture). Size formulas
+(tx, ty = 32-pixel tiles; m = max(16, tiles aligned up to 16) per axis):
+- TA +0x3b4 = (align16(w) − 1) | (h − 1) << 16; +0x3b8 = (tx − 1) | (ty − 1) << 12;
+- TA +0x3bc / +0x3c0 = m << 16 | m << 8 | ¾m (x / y); +0x3c4 = mx·my / 16;
+- 3D +0x034 = +0x3a8 = (mx / 4) << 16 | my / 4; +0x038 = 5·mx·my / 16; +0x0a8 = 5·mx·my / 64;
+- 3D PBE slot (+0x118, mirrored at +0x4c0 / +0x540): {format words, ⌈log2 h⌉ << 28 | (h − 1), ⌈log2 w⌉ << 28 |
+  (w − 1)} for twiddled targets (linear targets: no log2 nibble); unused slots {0x40, 0, 0, 0x4000}.
+**Result: 0 differing words in both commands for all 60 single-target passes without depth / MSAA** (clears 1×1 ..
+2048×2048 and 750×1334, every colour format of the corpus, triangles, lines, points, strips, indexed, instanced,
+textures, blending, scissor, viewport, culling). The others differ exactly in the features they add: depth /
+stencil (3D +0x080..+0x0a4 and +0x620..+0x654: buffer VAs and `0x8022008`-type words), more targets (slots 1..),
+MSAA (TA +0x040/+0x048, 3D +0x028/+0x030/+0x034), load action (+0x0c0/+0x0c8/+0x3c0/+0x3c8/+0x3d4), linear targets,
+multi-pass (+0x064/+0x07c `0x2c0xx`, 3D +0x0c0 `0x38xxx`), the blit (another 3D layout).
