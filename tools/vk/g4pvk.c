@@ -158,7 +158,12 @@ int main(void)
 		/* G4PVK_TRI=3: position scaled and moved by push constants (scale 0.5, offset +0.25 in x) */
 		const int xform = getenv("G4PVK_TRI")[0] == '3';
 		/* G4PVK_TRI=4: a full-target quad sampling a 16 x 16 linear RGBA8 texture (nearest, clamp) */
-		const int textured = getenv("G4PVK_TRI")[0] == '4';
+		const int textured = getenv("G4PVK_TRI")[0] == '4' || getenv("G4PVK_TRI")[0] == '5';
+		/* G4PVK_TRI=5: the same with an optimal-tiling texture uploaded from a staging buffer (rows padded to 24
+		 * texels: a strided copy), and read back with vkCmdCopyImageToBuffer */
+		const int upload = getenv("G4PVK_TRI")[0] == '5';
+		VkBuffer stage = VK_NULL_HANDLE, rb = VK_NULL_HANDLE;
+		uint32_t *stm = NULL, *rbm = NULL;
 		static const float tverts[6][8] = { { -1, -1, 0, 1, 0, 0, 0, 0 }, { 1, -1, 0, 1, 1, 0, 0, 0 }, { -1, 1, 0, 1, 0, 1, 0, 0 },
 						    { 1, -1, 0, 1, 1, 0, 0, 0 }, { 1, 1, 0, 1, 1, 1, 0, 0 }, { -1, 1, 0, 1, 0, 1, 0, 0 } };
 		static const float tri[3][8] = { { -0.5f, -0.5f, 0, 1, 1, 0, 0, 1 }, { 0.5f, -0.5f, 0, 1, 0, 1, 0, 1 },
@@ -221,8 +226,11 @@ int main(void)
 		if (textured) {
 			VkImageCreateInfo ti = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
 						 .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { 16, 16, 1 }, .mipLevels = 1,
-						 .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_LINEAR,
-						 .usage = VK_IMAGE_USAGE_SAMPLED_BIT, .initialLayout = VK_IMAGE_LAYOUT_PREINITIALIZED };
+						 .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+						 .tiling = upload ? VK_IMAGE_TILING_OPTIMAL : VK_IMAGE_TILING_LINEAR,
+						 .usage = VK_IMAGE_USAGE_SAMPLED_BIT | (upload ? VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+											    VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0),
+						 .initialLayout = upload ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_PREINITIALIZED };
 			CHECK(vkCreateImage(dev, &ti, NULL, &timg));
 			VkMemoryRequirements tmr;
 			vkGetImageMemoryRequirements(dev, timg, &tmr);
@@ -233,12 +241,35 @@ int main(void)
 			CHECK(vkBindImageMemory(dev, timg, tmem, 0));
 			VkSubresourceLayout tl;
 			vkGetImageSubresourceLayout(dev, timg, &isr, &tl);
-			uint8_t *tm;
-			CHECK(vkMapMemory(dev, tmem, 0, VK_WHOLE_SIZE, 0, (void **)&tm));
-			for (unsigned y = 0; y < 16; y++)
-				for (unsigned x = 0; x < 16; x++)
-					((uint32_t *)(tm + tl.offset + y * tl.rowPitch))[x] = 0xff800000 | (16 * y) << 8 | 16 * x;
-			printf("texture: row pitch %llu\n", (unsigned long long)tl.rowPitch);
+			if (!upload) {
+				uint8_t *tm;
+				CHECK(vkMapMemory(dev, tmem, 0, VK_WHOLE_SIZE, 0, (void **)&tm));
+				for (unsigned y = 0; y < 16; y++)
+					for (unsigned x = 0; x < 16; x++)
+						((uint32_t *)(tm + tl.offset + y * tl.rowPitch))[x] = 0xff800000 | (16 * y) << 8 | 16 * x;
+				printf("texture: row pitch %llu\n", (unsigned long long)tl.rowPitch);
+			} else {
+				VkBufferCreateInfo sbi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 24 * 16 * 4,
+							   .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT };
+				VkBuffer bs[2];
+				uint32_t *ms[2];
+				for (int k = 0; k < 2; k++) {
+					CHECK(vkCreateBuffer(dev, &sbi, NULL, &bs[k]));
+					VkMemoryRequirements smr;
+					vkGetBufferMemoryRequirements(dev, bs[k], &smr);
+					VkMemoryAllocateInfo sai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+								     .allocationSize = smr.size, .memoryTypeIndex = type };
+					VkDeviceMemory smem;
+					CHECK(vkAllocateMemory(dev, &sai, NULL, &smem));
+					CHECK(vkBindBufferMemory(dev, bs[k], smem, 0));
+					CHECK(vkMapMemory(dev, smem, 0, VK_WHOLE_SIZE, 0, (void **)&ms[k]));
+					memset(ms[k], 0x5a, 24 * 16 * 4);
+				}
+				stage = bs[0]; rb = bs[1]; stm = ms[0]; rbm = ms[1];
+				for (unsigned y = 0; y < 16; y++)
+					for (unsigned x = 0; x < 16; x++)
+						stm[y * 24 + x] = 0xff800000 | (16 * y) << 8 | 16 * x;
+			}
 			VkImageViewCreateInfo tvi = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = timg,
 						      .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = ti.format,
 						      .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
@@ -283,6 +314,17 @@ int main(void)
 		memset(map, 0x5a, mr.size);
 		CHECK(vkResetCommandBuffer(cb, 0));
 		CHECK(vkBeginCommandBuffer(cb, &cbi));
+		if (upload) {
+			VkBufferImageCopy bic = { .bufferRowLength = 24, .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+						  .imageExtent = { 16, 16, 1 } };
+			vkCmdCopyBufferToImage(cb, stage, timg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
+			VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+					       .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT };
+			vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+					     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+			VkBufferImageCopy back = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { 16, 16, 1 } };
+			vkCmdCopyImageToBuffer(cb, timg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb, 1, &back);
+		}
 		vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
 		vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
 		VkDeviceSize zero = 0;
@@ -336,6 +378,13 @@ int main(void)
 				}
 			printf("textured: %u/4096 exact\n", ok);
 			draw_ok = ok == 4096;
+			if (upload) {
+				unsigned rok = 0;
+				for (unsigned i = 0; i < 256; i++)
+					rok += rbm[i] == (0xff800000 | (16 * (i / 16)) << 8 | 16 * (i % 16));
+				printf("readback (vkCmdCopyImageToBuffer): %u/256 exact\n", rok);
+				draw_ok &= rok == 256;
+			}
 		}
 		if (colour) {
 			/* near each corner its own colour dominates (RGBA8 in memory: R in the low byte) */

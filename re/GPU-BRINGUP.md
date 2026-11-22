@@ -3140,6 +3140,16 @@ image sampler: **4096/4096 pixels exact**. Triangles, compute (incl. TG 100), tr
 Not yet: other formats' word 0 (BGRA, sRGB, …), mipmaps, arrays / cube / 3D, LOD / bias / gradients, more than
 four samplers (2-bit field), image copies through the compute path, a second varying (other coefficient starts).
 
+### 9.34 Texture uploads: image copies as compute jobs (2026-11-22) [C]
+A8 images are linear (9.33), so the Mesa fork runs `vkCmdCopyBufferToImage2`, `vkCmdCopyImageToBuffer2` and
+`vkCmdCopyImage2` regions (single-plane colour, depth 1, rows and addresses in 4-byte multiples) as strided
+rectangle copies: per band of up to 512 words one compute dispatch, workgroup = row (`1516` group ID), instance =
+column, the source / destination pitches baked into the hand-encoded program as constant multiplies (add chains),
+padded rows masked by iOS's frame with the immediate count (9.30); bases from the loader's entry (9.31). Contiguous
+rectangles take the 9.31 buffer path. `G4PVK_TRI=5`: an optimal-tiling 16 × 16 RGBA8 texture uploaded from a staging
+buffer with 24-texel rows, sampled (**4096/4096 exact**) and read back with `vkCmdCopyImageToBuffer`
+(**256/256 exact**). Transfers, compute and triangles unchanged.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
