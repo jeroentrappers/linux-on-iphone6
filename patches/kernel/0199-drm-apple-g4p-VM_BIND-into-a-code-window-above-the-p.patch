@@ -1,0 +1,64 @@
+From d3dbb4cf9ce43cd8ad1273aeeefc73f961f29920 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Sun, 22 Nov 2026 10:48:57 +0100
+Subject: [PATCH] drm/apple-g4p: VM_BIND into a code window above the pool
+
+PDS and USC programs are addressed relative to the code base (the pool
+VA). Let VM_BIND place buffers in [0x304000000, 0x320000000) as well, so
+that user space can keep its own program heap there (Mesa's PDS / USC
+heaps) instead of relying on kernel-placed pool buffers.
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p_drm.c | 9 ++++++---
+ include/uapi/drm/apple_g4p_drm.h    | 7 +++++++
+ 2 files changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drm.c b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+index 1e191b64a992..f9e760df82d3 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drm.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+@@ -39,7 +39,7 @@ static bool raw_jobs;
+ module_param(raw_jobs, bool, 0644);
+ MODULE_PARM_DESC(raw_jobs, "accept HEAP, CMD and REG records in DRM job images (bring-up tools only: they reach memory and registers outside the file's context)");
+ 
+-static unsigned int pool_mb = 4;
++static unsigned int pool_mb = 4;	/* at most 64: the VM_BIND code window starts at pool + 64 MiB (9.19) */
+ module_param(pool_mb, uint, 0444);
+ MODULE_PARM_DESC(pool_mb, "size of the DRM pool in MiB (contiguous, from CMA; mapped at GPU VA 0x300000000)");
+ 
+@@ -373,8 +373,11 @@ static int g4p_ioctl_vm_bind(struct drm_device *drm, void *data, struct drm_file
+ 	mutex_lock(&g->lock);
+ 	switch (a->op) {
+ 	case APPLE_G4P_VM_BIND_MAP:
+-		if (bo->mapped || !IS_ALIGNED(a->gpu_va, SZ_4K) || a->gpu_va < APPLE_G4P_USER_VA_START ||
+-		    a->gpu_va + bo->mem.size > APPLE_G4P_USER_VA_END) {
++		bool user = a->gpu_va >= APPLE_G4P_USER_VA_START && a->gpu_va + bo->mem.size <= APPLE_G4P_USER_VA_END;
++		bool code = a->gpu_va >= APPLE_G4P_CODE_VA_START && a->gpu_va + bo->mem.size <= APPLE_G4P_CODE_VA_END;
++
++		if (bo->mapped || !IS_ALIGNED(a->gpu_va, SZ_4K) || (!user && !code) ||
++		    a->gpu_va + bo->mem.size < a->gpu_va) {
+ 			ret = -EINVAL;
+ 		} else if (g4p_va_busy(g, bo->ctx, a->gpu_va, bo->mem.size)) {
+ 			ret = -EBUSY;
+diff --git a/include/uapi/drm/apple_g4p_drm.h b/include/uapi/drm/apple_g4p_drm.h
+index aa8ab85e1a2e..8dea19401627 100644
+--- a/include/uapi/drm/apple_g4p_drm.h
++++ b/include/uapi/drm/apple_g4p_drm.h
+@@ -94,6 +94,13 @@ struct drm_apple_g4p_submit {
+  */
+ #define APPLE_G4P_USER_VA_START		0x320000000ULL
+ #define APPLE_G4P_USER_VA_END		0x33c000000ULL	/* 9.09: the top 64 MiB of a space are the kernel's (PM) */
++/*
++ * 9.19: VM_BIND also places buffers in the code window [APPLE_G4P_CODE_VA_START, APPLE_G4P_CODE_VA_END): PDS and USC
++ * programs are addressed relative to APPLE_G4P_POOL_VA (the code base), so a user-space heap of programs (Mesa's
++ * PDS / USC heaps) lives here instead of in the kernel-placed pool.
++ */
++#define APPLE_G4P_CODE_VA_START		0x304000000ULL
++#define APPLE_G4P_CODE_VA_END		0x320000000ULL
+ #define APPLE_G4P_VM_BIND_MAP		0
+ #define APPLE_G4P_VM_BIND_UNMAP		1
+ 
+-- 
+2.47.3
+
