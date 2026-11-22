@@ -2652,3 +2652,16 @@ stencil clear; second copies at +0x620 / +0x628 / +0x630 / +0x638 / +0x648 / +0x
 captured passes generated word for word** (all depth / stencil / occlusion / depth-bias cases added); left: MRT
 (slots 1.., +0x3bc / +0x3cc / +0x6a0 tile-buffer sizes), MSAA, load action, linear targets, the multi-pass
 `0x2c0xx` / `0x38xxx` words, the blit layout.
+
+### 9.05 MRT, formats, linear targets, load action in the generator (2026-11-22) [C]
+- PBE slot word 1: `0x2000000 | 1` = twiddled; linear = `0x2000000 | (pitch / 2 − 4)` with the pitch in bytes aligned
+  to 64 (64 px BGRA8: `0x7c`; 750 px: 3008 B → `0x5dc`), and the size words then carry no ⌈log2⌉ nibble.
+  Word 0: `0x60a00000` BGRA8, `0x68800000` the 64-bit-per-pixel / 4-channel-float class. `g4prender.pbe_words()`.
+- MRT: slots 1.. carry their own format words with the same size words (mrt2 / mrt4).
+- Tile buffer / pixel output words that depend on the set of targets and formats: +0x6a0 (output dwords per pixel:
+  2 for one BGRA8 / RGBA16F, 4 for RGBA32F or two targets, 8 for four), +0x3bc / +0x674 / +0x688 (`0x2000`,
+  `0x4e80`, `0x7f40`, `0x54c0`), +0x3c8 / +0x3cc / +0x3d4 (`0x1700f 0x1fc 0x1200`; four targets `0x1500f 0x3e
+  0xe00`), +0x60c (`0x800000` per target class); load action: +0x0c0 / +0x5d0 `0x20030` → `0x20000`, +0x0c8 / +0x5d8
+  `0x800000` → `0x1800000`, +0x3c0 / +0x670 / +0x684 `0x20040` → `0x20030`, +0x858 0, +0x868 1; don't-care store:
+  +0x0cc / +0x5dc 0, +0x3b0 / +0x69c `0x100`. With these as parameters (`tb`), mrt2, mrt4, rgba32f, load,
+  dontcare, linear 64 / 750×1334, mip and the multi-pass cases are generated word for word as well.

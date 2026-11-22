@@ -54,10 +54,16 @@ def gen_3d(p):
     W(0x0b0, p['bg'][0]); W(0x0b4, p['bg'][1]); W(0x0c0, 0x20030); W(0x0c8, 0x800000); W(0x0cc, 0x800000)
     pbe = p.get('pbe', (0x60a00000, 0x2000001))
     size = (clog2(h) << 28 | (h - 1), clog2(w) << 28 | (w - 1))
-    for base in (0x118, 0x4c0, 0x540):	# render target 0, then empty slots {0x40, 0, 0, 0x4000}
-        W(base, pbe[0]); W(base + 4, pbe[1]); W(base + 8, size[0]); W(base + 12, size[1])
-        for k in range(1, 8):
-            W(base + 0x10 * k, 0x40); W(base + 0x10 * k + 12, 0x4000)
+    if pbe[1] & 0xffffff != 1:	# linear target (word 1 low field = pitch / 2 - 4, pitch 64-byte aligned): plain sizes (9.05)
+        size = (h - 1, w - 1)
+    rts = [(pbe[0], pbe[1])] + list(p.get('more_rts', []))	# 9.05: MRT, slots 1.. {format words, same size}
+    for base in (0x118, 0x4c0, 0x540):	# render targets, then empty slots {0x40, 0, 0, 0x4000}
+        for k in range(8):
+            if k < len(rts):
+                W(base + 0x10 * k, rts[k][0]); W(base + 0x10 * k + 4, rts[k][1])
+                W(base + 0x10 * k + 8, size[0]); W(base + 0x10 * k + 12, size[1])
+            else:
+                W(base + 0x10 * k, 0x40); W(base + 0x10 * k + 12, 0x4000)
     W(0x3a8, (mx // 4) << 16 | my // 4); W(0x3ac, 0x3f800000); W(0x3b0, 0x300); W(0x3b8, 0x1f); W(0x3bc, 0x2000)
     W(0x3c0, 0x20040); W(0x3c4, 0x202); W(0x3c8, 0x1700f); W(0x3cc, 0x1fc); W(0x3d4, 0x1200)
     Q(0x498, p['scr70']); Q(0x4a8, p['scr68'])
@@ -84,10 +90,19 @@ def gen_3d(p):
         W(0x3b0, 0x300 | z.get('clear_stencil', 0)); W(0x69c, 0x300 | z.get('clear_stencil', 0))
     if p.get('occlusion'):
         Q(0x078, p['occlusion']); Q(0x4b8, p['occlusion'])
-    W(0x858, 1); W(0x870, p['stamp3d_cfw']); W(0x874, p['stamp3d_fw']); W(0x878, p.get('seq3d', p['seq'])); W(0x87c, 0x10)
+    # 9.05: tile buffer / pixel output configuration (defaults: one 32-bit-per-channel-pair target) and load action
+    tb = p.get('tb', {})
+    for o, v in tb.items():
+        W(o, v)
+    W(0x858, p.get('w858', 1)); W(0x870, p['stamp3d_cfw']); W(0x874, p['stamp3d_fw']); W(0x878, p.get('seq3d', p['seq'])); W(0x87c, 0x10)
     for o, v in p.get('ctr3d', {}).items():
         W(o, v)
     return bytes(c)
+
+def pbe_words(fmt=0x60a00000, linear_pitch=0):
+    """3D PBE slot words 0/1 (9.05): fmt 0x60a00000 = BGRA8 unorm (0x68800000 = 4 x 16f / 32f class); word 1 =
+    0x2000000 | 1 twiddled, or | (pitch / 2 - 4) for a linear target (pitch in bytes, 64-byte aligned)"""
+    return (fmt, 0x2000000 | (((linear_pitch + 63) & ~63) // 2 - 4 if linear_pitch else 1))
 
 TA_CTR = (0x468, 0x51c, 0x54c, 0x550, 0x558)
 TD_CTR = (0x850, 0x888, 0x88c, 0x8a0, 0x8ac)
