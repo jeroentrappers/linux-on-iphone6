@@ -39,11 +39,13 @@ def mov_uniform(r, half):
 
 STORE_U32 = [0x2510, 0x0504, 0x8100, 0x4020]	# store r2 to the address in r0:r1 (the only form verified so far)
 
-def frame(body, stores, nregs, count_half=4):
+def frame(body, stores, nregs, count_half=4, keep_r0=False):
     """assemble prologue + body + skip + stores + epilogue + end jump; returns bytes padded to 64 B + end word.
     count_half: common-store half the prologue compares lanes with (4 = dword 2 with one buffer, 8 with two)"""
     rr = 2 * nregs
-    pro = [0x1181, 0x8181 | 2 * count_half, 0x4100, 0xacb7, 0x01c8, 0x0300 | rr, 0x0101, 0x0120, 0x46d1]
+    # keep_r0 (8.74): the prologue's lane compare reads r0 (local index); Apple's one-thread kernels set its
+    # last-use bit 15 (`8189`), grid kernels that use r0 afterwards do not (`0189`)
+    pro = [0x1181, (0x0181 if keep_r0 else 0x8181) | 2 * count_half, 0x4100, 0xacb7, 0x01c8, 0x0300 | rr, 0x0101, 0x0120, 0x46d1]
     pop = [0x21c8, 0x0300 | rr, 0x0180 | 2 * rr, 0x46d2]
     words = pro + body
     skip_at = len(words)
@@ -98,8 +100,12 @@ def store_many(pairs):
 ALU32 = {'add': 0x00a1, 'sub': 0x00a9, 'and': 0x00c8, 'or': 0x00ce, 'xor': 0x00c6,
          'fadd': 0x0044, 'fsub': 0x4044, 'fmul': 0x0048}
 
-def alu2(op, rd, ra, rb):
-    return [0x3199, 0x0300 | 2 * rd, (0x80 | ra << 2) | (0x81 | rb << 2) << 8, ALU32[op]]
+def alu2(op, rd, ra, rb, last_a=True, last_b=True):
+    """rd = ra op rb. last_a/last_b: bit 7 of each source byte = last use of that register (8.74: the hardware may
+    drop the value afterwards, so clear it for a register read again later)"""
+    a = (0x80 if last_a else 0) | ra << 2
+    b = (0x81 if last_b else 0x01) | rb << 2
+    return [0x3199, 0x0300 | 2 * rd, a | b << 8, ALU32[op]]
 
 def alu_const(op, a, b):
     """o[0] = a op b, computed on the GPU: r3 = a, r2 = b, r2 = r3 op r2 (sub: r2 = r2 - r3 as Apple orders it)"""
@@ -148,13 +154,47 @@ def copy_alu(op, c):
     sto = load_u32(0) + WAIT + mov_imm(3, c) + alu2(op, 2, 0, 3) + mov_uniform(1, 6) + mov_uniform(0, 4) + STORE_U32
     return frame(body, sto, 4, count_half=8)
 
+# 8.74: 1D grid kernels from understood encodings only (no template). At entry r0 = the thread's index in its
+# group; `1516 0004` + WAIT loads the group ID (per-group common store word 0, written by the kick's
+# coefficient task) into r2 (verified: o[i] = i / n on 8 x 16 and 4 x 64).
+GROUP_ID_R2 = [0x1516, 0x0004] + WAIT
+
+def grid_1d(n, ops):
+    """o[gid] = f(gid) for groups of n threads (n a power of two); f = ops on r2 (r3 scratch); one buffer.
+    8.74: the group-ID load writes r2..r4 [M: x, y, z], so the local index is kept in r6."""
+    assert n & (n - 1) == 0 and n >= 1
+    body = add_imm(6, 0, 0)				# r6 = local index
+    body += GROUP_ID_R2					# r2 = group ID (r3, r4 clobbered)
+    for _ in range(n.bit_length() - 1):		# r2 *= n
+        body += alu2('add', 2, 2, 2)
+    body += alu2('add', 2, 2, 6)			# r2 = global ID
+    body += alu2('add', 5, 2, 2, False, False) + alu2('add', 5, 5, 5)	# r5 = 4 * gid (r2 stays live)
+    body += mov_uniform(0, 0) + alu2('add', 0, 0, 5)	# r0 = buffer lo + 4 * gid (no carry: buffer below a 4 GiB edge)
+    body += mov_uniform(1, 2)				# r1 = buffer hi
+    body += list(ops)
+    # all work after the skip, as Apple places it
+    return frame([], body + STORE_U32, 7, keep_r0=True)
+
 # 8.72: grid kernels from a template. The global-ID / address part of a compiled `o[i] = i` kernel (read at build
 # time from the user's own iOS capture, var/: not in git) is kept; our instructions go just before its store
 # (`2510 0504 8100 4020`: r2 -> [r0:r1]); the skip, the end jump and the padding are recomputed.
-def grid_from_template(tpl, ops):
+def grid_from_template(tpl, ops, prefix=(), nregs=None):
+    """prefix: instructions right after the skip (before the template's own work); nregs: widen the register
+    count of the mask push/pop (8.74 probes)"""
     import seg
     ins = [ws for off, ws in seg.split(tpl) if ws not in ([0xc000], [0x8000])]
     words = sum(ins, [])
+    if nregs:
+        rr = 2 * nregs
+        for k in range(len(words) - 2):
+            if words[k] == 0x01c8 and words[k + 1] & 0xff00 == 0x0300:
+                words[k + 1] = 0x0300 | rr
+            if words[k] == 0x21c8 and words[k + 1] & 0xff00 == 0x0300:
+                words[k + 1] = 0x0300 | rr
+                words[k + 2] = 0x0180 | 2 * rr
+    if prefix:
+        sk0 = next(k for k in range(len(words) - 2) if words[k] == 0x0900 and words[k + 2] == 0)
+        words = words[:sk0 + 3] + list(prefix) + words[sk0 + 3:]
     st = None
     for k in range(len(words) - 3):
         if words[k:k + 4] == STORE_U32:

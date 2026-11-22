@@ -2120,3 +2120,18 @@ From the session's `copy` kernel (`o[0] = a[0] + 1`, two buffers): binding = {a 
 `WAIT`, `add_imm`, `copy_add`, `copy_alu`; `copy_add(1)` = Apple's `copy` kernel byte for byte.
 GPU (C8, binding {a, o, 0x10001} via the iOS loader with a 3-dword second DOUTD): `a[0] + 5`, `a[0] ^ 0xffff0000`,
 `1.5 × 3.0` → `0x12345675`, `0xedcb5678`, `0x40900000` (4.5): all correct.
+
+### 8.74 A 1D grid kernel from understood encodings only (2026-11-22) [C]
+`g4pasm.grid_1d(n, ops)`: no Apple template. Facts established on the GPU (probes through the 8.72 template):
+- At entry, **r0 = the thread's index in its group** (probe: r0 saved right after the skip → 0..15 / 0..7 per
+  group); r1 holds unrelated values.
+- **`1516 0004` + `004d` loads the group ID into r2** (probe: `o[i] = i / n`, 8 × 16 and 4 × 64 all correct); it also
+  writes r3/r4 [M: group ID y/z], so nothing live may sit there.
+- Work goes after the skip `0900 01oo 0000` (as Apple places it).
+- **Last-use bits:** bit 7 of each ALU source byte marks that register's last use; the value is not kept after it.
+  `alu2(..., last_a, last_b)` now takes them; reusing a register after a last-use read gave every lane the same
+  (stale) value.
+- The prologue variant `1181 0189` (r0 not marked dead) is used for grid kernels (`frame(keep_r0=True)`).
+Program: r6 = r0; r2 = group ID; r2 *= n (log2 n doublings); r2 += r6; r5 = 4 · r2; r0 = buffer lo + r5;
+r1 = buffer hi; ops; store. `o[i] = (i + 0x1000) ^ 0x5555aaaa`: **64 × 64 4096/4096, 16 × 16 256/256, 4 × 8
+32/32, 33 × 32 1056/1056, 8 × 1 8/8.**

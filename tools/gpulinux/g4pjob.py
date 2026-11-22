@@ -311,6 +311,24 @@ def plan_ios(usc, heap):
         jb = c7(prog, entry=two(), **B)
         jb.heap(0x2100, u32s([a0]))
         P.append((nm, jb, 'own load kernel %s, a[0] = 0x%x' % (nm, a0)))
+    # 8.74: our own 1D grid kernel, no template: o[i] = (i + 0x1000) ^ 0x5555aaaa
+    for tg, ng in ((64, 64), (16, 16), (8, 4), (32, 33), (1, 8)):
+        P.append(('grid1d-%dx%d' % (ng, tg), apple_kernel('bigdispatch', entry_tail=(tg << 16 | tg, 0x7fff0000 | max(tg.bit_length() - 2, 0), tg),
+                  k0=0x42106, k8=max_instances(tg) << 27 | (tg - 1) << 18, groups=(ng - 1, 0, 0), out_off=0x4000,
+                  usc_fn=lambda t, n=tg: g4pasm.grid_1d(n, g4pasm.ops_add_xor(0x1000, 0x5555aaaa))), 'own 1D grid kernel %d x %d' % (ng, tg)))
+    # 8.74: probe: what is in r0 / r1 at entry? (saved to r6 / r7 first, stored instead of the ID)
+    for nm, pre, ops in (('probe-r0', g4pasm.add_imm(6, 0, 0), g4pasm.add_imm(2, 6, 0)),
+                         ('probe-r1', g4pasm.add_imm(7, 1, 0), g4pasm.add_imm(2, 7, 0))):
+        for tg, ng in ((16, 2), (8, 4)):
+            P.append(('%s-%dx%d' % (nm, ng, tg), apple_kernel('bigdispatch', entry_tail=(tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg),
+                      k0=0x42106, k8=max_instances(tg) << 27 | (tg - 1) << 18, groups=(ng - 1, 0, 0), out_off=0x4000,
+                      usc_fn=lambda t, p=pre, o=ops: g4pasm.grid_from_template(t, o, prefix=p, nregs=8)), 'probe %s' % nm))
+    # 8.74: probe: is `1516 0004` + `004d` a load of the group ID into r2?
+    for nm, ops in (('probe-gid', [0x1516, 0x0004, 0x004d]),):
+        for tg, ng in ((16, 8), (64, 4)):
+            P.append(('%s-%dx%d' % (nm, ng, tg), apple_kernel('bigdispatch', entry_tail=(tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg),
+                      k0=0x42106, k8=max_instances(tg) << 27 | (tg - 1) << 18, groups=(ng - 1, 0, 0), out_off=0x4000,
+                      usc_fn=lambda t, o=ops: g4pasm.grid_from_template(t, o)), 'probe %s %d x %d' % (nm, ng, tg)))
     # 8.72: our own grid kernel o[i] = (i + 0x1000) ^ 0x5555aaaa on the o[i] = i template
     fn = lambda t: g4pasm.grid_from_template(t, g4pasm.ops_add_xor(0x1000, 0x5555aaaa))
     for tg, ng in ((64, 64), (16, 16), (8, 4), (32, 33)):
