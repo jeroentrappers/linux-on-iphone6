@@ -1,0 +1,468 @@
+From ca6532ae691450db982ca1545be7702eaf1ad9e1 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Sun, 22 Nov 2026 03:26:25 +0100
+Subject: [PATCH] drm/apple-g4p: private pool pages per context; STREAM-only
+ job images
+
+A file's context no longer shares the kernel's page tables for the pool: it maps
+pool page 0 (the driver's PDS programs) read-only and the pool pages of its own
+buffers, nothing else. A pool BO is mapped into its owner's context when it is
+created and unmapped (with an empty job in that context to make it effective)
+before its pages are freed. The flush jobs of unmaps and of file close now run
+in the context concerned.
+
+DRM job images may contain STREAM records only: HEAP records write anywhere in
+the pool, CMD fields are dereferenced by the firmware in its own context and REG
+records write MCU_FENCE. The raw_jobs module parameter allows them again for the
+bring-up tools.
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p.h      | 17 +++---
+ drivers/gpu/drm/apple-g4p/g4p_boot.c | 52 ++++++++++++++++-
+ drivers/gpu/drm/apple-g4p/g4p_drm.c  | 83 +++++++++++++++++++++++++---
+ drivers/gpu/drm/apple-g4p/g4p_mmu.c  | 58 ++++++++++---------
+ include/uapi/drm/apple_g4p_drm.h     |  7 ++-
+ 5 files changed, 170 insertions(+), 47 deletions(-)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index 48e18e20ff77..b75309fdad19 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -81,6 +81,7 @@ struct g4p {
+ 	struct list_head zombies;		/* their memory, freed while the GPU was on */
+ 	u64 sep_next;				/* next free GPU VA for them (context 0) */
+ 	unsigned long ctx_used;			/* R5: memory contexts owned by DRM files (bit n = context n) */
++	u8 *pool_owner;				/* 8.79: per pool page, the context of the file that owns it */
+ 	unsigned int job_ctx;			/* set during a DRM submit: the job's memory context */
+ 	struct delayed_work idle_work;		/* 8.67: power off after idle_ms without a submit */
+ 	/* 8.68: the one asynchronous job in flight */
+@@ -129,16 +130,16 @@ struct g4p_mmu {
+ 	dma_addr_t xpd_dma, xpt_dma[512];
+ 	u64 xva;		/* 1 GiB aligned base of the entry, 0 = none */
+ 	/*
+-	 * R5 (8.77): per-client memory contexts 1..7. Each has its own PC (a copy of the kernel's, context 0) with
+-	 * its own PD for the extra entry: the low half (the pool, shared) points at the kernel's page tables, the
+-	 * high half (the user VA range 0x320000000..) at the context's own. The firmware loads CAT_BASE[n] from
+-	 * its context table; the CDM kick names the context (stream record 2, payload word 4).
++	 * R5 (8.77, 8.79): per-client memory contexts 1..7, allocated on use. Each has its own PC (a copy of the
++	 * kernel's, context 0) with its own PD and page tables for the extra GiB: pool page 0 (read-only) and the
++	 * client's own pool pages and separate buffers only. The firmware loads CAT_BASE[n] from its context
++	 * table; the CDM kick names the context (stream record 2, payload word 4).
+ 	 */
+ 	struct g4p_mmu_ctx {
+ 		u32 *pc;
+-		u64 *pd, *pt[256];
+-		dma_addr_t pc_dma, pd_dma, pt_dma[256];
+-	} ctx[G4P_NR_CTX];
++		u64 *pd, *pt[512];
++		dma_addr_t pc_dma, pd_dma, pt_dma[512];
++	} *ctx[G4P_NR_CTX];
+ };
+ 
+ int g4p_mmu_init(struct device *dev, struct g4p_mmu *mmu);
+@@ -192,6 +193,8 @@ bool g4p_boot_uses_pool(struct g4p *g);
+ int g4p_boot_map_range(struct g4p *g, unsigned int ctx, u64 va, dma_addr_t dma, size_t size);
+ void g4p_boot_unmap_range(struct g4p *g, unsigned int ctx, u64 va, size_t size);
+ int g4p_boot_ctx_attach(struct g4p *g, unsigned int ctx);
++int g4p_boot_pool_map(struct g4p *g, unsigned int ctx, unsigned int first, unsigned int n);
++void g4p_boot_pool_unmap(struct g4p *g, unsigned int ctx, unsigned int first, unsigned int n);
+ void g4p_boot_ctx_detach(struct g4p *g, unsigned int ctx);
+ int g4p_drm_map_separate(struct g4p *g);	/* g4p_drm.c: map all separate BOs into a new boot */
+ void g4p_boot_job_result(struct g4p *g, u32 *stamp, u32 *us, u64 *fault);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_boot.c b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+index c63165ae3b72..32595f657efb 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_boot.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+@@ -539,11 +539,28 @@ int g4p_boot_ctx_attach(struct g4p *g, unsigned int ctx)
+ 
+ 	if (!b || !ctx)
+ 		return 0;
+-	fresh = !b->mmu.ctx[ctx].pc;
++	fresh = !b->mmu.ctx[ctx];
+ 	ret = g4p_mmu_ctx_init(g->dev, &b->mmu, ctx);
+ 	if (ret)
+ 		return ret;
+-	g4p_fwinit_set_ctx(&b->fi, ctx, b->mmu.ctx[ctx].pc_dma);
++	if (fresh) {
++		/* 8.79: pool page 0 (the driver's PDS programs) read-only, then the file's own pool pages */
++		u64 f = heap_pte & (G4P_PTE_CC | G4P_PTE_SLC_BYPASS);
++
++		bool pool = g4p_boot_uses_pool(g);	/* not in a debugfs boot */
++
++		ret = pool ? g4p_mmu_ctx_map_page(g->dev, &b->mmu, ctx, G4P_PDS_VA, g->pool.dma,
++						  f | G4P_PTE_READ_ONLY) : 0;
++		for (unsigned int p = 1; pool && !ret && g->pool_owner && p < g->pool_pages; p++)
++			if (g->pool_owner[p] == ctx)
++				ret = g4p_mmu_ctx_map_page(g->dev, &b->mmu, ctx, G4P_PDS_VA + (u64)p * SZ_4K,
++							   g->pool.dma + (u64)p * SZ_4K, f);
++		if (ret) {
++			g4p_mmu_ctx_fini(g->dev, &b->mmu, ctx);
++			return ret;
++		}
++	}
++	g4p_fwinit_set_ctx(&b->fi, ctx, b->mmu.ctx[ctx]->pc_dma);
+ 	if (fresh && b->alive)
+ 		return g4p_boot_devctl(g, 3, ctx);
+ 	return 0;
+@@ -557,10 +574,39 @@ void g4p_boot_ctx_detach(struct g4p *g, unsigned int ctx)
+ {
+ 	struct g4p_boot *b = g->boot;
+ 
+-	if (b && ctx && b->mmu.ctx[ctx].pc)
++	if (b && ctx && b->mmu.ctx[ctx])
+ 		g4p_fwinit_set_ctx(&b->fi, ctx, 0);
+ }
+ 
++/* 8.79: a new pool BO of context @ctx in the running boot (attaching the context maps all its pool pages) */
++int g4p_boot_pool_map(struct g4p *g, unsigned int ctx, unsigned int first, unsigned int n)
++{
++	struct g4p_boot *b = g->boot;
++	u64 f = heap_pte & (G4P_PTE_CC | G4P_PTE_SLC_BYPASS);
++	int ret = 0;
++
++	if (!b || !ctx || !g4p_boot_uses_pool(g))
++		return 0;
++	if (!b->mmu.ctx[ctx])
++		return g4p_boot_ctx_attach(g, ctx);
++	for (unsigned int p = first; p < first + n && !ret; p++)
++		ret = g4p_mmu_ctx_map_page(g->dev, &b->mmu, ctx, G4P_PDS_VA + (u64)p * SZ_4K,
++					   g->pool.dma + (u64)p * SZ_4K, f);
++	wmb();
++	return ret;
++}
++
++void g4p_boot_pool_unmap(struct g4p *g, unsigned int ctx, unsigned int first, unsigned int n)
++{
++	struct g4p_boot *b = g->boot;
++
++	if (!b || !ctx || !b->mmu.ctx[ctx])
++		return;
++	for (unsigned int p = first; p < first + n; p++)
++		g4p_mmu_ctx_unmap_page(&b->mmu, ctx, G4P_PDS_VA + (u64)p * SZ_4K);
++	wmb();
++}
++
+ /*
+  * M5 checkpoint C1 (re/GPU-FIRST-JOB.md 7): an empty CL channel. Channel state + a channel ring with no
+  * commands, one ring 2 entry {2, FW(state), write index 0, first submit}, kick DM 2. Expected: ring 2's
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drm.c b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+index 08a1e935b726..6806eee090f3 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drm.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+@@ -35,6 +35,10 @@ static unsigned int idle_ms = 1000;
+ module_param(idle_ms, uint, 0644);
+ MODULE_PARM_DESC(idle_ms, "power the GPU off this long after the last DRM submit (0 = stay on); 8.67");
+ 
++static bool raw_jobs;
++module_param(raw_jobs, bool, 0644);
++MODULE_PARM_DESC(raw_jobs, "accept HEAP, CMD and REG records in DRM job images (bring-up tools only: they reach memory and registers outside the file's context)");
++
+ static unsigned int pool_mb = 4;
+ module_param(pool_mb, uint, 0444);
+ MODULE_PARM_DESC(pool_mb, "size of the DRM pool in MiB (contiguous, from CMA; mapped at GPU VA 0x300000000)");
+@@ -86,12 +90,20 @@ static int g4p_pool_get_locked(struct g4p *g)
+ 	if (g->pool.cpu)
+ 		return 0;
+ 	g->pool_map = bitmap_zalloc(size / SZ_4K, GFP_KERNEL);
+-	if (!g->pool_map)
++	g->pool_owner = kzalloc(size / SZ_4K, GFP_KERNEL);
++	if (!g->pool_map || !g->pool_owner) {
++		bitmap_free(g->pool_map);
++		kfree(g->pool_owner);
++		g->pool_map = NULL;
++		g->pool_owner = NULL;
+ 		return -ENOMEM;
++	}
+ 	g->pool.cpu = dma_alloc_coherent(g->dev, size, &g->pool.dma, GFP_KERNEL);
+ 	if (!g->pool.cpu) {
+ 		bitmap_free(g->pool_map);
++		kfree(g->pool_owner);
+ 		g->pool_map = NULL;
++		g->pool_owner = NULL;
+ 		return -ENOMEM;
+ 	}
+ 	g->pool.size = size;
+@@ -125,6 +137,18 @@ static int g4p_flush_unmap_locked(struct g4p *g)
+ 	return ret;
+ }
+ 
++/* 8.79: the same, in memory context @ctx (an unmap there: its invalidate word changes) */
++static int g4p_flush_ctx_locked(struct g4p *g, unsigned int ctx)
++{
++	unsigned int saved = g->job_ctx;
++	int ret;
++
++	g->job_ctx = ctx;
++	ret = g4p_flush_unmap_locked(g);
++	g->job_ctx = saved;
++	return ret;
++}
++
+ static void g4p_gem_free(struct drm_gem_object *obj)
+ {
+ 	struct g4p *g = to_g4p(obj->dev);
+@@ -142,7 +166,7 @@ static void g4p_gem_free(struct drm_gem_object *obj)
+ 	} else if (bo->separate) {
+ 		list_del(&bo->node);
+ 		g4p_boot_unmap_range(g, bo->ctx, bo->mem.gpuva, bo->mem.size);
+-		if (g->powered && g->boot && g4p_flush_unmap_locked(g)) {
++		if (g->powered && g->boot && g4p_flush_ctx_locked(g, bo->ctx)) {
+ 			/* the flush job failed: park the memory until the GPU is off (and recover) */
+ 			struct g4p_zombie *z = kmalloc(sizeof(*z), GFP_KERNEL);
+ 
+@@ -155,6 +179,11 @@ static void g4p_gem_free(struct drm_gem_object *obj)
+ 			dma_free_coherent(g->dev, bo->mem.size, bo->mem.cpu, bo->mem.dma);
+ 		}
+ 	} else {
++		/* 8.79: out of its context first, so the pages can go to another file */
++		g4p_boot_pool_unmap(g, bo->ctx, bo->first, bo->npages);
++		if (bo->ctx && g->powered && g->boot && g4p_flush_ctx_locked(g, bo->ctx))
++			g4p_recover_locked(g);	/* the next boot maps without these pages */
++		memset(g->pool_owner + bo->first, 0, bo->npages);
+ 		bitmap_clear(g->pool_map, bo->first, bo->npages);
+ 	}
+ 	mutex_unlock(&g->lock);
+@@ -344,7 +373,7 @@ static int g4p_ioctl_vm_bind(struct drm_device *drm, void *data, struct drm_file
+ 		list_del(&bo->node);
+ 		bo->mapped = false;
+ 		g4p_boot_unmap_range(g, bo->ctx, bo->mem.gpuva, bo->mem.size);
+-		if (g->powered && g->boot && g4p_flush_unmap_locked(g))
++		if (g->powered && g->boot && g4p_flush_ctx_locked(g, bo->ctx))
+ 			g4p_recover_locked(g);	/* the flush job failed: power off, the next boot maps without it */
+ 		break;
+ 	default:
+@@ -378,10 +407,20 @@ static int g4p_ioctl_bo_create(struct drm_device *drm, void *data, struct drm_fi
+ 	ret = g4p_pool_get_locked(g);
+ 	if (!ret) {
+ 		first = bitmap_find_next_zero_area(g->pool_map, g->pool_pages, 1, n, 0);
+-		if (first >= g->pool_pages)
++		if (first >= g->pool_pages) {
+ 			ret = -ENOSPC;
+-		else
++		} else {
+ 			bitmap_set(g->pool_map, first, n);
++			/* 8.79: only the owner's context maps these pages */
++			memset(g->pool_owner + first, ((struct g4p_file *)file->driver_priv)->ctx, n);
++			memset(g->pool.cpu + (size_t)first * SZ_4K, 0, (size_t)n * SZ_4K);
++			ret = g4p_boot_pool_map(g, ((struct g4p_file *)file->driver_priv)->ctx, first, n);
++			if (ret) {
++				g4p_boot_pool_unmap(g, ((struct g4p_file *)file->driver_priv)->ctx, first, n);
++				memset(g->pool_owner + first, 0, n);
++				bitmap_clear(g->pool_map, first, n);
++			}
++		}
+ 	}
+ 	mutex_unlock(&g->lock);
+ 	if (ret) {
+@@ -390,9 +429,9 @@ static int g4p_ioctl_bo_create(struct drm_device *drm, void *data, struct drm_fi
+ 	}
+ 	bo->first = first;
+ 	bo->npages = n;
++	bo->ctx = ((struct g4p_file *)file->driver_priv)->ctx;
+ 	bo->base.funcs = &g4p_gem_funcs;
+ 	drm_gem_private_object_init(drm, &bo->base, (size_t)n * SZ_4K);
+-	memset(g->pool.cpu + (size_t)first * SZ_4K, 0, (size_t)n * SZ_4K);
+ 	ret = drm_gem_create_mmap_offset(&bo->base);
+ 	if (!ret)
+ 		ret = drm_gem_handle_create(file, &bo->base, &a->handle);
+@@ -507,6 +546,30 @@ static void g4p_idle_work(struct work_struct *w)
+ 	mutex_unlock(&g->lock);
+ }
+ 
++/*
++ * 8.79: only STREAM records (the CDM control stream, run by the CDM in the file's own context) unless raw_jobs:
++ * HEAP writes anywhere in the pool, CMD fields are dereferenced by the firmware in its own context, REG writes
++ * MCU_FENCE. Full parsing is g4p_c8_job's; this only checks the record types.
++ */
++static bool g4p_job_stream_only(const void *img, size_t size)
++{
++	const u8 *d = img + 16, *end = img + size;
++
++	if (size < 16)
++		return false;
++	while (d < end) {
++		u32 r[3];
++
++		if (end - d < sizeof(r))
++			return false;
++		memcpy(r, d, sizeof(r));
++		if (r[0] != 2 /* G4P_JOB_STREAM */ || r[2] > end - d - sizeof(r))
++			return false;
++		d += sizeof(r) + ALIGN((size_t)r[2], 4);
++	}
++	return true;
++}
++
+ static int g4p_ioctl_submit(struct drm_device *drm, void *data, struct drm_file *file)
+ {
+ 	struct g4p *g = to_g4p(drm);
+@@ -530,6 +593,10 @@ static int g4p_ioctl_submit(struct drm_device *drm, void *data, struct drm_file
+ 		ret = PTR_ERR(img);
+ 		goto out_sync;
+ 	}
++	if (!raw_jobs && !g4p_job_stream_only(img, a->job_size)) {
++		ret = -EPERM;
++		goto out_img;
++	}
+ 	/*
+ 	 * 8.69: up to G4P_FQ jobs in flight. An async submit waits only while every slot is busy; a synchronous one
+ 	 * waits for everything in flight (it reads its own result back directly).
+@@ -671,7 +738,7 @@ static void g4p_drm_postclose(struct drm_device *drm, struct drm_file *file)
+ 		g4p_boot_unmap_range(g, bo->ctx, bo->mem.gpuva, bo->mem.size);
+ 		any = true;
+ 	}
+-	if (any && g->powered && g->boot && g4p_flush_unmap_locked(g))
++	if (any && g->powered && g->boot && g4p_flush_ctx_locked(g, gf->ctx))
+ 		g4p_recover_locked(g);
+ 	g4p_boot_ctx_detach(g, gf->ctx);
+ 	clear_bit(gf->ctx, &g->ctx_used);
+@@ -730,5 +797,7 @@ void g4p_drm_pool_free(struct g4p *g)
+ 		dma_free_coherent(g->dev, g->pool.size, g->pool.cpu, g->pool.dma);
+ 	g->pool.cpu = NULL;
+ 	bitmap_free(g->pool_map);
++	kfree(g->pool_owner);
+ 	g->pool_map = NULL;
++	g->pool_owner = NULL;
+ }
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_mmu.c b/drivers/gpu/drm/apple-g4p/g4p_mmu.c
+index ab6ec38ec68a..cc4e9eedcff0 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_mmu.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_mmu.c
+@@ -152,9 +152,9 @@ int g4p_mmu_map_page(struct device *dev, struct g4p_mmu *mmu, u64 va, phys_addr_
+ }
+ 
+ /*
+- * R5 (8.77): memory context @ctx (1..7). Its PC is the kernel's with the extra entry replaced by the context's
+- * PD. That PD's low half (the pool, PD entries 0..255) points at the kernel's page tables and is refreshed
+- * here; call it again after the kernel mapped new pool page tables. Idempotent.
++ * R5 (8.77, 8.79): memory context @ctx (1..7). Its PC is the kernel's with the extra entry replaced by the
++ * context's own PD; that PD starts empty and has page tables of its own only: nothing of the extra GiB is
++ * shared with the kernel or other contexts (the caller maps the pool pages the context may use). Idempotent.
+  */
+ int g4p_mmu_ctx_init(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx)
+ {
+@@ -163,28 +163,32 @@ int g4p_mmu_ctx_init(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx)
+ 
+ 	if (!ctx || ctx >= G4P_NR_CTX)
+ 		return -EINVAL;
++	if (mmu->ctx[ctx])
++		return 0;
+ 	ret = g4p_mmu_xpd_get(dev, mmu, APPLE_G4P_POOL_VA_K);
+ 	if (ret)
+ 		return ret;
+-	c = &mmu->ctx[ctx];
+-	if (!c->pc) {
+-		c->pc = dma_alloc_coherent(dev, SZ_4K, &c->pc_dma, GFP_KERNEL);
+-		c->pd = dma_alloc_coherent(dev, SZ_4K, &c->pd_dma, GFP_KERNEL);
+-		if (!c->pc || !c->pd) {
+-			g4p_mmu_ctx_fini(dev, mmu, ctx);
+-			return -ENOMEM;
+-		}
++	c = kzalloc(sizeof(*c), GFP_KERNEL);
++	if (!c)
++		return -ENOMEM;
++	mmu->ctx[ctx] = c;
++	c->pc = dma_alloc_coherent(dev, SZ_4K, &c->pc_dma, GFP_KERNEL);
++	c->pd = dma_alloc_coherent(dev, SZ_4K, &c->pd_dma, GFP_KERNEL);
++	if (!c->pc || !c->pd) {
++		g4p_mmu_ctx_fini(dev, mmu, ctx);
++		return -ENOMEM;
+ 	}
+ 	memcpy(c->pc, mmu->pc, SZ_4K);
+ 	c->pc[MMU_PC_INDEX(mmu->xva)] = ((c->pd_dma >> 12) << 4) | MMU_PC_VALID;
+-	memcpy(c->pd, mmu->xpd, 256 * sizeof(u64));
+ 	return 0;
+ }
+ 
+ void g4p_mmu_ctx_fini(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx)
+ {
+-	struct g4p_mmu_ctx *c = &mmu->ctx[ctx];
++	struct g4p_mmu_ctx *c = mmu->ctx[ctx];
+ 
++	if (!c)
++		return;
+ 	for (unsigned int i = 0; i < ARRAY_SIZE(c->pt); i++)
+ 		if (c->pt[i])
+ 			dma_free_coherent(dev, SZ_4K, c->pt[i], c->pt_dma[i]);
+@@ -192,38 +196,38 @@ void g4p_mmu_ctx_fini(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx)
+ 		dma_free_coherent(dev, SZ_4K, c->pd, c->pd_dma);
+ 	if (c->pc)
+ 		dma_free_coherent(dev, SZ_4K, c->pc, c->pc_dma);
+-	memset(c, 0, sizeof(*c));
++	kfree(c);
++	mmu->ctx[ctx] = NULL;
+ }
+ 
+-/* one page in context @ctx's own half of the extra entry (VA 0x320000000..0x33fffffff) */
++/* one page of the extra GiB (pool or user range) in context @ctx */
+ int g4p_mmu_ctx_map_page(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx, u64 va, phys_addr_t pa,
+ 			 u64 flags)
+ {
+-	struct g4p_mmu_ctx *c = &mmu->ctx[ctx];
++	struct g4p_mmu_ctx *c = ctx && ctx < G4P_NR_CTX ? mmu->ctx[ctx] : NULL;
+ 	unsigned int d = MMU_PD_INDEX(va);
+ 
+-	if (!ctx || ctx >= G4P_NR_CTX || !c->pc || (va & ~(u64)(SZ_1G - 1)) != mmu->xva || d < 256 ||
+-	    !IS_ALIGNED(va | pa, SZ_4K) || pa & ~GENMASK_ULL(39, 0))
++	if (!c || (va & ~(u64)(SZ_1G - 1)) != mmu->xva || !IS_ALIGNED(va | pa, SZ_4K) || pa & ~GENMASK_ULL(39, 0))
+ 		return -EINVAL;
+-	if (!c->pt[d - 256]) {
+-		c->pt[d - 256] = dma_alloc_coherent(dev, SZ_4K, &c->pt_dma[d - 256], GFP_KERNEL);
+-		if (!c->pt[d - 256])
++	if (!c->pt[d]) {
++		c->pt[d] = dma_alloc_coherent(dev, SZ_4K, &c->pt_dma[d], GFP_KERNEL);
++		if (!c->pt[d])
+ 			return -ENOMEM;
+-		c->pd[d] = (c->pt_dma[d - 256] & MMU_PA_MASK) | MMU_PD_VALID;
++		c->pd[d] = (c->pt_dma[d] & MMU_PA_MASK) | MMU_PD_VALID;
+ 	}
+-	if (c->pt[d - 256][MMU_PT_INDEX(va)])
++	if (c->pt[d][MMU_PT_INDEX(va)])
+ 		return -EEXIST;
+-	c->pt[d - 256][MMU_PT_INDEX(va)] = (pa & MMU_PA_MASK) | flags | G4P_PTE_VALID;
++	c->pt[d][MMU_PT_INDEX(va)] = (pa & MMU_PA_MASK) | flags | G4P_PTE_VALID;
+ 	return 0;
+ }
+ 
+ void g4p_mmu_ctx_unmap_page(struct g4p_mmu *mmu, unsigned int ctx, u64 va)
+ {
+-	struct g4p_mmu_ctx *c = &mmu->ctx[ctx];
++	struct g4p_mmu_ctx *c = ctx && ctx < G4P_NR_CTX ? mmu->ctx[ctx] : NULL;
+ 	unsigned int d = MMU_PD_INDEX(va);
+ 
+-	if (ctx && ctx < G4P_NR_CTX && c->pc && (va & ~(u64)(SZ_1G - 1)) == mmu->xva && d >= 256 && c->pt[d - 256])
+-		c->pt[d - 256][MMU_PT_INDEX(va)] = 0;
++	if (c && (va & ~(u64)(SZ_1G - 1)) == mmu->xva && c->pt[d])
++		c->pt[d][MMU_PT_INDEX(va)] = 0;
+ }
+ 
+ /* clear one page of the extra entry (the next job's MMU invalidate makes it visible) */
+diff --git a/include/uapi/drm/apple_g4p_drm.h b/include/uapi/drm/apple_g4p_drm.h
+index ecae9ec75e6f..3b346faa690e 100644
+--- a/include/uapi/drm/apple_g4p_drm.h
++++ b/include/uapi/drm/apple_g4p_drm.h
+@@ -2,7 +2,9 @@
+ /*
+  * Apple A8 GPU (G4P) DRM interface, bring-up version (linux-on-iphone6 re/GPU-BRINGUP.md 8.64).
+  *
+- * Experimental and not stable: compute only, one shared GPU-visible pool plus per-file separate buffers. Buffers are carved
++ * Experimental and not stable: compute only. Every open file has its own GPU address space (8.77, 8.79): its pool
++ * buffers and separate buffers are mapped only in it (plus pool page 0, the driver's programs, read-only). Job
++ * images may contain STREAM records only, unless the module runs with raw_jobs=1 (bring-up tools). Buffers are carved
+  * from a pool that is mapped at GPU VA APPLE_G4P_POOL_VA before the firmware boots; a buffer's GPU VA minus
+  * that base is also its PDS/USC code offset. A submission is a job image in the record format of the C8 debugfs
+  * harness (tools/gpulinux/g4pjob.py): a header and records that write the pool, the CDM control stream and
+@@ -80,8 +82,7 @@ struct drm_apple_g4p_submit {
+ /*
+  * VM_BIND (8.71): map a NOMAP buffer at a GPU VA chosen by user space, or unmap it. Since 8.77 every open file
+  * has its own GPU address space for the user range [APPLE_G4P_USER_VA_START, APPLE_G4P_USER_VA_END): separate
+- * buffers are only visible to the jobs of the file that created them (the pool below it is still shared by all
+- * files). At most seven files can be open at once (open fails with EBUSY). Bindings are 4 KiB aligned, one per
++ * buffers are only visible to the jobs of the file that created them, like its pool buffers. At most seven files can be open at once (open fails with EBUSY). Bindings are 4 KiB aligned, one per
+  * buffer, whole buffer, no overlaps. Unmapping (and freeing a bound buffer) waits for the jobs in flight and
+  * makes the unmap effective before it returns.
+  */
+-- 
+2.47.3
+

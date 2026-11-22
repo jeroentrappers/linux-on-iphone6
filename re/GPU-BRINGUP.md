@@ -2198,3 +2198,20 @@ work again. The pool (code, PDS/USC data) is still shared by all files.
 Timeouts now log the BIF fault registers and each stuck job's slot (expect / seen / memory stamp).
 Performance unchanged by the extra job: `g4pvec 262144 20` 17.5 ms submit + 2 ms wait (8.76: 11.9 + 6.7).
 Regression: `g4pdrm` default, sep, async, multi, evict, bind: all PASSED.
+
+### 8.79 Private pool pages per context; STREAM-only job images (2026-11-22) [C]
+Patch 0186. A context's PD no longer points at the kernel's pool page tables: it has its own page tables for the
+whole extra GiB with **pool page 0 read-only** (the driver's PDS programs) and **the pool pages of the file's own
+BOs** (owner per pool page; mapped at create, unmapped + empty job in that context before the pages are freed).
+DRM job images: **STREAM records only** (`-EPERM` otherwise) unless `raw_jobs=1` — HEAP writes anywhere in the
+pool, CMD fields are dereferenced by the firmware in its own context, REG writes MCU_FENCE.
+Tests (`g4piso`, `g4pvec`, `g4pdrm`): 20 × two-context runs correct; **A writing B's separate BO and A writing B's
+pool BO (B's code at 0x300009000) both fault** (recovery), B's buffer and code unchanged, both clients work after;
+a HEAP record is refused; `g4pvec 262144 20` 20.5 + 2.5 ms, `65536 100` 28.9 + 0.9 ms; `g4pdrm` all modes PASSED.
+
+**Still open (isolation):** user contexts copy the kernel's PC entry for the firmware heaps
+(0xe1c0000000..0xe1c4600000), because the CDM reads the job's control stream and state there through the job's
+context [M]. Whether `PM_META_PROTECT` (bit 62, set on those PTEs) keeps a USC store out is untested: a store from
+a user kernel into the firmware heaps could crash the firmware and, per 8.27, leave a later RGX read hanging the
+SoC (a DFU restart), so it waits for a session where that is acceptable. The fix if it is not enforced: control
+stream and CDM state per context, outside the firmware heaps, and no firmware-heap PC entry in user contexts.

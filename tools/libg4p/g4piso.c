@@ -105,12 +105,28 @@ int main(int argc, char **argv)
 		printf("A writes B's VA 0x%llx: wait r %d, B's buffer words changed: %u (expect 0)\n",
 		       (unsigned long long)fake.va, r, dirty);
 		fails += dirty != 0;	/* a syncobj wait returns 0 for a fence signalled with an error too */
+		/* 8.79: A writes into B's pool BO (B's code slots): must fault, B's code must stay */
+		uint8_t before[4 * 4096];
+		memcpy(before, b.code.cpu, sizeof(before));
+		struct g4p_buf pool_fake = b.code;
+		r = run(&a, &pool_fake, n, 0, 0x5a5a5a5a);
+		unsigned pdirty = memcmp(before, b.code.cpu, sizeof(before)) != 0;
+		printf("A writes B's pool BO 0x%llx: wait r %d, B's code changed: %s (expect no)\n",
+		       (unsigned long long)pool_fake.va, r, pdirty ? "YES" : "no");
+		fails += pdirty;
 		/* both clients work again after the recovery */
 		memset(ba.cpu, 0, 4 * n); memset(bb.cpu, 0, 4 * n);
 		ra = run(&a, &ba, n, 7, 0x11110000); rb = run(&b, &bb, n, 9, 0x00002222);
 		oa = check(&ba, n, 7, 0x11110000); ob = check(&bb, n, 9, 0x00002222);
 		printf("after recovery: A %u/%u (r %d), B %u/%u (r %d)\n", oa, n, ra, ob, n, rb);
 		fails += oa != n || ob != n || ra || rb;
+	}
+	{	/* 8.79: a HEAP record (raw pool write) is refused without raw_jobs */
+		uint32_t img[4 + 3 + 1] = { 0x4a503447, 1, 0, 1000, 1, 0x9000, 4, 0x12345678 };
+		struct drm_apple_g4p_submit sub = { .job = (uintptr_t)img, .job_size = sizeof(img) };
+		int r = ioctl(a.fd, DRM_IOCTL_APPLE_G4P_SUBMIT, &sub);
+		printf("HEAP record: %s (expect refused)\n", r ? "refused" : "ACCEPTED");
+		fails += !r;
 	}
 	printf("%s\n", fails ? "FAILED" : "PASSED");
 	g4p_close(&a); g4p_close(&b0);
