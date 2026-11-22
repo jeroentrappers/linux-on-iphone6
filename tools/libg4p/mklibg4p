@@ -6,4 +6,5 @@ aarch64-linux-gnu-gcc -static -O2 -Wall -D__user= -I ../../hoolock-linux/include
 aarch64-linux-gnu-gcc -static -O2 -Wall -D__user= -I ../../hoolock-linux/include/uapi/drm -I . -o g4piso g4piso.c libg4p.c g4pasm.c
 aarch64-linux-gnu-gcc -static -O2 -Wall -D__user= -I ../../hoolock-linux/include/uapi/drm -I . -o g4pmany g4pmany.c libg4p.c g4pasm.c
 aarch64-linux-gnu-gcc -static -O2 -Wall -D__user= -I ../../hoolock-linux/include/uapi/drm -I . -o g4ptri g4ptri.c g4prender.c libg4p.c g4pasm.c
+aarch64-linux-gnu-gcc -static -O2 -Wall -D__user= -I ../../hoolock-linux/include/uapi/drm -I . -o g4pscan g4pscan.c g4prender.c libg4p.c g4pasm.c
 echo built $(pwd)/g4pvec $(pwd)/g4piso $(pwd)/g4pmany

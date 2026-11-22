@@ -2782,3 +2782,11 @@ the four-component varying into the output registers. The vertex program writes 
   instruction of the end-of-tile prefix too), emit (`g4pasm.FRAGMENT_TEX2D`). Vertex output size 6 (position, u,
   v), output selects `0x06010000`.
 `g4ppass.build(texture=dict(w, h, rgba, filter, wrap), uvs=…)` uploads the texels twiddled. [M]: not run yet.
+
+### 9.15 Scanout: rendering into the display's buffer (2026-11-22) [M]
+Patch 0197: PRIME import in apple-g4p (one contiguous DMA range, no CPU mapping; VM_BIND attaches it to the
+binding file's address space). Linear render targets in libg4p (`ext_va`, `pitch`): PBE image words with layout
+nibble 4 (`0x60008864`), address word `(VA >> 2) << 16 | (pitch / 4 − 1) | 1 << 60`, 3D PBE word 1 `0x2000000 |
+(pitch / 2 − 4)` and size words without the log2 nibble (9.05, B-linear-rt / -750x1334). `tools/libg4p/g4pscan`:
+a dumb buffer of the panel's mode on the display driver (card0, ADP), exported, imported into apple-g4p, bound at
+`0x3_3800_0000`, a triangle rendered into it, SETCRTC. Not run yet (9.12: the phone's driver is stuck).

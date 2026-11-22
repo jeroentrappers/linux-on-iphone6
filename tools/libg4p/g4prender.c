@@ -49,12 +49,18 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 
 	memset(&p->code, 0, sizeof(p->code) * 4);
 	if ((r = g4p_code_new(d, C_SIZE, &p->code)) || (r = g4p_buf_new(d, D_SIZE, &p->data)) ||
-	    (r = g4p_buf_new(d, S_SIZE, &p->scratch)) || (r = g4p_buf_new(d, w * h * 4 > 4096 ? w * h * 4 : 4096, &p->rt)))
+	    (r = g4p_buf_new(d, S_SIZE, &p->scratch)) ||
+	    (!p->ext_va && (r = g4p_buf_new(d, w * h * 4 > 4096 ? w * h * 4 : 4096, &p->rt))))
 		return r;
+	if (p->ext_va) {
+		p->rt.va = p->ext_va;
+		p->rt.cpu = NULL;
+	}
 	c = p->code.cpu; dt = p->data.cpu;
 	cva = p->code.va; dva = p->data.va; sva = p->scratch.va; rva = p->rt.va;
 	memset(c, 0, C_SIZE); memset(dt, 0, D_SIZE); memset(p->scratch.cpu, 0, S_SIZE);
-	memset(p->rt.cpu, 0x5a, p->rt.size);
+	if (p->rt.cpu)
+		memset(p->rt.cpu, 0x5a, p->rt.size);
 #define OFF(x) ((uint32_t)(cva + (x) - CODE_BASE))
 	/* USC programs (8.99, 9.08) */
 	g.n = 0; g4pasm_vertex(&g); hws(c, C_VS, &g);
@@ -87,8 +93,10 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 				   0xd3000000, 0, 0x90004001, 0 };
 		uint32_t tac[] = { 0xf0040001, 0xf0050101, 0xf4000302, 0xd3000000, 0, 0, 0, 0, 0xd3000000 };
 		uint32_t pbk[17] = { 0xf0020000, 0xf4000202, 0xd3000000 }, hlt[17] = { 0x80 };
-		uint64_t addr = (rva >> 2) << 16 | 1;
-		uint32_t pbew[22] = { 0x60008861, (h - 1) << 16 | (w - 1) * 4, (uint32_t)addr, addr >> 32, 0xfff, 0x02022400,
+		/* PBE image words (9.09): twiddled, or linear (9.15: layout nibble 4, pitch in pixels - 1, bit 60) */
+		uint64_t addr = p->ext_va ? (rva >> 2) << 16 | (p->pitch / 4 - 1) | 1ULL << 60 : (rva >> 2) << 16 | 1;
+		uint32_t pbew[22] = { p->ext_va ? 0x60008864 : 0x60008861, (h - 1) << 16 | (w - 1) * 4, (uint32_t)addr,
+				      addr >> 32, 0xfff, 0x02022400,
 				      0, 0, f32(1), 0, 0, f32(1), 0, 0, f32(p->clear[0]), f32(p->clear[1]), f32(p->clear[2]),
 				      f32(p->clear[3]), (uint32_t)rva, rva >> 32, 2, 0 };
 		const float cover[3][4] = { { -1, -1, 0, 1 }, { 3, -1, 0, 1 }, { -1, 3, 0, 1 } };
@@ -153,6 +161,12 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 	/* 3D command body (g4prender.gen_3d, 9.03 .. 9.10) */
 	{
 		uint32_t *t = p->td, sz0 = clog2(h) << 28 | (h - 1), sz1 = clog2(w) << 28 | (w - 1);
+		uint32_t pbe1 = 0x2000001;
+		if (p->ext_va) {	/* linear (9.05): pitch / 2 - 4, sizes without the log2 nibble */
+			pbe1 = 0x2000000 | (p->pitch / 2 - 4);
+			sz0 = h - 1;
+			sz1 = w - 1;
+		}
 		static const unsigned slots[] = { 0x118, 0x4c0, 0x540 };
 		memset(t, 0, sizeof(p->td));
 		w32(t, 0x000, 1); w32(t, 0x004, 2); w32(t, 0x010, 0x140); w64(t, 0x020, sva + S_TB); w32(t, 0x028, 0x88);
@@ -161,7 +175,7 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 		w32(t, 0x0b0, OFF(C_BGD)); w32(t, 0x0b4, OFF(C_BGC)); w32(t, 0x0c0, OFF(C_T30));
 		w32(t, 0x0c8, 0x800000); w32(t, 0x0cc, 0x800000);
 		for (unsigned i = 0; i < 3; i++) {
-			w32(t, slots[i], 0x60a00000); w32(t, slots[i] + 4, 0x2000001);
+			w32(t, slots[i], 0x60a00000); w32(t, slots[i] + 4, pbe1);
 			w32(t, slots[i] + 8, sz0); w32(t, slots[i] + 12, sz1);
 			for (unsigned k = 1; k < 8; k++) {
 				w32(t, slots[i] + 0x10 * k, 0x40);
@@ -207,7 +221,8 @@ uint32_t g4pr_pixel(const struct g4pr_pass *p, unsigned x, unsigned y)
 
 void g4pr_free(struct g4p_dev *d, struct g4pr_pass *p)
 {
-	g4p_buf_free(d, &p->rt);
+	if (!p->ext_va)
+		g4p_buf_free(d, &p->rt);
 	g4p_buf_free(d, &p->scratch);
 	g4p_buf_free(d, &p->data);
 	g4p_buf_free(d, &p->code);

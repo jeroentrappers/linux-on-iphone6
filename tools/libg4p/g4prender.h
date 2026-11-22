@@ -15,6 +15,9 @@ struct g4pr_pass {
 	const float (*verts)[4];	/* clip-space positions */
 	unsigned nverts;
 	float colour[4], clear[4];	/* RGBA, 0..1 */
+	/* 9.15: render into an external linear buffer (a bound PRIME import: a scanout buffer) instead */
+	uint64_t ext_va;
+	uint32_t pitch;			/* bytes, multiple of 64 */
 	/* filled by g4pr_build */
 	struct g4p_buf code, data, scratch, rt;
 	uint32_t ta[0x580 / 4], td[0x8c0 / 4];
