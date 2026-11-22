@@ -140,6 +140,12 @@ static void w32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 int g4p_dispatch(struct g4p_dev *d, const uint8_t *prog, size_t len, const struct g4p_buf *a,
 		 const struct g4p_buf *o, unsigned groups, unsigned tg)
 {
+	return g4p_dispatch_count(d, prog, len, a, o, groups, tg, tg);
+}
+
+int g4p_dispatch_count(struct g4p_dev *d, const uint8_t *prog, size_t len, const struct g4p_buf *a,
+		       const struct g4p_buf *o, unsigned groups, unsigned tg, unsigned count)
+{
 	unsigned s = d->next++ % G4P_SLOTS;
 	uint8_t *p = (uint8_t *)d->code.cpu + s * 4096;
 	uint64_t va = d->code.va + s * 4096, off = va - APPLE_G4P_POOL_VA;
@@ -157,7 +163,7 @@ int g4p_dispatch(struct g4p_dev *d, const uint8_t *prog, size_t len, const struc
 	uint32_t ent[9]; unsigned ne = 0;
 	if (a) { ent[ne++] = a->va; ent[ne++] = a->va >> 32; }
 	ent[ne++] = o->va; ent[ne++] = o->va >> 32;
-	ent[ne++] = tg << 16 | tg; ent[ne++] = 0x7fff0000 | (lg ? lg - 1 : 0); ent[ne++] = tg;
+	ent[ne++] = count << 16 | count; ent[ne++] = 0x7fff0000 | (lg ? lg - 1 : 0); ent[ne++] = count;
 	memcpy(p + 0x200, ent, 4 * ne);
 	ndw = ne - 2;
 	uint64_t e = va + 0x200;

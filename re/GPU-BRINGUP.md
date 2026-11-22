@@ -3036,6 +3036,42 @@ What it needed:
   `0x60000a61`) changes nothing in the stored order. The fragment stream tail carries a flag word for it now
   (`G4P | 3`: state word 0, state word 1, flags).
 
+### 9.30 Vulkan compute through Mesa; the frame masks padded workgroups (2026-11-22) [C]
+`tools/vk/g4pvkcomp` (Mesa fork, branch g4p): `g4pvkcomp G` = `o[i] = i * 3 + 1` (groups of 64); `g4pvkcomp G TG` =
+`o[i] = (a[i] + k) ^ 0x5555aaaa`, two storage buffers, `k` a push constant, the workgroup size a specialization
+constant. **All correct:** 1..1024 groups of 64 (up to 65536 threads), and TG = 1, 16, 20, 31, 32, 33, 48, 64, 100,
+128, 256, 500, 512 (512 is the device maximum). Triangle tests and the 60 fps panel test unchanged.
+- **Winsys:** Mesa's CDM control stream (shared-register loader kernel, dispatch kernel, fence kernel,
+  terminate) is Rogue's record format (csbgen rogue/cdm.xml, the same KERNEL0/1/8 bits as iOS's, 8.51/8.53); the
+  winsys copies it from the command buffer's memory into the job image's STREAM record (`SUBMIT`). Mesa's loader
+  (2–3 DOUTDs of descriptors and push constants into the shared registers) and its fence kernel run as they are;
+  with Mesa's Rogue-encoded shader the fence kernel never completes (the USC task does not end), without the
+  fence the job completes (`G4P_DEBUG=cdmdrop=<mask>` bisection).
+- **Dispatch kernel:** iOS's kick program `c2c00003 f0024001 d3000000 f0034001 fc000002 d3000000` with data {DOUTU
+  src0 of the shader (Mesa's `pvr_pds_setup_doutu`: execution offset, temps), `0x90000000`, `0x80000000`},
+  uploaded per dispatch; usc_unified_size from the program's registers.
+- **Shader (pco Apple encoder):** the instance check (compare + branch) is not generated on the A8. At entry r0 =
+  local index, copied to r5; `1516 0004` + wait loads the workgroup ID into r2..r4, copied to r6..r8; pco's temps
+  from r9; r0..r4 stay free for loads and stores (address r0:r1, data r2, 8.52/8.75). Shifts by a constant and
+  multiplies by a constant (or a register holding one from an immediate move in the same block) are add chains;
+  64-bit address + offset adds the low word only (no carry: the user GPU range never carries for buffer
+  offsets); and/or/xor are the 8.55 ALU forms. The program ends with the jump to a 64-byte boundary and `8000`.
+- **`tools/libg4p/g4pframe`: the frame is optional and it is the instance mask.** A grid kernel without
+  prologue, mask push/pop or skip (body + end jump + end word) stores 256/256. With the frame, the prologue
+  `1181 xx 4100 acb7` compares r0 with a shared register (the binding entry's count) and the mask push
+  `01c8 03(2m) 0101 0120 46d1` / pop `21c8 03(2m) 01(4m) 46d2` mask the instances from the count on: entry count 48
+  (or 37) in groups dispatched as 64 → exactly 48 (37) stores per group. The count also works as an immediate:
+  second word `0101 | count[5:0] << 1`, bank word `0120 | count[8:6] << 1 | count[10] << 4` (as `mov_imm`); with
+  the bank word left at `4100` it reads a shared register and masks nothing. The skip branch (`0900 01oo`, 255
+  bytes reach) is not needed. The mask register must lie inside the task's register window (r20 with 8 temps
+  masks nothing).
+- **Workgroups of more than 32 instances that are not a multiple of 32 hang the CDM**, whether max_instances is
+  size mod 32 (8.56) or 32. The dispatch pads them to whole tasks (max_instances 32) and the encoder emits the
+  frame with the real size as the immediate count: 33, 48, 100 and 500 are then exact.
+Not yet: compare / select / branch, integer multiply of two variables, real shifts, 64-bit carries, atomics,
+shared memory, barriers, multi-dimensional workgroup IDs (y/z are loaded into r3/r4 but not checked),
+`vkCmdDispatchBase` offsets, indirect dispatch, transfer jobs.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

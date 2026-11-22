@@ -44,6 +44,9 @@ int g4p_code_new(struct g4p_dev *d, size_t size, struct g4p_buf *b);
  */
 int g4p_dispatch(struct g4p_dev *d, const uint8_t *prog, size_t len, const struct g4p_buf *a,
 		 const struct g4p_buf *o, unsigned groups, unsigned tg);
+/* as g4p_dispatch, with @count (<= tg) as the thread count in the binding entry (the frame's instance mask) */
+int g4p_dispatch_count(struct g4p_dev *d, const uint8_t *prog, size_t len, const struct g4p_buf *a,
+		       const struct g4p_buf *o, unsigned groups, unsigned tg, unsigned count);
 /* 0, the first job error since the last call (-EFAULT: GPU MMU fault, -ECANCELED: queued behind a failed job,
  * -ETIMEDOUT: hang), or -ETIME (not done in time) */
 int g4p_wait(struct g4p_dev *d, int64_t timeout_us);

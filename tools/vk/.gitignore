@@ -6,3 +6,6 @@ col_frag.h
 xf_vert.h
 rot_vert.h
 g4pvkdisp
+comp_comp.h
+g4pvkcomp
+map_comp.h
