@@ -2285,3 +2285,27 @@ Test `tools/libg4p/g4pmany N rounds [fault]`: N clients, every buffer at GPU VA 
 before any waits. 12 × 3 and **31 × 5 correct**; a 32nd open is refused (EBUSY); 5 × `g4pmany 20 4` correct;
 client 0 faulting in slot 6 gets -EFAULT, the other 30 are correct, all work after the recovery. Regressions:
 `g4piso` (10 ×, fault, fwread), `g4pvec 65536 400`, `BATCH=1 g4pvec 4096 64`, `g4pdrm` all modes PASSED, no stalls.
+
+### 8.85 The graphics capture: one iOS boot (2026-11-22) [C]
+Static (kernelcache 16H88): `phystokv_range` `0x…7826878` / `ml_static_vtop` `0x…7826a78`: **`ptov_table` = 8 ×
+{pa, va, len} at `0x…7496430`**, fallback `pa − gPhysBase (0x…74962d8) + gVirtBase (0x…74962e0)`, gPhysSize
+`0x…74962f0`; `get_task_pmap` `0x…7734e74` (task +0x20 map, +0x48 pmap); `pmap_switch` `0x…78182c8` (pmap +0 tte,
++8 ttep). `tools/gpuios/gpuread.js physinit` reads only ptov_table entries that a real pmap validates
+(phystokv(ttep) == tte); the fallback (static region only) is never used.
+Session (checkra1n, `tools/gpuios/gpugfx.py`, data in `var/gpu-cap/gfx-20261122/`, not in git):
+- physinit: physBase `0x800c00000`, size `0x3dd00000`; ptov_table routes {pa `0x8060e0000`, va `0xfffffff05c2e0000`,
+  len `0x38820000`} (**validated by 156 of 159 pmaps, 0 mismatches**) and {`0x800c00000`, `0xfffffff059000000`,
+  `0x31fa000`} (memory below the kernel; no pmap there, so not read). No panic.
+- Page catalogues (list B #19): contexts 0 (`0x80a35f000`, firmware: 420 pages incl. PIO, heaps `0xe1c0000000..`),
+  1 (7 pages), 2 (`0x819ea5000`, SpringBoard's Metal: ~1500 pages at `0x1_0000_0000..`, `0x1_0500_0000..`,
+  code heap `0x3_0000_0000`). Pages outside the validated route: 1 firmware page, ~78 of context 2, 7 PIO (MMIO).
+- Phase A (user space, gpusession.js `gfx`): 228/229 cases, 96 graphics cases (clears in 10 sizes and 14 formats,
+  all primitive types, indexed, stage_in, raster state, depth/stencil, load/store, MSAA, blend/mask, fbfetch,
+  MRT, textures incl. 2D-array/cube/3D/ETC2/ASTC/PVRTC, render-to-texture, 8 passes, geometry loads up to 200k
+  instances at 2048², blits, linear targets, occlusion, depth bias, alpha-to-coverage, 4 command buffers in flight)
+  + 133 fragment-epilogue pipelines; results (targets), IOConnect calls, pipeline objects. Failed: `rgba32f` MSAA4.
+- Phase B (kernel): 105 snapshots (each case again + 7 compute cases + idle), ~1.3 s each, 48 MB in all.
+  **Check: compute store1234's CDM command is in the private heap at `0xe1c3298000`, +0x18 = `0x20100003` (our
+  Linux value), stream base +0x68 = `0x1_02e5_2010` (in the user context), stamps +0x260**; the result word 0x1234
+  is in context 2. A triangle changes ~40 firmware pages (rings, pools at `0xe1c321b000..`, state).
+Offline reader: `tools/gpuios/gfxsnap.py` (memory of any context at any case, diffs, searches).
