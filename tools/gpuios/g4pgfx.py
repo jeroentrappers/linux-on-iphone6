@@ -17,6 +17,8 @@ ap.add_argument('--rt', type=lambda x: int(x, 0), default=0, help='render target
 ap.add_argument('--rt-len', type=lambda x: int(x, 0), default=0x4000)
 ap.add_argument('--relocate', default='0x4330c000:0x5000:0x43a00000,0xc0208000:0x50000:0xc0a00000',
                 help="FROM:LEN:TO,...: rebase words pointing into iOS's list A / list B onto the driver's (FW addresses)")
+ap.add_argument('--pb', type=int, default=0, help='PBALLOC: blocks of parameter buffer + devctl 12 before the pass (8.89)')
+ap.add_argument('--pb-desc', type=lambda x: int(x, 0), default=0xe1c0264104, help="descriptor address (iOS's)")
 ap.add_argument('--rootb', type=lambda x: int(x, 0), default=0, help="our root B FW address: relink the channel states' group word (+8) into it")
 a = ap.parse_args()
 S = gfxsnap.Session(a.dir)
@@ -100,6 +102,10 @@ def runs(pages):
     return out
 rec(0, b'')	# placeholder removed below
 recs.pop()
+if a.pb:
+    pg = a.pb_desc & ~0xfff
+    assert pg not in fw, 'descriptor page collides with a captured page'
+    fw[pg] = bytearray(4096)
 for va, data in runs(fw):
     rec(1, struct.pack('<Q', va) + bytes(data))
 for va, data in runs(user):
@@ -107,11 +113,17 @@ for va, data in runs(user):
 for s in (int(x) for x in a.slots.split(',')):
     rec(3, u32(s))
 slot = int(a.slots.split(',')[0])
+
 # device ring entries {type, FW(channel state), channel write index, first, 0}, kick 0x10 after the last
 rec(4, u32(0, 0 if not a.no_3d else 0x10, 0, TA_STATE, ring_end[TA_RING], a.first, 0))
 if not a.no_3d:
     rec(4, u32(1, 0x10, 1, TD_STATE, ring_end[TD_RING], a.first, 0))
+if a.pb:	# the TA registers its PM context (table[TA+0x10] = TA+0x14, fw 0x100132b4), then devctl 12 applies to it
+    rec(9, b'')
+    rec(8, u32(a.pb, 0) + struct.pack('<Q', a.pb_desc))
+rec(9, b'')	# META PCs after the kick (and after devctl 12)
 rec(5, u32(ta_stamp, 0xffffffff, ta_val, 2000))
+rec(9, b'')
 if not a.no_3d:
     rec(5, u32(td_stamp, 0xffffffff, td_val, 2000))
 for f in (ta_stamp, td_stamp):

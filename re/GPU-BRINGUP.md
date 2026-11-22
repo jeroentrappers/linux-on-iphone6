@@ -2420,3 +2420,24 @@ they name (code heap offsets in context 2), and the PM / parameter-buffer set-up
   by `fw:0x1002539c` → `0x1001fa48`, with RGX `0x240`/`0x248`/`0x250`), zero for a fresh render.
 Next: the block descriptor format (`fw:0x1000781c`) and a C9 record that builds PB blocks + descriptors in our heap
 and sends devctl 12 after the boot, as iOS does.
+
+### 8.90 The parameter buffer, the PM context table, and where the TA dies (2026-11-22) [C]/[M]
+Patch 0193 (C9: PBALLOC, METAPC, image readback; general devctl push; trace/statistics rings drained while
+waiting; module parameter `timer_us`).
+- **PB descriptor format** (kernel `0x851b2c4`, `createParameterBufferBlock` `0x851b0b8`): a block = 128 KiB of
+  physically contiguous memory (not GPU-mapped); its descriptor (0x84 bytes, in a heap-6 array of `n × 0x84 + 0x44`)
+  = `{u32 next FW address (0 ends), u32 page[32] = PA >> 12}` (4 KiB pages). iOS's devctl 12 `{12, 0xc0264188,
+  0xc0264104, 1}` = first new descriptor, list head, cookie (the two addresses are 0x84 apart).
+- C9 **PBALLOC** builds that (block 0 alone, blocks 1.. chained) and sends devctl 12. Sent alone after the boot it
+  is never consumed: **`fw:0x10007e84(1)` returns NULL**: the PM context table at `[A1GbP+224]` (`0x1001ab7c`, read
+  back with C9 READ where 3 = firmware image) is empty. Firmware globals: A1GbP `0x10018540`, +28 root A, +32 root B,
+  +36 RGX window (`0x02000000`), +224 PM context table (index at +508/+512, `0x7f` = none).
+- **The table is filled by the TA command itself**: `fw:0x100131d4..0x100132b4` (TA record processing) sets
+  `[TA+0x14] +8 = TA+0x10` and `table[TA+0x10] = TA+0x14` (`fw:0x10007eec`), i.e. context index 3 → the per-context
+  object `0x43324000` (8.88).
+- With devctl 12 sent right after the TA/3D kick, it is still not consumed. META core registers over the slave
+  port (TXUXXRXRQ, unit 5): **T0 ends at `0x10029268`, the deliberate halt after posting event 4, PCX `0x1001340c`
+  (no PB) / `0x10013098` (PB)**, both in the TA record processing (`0x10012eb8..0x10013468`), which also calls the PM
+  install `0x1000781c` for one record type: the firmware rejects something in the TA command while parsing it;
+  `timer_us=200000` (agf_timer_period) does not change it, so it is not the periodic lockup verdict.
+Next: which check in `fw:0x10012eb8..` leads to the event-4 halt (the records it reads from the TA command / ring).
