@@ -3018,6 +3018,24 @@ constant green) gives **512 of 4096 pixels green, the rest the clear colour**, t
   register past the window reads and writes nothing (an output write of r8 hung the TA, 9.27; ALU results in r8+
   vanished). Mesa now sizes it over all registers on the A8 and the r0..r7 limit is gone.
 
+### 9.29 Vulkan on the panel: VK_KHR_display swapchain at 60 fps (2026-11-22) [C]
+`tools/vk/g4pvkdisp`: display surface on adp-t7000, a 750×1334 B8G8R8A8 swapchain (2 images), per frame a render
+pass (clear + a vertex-colour triangle rotated by a push-constant 2×2 matrix), present: **481 frames in 8 s,
+60 fps, every render ~1.75 ms**; screenshots (`tools/disp/shot`) show the triangle with the colours as specified.
+What it needed:
+- **DRM master**: Mesa's display WSI drops the display fd unless it is master; Orchard holds it, so the test stops
+  Orchard and starts it again afterwards (exactly as `/etc/hl-rd.d/50-orchard.sh`).
+- **Buffer export / import**: the WSI exports each image's memory and imports it into the display fd again;
+  adp-t7000 has no dma-buf import (no `gem_prime_import`, no sg-table import), so its own buffers only resolve through
+  the importing file's PRIME cache: the winsys creates display buffers on the first winsys's display fd (the one
+  the WSI uses), keeps the dumb handle and the dma-buf for the buffer's life. Kernel follow-up: a self-import in
+  adp-t7000, and VM_BIND unmap of imported buffers returns ENOENT (seen at swapchain teardown).
+- **Pitch**: adp-t7000 wants 64-byte pitches; linear images are 16-pixel aligned on the A8.
+- **BGRA**: Mesa keeps BGRA targets RGBA in the shader (swap in the PBE). On the A8 the swap is the **3D PBE slot
+  word `0x60a00000`** (BGRA8) instead of `0x68800000`; the PBE page's format word (`0x60008861` against
+  `0x60000a61`) changes nothing in the stored order. The fragment stream tail carries a flag word for it now
+  (`G4P | 3`: state word 0, state word 1, flags).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
