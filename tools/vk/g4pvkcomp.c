@@ -11,6 +11,7 @@
 #include <vulkan/vulkan.h>
 #include "comp_comp.h"
 #include "map_comp.h"
+#include "minmax_comp.h"
 
 #define CHECK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { printf("%s -> %d\n", #x, _r); return 1; } } while (0)
 
@@ -80,8 +81,8 @@ int main(int argc, char **argv)
 	VkPipelineLayout pl;
 	CHECK(vkCreatePipelineLayout(dev, &pli, NULL, &pl));
 	VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-					 .codeSize = tg ? sizeof(map_comp_spv) : sizeof(comp_comp_spv),
-					 .pCode = tg ? map_comp_spv : comp_comp_spv };
+					 .codeSize = getenv("MINMAX") ? sizeof(minmax_comp_spv) : tg ? sizeof(map_comp_spv) : sizeof(comp_comp_spv),
+					 .pCode = getenv("MINMAX") ? minmax_comp_spv : tg ? map_comp_spv : comp_comp_spv };
 	VkShaderModule sm;
 	CHECK(vkCreateShaderModule(dev, &smi, NULL, &sm));
 	VkSpecializationMapEntry sme = { 0, 0, 4 };
@@ -128,7 +129,15 @@ int main(int argc, char **argv)
 	CHECK(vkQueueWaitIdle(q));
 	unsigned ok = 0, first_bad = n;
 	for (uint32_t i = 0; i < n; i++) {
-		if (map[i] == (tg ? ((amap[i] + k) ^ 0x5555aaaau) : i * 3 + 1))
+		uint32_t want = tg ? ((amap[i] + k) ^ 0x5555aaaau) : i * 3 + 1;
+		if (getenv("MINMAX")) {
+			int32_t sv = (int32_t)amap[i] - 0x200000;
+			sv = sv < -5 ? -5 : sv > 0x10000 ? 0x10000 : sv;
+			uint32_t m = amap[i] < 0x300000u ? amap[i] : 0x300000u;
+			m = m > 0x100007u ? m : 0x100007u;
+			want = m + (uint32_t)sv + (uint32_t)(i > 100 ? i : 100);
+		}
+		if (map[i] == want)
 			ok++;
 		else if (first_bad == n)
 			first_bad = i;

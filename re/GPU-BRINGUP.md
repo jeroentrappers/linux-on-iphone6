@@ -3193,6 +3193,17 @@ colour images pack the clear colour (`util_format_pack_rgba`) and fill each leve
 RGBA8 image with 32-texel rows cleared to (1, 0.5, 0, 1): **140/140 texels `0xff0080ff`, 84/84 padding words
 untouched**. Not yet: 8 / 16-byte texels, depth / stencil clears outside render passes.
 
+### 9.40 min / max, conversions, loads decoded from the corpus (2026-11-22) [C]
+From the 470-kernel corpus (offline): two-source compare forms `3199 d [a b] op 0008` — f32 min `4158` / max `415c`,
+u32 `21b2` / `21b3`, s32 `21ba` / `21bb` (`6159` lt, `615d` le, `6155` eq write a and set a predicate that a
+following predicated move `21f8 … 0180 …` uses: compare-and-select, not wired up yet); conversions `1199 d (sel |
+(0x01 | s << 2) << 8) 0120 op` with sel `0x15` u2f, `0x17` i2f (op `0468`), `0x11` f2u, `0x13` f2i (op `0460`,
+truncating); arithmetic shift right `3199 … 00fc`; shifts by a register `199a d (0x01 | (0x81 | s << 2) << 8) 0120
+(0x01 | n << 2 …) 04f0 / 04f4`; loads `2510 05(2d) 01(2a) 0020` (destination r(d), address pair r(a)).
+pco legalises min / max into {mbyp, mbyp, tst.<cond>, movc}; the encoder recognises that group shape. `g4pvkcomp`
+with `MINMAX=1` (umin / umax with constants, iclamp, float max with a u2f / f2u round trip): **256/256 and
+4096/4096 correct**; all earlier compute, transfer and graphics tests unchanged.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

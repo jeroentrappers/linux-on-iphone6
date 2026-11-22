@@ -1,0 +1,11 @@
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) readonly buffer A { uint a[]; };
+layout(set = 0, binding = 1) buffer O { uint o[]; };
+layout(push_constant) uniform PC { uint k; } pc;
+void main()
+{
+	uint i = gl_GlobalInvocationID.x;
+	int s = int(a[i]) - 0x200000;
+	o[i] = max(min(a[i], 0x300000u), 0x100007u) + uint(clamp(s, -5, 0x10000)) + uint(max(float(i), 100.0));
+}
