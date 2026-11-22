@@ -2561,3 +2561,12 @@ every PPP chunk copied into our page and the PPP_STATE words re-encoded for the 
 there: **`B-tri` renders 4096/4096 pixels equal to iOS**. Control-stream generation works on the A8.
 **Our own PPP state**: `--viewport 0,0,32,64` encodes the viewport words (per axis offset then scale) → the triangle is
 drawn into the left half (256 px instead of 512), the rest clear.
+
+### 8.98 Our own fragment shader (2026-11-22) [C]
+The pass's fragment program: PPP PDS shader base → PDS data `{0x2080, 0x10}` (DOUTU, the compute kick's form), code
+`0xf4020000 0xd3000000`; **USC program at code-heap offset `0x2080`**: four 16-byte groups `018a 01cc …` (one per
+channel) and `211c 0900 8200 8000` (pixel emit / end) [M]. Written over it with our assembler (`g4pasm.mov_imm`)
+four moves of (0, 1, 0, 1) as floats and the same emit word:
+- destination word `0x0300 | 2r` (temporaries, as in compute): 128 px `0xff400000`, 240 px 0: wrong output;
+- **destination word `0x0100 | c` (bank 1 = pixel output registers, index = channel): the triangle is green,
+  512/512 px `0xff00ff00`, the rest clear** — the first shader of ours on the A8's fragment pipeline.
