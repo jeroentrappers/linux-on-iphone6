@@ -3420,6 +3420,26 @@ fragment UBO loads (add64_32 in fragment programs); `clear`: AddFB ENOENT (the K
 buffer); depth textures (D32F views) sampled as RGBA8. **Display memory is iBoot's 12 MB carve-out**: 2 full
 screen buffers (Orchard holds them while it runs).
 
+### 9.58 glmark2's build scene renders (2026-11-22) [C]
+Reduced off screen with `g4pgl` variants (`G4PGL_FRAMES / FLUSH / NODRAW / DEPTH / SIZE / TRIS / GLMARK`):
+- **The register field is 5 bits**: operand bit 7 is a flag (iOS's `0x80` / `0x188` source forms), so r32+ read as
+  r0 + flag; 9.57's 64-register limit made a loaded 1.0f an address (BIF fault `0x3_3f800000`, glmark2's
+  `0x3_3b4dfbc0`). Back to 32; the ALU ring now leaves 6 registers for per-group scratch, which is what the
+  lighting shader needed.
+- Long skips are fine: the iOS corpus's `0900 0341 / 03fc / 059b / 057e / 0552` all land on their pop with the
+  0101 bit layout (off[7:1] | off[8] | 0x100 | off[15:9]).
+- Vertex selects now use the mask (as fragment ones); every vertex shader reserves the mask register.
+- Depth: D24 was cleared with its unorm value (`bgdepth 0xffffff`, ~0.0f as the A8's float depth) and nothing
+  passed LESS: D16 / D24 are not offered (Metal on the A8 has Depth32Float / Depth32Float_Stencil8 only), Zink
+  uses D32_SFLOAT_S8_UINT (ZLS `0x808000c`).
+- `vkCmdClearAttachments` uses Rogue-encoded static clear programs (hang): a full-screen clear before any draw
+  becomes the render's clear load op (Zink clears at frame start through load ops anyway; a mid-pass clear is
+  still open). (pvr's `pvr_get_max_layers_covering_target` skips layer-0 rects.)
+- Display memory (12 MB, 0xbfb000) holds three 4 MB scanout buffers: glmark2's default mailbox mode wants a fourth,
+  `--swap-mode fifo` runs in three.
+**glmark2 `build` and `build:use-vbo=true`: 60 FPS each (vsync), score 59**; `tools/gl/fbgrab` (the CRTC's
+framebuffer via GETFB + MAP_DUMB, raw to stdout) grabbed a clean lit horse at 750 × 1334.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

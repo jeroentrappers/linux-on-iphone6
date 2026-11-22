@@ -4,6 +4,7 @@
  * clear, one vertex-coloured triangle, glReadPixels and a check (as g4pvk G4PVK_TRI=2).
  *   MESA_LOADER_DRIVER_OVERRIDE=zink g4pgl
  */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,14 +49,26 @@ int main(void)
 	GLuint tex, fbo;
 	glGenTextures(1, &tex);
 	glBindTexture(GL_TEXTURE_2D, tex);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	/* G4PGL_SIZE=WxH: a bigger target (the check below then only reports GL errors / device loss) */
+	unsigned W = 64, Hh = 64;
+	if (getenv("G4PGL_SIZE"))
+		sscanf(getenv("G4PGL_SIZE"), "%ux%u", &W, &Hh);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, Hh, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 	glGenFramebuffers(1, &fbo);
 	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+	if (getenv("G4PGL_DEPTH")) {	/* glmark2's surface: a depth buffer, depth test LESS, cleared every frame */
+		GLuint rb;
+		glGenRenderbuffers(1, &rb);
+		glBindRenderbuffer(GL_RENDERBUFFER, rb);
+		glRenderbufferStorage(GL_RENDERBUFFER, atoi(getenv("G4PGL_DEPTH")) == 16 ? GL_DEPTH_COMPONENT16 : 0x81A6 /* DEPTH_COMPONENT24_OES */, W, Hh);
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rb);
+		glEnable(GL_DEPTH_TEST);
+	}
 	printf("FBO status %#x\n", glCheckFramebufferStatus(GL_FRAMEBUFFER));
-	glViewport(0, 0, 64, 64);
+	glViewport(0, 0, W, Hh);
 	glClearColor(0, 0, 0, 1);
-	glClear(GL_COLOR_BUFFER_BIT);
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
 	GLuint p = glCreateProgram();
 	/* G4PGL_VS: 0 a uniform rotation by a = 0 (sin / cos), 1 a uniform scale 1, 2 floor / abs only, 3 pass-through */
@@ -71,21 +84,88 @@ int main(void)
 		"void main() { gl_Position = pos; v = col; }\n",
 	};
 	const int vsel = getenv("G4PGL_VS") ? atoi(getenv("G4PGL_VS")) & 3 : 0;
-	glAttachShader(p, shader(GL_VERTEX_SHADER, vss[vsel]));
-	glAttachShader(p, shader(GL_FRAGMENT_SHADER, "precision mediump float; varying vec4 v;\n"
-							   "void main() { gl_FragColor = v; }\n"));
-	glBindAttribLocation(p, 0, "pos");
-	glBindAttribLocation(p, 1, "col");
+	/* G4PGL_GLMARK: glmark2's light-basic shaders (build scene), with its injected constants */
+	static const char *gm_vs =
+		"const vec4 LightSourcePosition = vec4(20.0, 20.0, 10.0, 1.0);\n"
+		"const vec4 MaterialDiffuse = vec4(0.7, 0.7, 0.7, 1.0);\n"
+		"attribute vec3 position; attribute vec3 normal; attribute vec2 texcoord;\n"
+		"uniform mat4 ModelViewProjectionMatrix; uniform mat4 NormalMatrix;\n"
+		"varying vec4 Color; varying vec2 TextureCoord;\n"
+		"void main(void) { vec3 N = normalize(vec3(NormalMatrix * vec4(normal, 1.0)));\n"
+		" vec3 L = normalize(LightSourcePosition.xyz); float diffuse = max(dot(N, L), 0.0);\n"
+		" Color = vec4(diffuse * MaterialDiffuse.rgb, MaterialDiffuse.a); TextureCoord = texcoord;\n"
+		" gl_Position = ModelViewProjectionMatrix * vec4(position, 1.0); }\n";
+	const int gm = getenv("G4PGL_GLMARK") != NULL;
+	glAttachShader(p, shader(GL_VERTEX_SHADER, gm ? gm_vs : vss[vsel]));
+	glAttachShader(p, shader(GL_FRAGMENT_SHADER, gm ? "precision mediump float; varying vec4 Color; varying vec2 TextureCoord;\n"
+							       "void main() { gl_FragColor = Color; }\n"
+							     : "precision mediump float; varying vec4 v;\n"
+							       "void main() { gl_FragColor = v; }\n"));
+	glBindAttribLocation(p, 0, gm ? "position" : "pos");
+	glBindAttribLocation(p, 1, gm ? "normal" : "col");
+	if (gm)
+		glBindAttribLocation(p, 2, "texcoord");
 	glLinkProgram(p);
 	glUseProgram(p);
-	glUniform1f(glGetUniformLocation(p, "a"), getenv("G4PGL_A") ? atof(getenv("G4PGL_A")) : 0.0f);	/* a uniform, sin / cos: the identity */
+	glUniform1f(glGetUniformLocation(p, "a"), getenv("G4PGL_A") ? atof(getenv("G4PGL_A")) : 0.0f);
+	if (gm) {
+		static const float id[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+		static const float tc[6] = { 0 };
+		glUniformMatrix4fv(glGetUniformLocation(p, "ModelViewProjectionMatrix"), 1, GL_FALSE, id);
+		glUniformMatrix4fv(glGetUniformLocation(p, "NormalMatrix"), 1, GL_FALSE, id);
+		glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 0, tc);
+		glEnableVertexAttribArray(2);
+	}	/* a uniform, sin / cos: the identity */
 	static const float pos[] = { -0.5f, -0.5f, 0, 1, 0.5f, -0.5f, 0, 1, 0, 0.5f, 0, 1 };
 	static const float col[] = { 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1 };
-	glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, pos);
-	glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 0, col);
+	if (getenv("G4PGL_VEC3")) {
+		/* glmark2's layout: one VBO, interleaved vec3 position + vec3 colour (stride 24), several frames */
+		static float vb[3][6];
+		for (int k = 0; k < 3; k++) {
+			memcpy(vb[k], &pos[4 * k], 12);
+			memcpy(&vb[k][3], &col[4 * k], 12);
+		}
+		GLuint b;
+		glGenBuffers(1, &b);
+		glBindBuffer(GL_ARRAY_BUFFER, b);
+		glBufferData(GL_ARRAY_BUFFER, sizeof(vb), vb, GL_STATIC_DRAW);
+		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 24, (void *)0);
+		glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 24, (void *)12);
+	} else {
+		glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, pos);
+		glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 0, col);
+	}
 	glEnableVertexAttribArray(0);
 	glEnableVertexAttribArray(1);
-	glDrawArrays(GL_TRIANGLES, 0, 3);
+	if (getenv("G4PGL_TRIS")) {	/* N small triangles over the whole target (parameter buffer load, 9.58) */
+		const int n = atoi(getenv("G4PGL_TRIS")), side = (int)ceil(sqrt(n));
+		float *vb = malloc(sizeof(float) * 4 * 3 * n), *cb = malloc(sizeof(float) * 4 * 3 * n);
+		for (int i = 0; i < n; i++) {
+			const float x = -1 + 2.0f * (i % side) / side, y = -1 + 2.0f * (i / side) / side, d = 2.0f / side;
+			const float t[3][2] = { { x, y }, { x + d, y }, { x, y + d } };
+			for (int k = 0; k < 3; k++) {
+				float *v = vb + 4 * (3 * i + k), *c = cb + 4 * (3 * i + k);
+				v[0] = t[k][0]; v[1] = t[k][1]; v[2] = 0; v[3] = 1;
+				c[0] = k == 0; c[1] = k == 1; c[2] = k == 2; c[3] = 1;
+			}
+		}
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+		glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, vb);
+		glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 0, cb);
+		glDrawArrays(GL_TRIANGLES, 0, 3 * n);
+		glFinish();
+		printf("drew %d triangles\n", n);
+	} else
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+	if (getenv("G4PGL_FRAMES") && getenv("G4PGL_FLUSH"))
+		glFinish();	/* frames as glmark2: each one its own render (the swap) */
+	for (int f = 1; getenv("G4PGL_FRAMES") && f < atoi(getenv("G4PGL_FRAMES")); f++) {	/* more frames, as glmark2 */
+		if (!getenv("G4PGL_NOCLEAR"))
+			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+		if (!getenv("G4PGL_NODRAW"))
+			glDrawArrays(GL_TRIANGLES, 0, 3);
+		glFinish();
+	}
 
 	static uint32_t px[64 * 64];
 	glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, px);
