@@ -12,6 +12,7 @@
 
 int main(void)
 {
+	setvbuf(stdout, NULL, _IONBF, 0);
 	VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "g4pvk",
 				  .apiVersion = VK_API_VERSION_1_0 };
 	VkInstanceCreateInfo ici = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };

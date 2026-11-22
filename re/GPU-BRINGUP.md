@@ -2882,6 +2882,22 @@ build-time tools (`mesa_clc`, `vtn_bindgen2`, `pco_clc`, `pdsc_precomp`) from th
 a small Vulkan check (instance, device, memory). Not run yet. Open before any drawing: Mesa's USC programs are
 Rogue-encoded (pco), the A8 needs Apple's encoding (design §6).
 
+### 9.22 Vulkan on the phone: the Mesa driver brings up a device (2026-11-22) [C]
+With the cross-built pvr driver (`libvulkan_powervr_mesa.so`, Alpine's Vulkan loader, `/tmp/vk` bundle) and
+`tools/vk/g4pvk`: **instance → physical device "PowerVR Rogue GX6250" (Vulkan 1.2) → logical device (Mesa's
+contexts, PDS / USC uploads, static state) → a buffer allocated, bound and mapped → clean teardown, exit 0.**
+No GPU job is submitted yet. Fixes on the way:
+- Mesa accepts only `powervr` (and the services driver) render nodes; `apple-g4p` added to the check.
+- Vulkan binds buffers at offsets of one allocation: **patch 0200, VM_BIND range mappings** (offset + size per
+  mapping, any number per buffer, UNMAP by VA; older user space keeps whole-buffer semantics); the winsys maps
+  the pages covering [offset, offset + size) and returns the VMA address plus the sub-page offset, as the services
+  winsys does.
+- The winsys's render-target scratch buffers must live in a heap VMA (a kernel-placed separate buffer landed at
+  the start of the general heap: `EBUSY` on the next bind).
+- Teardown asserts a disk cache: build with `-Dshader-cache=enabled`.
+Run: `HOME=/tmp VK_DRIVER_FILES=/tmp/vk/powervr_icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1
+LD_LIBRARY_PATH=/tmp/vk /tmp/vk/g4pvk` (apple-g4p loaded with `raw_jobs=1`).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
