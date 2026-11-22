@@ -2098,3 +2098,16 @@ unmap waits for the jobs in flight and runs the flush job of 8.70); auto-placed 
 `g4pdrm 1 bind`: NOMAP BO has VA 0; bind at `0x3_2100_0000`, job into its second page → correct; overlap →
 `EBUSY`, unaligned / out of range → `EINVAL`; unbind + rebind at `0x3_2200_0000` → three stores correct; a job at the
 old VA → write fault. `sep`, `multi`, unload: pass.
+
+### 8.72 Our own grid kernel: per-thread values over 4096 threads (2026-11-22) [C]
+`g4pasm.grid_from_template(tpl, ops)`: takes a compiled `o[i] = i` kernel (Apple's `bigdispatch`, read from the
+user's iOS capture under `var/` at build time — not in git), keeps its global-ID and address computation
+(r2 = global ID from `3199 8304 8184 08a1`; r0:r1 = buffer + 4·ID; r3 used only inside that), inserts our
+instructions before its store (`2510 0504 8100 4020`, r2 → [r0:r1]) and recomputes the skip (`0900 01oo`), the end
+jump and the padding; an empty splice reproduces the template byte for byte.
+`ops_add_xor(0x1000, 0x5555aaaa)` = `mov_imm r3` + `alu2 add r2 = r2 + r3` + `mov_imm r3` + `alu2 xor` →
+`o[i] = (i + 0x1000) ^ 0x5555aaaa`. Linux, C8 multi mode, binding/kick words of 8.53/8.56: **64 × 64 → 4096/4096,
+16 × 16 → 256/256, 4 × 8 → 32/32, 33 × 32 → 1056/1056 correct.**
+Next for the encoder: decode the global-ID block itself (group-ID load `1516 0004`, the `518d/118a/118d/519d/198a`
+sequence over common-store halves 6–9) so grid kernels need no template; loads (`?510 … 0100 0020` forms in the
+corpus) for kernels with inputs.

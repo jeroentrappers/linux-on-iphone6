@@ -123,6 +123,42 @@ def store_const(c):
     body = mov_uniform(1, 2) + mov_imm(2, c) + mov_uniform(0, 0)
     return frame(body, STORE_U32, 3)
 
+# 8.72: grid kernels from a template. The global-ID / address part of a compiled `o[i] = i` kernel (read at build
+# time from the user's own iOS capture, var/: not in git) is kept; our instructions go just before its store
+# (`2510 0504 8100 4020`: r2 -> [r0:r1]); the skip, the end jump and the padding are recomputed.
+def grid_from_template(tpl, ops):
+    import seg
+    ins = [ws for off, ws in seg.split(tpl) if ws not in ([0xc000], [0x8000])]
+    words = sum(ins, [])
+    st = None
+    for k in range(len(words) - 3):
+        if words[k:k + 4] == STORE_U32:
+            st = k
+    if st is None:
+        raise ValueError('template has no r2 -> [r0:r1] store')
+    words = words[:st] + list(ops) + words[st:]
+    # skip `0900 01oo 0000`: the first one; its distance goes to the pop `21c8`
+    sk = next(k for k in range(len(words) - 2) if words[k] == 0x0900 and words[k + 2] == 0)
+    pop = next(k for k in range(sk, len(words)) if words[k] == 0x21c8)
+    words[sk + 1] = 0x0100 | (2 * (pop - sk))
+    if 2 * (pop - sk) > 0xff:
+        raise ValueError('skip distance too long for the short form')
+    # end jump `0100 01pp 0000` after the pop (4 words): retarget to the next 64-byte boundary
+    jmp = pop + 4
+    if words[jmp] != 0x0100:
+        raise ValueError('no end jump after the pop')
+    words = words[:jmp + 3]
+    end = ((2 * len(words) + 63) // 64) * 64
+    words[jmp + 1] = 0x0100 | (end - 2 * jmp)
+    while 2 * len(words) < end:
+        words.append(0xc000)
+    words.append(0x8000)
+    return struct.pack('<%dH' % len(words), *words)
+
+def ops_add_xor(c, d):
+    """r2 = (r2 + c) ^ d, r3 scratch"""
+    return mov_imm(3, c) + alu2('add', 2, 2, 3) + mov_imm(3, d) + alu2('xor', 2, 2, 3)
+
 if __name__ == '__main__':
     if len(sys.argv) > 2 and sys.argv[1] == 'store':
         sys.stdout.buffer.write(store_const(int(sys.argv[2], 0)))

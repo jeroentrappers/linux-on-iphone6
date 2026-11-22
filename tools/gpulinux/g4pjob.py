@@ -148,12 +148,15 @@ def ios_tail(heap, flush=True, fence=True, k8=IOS_K8, fence_k1=0x54, block3=Fals
         return w
     return tail
 
-def apple_kernel(name, out_off=0x2000, entry_tail=(), k0=0x2106, k8=0x40000000, groups=(0, 0, 0), pad=0, pad_rec=None, tail=None,
+def apple_kernel(name, out_off=0x2000, entry_tail=(), k0=0x2106, k8=0x40000000, groups=(0, 0, 0), pad=0, pad_rec=None, tail=None, usc_fn=None,
                  cap=os.path.join(repo, 'var', 'gpu-cap', 'session-20261122-002509', 'kernels.jsonl')):
     """8.53: a captured Apple kernel (USC + its own kick program) with the iOS loader; the entry is
     {VA, entry_tail...} DMA'd as 2 + len(entry_tail) dwords (second DOUTD covers the tail)"""
     k = next(json.loads(l) for l in open(cap) if json.loads(l)['name'] == name)
-    usc = bytes.fromhex(k['usc']); kc = bytes.fromhex(k['kick_code']); kd = bytearray(bytes.fromhex(k['kick_data'])[:16])
+    usc = bytes.fromhex(k['usc']); kc = bytes.fromhex(k['kick_code'])
+    kd = bytearray(bytes.fromhex(k['kick_data'])[:16])
+    if usc_fn:
+        usc = usc_fn(usc)	# 8.72: our program built on the template (already padded, with its end word)
     kd[0:4] = struct.pack('<I', 0x600)	# exe offset of our copy
     j = Job()
     va = PDS_VA + out_off
@@ -161,6 +164,8 @@ def apple_kernel(name, out_off=0x2000, entry_tail=(), k0=0x2106, k8=0x40000000, 
     j.heap(0xa00, u32s([va & 0xffffffff, va >> 32] + list(entry_tail)))
     j.heap(0x300, u32s([0xf0040000, 0xf4060100, 0xd3000000]))
     j.heap(0x380, u32s([0xa00, 0x3, 0xa08, 0x3, 0x10000002, 0x90004000 | n, 0x90004000 | n, 0]))
+    if usc_fn:
+        usc = usc[:-2]	# its end word is re-added below at the same boundary
     pad = (-len(usc)) % 64	# 8.62: c000 padding to the 64-byte boundary the program's last jump targets, then 0x8000
     j.heap(0x400, kc[:0x40]).heap(0x500, bytes(kd)).heap(0x600, usc + b'\x00\xc0' * (pad // 2) + b'\x00\x80')
     j.heap(out_off, bytes(0x100))
@@ -297,6 +302,12 @@ def plan_ios(usc, heap):
     P.append(('mj-grid', apple_kernel('grid64', entry_tail=(16 << 16 | 16, 0x7fff0003, 16), k0=0x42106,
               k8=16 << 27 | 15 << 18, groups=(7, 0, 0), out_off=0x2000), 'multi-job: grid64 8 x 16'))
     P.append(('mj-5', c7(g4pasm.store_const(0xa0000005), tail=ios_tail(heap, flush=False), **B), 'multi-job: store + CDM fence'))
+    # 8.72: our own grid kernel o[i] = (i + 0x1000) ^ 0x5555aaaa on the o[i] = i template
+    fn = lambda t: g4pasm.grid_from_template(t, g4pasm.ops_add_xor(0x1000, 0x5555aaaa))
+    for tg, ng in ((64, 64), (16, 16), (8, 4), (32, 33)):
+        P.append(('own-grid-%dx%d' % (ng, tg), apple_kernel('bigdispatch', entry_tail=(tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg),
+                  k0=0x42106, k8=max_instances(tg) << 27 | (tg - 1) << 18, groups=(ng - 1, 0, 0), out_off=0x4000, usc_fn=fn),
+                  'own grid kernel, %d x %d' % (ng, tg)))
     P.append(('dmabind-unmapped', c7(usc, dma=True, table=0x20000), 'control: entry VA 0x300020000 (unmapped): fault there if the DMA path works'))
     P.append(('dmabind-tail', c7(usc, dma=True, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500,
                                  tail=ios_tail(heap, block3=True, fence=False, dma_words=[0x900, 0x3])),
