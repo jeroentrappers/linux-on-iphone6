@@ -3185,7 +3185,8 @@ adp-t7000 (direct-write mode) now keeps a flip's PIPE_BASE pending and writes it
 the flip in that interrupt; without vblank interrupts it writes directly as before. Test image `var/m1n1-gpu-vbl.bin`
 (separate blob, two DFU boots): completing one VBI later gave tear-free motion at 30 fps (Mesa's display WSI waits
 for each flip, so the extra frame halves any swapchain, 3 images too); completing at the writing VBI: **the cube at
-60.0 fps** (2700 frames in 45 s), tearing check by eye pending.
+60.0 fps** (2700 frames in 45 s); checked by eye in a 60 s run (3599 frames, 60.0 fps): **no tearing**. This image is now
+`var/m1n1-gpu.bin` (the previous one kept as `var/m1n1-gpu-pre-vbl.bin`).
 
 ### 9.39 vkCmdClearColorImage as a strided fill (2026-11-22) [C]
 The 9.34 rectangle program gained a fill form (the value from shared register 5); clears of linear 4-byte-texel
