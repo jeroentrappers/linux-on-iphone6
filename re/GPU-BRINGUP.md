@@ -2069,3 +2069,12 @@ flight: a submit waits for the previous fence first. `g4pdrm 1 async`: submit re
 signals 219 µs later, result correct; 50 back-to-back async submits + one wait: 12.3 ms (~250 µs per job), last
 result correct; a faulting async job's fence signals after 1.06 s, the next job reboots and is correct; idle
 power-off afterwards; unload clean.
+
+### 8.69 Up to eight jobs in flight (2026-11-22) [C]
+Patch 0182: eight job slots (command, streams, misc page each; pre-boot arenas now 128 KiB) used round robin;
+job k of a boot uses slot k mod 8 and stamp `0x5a5a0001 + k`; a slot is reused once its last stamp was seen.
+DRM: a queue of up to eight fences, completed oldest first from the IRQ; the oldest job carries the 1 s timeout,
+which fails everything in flight and powers off; async submits wait only while all slots are busy.
+`g4pdrm 1 multi` (16 independent jobs, own code and output BOs, submitted async without waiting): submitted in
+1.6 ms (blocking while the 8 slots were full), last fence 1.2 ms later, **16/16 correct**, ~170 µs per job
+(~250 µs with one job in flight). Regression (`async`, `sep`, recovery, idle power-off, unload): all pass.

@@ -74,6 +74,7 @@ static int run(struct bo *code, struct bo *out, const unsigned char *usc, size_t
 }
 
 static uint32_t submit_flags, submit_sync;
+static int prepare_only;
 
 static uint64_t now_us(void)
 {
@@ -90,6 +91,7 @@ static int sync_wait(uint32_t h, int64_t timeout_us)
 	return ioctl(fd, DRM_IOCTL_SYNCOBJ_WAIT, &w) ? -errno : 0;
 }
 
+static int submit_job(struct bo *code);
 static int run_va(struct bo *code, uint64_t out_va, const unsigned char *usc, size_t usc_len)
 {
 	uint64_t pool = APPLE_G4P_POOL_VA, c = code->va, o = code->va - pool;
@@ -108,6 +110,13 @@ static int run_va(struct bo *code, uint64_t out_va, const unsigned char *usc, si
 	w32(p + 0x200, out_va); w32(p + 0x204, out_va >> 32); w32(p + 0x208, 0x00010001);
 	memcpy(p + 0x400, usc, usc_len);
 	__sync_synchronize();
+	return prepare_only ? 0 : submit_job(code);
+}
+
+/* the stream of the job prepared in `code` (loader, kick, terminate) as a job image; SUBMIT it */
+static int submit_job(struct bo *code)
+{
+	uint64_t pool = APPLE_G4P_POOL_VA, o = code->va - pool;
 	/* job image: header + one STREAM record (loader block, kick block, terminate) */
 	uint32_t stream[15] = { 0x40008, (o + 0x80) | 2, o, 0, 0, 0, 0x40000000,
 				0x2106, o + 0x180, o + 0x100, 0, 0, 0, 0x40000000, 0x80000000 };
@@ -148,6 +157,36 @@ int main(int argc, char **argv)
 		printf("pass %d: o[0] = 0x12345678 + 0x11111111\n", it); r = run(&code, &out, usc_add, sizeof(usc_add));
 		if (r || o[0] != 0x23456789) { printf("  FAIL %08x\n", o[0]); fails++; } else printf("  ok\n");
 	}
+	if (argc > 2 && !strcmp(argv[2], "multi")) {
+		/* 8.69: 16 independent jobs (own code and output BOs) submitted async back to back, more than the
+		 * 8 slots: the kernel blocks only while all slots are busy; then one wait for the last fence */
+		enum { N = 16 };
+		struct bo c[N], ob[N];
+		struct drm_syncobj_create sc = { 0 };
+		if (ioctl(fd, DRM_IOCTL_SYNCOBJ_CREATE, &sc)) { printf("syncobj: %s\n", strerror(errno)); return 1; }
+		for (int k = 0; k < N; k++)
+			if (bo_new(&c[k], 0x1000) || bo_new(&ob[k], 0x1000)) { printf("bo %d failed\n", k); return 1; }
+		/* write all jobs first (run_va writes code then submits: emulate with a no-op guard) */
+		int r2 = 0;
+		submit_flags = APPLE_G4P_SUBMIT_ASYNC; submit_sync = sc.handle;
+		prepare_only = 1;
+		for (int k = 0; k < N; k++)
+			r2 |= run(&c[k], &ob[k], k & 1 ? usc_add : usc_store0, k & 1 ? sizeof(usc_add) : sizeof(usc_store0));
+		prepare_only = 0;
+		uint64_t t0 = now_us();
+		for (int k = 0; k < N && !r2; k++)
+			r2 = submit_job(&c[k]);
+		uint64_t t1 = now_us();
+		int w = sync_wait(sc.handle, 3000000);
+		uint64_t t2 = now_us();
+		int ok = 0;
+		for (int k = 0; k < N; k++)
+			ok += *(uint32_t *)ob[k].cpu == (k & 1 ? 0x23456789 : 0xd0d0cafe);
+		printf("multi: %d jobs submitted in %llu us (submit r %d), last fence after %llu us more (w %d): %d/%d correct\n",
+		       N, (unsigned long long)(t1 - t0), r2, (unsigned long long)(t2 - t1), w, ok, N);
+		fails += r2 || w || ok != N;
+		submit_flags = 0; submit_sync = 0;
+	}
 	if (argc > 2 && !strcmp(argv[2], "async")) {
 		/* 8.68: asynchronous submits with a syncobj */
 		struct drm_syncobj_create sc = { 0 };
@@ -163,7 +202,8 @@ int main(int argc, char **argv)
 		printf("async: submit %d (%llu us), wait %d (%llu us), o[0] 0x%08x: %s\n", r, (unsigned long long)(t1 - t0),
 		       w, (unsigned long long)(t2 - t1), o[0], !r && !w && o[0] == 0xd0d0cafe ? "ok" : "FAIL");
 		fails += r || w || o[0] != 0xd0d0cafe;
-		/* back to back: each submit waits in the kernel for the previous job */
+		/* back to back. Since 8.69 several jobs are in flight, so rewriting the one code BO here races with
+		 * earlier jobs in principle (they all run the same two programs); the multi mode is the clean test */
 		t0 = now_us();
 		for (int k = 0; k < 50; k++) {
 			r = run(&code, &out, k & 1 ? usc_add : usc_many, k & 1 ? sizeof(usc_add) : sizeof(usc_many));
