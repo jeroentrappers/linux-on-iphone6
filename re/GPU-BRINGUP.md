@@ -3230,6 +3230,14 @@ if / else gives exactly k on the then lanes and a[i] on the else lanes, for both
 second mask register as the push's destination), the other compare conditions / types of the `3185` / `1181 …
 a1bx` forms, and pco's cndst / cndef / cndend / br mapped onto them.
 
+### 9.43 if / else in compute shaders through Mesa (2026-11-22) [C]
+`g4pvkcomp` `BRANCH=1`: `if (a[i] > 0x200000) o[i] = 2 a[i]; else o[i] = a[i] + 1` (stores on both sides, so NIR keeps
+the branch; the threshold splits workgroups): **256/256 and 4096/4096 correct**. The encoder walks pco's CF tree
+for compute shaders: the condition register comes from the if prologue's `tst.u32.z`; `61b6` (0 < cond) sets the
+predicate (9.42: compares set it to their truth), then `46d1` / then-body / `46d4` / else-body / `46d2` on the
+frame's mask register (programs with an if always start with the frame). Rogue's cndst / cndef / br bookkeeping in
+the prologue / interlogue / epilogue is not encoded. Not yet: nested ifs, loops, fragment / vertex control flow.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

@@ -1,0 +1,14 @@
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) readonly buffer A { uint a[]; };
+layout(set = 0, binding = 1) buffer O { uint o[]; };
+layout(push_constant) uniform PC { uint k; } pc;
+void main()
+{
+	uint i = gl_GlobalInvocationID.x;
+	uint x = a[i];
+	if (x > 0x200000u)
+		o[i] = x + x;
+	else
+		o[i] = x + 1u;
+}
