@@ -3284,6 +3284,17 @@ and falls back to the latest earlier stream, since identical streams are not re-
 - Also captured, not yet decoded: `fs-discard2` (discard), `vs-if` (vertex shader with an if / else chain and a
   loop).
 
+### 9.47 Fragment ifs and selects (2026-11-22) [C]
+The 9.45 probes failed for a mundane reason: libg4p's fragment task allocates 8 temporaries and the probe used r9
+and r12 (outside the window, as in 9.27). Inside the window, with iOS's forms (9.45 capture): `0181 [a b] a0bf` or
+the 5-word `0199 … 6159 0008` sets the predicate, `01c8 h 0101 0120 46d1` (h = a 16-bit half register, outermost
+push with an immediate source) leaves the predicate pixels active, `… 66d1` the others, `01c8 h (2h | 0x80) 46d2`
+restores: exactly the R < 0.25 pixels / their complement. The predicated move `21f8` does not take in fragment
+programs (or not after another instruction), so the encoder builds fragment selects from the mask: t = Y; compare;
+push; t = X; pop. Ifs: p = 0 < cond, push / else (`46d4`) / pop on the mask half of a reserved register.
+`G4PVK_TRI=8` (vertex colours, `if (r < 0.25) r = 1; else g = 0`, which NIR flattens to selects): corners exact;
+all other tests unchanged. Not yet: fragment loops, discard, vertex control flow (captured: `fs-discard2`, `vs-if`).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

@@ -17,6 +17,7 @@
 #include "tex_frag.h"
 #include "texcol_vert.h"
 #include "texcol_frag.h"
+#include "iff_frag.h"
 
 #define CHECK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { printf("%s -> %d\n", #x, _r); return 1; } } while (0)
 
@@ -186,7 +187,9 @@ int main(void)
 	int draw_ok = 1;
 	if (getenv("G4PVK_TRI")) {
 		/* G4PVK_TRI=2: a colour per vertex (red, green, blue), interpolated */
-		const int colour = getenv("G4PVK_TRI")[0] == '2' || depth;
+		/* G4PVK_TRI=8: vertex colours through a fragment shader with an if / else */
+		const int fsif = getenv("G4PVK_TRI")[0] == '8';
+		const int colour = getenv("G4PVK_TRI")[0] == '2' || depth || fsif;
 		/* G4PVK_TRI=3: position scaled and moved by push constants (scale 0.5, offset +0.25 in x) */
 		const int xform = getenv("G4PVK_TRI")[0] == '3';
 		/* G4PVK_TRI=4: a full-target quad sampling a 16 x 16 linear RGBA8 texture (nearest, clamp) */
@@ -234,8 +237,8 @@ int main(void)
 		smi.codeSize = texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
 		smi.pCode = texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
-		smi.codeSize = texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
-		smi.pCode = texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
+		smi.codeSize = fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
+		smi.pCode = fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -451,6 +454,17 @@ int main(void)
 			const uint32_t mid = px[32 * lay.rowPitch / 4 + 32], ring = px[40 * lay.rowPitch / 4 + 32];
 			printf("depth: %u red, %u green, %u blue; centre %08x, (32,40) %08x\n", r, g, b, mid, ring);
 			draw_ok = b == 0 && r > 20 && mid == 0xff0000ff && ring == 0xff00ff00;
+		} else if (fsif) {
+			/* red corner: R kept, G = 0; green / blue corners: R = 255 */
+			static const unsigned at[3][2] = { { 18, 17 }, { 46, 17 }, { 32, 45 } };
+			draw_ok = 1;
+			for (unsigned k = 0; k < 3; k++) {
+				const uint32_t v = px[at[k][1] * lay.rowPitch / 4 + at[k][0]];
+				const unsigned r = v & 0xff, g = (v >> 8) & 0xff;
+				printf("corner %u (%u,%u): %08x\n", k, at[k][0], at[k][1], v);
+				draw_ok &= k == 0 ? (r > 160 && g == 0) : r == 255;
+			}
+			printf("fragment if: %s\n", draw_ok ? "ok" : "WRONG");
 		} else if (colour) {
 			/* near each corner its own colour dominates (RGBA8 in memory: R in the low byte) */
 			static const unsigned at[3][2] = { { 18, 17 }, { 46, 17 }, { 32, 45 } };
