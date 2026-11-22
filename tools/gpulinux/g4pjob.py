@@ -311,6 +311,17 @@ def plan_ios(usc, heap):
         jb = c7(prog, entry=two(), **B)
         jb.heap(0x2100, u32s([a0]))
         P.append((nm, jb, 'own load kernel %s, a[0] = 0x%x' % (nm, a0)))
+    # 8.75: per-thread loads: o[i] = (a[i] + 0x1000) ^ 0x5555aaaa, a[i] = 0x10000 * i + 7 (a at 0x300008000)
+    for tg, ng in ((64, 16), (16, 8), (32, 33)):
+        N = tg * ng
+        jb = apple_kernel('bigdispatch', entry_tail=(0x8000, 0x3, tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg),
+                          k0=0x42106, k8=max_instances(tg) << 27 | (tg - 1) << 18, groups=(ng - 1, 0, 0), out_off=0x4000,
+                          usc_fn=lambda t, n=tg: g4pasm.grid_map(n, g4pasm.ops_add_xor(0x1000, 0x5555aaaa)))
+        # apple_kernel() puts the output VA first: swap to {a, o, ...}
+        e = [0x8000, 0x3, 0x4000, 0x3, tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg]
+        jb.heap(0xa00, u32s(e))
+        jb.heap(0x8000, u32s([(0x10000 * i + 7) & 0xffffffff for i in range(N)]))
+        P.append(('gmap-%dx%d' % (ng, tg), jb, 'own map kernel o[i] = f(a[i]) %d x %d' % (ng, tg)))
     # 8.74: our own 1D grid kernel, no template: o[i] = (i + 0x1000) ^ 0x5555aaaa
     for tg, ng in ((64, 64), (16, 16), (8, 4), (32, 33), (1, 8)):
         P.append(('grid1d-%dx%d' % (ng, tg), apple_kernel('bigdispatch', entry_tail=(tg << 16 | tg, 0x7fff0000 | max(tg.bit_length() - 2, 0), tg),

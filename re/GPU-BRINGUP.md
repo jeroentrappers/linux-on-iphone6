@@ -2135,3 +2135,11 @@ GPU (C8, binding {a, o, 0x10001} via the iOS loader with a 3-dword second DOUTD)
 Program: r6 = r0; r2 = group ID; r2 *= n (log2 n doublings); r2 += r6; r5 = 4 · r2; r0 = buffer lo + r5;
 r1 = buffer hi; ops; store. `o[i] = (i + 0x1000) ^ 0x5555aaaa`: **64 × 64 4096/4096, 16 × 16 256/256, 4 × 8
 32/32, 33 × 32 1056/1056, 8 × 1 8/8.**
+
+### 8.75 Per-thread loads: o[i] = f(a[i]) (2026-11-22) [C]
+`g4pasm.grid_map(n, ops)`: two buffers (binding {a, o, n | n << 16, 0x7fff0000 | (log2 n − 1), n}, count half 8);
+global ID as in 8.74; r0:r1 = a + 4 · gid; **`load_u32(2)` = `2510 0504 0100 0020` loads into r2** (the load's
+destination field = the store's data field); ops; r0:r1 = o + 4 · gid; store. `o[i] = (a[i] + 0x1000) ^
+0x5555aaaa` with `a[i] = 0x10000 · i + 7`: **16 × 64 1024/1024, 8 × 16 128/128, 33 × 32 1056/1056 correct**
+(read back on the phone with `od`: the USB network link re-enumerated during the result transfer;
+`g4psession` now retries the transfer).

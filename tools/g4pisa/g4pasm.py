@@ -175,6 +175,22 @@ def grid_1d(n, ops):
     # all work after the skip, as Apple places it
     return frame([], body + STORE_U32, 7, keep_r0=True)
 
+def grid_map(n, ops):
+    """o[gid] = f(a[gid]): buffer a at common store dwords 0/1, o at 2/3, count at dword 4 (two buffers);
+    groups of n threads (power of two); f = ops on r2 (r3 scratch)"""
+    assert n & (n - 1) == 0 and n >= 1
+    body = add_imm(6, 0, 0)				# r6 = local index
+    body += GROUP_ID_R2
+    for _ in range(n.bit_length() - 1):
+        body += alu2('add', 2, 2, 2)
+    body += alu2('add', 2, 2, 6)			# r2 = global ID
+    body += alu2('add', 5, 2, 2) + alu2('add', 5, 5, 5)	# r5 = 4 * gid (r2 is dead now)
+    body += mov_uniform(0, 0) + alu2('add', 0, 0, 5, True, False) + mov_uniform(1, 2)	# r0:r1 = &a[gid]
+    body += load_u32(2) + WAIT				# r2 = a[gid]
+    body += list(ops)
+    body += mov_uniform(0, 4) + alu2('add', 0, 0, 5) + mov_uniform(1, 6)	# r0:r1 = &o[gid]
+    return frame([], body + STORE_U32, 7, count_half=8, keep_r0=True)
+
 # 8.72: grid kernels from a template. The global-ID / address part of a compiled `o[i] = i` kernel (read at build
 # time from the user's own iOS capture, var/: not in git) is kept; our instructions go just before its store
 # (`2510 0504 8100 4020`: r2 -> [r0:r1]); the skip, the end jump and the padding are recomputed.
