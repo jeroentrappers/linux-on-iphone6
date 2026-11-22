@@ -3174,9 +3174,11 @@ since 9.24) and its ISP depth state work on the A8 unchanged.
 (the 4 × 4 multiply in the vertex shader: 16 fmads from shared registers), a 64 × 64 checker texture uploaded with
 `vkCmdCopyBufferToImage` (9.34), linear filtering and repeat: **60.0 fps** (901 frames in 15 s), screenshots
 clean. The encoder needed a scratch-register ring for vertex / fragment ALU ops (the matrix ran past r31).
-Seen on the panel: occasional tearing; adp-t7000 completes a flip when the display block reports the packet
-applied (`fifo_sync`), not at the next vertical blank, so FIFO presentation can render into the buffer still being
-scanned out. Kernel fix pending (needs a new image and a DFU restart).
+Seen on the panel: occasional tearing. adp-t7000 runs with `fifo_sync=N` (direct layer register writes, the flip
+completed at the first VBI after the flush): if the layer address registers are not shadowed, a flip written
+mid-frame switches buffers at the scan line [M]. Fix candidates, both needing a new image and a DFU restart (the
+parameter is 0444 and adp-t7000 is never reloaded in a running boot): write the layer address from the VBI
+interrupt, or boot with `fifo_sync=1` (the packet-synchronised latch).
 
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
