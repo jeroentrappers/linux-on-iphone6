@@ -2915,8 +2915,13 @@ Mesa's PBE words are the 9.15 linear encoding (REG_WORD0 `0x0200007c_68800000`: 
 `0x3f_0000003f`), its background words point into the code window (`0x3_0401_1880` / `…18c0`), its pixel-event data
 at `0x3_0401_1980`. Next: the end of tile as Apple runs it, two programs: a PDS state loader (+0x5f4 / +0x600, the
 PBE state into shared registers) and a USC task block (+0x5f0, the emit); Rogue's pixel-event program does both
-in one (DOUTW of the emit words + DOUTU of a Rogue-encoded USC program). The winsys has to build the loader from
-Mesa's emit words and supply an Apple-encoded emit task.
+in one (DOUTW of the emit words + DOUTU of a Rogue-encoded USC program).
+**Dumped (winsys tracks its mappings by GPU VA):** Mesa's pixel-event data segment is only the DOUTU task word
+(`0x10006cc0 0x8`), **no emit words**: this Mesa puts the PBE state (target address, format) as immediates into its
+end-of-tile USC program. The background data segment is one DMA `{0x3_2004_a0c0, 0x90000001}` (the packed clear
+colour into a shared register) for a Rogue USC program. So the 3D's per-tile work exists only as pco output: no
+winsys translation can get it through. **The Apple USC encoder in pco (design §6) is the critical path** for the
+Mesa driver; first targets: the end-of-tile (immediate moves + emit) and background programs Mesa generates.
 
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
