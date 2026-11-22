@@ -2942,6 +2942,26 @@ Apple-encoded, in iOS's form, fed with Mesa's data:
   `addr & ~3`) to it: without it only one tile was processed (9.11).
 An r32 pass-through background (one 32-bit move from a shared register) gave `0xff000000`: not used.
 
+### 9.25 Plan: an Apple USC backend in pco (2026-11-22) [P]
+pco turns its IR into binary in one place, `pco_encode_ir()` (`src/imagination/pco/pco_binary.c`): it walks the
+Rogue instruction groups (`pco_igrp`, with Rogue group headers). The A8 backend replaces that step when the device
+is the A8 (`pco_encode_ir_g4p()`): walk the same post-RA instructions of each group and emit Apple encodings per
+instruction (Apple has no Rogue group headers; length rule of 8.48), failing loudly on anything not yet known.
+Everything before it (NIR passes, lowering, register allocation, scheduling) stays pco's.
+Order, each step proven on the phone with Mesa (`g4pvk`) before the next:
+1. **operands**: pco register classes → Apple operand words: temps (`0x0300 | 2r` destination, `0x80 | r << 2` ALU
+   source, 8.55), pixel outputs (`0x0100 | 2r`, 16-bit indexed, 9.08), shared / common registers (`01ss … 4100`
+   sources, 8.52 / 9.24), vertex inputs (the PDS vertex DMA puts them in temps r0.., 8.99), immediates (`mov_imm`
+   forms, 8.52);
+2. **a triangle**: `mov` / `mbyp`, vertex output write (`151e` / `141e` / `155e`, 8.99), fragment output moves,
+   `end`; the winsys's cover draw and per-tile programs stay as in 9.24; Mesa's vertex / fragment PDS programs run
+   as they are (Rogue PDS encoding = Apple's, 8.49);
+3. **arithmetic**: `fadd` / `fmul` (8.55), then `fmad` and conversions decoded from the corpus (9.18: `0199` /
+   `019a` / `419e` classes) with on-device tests per form (a compute kernel storing results, as in 8.55);
+4. **varyings and textures**: `fitr` (`0118 a100 0104 0004`, 9.13), sample (`591a …`, 9.14);
+5. then the per-tile programs from pco instead of the winsys (emitpix with Apple's state layout), compute shaders
+   (the 8.5x compute frame), and the rest of the op set as Vulkan tests need it.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
