@@ -75,7 +75,7 @@ def from_spec(spec, base):
 
 # ---------- C7 as a C8 job (g4p_c7_stream, c7_mode 2) ----------
 def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, k1_hi=0x10, set25d=None,
-       mcu_fence=False, timeout_ms=1000, k8=1 << 27, k1_kernel1=0x500 | 2 << 2, tail=None, sh=None, dma=None):
+       mcu_fence=False, timeout_ms=1000, k8=1 << 27, k1_kernel1=0x500 | 2 << 2, tail=None, sh=None, dma=None, exe=0x600, k1_ios=False, count=0x00010001):
     """heap: K0 loader 0x300/0x380, K1 kick 0x400/0x500, USC 0x600, table word pair; stream: K0, K1, terminate.
     table = the PDS-page offset loaded into every shared-register pair; 8.42: the shader uses sh14/sh15 as the
     buffer address itself, so this is where the store should land (C7 c7_mode 2 puts {0x800, 3} there)."""
@@ -91,11 +91,13 @@ def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, 
         va = PDS_VA + table
         k0c = [0xf0040000, 0xf4060100, 0xd3000000]
         k0d = [0xa00, 0x3, 0xa08, 0x3, 0x10000002, 0x90004001, 0x90004001, 0]
-        j.heap(0xa00, u32s([va & 0xffffffff, va >> 32, 0x00010001, 0]))
+        j.heap(0xa00, u32s([va & 0xffffffff, va >> 32, count, 0]))
         k0_kernel0 = 0x40008 if k0_kernel0 is None else k0_kernel0
     j.heap(0x300, u32s(k0c)).heap(0x380, u32s(k0d))
-    j.heap(0x400, u32s([0xf0024001, 0xf4000002, 0xd3000000]))
-    j.heap(0x500, u32s([0x600, k1_hi, 0x80000000, 0]))	# doutu exe 0x600; hi word 0x10 as iOS (temps 2)
+    # 8.50 (b): iOS's kick program verbatim (guard, doutw temp0 -> vi0, conditional doutu end, halt)
+    j.heap(0x400, u32s([0xc2c00002, 0xd3000000, 0xf0024001, 0xfc000002, 0xd3000000] if k1_ios else
+                       [0xf0024001, 0xf4000002, 0xd3000000]))
+    j.heap(0x500, u32s([exe, k1_hi, 0x80000000, 0]))	# doutu exe 0x600; hi word 0x10 as iOS (temps 2)
     j.heap(0x600, usc)
     if not dma:
         j.heap(table, u32s([0x800, 0x3]))
@@ -155,6 +157,29 @@ def plan_ios(usc, heap):
     P.append(('dmabind-ios', c7(usc, dma=True, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500),
               'dmabind + iOS kick KERNEL0/1/8'))
     P.append(('dmabind-p2', c7(usc, dma=True, table=0x2000), 'dmabind, buffer at 0x300002000'))
+    W = dict(k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500)
+    P.append(('probe-a-exe', c7(usc, dma=True, exe=0x10000), '(a) iOS loader, USC exe offset 0x10000 (unmapped): USC fetch fault => the USC task is issued'))
+    P.append(('probe-a-exe-ios', c7(usc, dma=True, exe=0x10000, **W), '(a) with iOS kick words'))
+    P.append(('probe-b-kick', c7(usc, dma=True, k1_ios=True), '(b) iOS loader + iOS kick program verbatim'))
+    P.append(('probe-b-kick-ios', c7(usc, dma=True, k1_ios=True, **W), '(b) with iOS kick words'))
+    P.append(('probe-b-kick-unmapped', c7(usc, dma=True, k1_ios=True, table=0x20000, **W), '(b) iOS kick, buffer VA unmapped: fault => store issued'))
+    P.append(('probe-c-count', c7(usc, dma=True, count=0x0001ffff), '(c) iOS loader, entry count 0x0001ffff'))
+    P.append(('probe-c-count-all', c7(usc, dma=True, count=0xffffffff), '(c) entry count 0xffffffff'))
+    P.append(('probe-bc', c7(usc, dma=True, k1_ios=True, count=0x0001ffff, **W), '(b)+(c)'))
+    P.append(('probe-bc-unmapped', c7(usc, dma=True, k1_ios=True, count=0x0001ffff, table=0x20000, **W), '(b)+(c), buffer VA unmapped'))
+    # 8.51: with iOS's kick program the store is issued (write fault at an unmapped buffer); now the write-back
+    B = dict(dma=True, k1_ios=True, **W)
+    T = lambda **k: ios_tail(heap, dma_words=[0x900, 0x3], **k)
+    P.append(('wb-tail34', c7(usc, tail=T(block3=True, fence=False), **B), 'store + iOS tail blocks 3 (memfence on the buffer), 4'))
+    P.append(('wb-tail345', c7(usc, tail=T(block3=True), **B), 'store + iOS tail blocks 3, 4, 5 (CDM fence)'))
+    P.append(('wb-tail45', c7(usc, tail=T(), **B), 'store + iOS tail blocks 4, 5'))
+    P.append(('wb-tail4', c7(usc, tail=T(fence=False), **B), 'store + block 4 (fw-interrupt nop)'))
+    P.append(('wb-tail5', c7(usc, tail=T(flush=False), **B), 'store + block 5 (CDM fence) only'))
+    P.append(('wb-tail3', c7(usc, tail=T(block3=True, flush=False, fence=False), **B), 'store + block 3 only'))
+    P.append(('wb-p2-tail345', c7(usc, table=0x2000, tail=ios_tail(heap, block3=True, dma_words=[0x2000, 0x3]), **B), 'buffer on its own page, full tail'))
+    P.append(('m6-p2', c7(usc, table=0x2000, tail=T(fence=False), **B), 'M6 recipe, binding moved to 0x300002000'))
+    P.append(('m6-p1-40', c7(usc, table=0x1040, tail=T(fence=False), **B), 'M6 recipe, binding moved to 0x300001040'))
+    P.append(('m6-oldkick', c7(usc, dma=True, tail=T(fence=False), **W), 'control: M6 recipe with our old kick program'))
     P.append(('dmabind-unmapped', c7(usc, dma=True, table=0x20000), 'control: entry VA 0x300020000 (unmapped): fault there if the DMA path works'))
     P.append(('dmabind-tail', c7(usc, dma=True, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500,
                                  tail=ios_tail(heap, block3=True, fence=False, dma_words=[0x900, 0x3])),

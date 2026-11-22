@@ -1784,3 +1784,40 @@ DEST, CMODE, AO, BSIZE) against our control words, and the A10 driver code that 
   fault-or-store probe with the iOS loader in place: (a) exe offset → unmapped (USC fetch fault ⇒ the USC runs),
   (b) iOS's kick program verbatim (`c2c00002 d3000000 f0024001 fc000002 d3000000`), (c) entry count `0xffff`.
 - The C7 code in the driver should be fixed or removed (C8 job images make it redundant).
+
+### 8.51 M6: a USC shader writes memory under Linux (2026-11-22) [C]
+Same Linux boot as 8.46–8.50 (module reloads only, one GPU power cycle per job, GPU off after each).
+**Apple's compiled `out[0] = 0x1234` USC program, run from a C8 job image, writes `0x00001234` to its buffer.**
+
+The job (`g4pjob.py` `probe-b-kick`; heap = PDS/USC offsets from `0x3_0000_0000`):
+
+| block | KERNEL0 / 1 / 2 / 8 | PDS program | data |
+|---|---|---|---|
+| loader (iOS 8.45 block 1) | `0x40008` / `0x382` / `0x300` / `1 << 27` | `f0040000 f4060100 d3000000` (2 × DOUTD) | `{0x3_0000_0a00, 0x3_0000_0a08, 0x10000002, 0x90004001, 0x90004001, 0}`; entry at `+0xa00` = `{VA lo, VA hi, 0x00010001, 0}` |
+| kick (iOS block 2 program) | `0x1106` / `0x508` / `0x400` / `1 << 27` (iOS words `0x2106`/`0x500`/`0x40000000` work too) | **`c2c00002 d3000000 f0024001 fc000002 d3000000`** | `{0x600 (USC), 0x10, 0x80000000, 0}` |
+| | `STREAM_TERMINATE` | | |
+
+USC at `+0x600` = Apple's program (user's own capture). No tail kernels, no CDM fence, default module parameters
+(`mcu_fence_va = 0`, window SLC-bypass).
+
+Results:
+- Store lands: `0x300000900 = 0x00001234`, the only changed word in the window; stamps done, no fault. Repeated
+  in 4 fresh firmware boots.
+- **Moving the binding moves the write:** entry VA `0x300002000` → the word at `0x300002000`; `0x300001040` →
+  `0x300001040`. Unmapped VA `0x300020000` → BIF **write** fault there (`REQ 0x3e0300020000`, RNW 0).
+- **The kick program is what mattered.** Ours (`f0024001 f4000002 d3000000`: DOUTW, unconditional DOUTU end)
+  with the same loader: the job completes, the USC task is issued (exe offset unmapped → USC fetch fault, tag 4,
+  `0x4340300010000`) but the store never issues (no fault with the buffer unmapped, no data when mapped). With
+  iOS's guard (`bra !if1, +2; halt`) and conditional DOUTU (`fc000002`) it stores. [M] The coefficient-sync task
+  (if1) must not issue the USC task / DOUTW; without the guard the work instance is set up wrongly.
+- Thread count in the entry (`0x10001`, `0x1ffff`, `0xffffffff`): no difference.
+- iOS's tail: block 4 (`agc.flush.fw_interrupt`) alone keeps the store and completes; block 3 (`agc.fence`) reads
+  VA 0 and hangs (its DMA'd shared data layout is not reproduced yet); block 5 (CDM fence) still hangs. Not needed
+  for a single dispatch; needed later for dispatch ordering.
+
+So 8.42–8.49's "store not visible" was never a cache problem: our C7 loader was not the program we thought (8.50) and
+the kick lacked the coefficient-sync guard. Credits: the DOUTD binding layout and the length rule came from
+OrchardLinux/gpu's A10/A8 notes (GPL-2.0-or-later, read only).
+
+Next (M7): a shader of our own (encoder from the Orchard length rule + our 470-kernel corpus), multi-dispatch
+ordering (blocks 3–5), and the C8 recipe as the base of the DRM job path.
