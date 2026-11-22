@@ -98,7 +98,7 @@ def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, 
     j.heap(0x400, u32s([0xc2c00002, 0xd3000000, 0xf0024001, 0xfc000002, 0xd3000000] if k1_ios else
                        [0xf0024001, 0xf4000002, 0xd3000000]))
     j.heap(0x500, u32s([exe, k1_hi, 0x80000000, 0]))	# doutu exe 0x600; hi word 0x10 as iOS (temps 2)
-    j.heap(0x600, usc)
+    j.heap(0x600, usc if len(usc) % 64 == 2 else usc + b'\x00\x80')	# 8.62: end word
     if not dma:
         j.heap(table, u32s([0x800, 0x3]))
     k0 = 1 << 18 | 6 << 2 if k0_kernel0 is None else k0_kernel0
@@ -119,6 +119,14 @@ def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, 
 # whose PDS program is "c2c00002; halt; doutc; halt" (0x40, data 0x50). Offsets as iOS's (they don't collide with C7).
 IOS_K8 = 0x40000000
 
+def prog(heap, start):
+    """8.62: a USC program copied through its end word (0x8000 at a 64-byte boundary): without it the task never
+    ends in a way the CDM fence sees"""
+    o = start
+    while not (o % 64 == 0 and o > start and heap[o:o + 2] == b'\x00\x80'):
+        o += 2
+    return heap[start:o + 2]
+
 def ios_tail(heap, flush=True, fence=True, k8=IOS_K8, fence_k1=0x54, block3=False, dma_src=0x300003000, dma_words=None):
     """heap = iOS code heap bytes (PDS offset 0 = heap offset 0); returns a tail(j) for c7().
     block3: iOS's first tail kernel too (8.45): PDS 0x1880 = doutd 12 dwords -> common store, doutu USC 0x1300
@@ -128,11 +136,11 @@ def ios_tail(heap, flush=True, fence=True, k8=IOS_K8, fence_k1=0x54, block3=Fals
         if block3:
             d = bytearray(heap[0x1900:0x1920])
             d[0:8] = struct.pack('<Q', dma_src)
-            j.heap(0x1300, heap[0x1300:0x17d2]).heap(0x1880, heap[0x1880:0x1890]).heap(0x1900, bytes(d))
+            j.heap(0x1300, prog(heap, 0x1300)).heap(0x1880, heap[0x1880:0x1890]).heap(0x1900, bytes(d))
             j.heap(dma_src - PDS_VA, u32s(dma_words) + bytes(0x40 - 4 * len(dma_words)) if dma_words else bytes(0x40))
             w += [0x40008, 0x1900 | 0xa, 0x1880, 0, 0, 0, k8]
         if flush:
-            j.heap(0xe80, heap[0xe80:0xec0]).heap(0xf40, heap[0xf40:0xf50]).heap(0xfc0, heap[0xfc0:0xfd0])
+            j.heap(0xe80, prog(heap, 0xe80)).heap(0xf40, heap[0xf40:0xf50]).heap(0xfc0, heap[0xfc0:0xfd0])
             w += [0x4, 0xfc0 | 0xa, 0xf40, 0, 0, 0, k8]
         if fence:
             j.heap(0x40, heap[0x40:0x50]).heap(0x50, heap[0x50:0x60])
@@ -153,7 +161,8 @@ def apple_kernel(name, out_off=0x2000, entry_tail=(), k0=0x2106, k8=0x40000000, 
     j.heap(0xa00, u32s([va & 0xffffffff, va >> 32] + list(entry_tail)))
     j.heap(0x300, u32s([0xf0040000, 0xf4060100, 0xd3000000]))
     j.heap(0x380, u32s([0xa00, 0x3, 0xa08, 0x3, 0x10000002, 0x90004000 | n, 0x90004000 | n, 0]))
-    j.heap(0x400, kc[:0x40]).heap(0x500, bytes(kd)).heap(0x600, usc + struct.pack('<H', 0x8000))
+    pad = (-len(usc)) % 64	# 8.62: c000 padding to the 64-byte boundary the program's last jump targets, then 0x8000
+    j.heap(0x400, kc[:0x40]).heap(0x500, bytes(kd)).heap(0x600, usc + b'\x00\xc0' * (pad // 2) + b'\x00\x80')
     j.heap(out_off, bytes(0x100))
     rec = pad_rec or [0x40008, 0x382, 0x300, 0, 0, 0, 0x40000000]	# default pad: the loader record again
     j.stream([0x40008, 0x382, 0x300, 0, 0, 0, 0x40000000,
@@ -220,6 +229,16 @@ def plan_ios(usc, heap):
     P.append(('fl-nofence', c7(fl, **B), 'own store + block-3 flush run, no tail'))
     P.append(('fl-fence', c7(fl, tail=ios_tail(heap, flush=False), **B), 'own store + flush run, then block 5 (CDM fence)'))
     P.append(('fl-45', c7(fl, tail=ios_tail(heap), **B), 'own store + flush run, then blocks 4, 5'))
+    P.append(('ctl-own-plain-fence', c7(g4pasm.store_const(0xe2e2e2e2), tail=ios_tail(heap, flush=False), **B), 'control: own plain store + CDM fence'))
+    P.append(('ctl-apple-fence', c7(usc, tail=ios_tail(heap, flush=False), **B), 'control: Apple program + CDM fence'))
+    P.append(('ctl-own-plain-45', c7(g4pasm.store_const(0xe3e3e3e3), tail=ios_tail(heap), **B), 'control: own plain store + blocks 4, 5'))
+    S2511 = [0x2511, 0x0504, 0x8100, 0x4020]
+    for nm, extra, st in (('w0d16b', [0x0d16, 0x010a, 0x0005], g4pasm.STORE_U32),
+                          ('w0d16ab', [0x0d16, 0x810a, 0x000e, 0x0d16, 0x010a, 0x0005], g4pasm.STORE_U32),
+                          ('w2511', [], S2511), ('w2511-0d16', [0x0d16, 0x010a, 0x0005], S2511)):
+        prog = g4pasm.frame(g4pasm.mov_uniform(1, 2) + g4pasm.mov_imm(2, 0xe1e1e1e1) + g4pasm.mov_uniform(0, 0), st + extra, 3)
+        P.append((nm + '-nofence', c7(prog, **B), 'store variant ' + nm))
+        P.append((nm + '-fence', c7(prog, tail=ios_tail(heap, flush=False), **B), 'store variant ' + nm + ' + CDM fence'))
     import struct as _s
     f = lambda x: _s.unpack('<I', _s.pack('<f', x))[0]
     for op, a, b in (('add', 0x12345678, 0x11111111), ('sub', 0x50000000, 0x12345678), ('and', 0xff00ff00, 0x0ff00ff0),
@@ -267,6 +286,11 @@ def plan_ios(usc, heap):
         for nm, tl in (('t345', T3(b3_words())), ('t34', T3(b3_words(), fence=False)), ('t45', ios_tail(heap))):
             P.append(('tail-%s-%s-%dx%d' % (nm, ker[:4], ng, tg), apple_kernel(ker, entry_tail=(tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg),
                       k0=0x42106, k8=max_instances(tg) << 27 | (tg - 1) << 18, groups=(ng - 1, 0, 0), tail=tl, out_off=0x4000), '%s %d x %d + tail %s' % (ker, ng, tg, nm)))
+    for ker, tg, ng in (('grid64', 16, 64), ('bigdispatch', 32, 33), ('bigdispatch', 32, 64), ('bigdispatch', 8, 128), ('bigdispatch', 64, 64)):
+        for nm, tl in (('none', None), ('t5', ios_tail(heap, flush=False)), ('t45', ios_tail(heap)), ('t345', ios_tail(heap, block3=True, dma_words=b3_words()))):
+            P.append(('e-%s-%s-%dx%d' % (nm, ker[:4], ng, tg), apple_kernel(ker, entry_tail=(tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg),
+                      k0=0x42106, k8=max_instances(tg) << 27 | (tg - 1) << 18, groups=(ng - 1, 0, 0), tail=tl, out_off=0x4000),
+                      '%s %d x %d, end word fixed, tail %s' % (ker, ng, tg, nm)))
     P.append(('dmabind-unmapped', c7(usc, dma=True, table=0x20000), 'control: entry VA 0x300020000 (unmapped): fault there if the DMA path works'))
     P.append(('dmabind-tail', c7(usc, dma=True, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500,
                                  tail=ios_tail(heap, block3=True, fence=False, dma_words=[0x900, 0x3])),

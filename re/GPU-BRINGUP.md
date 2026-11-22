@@ -1982,3 +1982,19 @@ Linux test (`g4pasm.store_const_flush`: our store + block 3's run appended): **B
 operand register (block 3 has computed values there), it is not a stand-alone flush. Same conclusion for the
 barrier loop (Orchard: barriers are atomic loops on threadgroup memory). The CDM fence's acknowledgement source
 is still open; next candidates: the `0d16 …` pair and the `2511` store form (both specific to the barrier kernel).
+
+### 8.62 The `0x8000` end word: lost groups and the CDM fence hang solved (2026-11-22) [C]
+Every USC program ends with a jump to the next 64-byte boundary, where the compiler places `0x8000` (8.52; Orchard
+a10/ISA.md program frame). Our job images did not always have it there:
+- the Apple `out[0] = 0x1234` blob (`agx-g4p-c7-usc.bin`, 128 bytes) stops just before its end word (byte-identical
+  to `g4pasm.store_const(0x1234)` otherwise);
+- `apple_kernel()` appended `0x8000` right after the code instead of at the boundary;
+- tail block 3/4 programs were copied without theirs.
+With the end word in place (`g4pjob.prog()`, padded `c000` + `0x8000` at the boundary):
+- **Own store + CDM fence (block 5): completes**, store visible (`ctl-own-plain-fence`), while the same with the
+  end-less Apple blob hangs (`ctl-apple-fence`) — the fence waits for USC task end, which needs the end word [M].
+- **Grids, all groups correct, with and without the tail** (no tail, block 5, blocks 4 + 5, blocks 3 + 4 + 5):
+  64 × 16, 33 × 32, 64 × 32, 128 × 8 and 64 × 64 (4096 threads) — 20/20 jobs.
+Corrections: 8.53/8.56's lost groups and 8.59–8.61's fence hang were this, not a missing tail or a missing USC
+fence instruction; padding records and the tail are not needed for correctness (max_instances = threads mod 32
+still is). The tail runs now, so dispatch ordering (iOS's barrier after each dispatch) is available too.
