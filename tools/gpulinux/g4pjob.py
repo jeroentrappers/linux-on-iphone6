@@ -140,6 +140,25 @@ def ios_tail(heap, flush=True, fence=True, k8=IOS_K8, fence_k1=0x54, block3=Fals
         return w
     return tail
 
+def apple_kernel(name, out_off=0x2000, entry_tail=(), k0=0x2106, k8=0x40000000, groups=(0, 0, 0),
+                 cap=os.path.join(repo, 'var', 'gpu-cap', 'session-20261122-002509', 'kernels.jsonl')):
+    """8.53: a captured Apple kernel (USC + its own kick program) with the iOS loader; the entry is
+    {VA, entry_tail...} DMA'd as 2 + len(entry_tail) dwords (second DOUTD covers the tail)"""
+    k = next(json.loads(l) for l in open(cap) if json.loads(l)['name'] == name)
+    usc = bytes.fromhex(k['usc']); kc = bytes.fromhex(k['kick_code']); kd = bytearray(bytes.fromhex(k['kick_data'])[:16])
+    kd[0:4] = struct.pack('<I', 0x600)	# exe offset of our copy
+    j = Job()
+    va = PDS_VA + out_off
+    n = len(entry_tail)
+    j.heap(0xa00, u32s([va & 0xffffffff, va >> 32] + list(entry_tail)))
+    j.heap(0x300, u32s([0xf0040000, 0xf4060100, 0xd3000000]))
+    j.heap(0x380, u32s([0xa00, 0x3, 0xa08, 0x3, 0x10000002, 0x90004000 | n, 0x90004000 | n, 0]))
+    j.heap(0x400, kc[:0x40]).heap(0x500, bytes(kd)).heap(0x600, usc + struct.pack('<H', 0x8000))
+    j.heap(out_off, bytes(0x100))
+    j.stream([0x40008, 0x382, 0x300, 0, 0, 0, 0x40000000,
+              k0, 0x500, 0x400, groups[0], groups[1], groups[2], k8, 0x80000000])
+    return j
+
 def plan_ios(usc, heap):
     P = []
     # 8.48: iOS's binding (OrchardLinux a8/M2-IOS-CAPTURE.md, a10/ISA.md): common store dwords 0/1 = buffer VA,
@@ -187,6 +206,14 @@ def plan_ios(usc, heap):
     P.append(('own-many', c7(g4pasm.store_many([(0, 0x11111111), (4, 0x22222222), (20, 0x55555555)]), **B),
               'own composition: o[0], o[1], o[5]'))
     P.append(('apple-ref', c7(usc, **B), 'control: Apple program, M6 recipe'))
+    E = (0x00400040, 0x00010040, 0x00010001)	# guess (8.53): count both halves, {tg x, tg y}, {groups x, y}
+    for nm, k0, k8 in (('g-a', 0x2106, 0x40fc0000), ('g-b', 0x2106, 0x00fc0000), ('g-c', 0x42106, 0x40fc0000), ('g-d', 0x42106, 0x00fc0000)):
+        P.append((nm, apple_kernel('bigdispatch', entry_tail=E, k0=k0, k8=k8), 'Apple o[i] = i, 1 x 64 threads, K0 %x K8 %x' % (k0, k8)))
+    for nm, ker, tg, ng in (('m-big4', 'bigdispatch', 64, 4), ('m-big16', 'bigdispatch', 64, 16), ('m-grid4', 'grid64', 16, 4), ('m-grid32', 'grid64', 16, 32), ('m-big64x32', 'bigdispatch', 32, 64)):
+        # iOS's entry (8.53, session-20261122-002509 compute-grid64/bigdispatch page 0x106026000 +0x58):
+        # {VA, count | count << 16, 0x7fff0000 | (log2(count) - 1), count}
+        P.append((nm, apple_kernel(ker, entry_tail=(tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg), k0=0x42106,
+                                   k8=(tg - 1) << 18, groups=(ng - 1, 0, 0)), '%s, %d groups of %d' % (ker, ng, tg)))
     P.append(('dmabind-unmapped', c7(usc, dma=True, table=0x20000), 'control: entry VA 0x300020000 (unmapped): fault there if the DMA path works'))
     P.append(('dmabind-tail', c7(usc, dma=True, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500,
                                  tail=ios_tail(heap, block3=True, fence=False, dma_words=[0x900, 0x3])),

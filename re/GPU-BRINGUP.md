@@ -1841,3 +1841,23 @@ moves and stores.
 
 Next: thread IDs over a grid (needs iOS's per-dispatch binding layout beyond dword 2 and the kick's workgroup
 words), ALU ops from the corpus, then the tail (blocks 3–5) for dispatch ordering.
+
+### 8.53 M7: thread and group IDs over a grid; lost groups (2026-11-22) [C]
+Same Linux boot. Apple's captured grid kernels (`bigdispatch` `o[i] = i`, `grid64` `o[i] = i * 3 + 1`) with their
+own kick program (`c2c00003 f0024001 d3000000 f0034001 fc000002 d3000000`, data `{USC, 0x10, 0x90000000,
+0x80000000}`: the coefficient-sync task DOUTWs the workgroup ID into the common store, the work task the local ID
+into r0) and the iOS loader (second DOUTD now 3 dwords: `0x90004003`). `g4pjob.py apple_kernel()`.
+- **Binding entry, from iOS** (`session-20261122-002509` compute-grid64 / compute-bigdispatch, page
+  `0x106026000 +0x58`): `{VA lo, VA hi, n | n << 16, 0x7fff0000 | (log2 n − 1), n}` for n threads per group
+  (16: `0x00100010 0x7fff0003 0x10`; 64: `0x00400040 0x7fff0005 0x40`). A guessed tail gave a group stride of
+  `0x10000` (write faults far past the buffer).
+- **Kick block:** KERNEL0 `0x2106 | 1 << 18` (usc_common 1 = 64 B per group, where the group ID goes; without it the
+  job faults), KERNEL3 = groups − 1, KERNEL8 = `(n − 1) << 18` (max-instances bits 27+ made no difference).
+- Results: 1 × 64 → 64/64; 4 × 64 → 256/256; 16 × 64 → 1024/1024; 32 × 16 → 512/512 correct. **4 × 16 → only the
+  last group; 64 × 32 → groups 24, 25, 28, 29 missing** (job completes). As on the A10 (OrchardLinux/gpu
+  a10/COMPUTE.md: "a kernel record followed directly by the terminate loses groups"; fixed there by iPadOS's tail),
+  so the per-dispatch tail (8.45 blocks 3–5) is needed for correctness, and on our side it still hangs: block 3
+  (`agc.fence`) reads VA 0 — its 12 DMA'd dwords come from an iOS GPU-only buffer (`0x1_0000_0000`) whose layout
+  is unknown — and block 5 (CDM fence) never gets its acknowledgement.
+Next: the content of iOS's block-3 data (AGXMetalA8: who fills the 12 dwords at GPU VA `0x1_0000_0000`; or find the
+buffer in the iOS capture by its CPU mapping), then the tail; ALU ops in g4pasm from the corpus.
