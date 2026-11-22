@@ -75,7 +75,7 @@ def from_spec(spec, base):
 
 # ---------- C7 as a C8 job (g4p_c7_stream, c7_mode 2) ----------
 def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, k1_hi=0x10, set25d=None,
-       mcu_fence=False, timeout_ms=1000, k8=1 << 27, k1_kernel1=0x500 | 2 << 2, tail=None, sh=None, dma=None, exe=0x600, k1_ios=False, count=0x00010001):
+       mcu_fence=False, timeout_ms=1000, k8=1 << 27, k1_kernel1=0x500 | 2 << 2, tail=None, sh=None, dma=None, exe=0x600, k1_ios=False, count=0x00010001, entry=None):
     """heap: K0 loader 0x300/0x380, K1 kick 0x400/0x500, USC 0x600, table word pair; stream: K0, K1, terminate.
     table = the PDS-page offset loaded into every shared-register pair; 8.42: the shader uses sh14/sh15 as the
     buffer address itself, so this is where the store should land (C7 c7_mode 2 puts {0x800, 3} there)."""
@@ -90,8 +90,10 @@ def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, 
         # entry {u64 VA, 0x00010001} at heap +0xa00: 2 dwords -> common store 0, 1 dword (entry+8) -> offset 2
         va = PDS_VA + table
         k0c = [0xf0040000, 0xf4060100, 0xd3000000]
-        k0d = [0xa00, 0x3, 0xa08, 0x3, 0x10000002, 0x90004001, 0x90004001, 0]
-        j.heap(0xa00, u32s([va & 0xffffffff, va >> 32, count, 0]))
+        ew = entry or [va & 0xffffffff, va >> 32, count, 0]
+        n2 = (len(ew) if entry else 3) - 2	# dwords of the second DOUTD (entry + 8 -> common store offset 2)
+        k0d = [0xa00, 0x3, 0xa08, 0x3, 0x10000002, 0x90004000 | n2, 0x90004000 | n2, 0]
+        j.heap(0xa00, u32s(ew))
         k0_kernel0 = 0x40008 if k0_kernel0 is None else k0_kernel0
     j.heap(0x300, u32s(k0c)).heap(0x380, u32s(k0d))
     # 8.50 (b): iOS's kick program verbatim (guard, doutw temp0 -> vi0, conditional doutu end, halt)
@@ -302,6 +304,13 @@ def plan_ios(usc, heap):
     P.append(('mj-grid', apple_kernel('grid64', entry_tail=(16 << 16 | 16, 0x7fff0003, 16), k0=0x42106,
               k8=16 << 27 | 15 << 18, groups=(7, 0, 0), out_off=0x2000), 'multi-job: grid64 8 x 16'))
     P.append(('mj-5', c7(g4pasm.store_const(0xa0000005), tail=ios_tail(heap, flush=False), **B), 'multi-job: store + CDM fence'))
+    # 8.73: loads: o[0] = a[0] + k / a[0] op c, a at 0x300002100, o at 0x300000900 (binding {a, o, count})
+    two = lambda: [0x2100, 0x3, 0x900, 0x3, 0x00010001]
+    for nm, prog, a0 in (('ld-add5', g4pasm.copy_add(5), 0x12345670), ('ld-xor', g4pasm.copy_alu('xor', 0xffff0000), 0x12345678),
+                         ('ld-fmul', g4pasm.copy_alu('fmul', 0x40400000), 0x3fc00000)):	# 1.5 * 3.0
+        jb = c7(prog, entry=two(), **B)
+        jb.heap(0x2100, u32s([a0]))
+        P.append((nm, jb, 'own load kernel %s, a[0] = 0x%x' % (nm, a0)))
     # 8.72: our own grid kernel o[i] = (i + 0x1000) ^ 0x5555aaaa on the o[i] = i template
     fn = lambda t: g4pasm.grid_from_template(t, g4pasm.ops_add_xor(0x1000, 0x5555aaaa))
     for tg, ng in ((64, 64), (16, 16), (8, 4), (32, 33)):

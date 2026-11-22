@@ -2111,3 +2111,12 @@ jump and the padding; an empty splice reproduces the template byte for byte.
 Next for the encoder: decode the global-ID block itself (group-ID load `1516 0004`, the `518d/118a/118d/519d/198a`
 sequence over common-store halves 6–9) so grid kernels need no template; loads (`?510 … 0100 0020` forms in the
 corpus) for kernels with inputs.
+
+### 8.73 Loads and add-immediate in g4pasm (2026-11-22) [C]
+From the session's `copy` kernel (`o[0] = a[0] + 1`, two buffers): binding = {a VA (dwords 0/1), o VA (2/3), count
+(4)}, prologue `1181 8191` (count half 8); **load** `2510 0500 0100 0020` = r0 ← [r0:r1] (the store `2510 0504 8100
+4020` differs in the W1 data field `04` → r2, W2 bit 15 and W3 bit 14); `004d` waits for it; **add immediate**
+`1199 03dd <0x01 | imm << 1 | (0x81 | rs << 2) << 8> 0120 01a1 0070`. `g4pasm.frame(count_half=)`, `load_u32`,
+`WAIT`, `add_imm`, `copy_add`, `copy_alu`; `copy_add(1)` = Apple's `copy` kernel byte for byte.
+GPU (C8, binding {a, o, 0x10001} via the iOS loader with a 3-dword second DOUTD): `a[0] + 5`, `a[0] ^ 0xffff0000`,
+`1.5 × 3.0` → `0x12345675`, `0xedcb5678`, `0x40900000` (4.5): all correct.

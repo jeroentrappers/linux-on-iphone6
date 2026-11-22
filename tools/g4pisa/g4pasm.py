@@ -39,10 +39,11 @@ def mov_uniform(r, half):
 
 STORE_U32 = [0x2510, 0x0504, 0x8100, 0x4020]	# store r2 to the address in r0:r1 (the only form verified so far)
 
-def frame(body, stores, nregs):
-    """assemble prologue + body + skip + stores + epilogue + end jump; returns bytes padded to 64 B + end word"""
+def frame(body, stores, nregs, count_half=4):
+    """assemble prologue + body + skip + stores + epilogue + end jump; returns bytes padded to 64 B + end word.
+    count_half: common-store half the prologue compares lanes with (4 = dword 2 with one buffer, 8 with two)"""
     rr = 2 * nregs
-    pro = [0x1181, 0x8189, 0x4100, 0xacb7, 0x01c8, 0x0300 | rr, 0x0101, 0x0120, 0x46d1]
+    pro = [0x1181, 0x8181 | 2 * count_half, 0x4100, 0xacb7, 0x01c8, 0x0300 | rr, 0x0101, 0x0120, 0x46d1]
     pop = [0x21c8, 0x0300 | rr, 0x0180 | 2 * rr, 0x46d2]
     words = pro + body
     skip_at = len(words)
@@ -122,6 +123,30 @@ def store_const(c):
     """o[0] = c, the shape of Apple's `out[0] = C` kernel"""
     body = mov_uniform(1, 2) + mov_imm(2, c) + mov_uniform(0, 0)
     return frame(body, STORE_U32, 3)
+
+# 8.73: loads and add-immediate, from the `copy` kernel (o[0] = a[0] + 1) of the iOS session
+def load_u32(rd):
+    """r[rd] = [r0:r1] (32-bit); follow with WAIT before using r[rd] [M: rd field as the store's data field]"""
+    return [0x2510, 0x0500 | 2 * rd, 0x0100, 0x0020]
+
+WAIT = [0x004d]
+
+def add_imm(rd, rs, imm):
+    """r[rd] = r[rs] + imm (imm < 64)"""
+    assert 0 <= imm < 64
+    return [0x1199, 0x0300 | 2 * rd, (0x01 | imm << 1) | (0x81 | rs << 2) << 8, 0x0120, 0x01a1, 0x0070]
+
+def copy_add(k):
+    """two buffers (a: dwords 0/1, o: dwords 2/3, count: dword 4): o[0] = a[0] + k, one thread"""
+    body = mov_uniform(1, 2) + mov_uniform(0, 0)		# r0:r1 = a
+    sto = load_u32(0) + WAIT + add_imm(2, 0, k) + mov_uniform(1, 6) + mov_uniform(0, 4) + STORE_U32
+    return frame(body, sto, 3, count_half=8)
+
+def copy_alu(op, c):
+    """o[0] = a[0] op c (any 32-bit c, via r3)"""
+    body = mov_uniform(1, 2) + mov_uniform(0, 0)
+    sto = load_u32(0) + WAIT + mov_imm(3, c) + alu2(op, 2, 0, 3) + mov_uniform(1, 6) + mov_uniform(0, 4) + STORE_U32
+    return frame(body, sto, 4, count_half=8)
 
 # 8.72: grid kernels from a template. The global-ID / address part of a compiled `o[i] = i` kernel (read at build
 # time from the user's own iOS capture, var/: not in git) is kept; our instructions go just before its store
