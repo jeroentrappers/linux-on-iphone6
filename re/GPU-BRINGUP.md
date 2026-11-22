@@ -2350,3 +2350,6 @@ From the 8.85 snapshots:
   firmware page outside the validated physmap route (8.85): **not captured**; their layout has to come from the
   kernel's code. Scheduler nodes: TA +0x45c → type 0x23 nodes (`0xe1c32e3f00..`), 3D +0x00c → type 0x25 nodes
   (`0xe1c32f29c0..`), both pointing back into their command.
+- **Render targets are twiddled** (Morton order, y in the low bit: index bits `y0 x0 y1 x1 …`): the 64×64 BGRA8
+  target of `load` (pattern `0xa5 << 24 | y << 12 | x`, a triangle over it) at `0x1_0794_c000` matches for all 3584
+  pattern words; uploaded 16×16 textures use the same order. Non-power-of-two layouts are still open.
