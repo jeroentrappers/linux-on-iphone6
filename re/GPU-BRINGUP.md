@@ -2449,5 +2449,16 @@ waiting; module parameter `timer_us`).
 - Reading: the TA (or its parameter manager, with catalogue bases 0 = physical address 0) faults or aborts at
   once. Whether the PM catalogue bases in the per-pass objects come from the host (kext, `AGXParameterManagement-
   Physical`) or from the firmware is exactly what the one uncaptured page (`0xe1c3324000`, 8.85) holds.
-Next: capture that page on iOS (needs reading the second ptov route, memory below the kernel, by construction), or
-find the kext code that writes the per-pass objects.
+- Read straight after the kick (six REGS records back to back, before the abort): `0x1240 = 0x202` and the TA cycle
+  counter `0x6020` running (`0x1b96` → `0x125ba`), **every PM register (`0x190`, `0x240`, `0x248`, `0x250`, `0x268`,
+  `0x2b8`, `0x2d8`, `0x1248`, `0x1250`, `0x1260`, `0x1400..0x1410`) 0**: the firmware programs them from the per-pass
+  object, which is zero in the replay. By analogy with mainline `rogue_fwif_hwrtdata` (pm_mlist / vheap table /
+  macrotile array addresses set by the host; catalogue bases and stack pointers saved by the firmware) the per-pass
+  object's +0x00 / +0x08 / +0xa0 (→ RGX `0x268` / `0x2b8` / `0x2d8`, cf. Mesa `PM_VHEAP_TABLE`, `PM_MLIST0_BASE`,
+  `PM_MTILE_ARRAY`) are host-provided buffer addresses and +0x10..+0x98 (catalogue bases), +0xa8/+0xb0 (→ `0x240` /
+  `0x248`, stack pointers) firmware state [M]. With zeros the PM works at GPU VA 0: the abort.
+- PM operations in the firmware: pulses on RGX `0x198`, `0x258`, `0x1b8`, `0x290` with polling (`fw:0x100256f0..`,
+  `0x10025810..`), after `0x1001fa48` programmed the catalogue registers.
+Decision (user): no further iOS capture; the per-pass object's host fields have to come from static analysis.
+Next: find which buffers iOS puts there (candidates from the TA command: +0x030 `0x1_059f_8000` with its repeating
+structure, +0x038/+0x44c `0x1_0093_c000` of size +0x454, +0x470 `0x1_02e4_c000`), then fill the object in C9.
