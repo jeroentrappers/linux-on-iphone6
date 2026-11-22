@@ -2509,3 +2509,16 @@ shared data (`0x1_002a_c048` in these captures: u64 target VA, after the clear c
 **`B-tri` (64×64 BGRA8, red triangle) replayed: TA and 3D stamps `0x1a`, stamp events only, and the target reads
 back 4096/4096 pixels equal to iOS's result** (Metal's linear readback of phase A, converted to the twiddled
 order: 3584 clear + 512 red).
+
+### 8.94 Batch replay: 22 of 42 draw cases pixel-exact with iOS (2026-11-22) [C]
+42 single-target 64×64 BGRA8 cases replayed in one module load (`g4pgfx.py … --pb 11 --pmhdr --rec5`, the
+render target from the PBE data at `0x1_002a_c048`, compared with phase A's linear readback in twiddled order).
+**Pixel-exact (22):** tri-two-draws, tri-start3, lines, linestrip, tristrip, indexed, varying, scissor, viewport,
+cull-back, cull-front-ccw, fill-lines, blend-alpha, tex-nearest, tex-npot-17x5, tex-2darray, tex-cube, tex-3d,
+**tex-etc2, tex-astc4x4, tex-pvrtc4, tex-eac-r11** (compressed formats decoded by the TPU).
+Ran but differ (5): tex-linear 900, tex-rgba16f 1760, tex-r8 32, tex-repeat 0, blend-add 768: their textures or
+render targets lie (at least partly) in the uncaptured region, replaced by zeros [M].
+Failed (TA and/or 3D stamp missing, type-4 event, target untouched) (15): points, stagein, frontfacing, all depth /
+stencil cases, depthbias, occlusion, discard, fbfetch, mask-r, blend-min: they use buffers (depth/stencil
+attachments, vertex buffers, visibility buffers, programs) in the uncaptured region [M].
+Every replay ends with a clean power-off; no hang, no DFU.
