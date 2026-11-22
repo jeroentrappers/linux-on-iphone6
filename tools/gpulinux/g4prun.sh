@@ -21,7 +21,7 @@ run() {	# name, cl value
 		echo "$1: boot failed" | tee $out/$1.ret; dmesg > $out/$1.dmesg; off; exit 1
 	fi
 	echo $2 > $D/cl; echo "cl $2 ret $?" > $out/$1.ret
-	cat $D/c8mem > $out/$1.mem 2>/dev/null
+	head -c 262144 $D/c8mem > $out/$1.mem 2>/dev/null	# command, misc, streams, window (8.76)
 	cat $D/status > $out/$1.status
 	off
 	dmesg > $out/$1.dmesg
@@ -34,7 +34,7 @@ if [ -f $dir/multi ]; then	# 8.63: one firmware boot, every job on the same chan
 		[ -n "$name" ] || continue
 		cp $dir/$name.bin /lib/firmware/agx-g4p-job.bin
 		echo 8 > $D/cl; echo "cl 8 ret $?" > $out/$name.ret
-		cat $D/c8mem > $out/$name.mem 2>/dev/null
+		head -c 262144 $D/c8mem > $out/$name.mem 2>/dev/null	# command, misc, streams, window (8.76)
 		cat $D/status > $out/$name.status
 		echo "$name: $(cat $out/$name.ret)"
 	done < $dir/list

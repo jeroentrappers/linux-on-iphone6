@@ -2143,3 +2143,16 @@ destination field = the store's data field); ops; r0:r1 = o + 4 · gid; store. `
 0x5555aaaa` with `a[i] = 0x10000 · i + 7`: **16 × 64 1024/1024, 8 × 16 128/128, 33 × 32 1056/1056 correct**
 (read back on the phone with `od`: the USB network link re-enumerated during the result transfer;
 `g4psession` now retries the transfer).
+
+### 8.76 libg4p: a user-space compute runtime; C encoder (2026-11-22) [C]
+`tools/libg4p/`: `g4pasm.c/.h` — the encoder in C (frame, moves, ALU with last-use flags, add-immediate, load,
+store, group-ID load, `grid_1d`, `grid_map`); host test `test-g4pasm.c`: **byte-identical to the Python
+encoder** for both kernels × group sizes 1..64 (14/14). `libg4p.c/.h`: `g4p_open` (render node, one syncobj per job
+slot, a 32 KiB code BO from the pool = 8 job slots), `g4p_buf_new` (separate BOs), `g4p_dispatch(prog, a, o,
+groups, tg)` (writes the iOS loader, the grid kick program, the binding entry {a, o, n | n << 16, 0x7fff0000 |
+(log2 n − 1), n} and the USC into the next slot after waiting for that slot's previous fence, then an async
+SUBMIT), `g4p_wait`. Demo `g4pvec` (`mklibg4p`): chained dispatches `o[i] = (a[i] + k + 1) ^ 0x5555aaaa`,
+ping-pong between two buffers, against a CPU reference: **65536 × 10 → 65536/65536 (3.1 ms submit + 1.5 ms
+wait), 262144 × 20 → 262144/262144 (11.9 + 6.7 ms, ~280 M element-ops/s), 1024 × 3 → 1024/1024.**
+Also (8.76): `g4prun.sh` keeps 256 KiB of each job's readback (command, stamps, window), the result transfer has
+two 20 s attempts, and `tools/gpulinux/g4pread JOB OFFSET N` reads words straight from the phone.

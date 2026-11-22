@@ -1,0 +1,5 @@
+#!/bin/bash
+# g4pread JOB OFFSET COUNT - read COUNT u32 words at c8mem OFFSET of a job's result straight from the phone
+# (/tmp/g4p/out/JOB.mem), one hex word per line. For when the result transfer of g4psession failed (8.76).
+P=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+$P/bin/ph "od -An -v -tx4 -j $(($2)) -N $((4 * $3)) /tmp/g4p/out/$1.mem" 30 | tr -d '\r' | tr ' ' '\n' | grep -E '^[0-9a-f]{8}$'

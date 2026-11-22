@@ -21,11 +21,11 @@ $P/bin/ph "cd /tmp && rm -rf g4p && wget -q -O g4p.tar http://172.16.43.2:8642/g
 $P/bin/ph "sh /tmp/g4p/g4prun.sh /tmp/g4p 2>&1 | tee /tmp/g4p/run.log" $((20 + 8 * (n + 1))) | tee $S/run.log
 # results back over nc; the phone's USB network link sometimes re-enumerates mid-transfer: retry (8.75)
 $P/bin/ph "cd /tmp/g4p && tar cf /tmp/g4p-out.tar out run.log" 60 > /dev/null
-for try in 1 2 3; do
+for try in 1 2; do
 	python3 - $S/out.tar <<'PY' &
 import socket, sys
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("172.16.43.2", 9000)); s.listen(1); s.settimeout(60)
+s.bind(("172.16.43.2", 9000)); s.listen(1); s.settimeout(20)
 try:
     c, _ = s.accept(); data = b""
     while (d := c.recv(1 << 20)): data += d
@@ -34,9 +34,9 @@ except Exception:
     pass
 PY
 	sleep 1
-	$P/bin/ph "nc 172.16.43.2 9000 < /tmp/g4p-out.tar" 120 > /dev/null; wait
+	$P/bin/ph "nc 172.16.43.2 9000 < /tmp/g4p-out.tar" 30 > /dev/null; wait
 	[ -s $S/out.tar ] && tar tf $S/out.tar > /dev/null 2>&1 && break
-	echo "transfer attempt $try failed, retrying"; rm -f $S/out.tar; sleep 5
+	echo "transfer attempt $try failed, retrying"; rm -f $S/out.tar; sleep 2
 done
 $P/bin/ph "rm -f /tmp/g4p-out.tar" 10 > /dev/null
 rm -f $S/g4p.tar

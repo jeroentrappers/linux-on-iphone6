@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/* libg4p.c - see libg4p.h. Job layout and words: re/GPU-BRINGUP.md 8.51 (loader, kick), 8.53/8.56 (grids). */
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+#include "apple_g4p_drm.h"
+#include "libg4p.h"
+
+static int bo_new(struct g4p_dev *d, size_t size, uint32_t flags, struct g4p_buf *b)
+{
+	struct drm_apple_g4p_bo_create c = { .size = size, .flags = flags };
+	if (ioctl(d->fd, DRM_IOCTL_APPLE_G4P_BO_CREATE, &c))
+		return -errno;
+	b->handle = c.handle; b->va = c.gpu_va; b->size = size;
+	b->cpu = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, d->fd, c.mmap_offset);
+	return b->cpu == MAP_FAILED ? -errno : 0;
+}
+
+int g4p_open(struct g4p_dev *d)
+{
+	char path[32], name[32];
+	memset(d, 0, sizeof(*d));
+	d->fd = -1;
+	for (int i = 128; i < 136 && d->fd < 0; i++) {
+		snprintf(path, sizeof(path), "/dev/dri/renderD%d", i);
+		int f = open(path, O_RDWR | O_CLOEXEC);
+		if (f < 0)
+			continue;
+		struct drm_version v = { .name = name, .name_len = sizeof(name) - 1 };
+		memset(name, 0, sizeof(name));
+		if (!ioctl(f, DRM_IOCTL_VERSION, &v) && !strcmp(name, "apple-g4p"))
+			d->fd = f;
+		else
+			close(f);
+	}
+	if (d->fd < 0)
+		return -ENODEV;
+	for (int i = 0; i < G4P_SLOTS; i++) {
+		struct drm_syncobj_create sc = { 0 };
+		if (ioctl(d->fd, DRM_IOCTL_SYNCOBJ_CREATE, &sc))
+			return -errno;
+		d->sync[i] = sc.handle;
+	}
+	return bo_new(d, G4P_SLOTS * 4096, 0, &d->code);
+}
+
+void g4p_close(struct g4p_dev *d)
+{
+	g4p_wait(d, 2000000);
+	g4p_buf_free(d, &d->code);
+	close(d->fd);
+}
+
+int g4p_buf_new(struct g4p_dev *d, size_t size, struct g4p_buf *b)
+{
+	return bo_new(d, (size + 4095) & ~(size_t)4095, APPLE_G4P_BO_SEPARATE, b);
+}
+
+void g4p_buf_free(struct g4p_dev *d, struct g4p_buf *b)
+{
+	struct drm_gem_close c = { .handle = b->handle };
+	munmap(b->cpu, b->size);
+	ioctl(d->fd, DRM_IOCTL_GEM_CLOSE, &c);
+}
+
+static uint64_t now_ns(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+static int wait_slot(struct g4p_dev *d, unsigned s, int64_t timeout_us)
+{
+	struct drm_syncobj_wait w = { .handles = (uintptr_t)&d->sync[s], .count_handles = 1,
+				      .timeout_nsec = (int64_t)(now_ns() + (uint64_t)timeout_us * 1000) };
+	if (!d->used[s])
+		return 0;
+	if (ioctl(d->fd, DRM_IOCTL_SYNCOBJ_WAIT, &w))
+		return -errno;
+	return 0;
+}
+
+/* jobs complete in submission order: waiting for the newest waits for all */
+int g4p_wait(struct g4p_dev *d, int64_t timeout_us)
+{
+	if (!d->next)
+		return 0;
+	return wait_slot(d, (d->next - 1) % G4P_SLOTS, timeout_us);
+}
+
+static void w32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
+
+/*
+ * Slot layout (4 KiB): +0x000 loader PDS code, +0x080 its data, +0x100 kick PDS code, +0x180 its data,
+ * +0x200 binding entry, +0x400 USC program (up to 3 KiB).
+ */
+int g4p_dispatch(struct g4p_dev *d, const uint8_t *prog, size_t len, const struct g4p_buf *a,
+		 const struct g4p_buf *o, unsigned groups, unsigned tg)
+{
+	unsigned s = d->next++ % G4P_SLOTS;
+	uint8_t *p = (uint8_t *)d->code.cpu + s * 4096;
+	uint64_t va = d->code.va + s * 4096, off = va - APPLE_G4P_POOL_VA;
+	unsigned lg = 0, ndw;
+	if (len > 0xc00 || !groups || !tg || (tg & (tg - 1)) || tg > 512)
+		return -EINVAL;
+	while ((1u << lg) < tg)
+		lg++;
+	/* the slot's previous job may still run: wait for its fence before rewriting the slot */
+	int r = wait_slot(d, s, 2000000);
+	if (r)
+		return r;
+	memset(p, 0, 4096);
+	/* loader: 2 x DOUTD from the entry (2 dwords -> common store 0, the rest -> offset 2) */
+	uint32_t ent[9]; unsigned ne = 0;
+	if (a) { ent[ne++] = a->va; ent[ne++] = a->va >> 32; }
+	ent[ne++] = o->va; ent[ne++] = o->va >> 32;
+	ent[ne++] = tg << 16 | tg; ent[ne++] = 0x7fff0000 | (lg ? lg - 1 : 0); ent[ne++] = tg;
+	memcpy(p + 0x200, ent, 4 * ne);
+	ndw = ne - 2;
+	uint64_t e = va + 0x200;
+	w32(p + 0x000, 0xf0040000); w32(p + 0x004, 0xf4060100); w32(p + 0x008, 0xd3000000);
+	w32(p + 0x080, e); w32(p + 0x084, e >> 32); w32(p + 0x088, e + 8); w32(p + 0x08c, (e + 8) >> 32);
+	w32(p + 0x090, 0x10000002); w32(p + 0x094, 0x90004000 | ndw); w32(p + 0x098, 0x90004000 | ndw);
+	/* kick for grids (iOS's program): coefficient task -> group ID into the common store, work task -> r0 */
+	uint32_t kick[6] = { 0xc2c00003, 0xf0024001, 0xd3000000, 0xf0034001, 0xfc000002, 0xd3000000 };
+	memcpy(p + 0x100, kick, sizeof(kick));
+	w32(p + 0x180, off + 0x400); w32(p + 0x184, 0x10); w32(p + 0x188, 0x90000000); w32(p + 0x18c, 0x80000000);
+	memcpy(p + 0x400, prog, len);
+	__sync_synchronize();
+	uint32_t stream[15] = { 0x40008, (off + 0x80) | 2, off, 0, 0, 0, 0x40000000,
+				0x42106, off + 0x180, off + 0x100, groups - 1, 0, 0,
+				(tg % 32) << 27 | (tg - 1) << 18, 0x80000000 };
+	uint32_t img[4 + 3 + 15] = { 0x4a503447, 1, 0, 1000, 2, 0, sizeof(stream) };
+	memcpy(img + 7, stream, sizeof(stream));
+	struct drm_apple_g4p_submit sub = { .job = (uintptr_t)img, .job_size = sizeof(img),
+					    .flags = APPLE_G4P_SUBMIT_ASYNC, .out_sync = d->sync[s] };
+	if (ioctl(d->fd, DRM_IOCTL_APPLE_G4P_SUBMIT, &sub))
+		return -errno;
+	d->used[s] = 1;
+	return 0;
+}

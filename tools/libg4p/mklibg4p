@@ -1,0 +1,6 @@
+#!/bin/bash
+# mklibg4p - build the libg4p demo g4pvec (static aarch64) for the phone
+set -e
+cd "$(dirname "$(readlink -f "$0")")"
+aarch64-linux-gnu-gcc -static -O2 -Wall -D__user= -I ../../hoolock-linux/include/uapi/drm -I . -o g4pvec g4pvec.c libg4p.c g4pasm.c
+echo built $(pwd)/g4pvec
