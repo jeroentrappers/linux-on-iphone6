@@ -1,0 +1,64 @@
+From 438543c698a64424620dfa850f58aa8f5e921161 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Sun, 22 Nov 2026 02:16:21 +0100
+Subject: [PATCH] drm/apple-g4p: power the GPU off after a job that does not
+ complete
+
+A faulting or hung job left the firmware refusing further work until a
+manual power cycle. SUBMIT now powers the GPU off when a job times out;
+the next submit boots the firmware again, with the pool and every
+separate BO mapped.
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p.h     | 1 +
+ drivers/gpu/drm/apple-g4p/g4p_drm.c | 2 ++
+ drivers/gpu/drm/apple-g4p/g4p_drv.c | 7 +++++++
+ 3 files changed, 10 insertions(+)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index 477d9d2dc48a..6b476d6cd5f7 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -162,6 +162,7 @@ void g4p_boot_job_result(struct g4p *g, u32 *stamp, u32 *us, u64 *fault);
+ 
+ /* g4p_drv.c */
+ int g4p_ensure_booted_locked(struct g4p *g);
++void g4p_recover_locked(struct g4p *g);
+ 
+ /* g4p_drm.c */
+ struct g4p *g4p_drm_alloc(struct device *dev);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drm.c b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+index 11f511855bc2..6278a5c2af12 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drm.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+@@ -300,6 +300,8 @@ static int g4p_ioctl_submit(struct drm_device *drm, void *data, struct drm_file
+ 		if (ret == 0 || ret == -ETIMEDOUT) {
+ 			g4p_boot_job_result(g, &a->stamp, &a->elapsed_us, a->fault);
+ 			a->status = ret ? 1 : 0;
++			if (ret)
++				g4p_recover_locked(g);	/* the next submit boots the firmware again */
+ 			ret = 0;
+ 		}
+ 	}
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drv.c b/drivers/gpu/drm/apple-g4p/g4p_drv.c
+index f8ecce431b17..00ab52f5624c 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drv.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drv.c
+@@ -290,6 +290,13 @@ static int g4p_boot_set(void *data, u64 val)
+ }
+ DEFINE_DEBUGFS_ATTRIBUTE(g4p_boot_fops, NULL, g4p_boot_set, "%llu\n");
+ 
++/* 8.65: after a job that did not complete (fault, hang): power off; the next submit boots again */
++void g4p_recover_locked(struct g4p *g)
++{
++	dev_warn(g->dev, "job did not complete: powering the GPU off for recovery\n");
++	g4p_power_off_locked(g);
++}
++
+ /*
+  * 8.64: for the DRM path. Power up and boot the firmware with the DRM pool mapped, unless a boot that maps it
+  * is already running. A boot started through debugfs without the pool is refused (power it off first).
+-- 
+2.47.3
+

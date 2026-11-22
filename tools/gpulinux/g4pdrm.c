@@ -146,6 +146,31 @@ int main(int argc, char **argv)
 			       "ok" : "FAIL", o[0], o[1], o[2]);
 			fails += r || o[0] != 0x11110000 || o[2] != 0x33330000;
 		}
+		/* a BO mapped after boot but never touched by the GPU, freed, then targeted: a fault means the
+		 * unmap + invalidate works for translations the GPU has not cached */
+		{
+			struct bo fresh;
+			if (!bo_new_flags(&fresh, 0x1000, APPLE_G4P_BO_SEPARATE)) {
+				uint64_t fva = fresh.va;
+				r = run_va(&code, sep[0].va, usc_store0, sizeof(usc_store0));	/* a job in between: the new PTEs are known */
+				bo_free(&fresh);
+				r = run_va(&code, fva, usc_store0, sizeof(usc_store0));
+				printf("fresh freed BO's VA 0x%llx: %s (status %u fault 0x%llx/0x%llx)\n", (unsigned long long)fva,
+				       last.fault[0] ? "FAULTS: unmap works" : "no fault", last.status,
+				       (unsigned long long)last.fault[0], (unsigned long long)last.fault[1]);
+				/* recovery: the driver powered the GPU off; the next submit boots again */
+				memset(out.cpu, 0, out.size);
+				r = run(&code, &out, usc_store0, sizeof(usc_store0));
+				printf("after the fault: %s (o[0] 0x%08x, stamp 0x%08x)\n",
+				       !r && *(uint32_t *)out.cpu == 0xd0d0cafe ? "recovered" : "NOT recovered",
+				       *(uint32_t *)out.cpu, last.stamp);
+				fails += r || *(uint32_t *)out.cpu != 0xd0d0cafe;
+				memset(sep[4].cpu, 0, 4);
+				r = run(&code, &sep[4], usc_store0, sizeof(usc_store0));
+				printf("separate BO after the reboot: %s\n", !r && *(uint32_t *)sep[4].cpu == 0xd0d0cafe ? "ok" : "FAIL");
+				fails += r || *(uint32_t *)sep[4].cpu != 0xd0d0cafe;
+			}
+		}
 		/* free one and target its old VA: 8.65 found the GPU keeps the translation (the driver parks the
 		 * memory until power-off); report what happens, do not count it */
 		uint64_t gone = sep[2].va;

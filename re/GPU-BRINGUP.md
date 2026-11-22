@@ -2040,3 +2040,17 @@ GEM fixes found on the way: free the mmap offset in `free`, and `vm_ops` = `drm_
 their reference (`drm_mm_takedown` warned at every unload before). Load/test/unload/reload: no warnings.
 Next for the DRM path: the TLB flush (then VM_BIND-style mapping and freeing at any time), IRQ completion and
 sync objects instead of the synchronous wait, runtime PM.
+
+### 8.66 Unmapping does work; the stale write was the MCU cache; recovery after a faulting job (2026-11-22) [C]
+**Correction to 8.65:** the firmware's MMU invalidate on a `gart_inval` bump is mode 3 = `BIF_CTRL_INVAL = 0x9`
+(TLB1 + PT): `fw:0x1001f094` compares the root-B word (`+0xd0e`) with its last value — bits 22–31 changed →
+`0xc` (TLB1 + PC), bits 12–21 → `0xa` (TLB1 + PD), bits 0–11 (our counter) → `0x9`, none → `0x8`; then
+`0x100227d4` flushes the SLC (`0x3818 = 0x10`), writes `0x12a0`, polls, and sets `0x1348 = 1` (poll). Test: a
+separate BO mapped after boot but **never touched by the GPU**, freed, then targeted → **write fault at exactly
+its VA** (`REQ 0xe0320150000`): unmap + invalidate works. 8.65's no-fault case targeted a page the GPU had just
+written: the store hit the still-valid MCU cache line (no translation needed, [M]: virtually tagged). After a
+power cycle the same VA faults too. So freeing a BO the GPU has written needs an MCU invalidate first; until then
+the driver keeps parking freed memory until power-off (patch 0178).
+Patch 0179: `SUBMIT` powers the GPU off after a job that does not complete (fault, hang); the next submit boots
+again (pool and separate BOs re-mapped). Test: fault → next job reboots (stamp sequence restarts at
+`0x5a5a0001`) and is correct; a separate BO created before the fault works after the reboot; unload clean.
