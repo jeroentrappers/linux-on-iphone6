@@ -2979,6 +2979,27 @@ does not need it (no alpha-to-coverage, full sample mask) so that a constant col
 the packed RGBA8 output (`pck.scale.u8888` → one register) has to be matched in the PBE set-up (the 9.24 r32
 pass-through attempt gave `0xff000000`; the f16-pair form is the proven one).
 
+### 9.27 First triangle through a Mesa pipeline (2026-11-22) [C]
+pco now has an Apple encoder (`src/imagination/pco/pco_apple.c` in the Mesa fork, selected by the winsys flag
+`apple_usc`) for what the first triangle needs; `g4pvk` with `G4PVK_TRI=1` (pipeline: `gl_Position = pos`,
+constant green) gives **512 of 4096 pixels green, the rest the clear colour**, the triangle where Vulkan puts it
+(y down). Found on the way, each by bisection between Mesa's pieces and the proven ones of 9.24 (winsys switches
+`G4P_DEBUG=ourppp`, `lowvs`, `ourvs`, `ppp:…`):
+- **vertex shader**: `uvsw.write` → `141e` / `151e 01(2r) 00ii`, the last one with end in its own 64-byte block
+  (8.99); constants (Mesa adds the point size 1.0 as output 4) through the 32-bit immediate move. **A source
+  register r8 hangs the TA** (r4 runs; a larger temporary allocation does not help): the encoder keeps to r0..r7.
+- **fragment shader**: with the coverage / alpha-to-one / ISP feedback emulation skipped for the A8 and 8-bit
+  targets packed as f16 pairs, pco's shader is two moves of constants into `po0` / `po1` → `mov_imm` to `0x0100` /
+  `0x0102` and the emit `211c 0900 8200 8000`.
+- **3D +0x068 / +0x4a8 = ISP_SCISSOR_BASE, +0x070 / +0x498 = ISP_DBIAS_BASE** (Rogue `CMD_FRAG` order before
+  OCLQRY at +0x078; the "scratch" of 9.00 was iOS's empty tables). Mesa sets ISPCTL scissor enable, so with our
+  empty table every fragment was dropped; with Mesa's table address Mesa's ISPCTL / ISP words work unchanged.
+- the fragment kick (PDS data `{DOUTU}`, code `f4000002` at +0x20) runs the shader only with **temporaries ≥ 1
+  allocation unit (iOS: 8)** and **`0xc0` in the word at +0x40** (iOS's task blocks, 9.04); Mesa's per-draw upload
+  pads the code segment for it. Meaning of the `0xc0` word: not known yet.
+- Mesa's vertex PDS program (DDMAD of the attribute, DOUTU), its VDM state, index list, PPP block (one 25-word
+  block with a single header, no varying-program pointer) and its PDS uniform program all work as Mesa makes them.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
