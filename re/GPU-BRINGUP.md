@@ -2404,5 +2404,19 @@ they name (code heap offsets in context 2), and the PM / parameter-buffer set-up
   size 0x228, `0x851b79c`) / `AGXParameterBufferBlockPhysical` (0x38) [C names, M role].
 - So the replays ran the TA with PM catalogue bases 0 = physical address 0. **Safety: no more TA/3D replays until
   the PM catalogues are real tables in our memory** (the PM could otherwise write through tables at PA 0).
-Next: the PM page catalogue / page table formats and what `AGXParameterManagementPhysical` writes into the per-pass
-objects (kext), then build them in C9 (VCE / TE / ALIST catalogues over a parameter buffer we allocate).
+- **iOS's device-control ring history** (list B ring 3, captured): `{3, 1}`, **`{12, 0xc0264188, 0xc0264104, 1, 0}`**,
+  then `{3, 2}`, `{3, 2, <PC lo>, …}`, `{3, 3}`, …: **one DevicePMAllocation right after memory context 1 was loaded,
+  long before any render** (the kext's sender `0x84e77d4` is an event-source action, run at start-up and on event 7).
+  Its words are FW addresses in the shared heap (`0xe1c0264000`), no longer mapped in any context at capture time.
+- Kernel: the PM grows in 128 KiB blocks (`0x8512d50`: up to 10 per call, `pm+0x15c += 0x20000`), chained through a
+  link word in each block; block objects (`0x851b8ac`, `AGXParameterBufferBlockPhysical`) are mapped with heap option
+  `0x70007` and carry a table of 64-byte per-page descriptors. Command 12 = `{12, first new block's address,
+  pm+0x148, u64 cookie}`.
+- Firmware: devctl 12 (`fw:0x10003440` → `0x10003b0c` → **`fw:0x1000781c(dm?, first, second, cookie)`**) walks a
+  linked list of block descriptors (+0 = next) and builds the PM's free page list from them. TA DM state (list A #1)
+  on Linux after the replay: our channel waits in the PM queue (+0x830/+0x83c) and `+0x728 = 1`: **the TA ran out of
+  parameter memory**; event 7 is only posted with `root B +0x14 agf_memless_render` or the job's +0x52c set (both 0
+  on iOS), so it never asked. The PM catalogue base words in the per-pass objects are the PM's own save area (loaded
+  by `fw:0x1002539c` → `0x1001fa48`, with RGX `0x240`/`0x248`/`0x250`), zero for a fresh render.
+Next: the block descriptor format (`fw:0x1000781c`) and a C9 record that builds PB blocks + descriptors in our heap
+and sends devctl 12 after the boot, as iOS does.
