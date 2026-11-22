@@ -2898,6 +2898,18 @@ No GPU job is submitted yet. Fixes on the way:
 Run: `HOME=/tmp VK_DRIVER_FILES=/tmp/vk/powervr_icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1
 LD_LIBRARY_PATH=/tmp/vk /tmp/vk/g4pvk` (apple-g4p loaded with `raw_jobs=1`).
 
+### 9.23 First Vulkan job: a render-pass clear reaches the GPU; TA done, 3D hangs (2026-11-22) [C]/[M]
+`g4pvk` now records a render pass that only clears a 64×64 linear RGBA8 image (LOAD_OP_CLEAR, STORE) and submits
+it. Mesa builds the job, the g4p winsys turns its geometry / fragment streams into the TA / 3D bodies, the kernel
+submits them: **the TA completes on Mesa's own VDM control stream (TA stamp 1)**; the 3D does not (firmware lockup
+handler, PC `0x10029268`, PCX `0x10006304`; no MMU fault), `vkQueueSubmit` → `VK_ERROR_DEVICE_LOST`.
+Expected causes, in order: (1) the background (clear) and end-of-tile USC programs are pco's **Rogue encoding**,
+the A8 runs Apple's (design §6, 9.18); (2) the end-of-tile mapping is a guess: Mesa's pixel-event program
+(code from the static buffer at +0x5f4, Mesa's data segment at +0x600) where iOS uses three DMAs + a task block at
++0x5f0 (9.10); (3) background words BGRND1 split over +0x0b8 / +0x0c0 [M]. Next: bisect in the winsys as in C9
+(swap in the proven g4ppass objects for the background and the end of tile, one at a time), then the Apple USC
+encoder in pco for the programs Mesa generates.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
