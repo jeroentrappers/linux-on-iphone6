@@ -2599,3 +2599,31 @@ instead). `B-tri` replays of 1814 captured context-2 pages:
   TA +0x30 / 3D +0x20 buffer at `0x1_076d_4000` (in the zero-mapped `0x1_0760_0000` window: must be mapped, content
   irrelevant).
 So the pass runs from 64 KiB of captured user data plus the code heap; everything else is allocations of ours.
+
+### 9.01 TA and 3D command words: what is per job, what the kernel owns (2026-11-22) [C]/[M]
+`tools/gpuios/gfxcmdclass.py DIR ta|3d` classifies every word of the pass's last TA (0x580) / 3D (0x8c0) command
+over the 91 / 96 captured passes. **TA**: constants (+0x004 = 2, +0x028/+0x02c `0x1e3ce508`, +0x060..+0x090 ISP/TE
+register-like words, +0x3ac `0x88`, +0x3c8 `0x22000`, +0x460 `0xc0`, +0x540 `0xf`); firmware pointers the kernel
+fills: +0x014 PM header, **+0x018 PM entry = header + 0x80 + 0xc0·k, k = the pass's sequence mod 36** (B-tri k = 26 =
+stamp value 0x1a), +0x45c the type-0x23 scheduler node (`{0x23, TA+0x3ac, TA+0x28, PM entry, list-A slot, TA
+channel state, 2, …, sequence}`), +0x464 3D channel state, +0x534 / +0x538 stamps (+0x53c value), +0x00c a shared
+heap object also named by 3D +0x014; user VAs: +0x030 tile/region buffer, +0x038/+0x44c, +0x050/+0x058/+0x470/
++0x490 (scratch, 9.00), +0x0a0 the VDM stream; sizes: **+0x3b4 = (w−1) | (h−1) << 16, +0x3b8 = tiles (x−1) | (y−1)
+<< 12**, +0x3bc..+0x3c4 TE tiling (`0x10100c` / `0x10` for ≤ 512 px); +0x064/+0x07c `0x14005`/`0x14021` vs `0x2c0xx`
+(sample / size class); counters +0x468, +0x51c, +0x54c, +0x550, +0x558.
+**3D** `{1, 2, 0, +0x00c type-0x25 node, 0x140, +0x014 = TA +0x00c, +0x018 PM header, +0x01c PM entry, +0x020 the
+TA +0x030 buffer, …}`; per render target eight 16-byte PBE slots at +0x118 (`0x60a00000 0x2000001 0x6000003f
+0x6000003f` for 64×64 BGRA8), mirrored at +0x4c0 and +0x540; background PDS program +0x0b0 data / +0x0b4 code,
+end-of-tile +0x5f0 / +0x5f4; scratch VAs +0x068/+0x070/+0x498/+0x4a8; stamps +0x870/+0x874 (+0x878 value);
+depth/stencil buffers +0x088.. (0 without depth). Six captures carry a different 3D layout (0 at most offsets) [M].
+So a render submit takes both command bodies from user space and the kernel patches the firmware words.
+
+### 9.02 Background and end-of-tile programs (2026-11-22) [C]
+`tools/gpuios/eotprogs.py`: the PDS programs are `{USC offset, 0x10}` data + `DOUTU; HALT` (`f4020000 d3000000`, the
+end-of-tile one has two DOUTDs before: `f0060000 f0080100 f40a0200 d3000000`, loading the PBE words). USC:
+- **background** (clear): per channel `018a 01cc 0101 01a0 01ss 4140 0104 00b0` (shared register ss = 4i + 1 → output
+  register c, bank 1), then the emit `N1c 0900 8200 8000` with N = 2 for four registers, 1 for one or two, 4 for four
+  32-bit channels; one-channel formats pack first (`0188 0101 0101 0120 0128 0039`);
+- **end of tile**: one 52-halfword prefix in every case (`211c 6800 004d`, two `0199 …` / `5130 0948 0070` address
+  computations, four `419e`/`019a … 004c` groups, `591a 4100 0100 0188 0100 8000 004d`), the same format pack and the
+  same emit. B-load's background program (load action = load) is the prefix + emit: the prefix is a pixel fetch [M].

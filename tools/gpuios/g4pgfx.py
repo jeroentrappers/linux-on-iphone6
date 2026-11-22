@@ -35,6 +35,7 @@ ap.add_argument('--restream', type=lambda x: int(x, 0), default=0, help='8.97: r
 ap.add_argument('--viewport', default='', help='x,y,w,h: with --restream, encode the viewport PPP words ourselves (8.98)')
 ap.add_argument('--keep', default='', help='VA:LEN,...: map only these captured context-2 ranges (plus our own pages): what a pass needs (9.00)')
 ap.add_argument('--zero', default='', help='VA:LEN,...: replace these captured ranges by zero pages of ours (9.00)')
+ap.add_argument('--fwkeep', default='', help='VA:LEN,...: only these captured firmware-heap ranges (9.01)')
 ap.add_argument('--rootb', type=lambda x: int(x, 0), default=0, help="our root B FW address: relink the channel states' group word (+8) into it")
 a = ap.parse_args()
 S = gfxsnap.Session(a.dir)
@@ -227,6 +228,13 @@ if a.pmhdr:
 if a.pb:
     pg = a.pb_desc & ~0xfff
     fw.setdefault(pg, bytearray(4096))
+if a.fwkeep:
+    fk = [tuple(int(v, 0) for v in r.split(':')) for r in a.fwkeep.split(',')]
+    fcap = set(vpn << 12 for vpn in w0)
+    n0 = len(fw)
+    fw = {va: d for va, d in fw.items() if va not in fcap or any(b <= va < b + n for b, n in fk)
+          or (a.pmhdr and va in (hdr & ~0xfff, (hdr + 0x80 + 0xc0 * a.pm_entries) & ~0xfff))}
+    print('--fwkeep: %d of %d firmware pages' % (len(fw), n0))
 for va, data in runs(fw):
     rec(1, struct.pack('<Q', va) + bytes(data))
 if a.pmhdr:
