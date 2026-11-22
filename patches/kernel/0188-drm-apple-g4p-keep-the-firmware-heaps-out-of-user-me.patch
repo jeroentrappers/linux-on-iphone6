@@ -1,0 +1,239 @@
+From b0216a66c66bd6ad980d1dd6f1f2c8da1b3b4d49 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Sun, 22 Nov 2026 07:05:18 +0100
+Subject: [PATCH] drm/apple-g4p: keep the firmware heaps out of user memory
+ contexts
+
+User contexts copied the kernel's page catalogue entry for the firmware
+heaps, because the CDM reads the job's control stream and terminate page
+there through the job's context. That also exposed the firmware's code
+and data, the shared heap with commands and stamps, and the PIO register
+windows to user shaders.
+
+Give every user context its own page directory for that GiB with only
+private pages mapped: per job slot a stream page and a terminate page,
+read-only, at the slot's addresses. The kernel writes a user job's stream
+there. Reads of firmware memory from a user job now fault in its context.
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p.h      | 12 +++++++
+ drivers/gpu/drm/apple-g4p/g4p_boot.c | 30 ++++++++++++++--
+ drivers/gpu/drm/apple-g4p/g4p_mmu.c  | 51 +++++++++++++++++++++++++---
+ include/uapi/drm/apple_g4p_drm.h     |  3 +-
+ 4 files changed, 88 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index 126e40f8fee4..b00d12b2c949 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -112,6 +112,7 @@ enum g4p_heap {
+ #define G4P_PTE_SLC_BYPASS	BIT_ULL(3)
+ #define G4P_PTE_PM_META_PROTECT	BIT_ULL(62)
+ 
++#define G4P_CTX_FW_PAGES	16	/* 8.81: two per job slot */
+ #define G4P_NR_CTX	8	/* firmware memory contexts (CAT_BASE0..7); 0 = kernel */
+ 
+ struct g4p_mmu {
+@@ -139,10 +140,21 @@ struct g4p_mmu {
+ 		u32 *pc;
+ 		u64 *pd, *pt[512];
+ 		dma_addr_t pc_dma, pd_dma, pt_dma[512];
++		/*
++		 * 8.81: the firmware heaps' GiB in this context: its own PD, nothing mapped but the context's
++		 * private pages (the CDM's stream and terminate pages per job slot, at the slots' VAs)
++		 */
++		u64 *fpd, *fpt[512];
++		dma_addr_t fpd_dma, fpt_dma[512];
++		void *fpage[G4P_CTX_FW_PAGES];
++		dma_addr_t fpage_dma[G4P_CTX_FW_PAGES];
+ 	} *ctx[G4P_NR_CTX];
+ };
+ 
+ int g4p_mmu_init(struct device *dev, struct g4p_mmu *mmu);
++int g4p_mmu_ctx_map_fw_page(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx, u64 va, unsigned int page,
++			    u64 flags);
++u64 g4p_mmu_heap_flags(enum g4p_heap heap);
+ void g4p_mmu_fini(struct device *dev, struct g4p_mmu *mmu);
+ int g4p_mmu_map(struct device *dev, struct g4p_mmu *mmu, u64 va, phys_addr_t pa, size_t size, u64 flags);
+ int g4p_mmu_map_page(struct device *dev, struct g4p_mmu *mmu, u64 va, phys_addr_t pa, u64 flags);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_boot.c b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+index a9295f662502..129522969bcb 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_boot.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+@@ -104,6 +104,7 @@ struct g4p_boot {
+ 	struct g4p_bo pds;		/* one page at G4P_PDS_VA: C4's CDM terminate program */
+ 	struct g4p_cljob {
+ 		struct g4p_bo cmd, stream, cdm, misc;
++		void *sp, *tp;	/* where this job's CDM stream (+0x800) and terminate page are written (8.81) */
+ 		unsigned int which, stream_words, us, timeout_ms, seq;	/* seq: jobs run in this boot */
+ 		u32 expect;	/* stamp of the job in flight (async, 8.68) */
+ 		u32 ring2_rd, chan_rd, chan_10, stamp0, stamp1;
+@@ -999,7 +1000,7 @@ static int g4p_c8_job(struct g4p *g, struct g4p_boot *b, struct g4p_cljob *j)
+ 		goto out;
+ 	j->timeout_ms = hdr[3] ? min(hdr[3], 10000U) : 1000;
+ 	/* default stream: STREAM_TERMINATE only */
+-	w32a(j->misc.cpu, 0x800, 0x80000000);
++	w32a(j->sp, 0x800, 0x80000000);
+ 	d = fw->data + sizeof(hdr);
+ 	end = fw->data + fw->size;
+ 	while (d < end) {
+@@ -1023,7 +1024,7 @@ static int g4p_c8_job(struct g4p *g, struct g4p_boot *b, struct g4p_cljob *j)
+ 		case G4P_JOB_STREAM:
+ 			if ((u64)r[1] + r[2] > G4P_JOB_STREAM_MAX)
+ 				goto out;
+-			memcpy(j->misc.cpu + 0x800 + r[1], d, r[2]);
++			memcpy(j->sp + 0x800 + r[1], d, r[2]);
+ 			break;
+ 		case G4P_JOB_CMD:
+ 			if ((u64)r[1] + r[2] > G4P_CDM_CMD_SIZE)
+@@ -1160,6 +1161,29 @@ int g4p_boot_cl_job(struct g4p *g, unsigned int which)
+ 		if (ret)
+ 			return ret;
+ 	}
++	/*
++	 * 8.81: a job in a user context reads its stream and terminate page from that context's private copies,
++	 * mapped read-only at the slot's VAs in the context only; the slot's own pages (stamps) stay unreachable.
++	 */
++	j->sp = j->misc.cpu;
++	j->tp = j->cdm.cpu;
++	if (which == 8 && g->job_ctx) {
++		unsigned int s = b->job_n % G4P_JOB_SLOTS;
++		struct g4p_mmu_ctx *c = b->mmu.ctx[g->job_ctx];
++		u64 f = g4p_mmu_heap_flags(G4P_HEAP_SHARED) | G4P_PTE_READ_ONLY;
++
++		if (!c)
++			return -EINVAL;
++		ret = g4p_mmu_ctx_map_fw_page(g->dev, &b->mmu, g->job_ctx, j->misc.gpuva, 2 * s, f);
++		if (!ret)
++			ret = g4p_mmu_ctx_map_fw_page(g->dev, &b->mmu, g->job_ctx, j->cdm.gpuva, 2 * s + 1, f);
++		if (ret)
++			return ret;
++		j->sp = c->fpage[2 * s];
++		j->tp = c->fpage[2 * s + 1];
++		memset(j->sp, 0, SZ_4K);
++		memset(j->tp, 0, SZ_4K);
++	}
+ 	stamp = G4P_STAMP_VALUE + b->job_n;
+ 	j->expect = stamp;
+ 	j->stamp0 = 0;
+@@ -1168,7 +1192,7 @@ int g4p_boot_cl_job(struct g4p *g, unsigned int which)
+ 	fa3 = g4p_fw_addr(g4p_fwinit_list_a_va(&b->fi) + 0x2400, true);	/* list A #3: CDM DM state */
+ 
+ 	/* CDM control stream: STREAM_TERMINATE (block_type 2, Mesa cdm.xml) */
+-	w32a(j->cdm.cpu, 0, 0x80000000);
++	w32a(j->tp, 0, 0x80000000);
+ 	/* the command (§3.1); stamps at misc +0 / +4, the +0x0c buffer at misc +0x100 */
+ 	w32a(j->cmd.cpu, 0x000, 3);			/* CDM */
+ 	w32a(j->cmd.cpu, 0x008, 0);			/* context 0 = the boot page catalogue */
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_mmu.c b/drivers/gpu/drm/apple-g4p/g4p_mmu.c
+index cc4e9eedcff0..2ddc1d8e448e 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_mmu.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_mmu.c
+@@ -41,7 +41,7 @@ static bool slc_bypass = true;
+ module_param(slc_bypass, bool, 0444);
+ MODULE_PARM_DESC(slc_bypass, "map the shared/private firmware heaps SLC-bypass instead of cache-coherent");
+ 
+-static u64 g4p_heap_flags(enum g4p_heap heap)
++u64 g4p_mmu_heap_flags(enum g4p_heap heap)
+ {
+ 	u64 f = g4p_heap_cfg[heap].flags;
+ 
+@@ -174,12 +174,21 @@ int g4p_mmu_ctx_init(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx)
+ 	mmu->ctx[ctx] = c;
+ 	c->pc = dma_alloc_coherent(dev, SZ_4K, &c->pc_dma, GFP_KERNEL);
+ 	c->pd = dma_alloc_coherent(dev, SZ_4K, &c->pd_dma, GFP_KERNEL);
+-	if (!c->pc || !c->pd) {
++	c->fpd = dma_alloc_coherent(dev, SZ_4K, &c->fpd_dma, GFP_KERNEL);
++	for (unsigned int i = 0; i < G4P_CTX_FW_PAGES && c->fpd; i++)
++		if (!(c->fpage[i] = dma_alloc_coherent(dev, SZ_4K, &c->fpage_dma[i], GFP_KERNEL)))
++			break;
++	if (!c->pc || !c->pd || !c->fpd || !c->fpage[G4P_CTX_FW_PAGES - 1]) {
+ 		g4p_mmu_ctx_fini(dev, mmu, ctx);
+ 		return -ENOMEM;
+ 	}
+-	memcpy(c->pc, mmu->pc, SZ_4K);
++	/*
++	 * 8.81: only two PC entries: the extra GiB (own PD) and the firmware heaps' GiB (own PD, empty until the
++	 * job slots' private pages are mapped). The kernel's firmware heaps, PIO register windows included, are
++	 * not reachable from a user context.
++	 */
+ 	c->pc[MMU_PC_INDEX(mmu->xva)] = ((c->pd_dma >> 12) << 4) | MMU_PC_VALID;
++	c->pc[mmu->pc_index] = ((c->fpd_dma >> 12) << 4) | MMU_PC_VALID;
+ 	return 0;
+ }
+ 
+@@ -192,6 +201,14 @@ void g4p_mmu_ctx_fini(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx)
+ 	for (unsigned int i = 0; i < ARRAY_SIZE(c->pt); i++)
+ 		if (c->pt[i])
+ 			dma_free_coherent(dev, SZ_4K, c->pt[i], c->pt_dma[i]);
++	for (unsigned int i = 0; i < ARRAY_SIZE(c->fpt); i++)
++		if (c->fpt[i])
++			dma_free_coherent(dev, SZ_4K, c->fpt[i], c->fpt_dma[i]);
++	for (unsigned int i = 0; i < G4P_CTX_FW_PAGES; i++)
++		if (c->fpage[i])
++			dma_free_coherent(dev, SZ_4K, c->fpage[i], c->fpage_dma[i]);
++	if (c->fpd)
++		dma_free_coherent(dev, SZ_4K, c->fpd, c->fpd_dma);
+ 	if (c->pd)
+ 		dma_free_coherent(dev, SZ_4K, c->pd, c->pd_dma);
+ 	if (c->pc)
+@@ -200,6 +217,32 @@ void g4p_mmu_ctx_fini(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx)
+ 	mmu->ctx[ctx] = NULL;
+ }
+ 
++/*
++ * 8.81: private page @page of context @ctx at @va in the firmware heaps' GiB of that context only (idempotent:
++ * the same page at the same VA again is fine)
++ */
++int g4p_mmu_ctx_map_fw_page(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx, u64 va, unsigned int page,
++			    u64 flags)
++{
++	struct g4p_mmu_ctx *c = ctx && ctx < G4P_NR_CTX ? mmu->ctx[ctx] : NULL;
++	unsigned int d = MMU_PD_INDEX(va);
++	u64 pte;
++
++	if (!c || page >= G4P_CTX_FW_PAGES || MMU_PC_INDEX(va) != mmu->pc_index || !IS_ALIGNED(va, SZ_4K))
++		return -EINVAL;
++	if (!c->fpt[d]) {
++		c->fpt[d] = dma_alloc_coherent(dev, SZ_4K, &c->fpt_dma[d], GFP_KERNEL);
++		if (!c->fpt[d])
++			return -ENOMEM;
++		c->fpd[d] = (c->fpt_dma[d] & MMU_PA_MASK) | MMU_PD_VALID;
++	}
++	pte = (c->fpage_dma[page] & MMU_PA_MASK) | flags | G4P_PTE_VALID;
++	if (c->fpt[d][MMU_PT_INDEX(va)] && c->fpt[d][MMU_PT_INDEX(va)] != pte)
++		return -EEXIST;
++	c->fpt[d][MMU_PT_INDEX(va)] = pte;
++	return 0;
++}
++
+ /* one page of the extra GiB (pool or user range) in context @ctx */
+ int g4p_mmu_ctx_map_page(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx, u64 va, phys_addr_t pa,
+ 			 u64 flags)
+@@ -253,7 +296,7 @@ int g4p_bo_alloc(struct device *dev, struct g4p_mmu *mmu, enum g4p_heap heap, si
+ 		return -ENOMEM;
+ 	bo->size = size;
+ 	bo->gpuva = va;
+-	ret = g4p_mmu_map(dev, mmu, va, bo->dma, size, g4p_heap_flags(heap));
++	ret = g4p_mmu_map(dev, mmu, va, bo->dma, size, g4p_mmu_heap_flags(heap));
+ 	if (ret) {
+ 		dma_free_coherent(dev, size, bo->cpu, bo->dma);
+ 		bo->cpu = NULL;
+diff --git a/include/uapi/drm/apple_g4p_drm.h b/include/uapi/drm/apple_g4p_drm.h
+index b8e4a6b84ae5..f1411ed3b3c5 100644
+--- a/include/uapi/drm/apple_g4p_drm.h
++++ b/include/uapi/drm/apple_g4p_drm.h
+@@ -3,7 +3,8 @@
+  * Apple A8 GPU (G4P) DRM interface, bring-up version (linux-on-iphone6 re/GPU-BRINGUP.md 8.64).
+  *
+  * Experimental and not stable: compute only. Every open file has its own GPU address space (8.77, 8.79): its pool
+- * buffers and separate buffers are mapped only in it (plus pool page 0, the driver's programs, read-only). Job
++ * buffers and separate buffers are mapped only in it (plus pool page 0, the driver's programs, read-only; none of
++ * the firmware's memory, 8.81). Job
+  * images may contain STREAM records only, unless the module runs with raw_jobs=1 (bring-up tools). Buffers are carved
+  * from a pool that is mapped at GPU VA APPLE_G4P_POOL_VA before the firmware boots; a buffer's GPU VA minus
+  * that base is also its PDS/USC code offset. A submission is a job image in the record format of the C8 debugfs
+-- 
+2.47.3
+

@@ -2209,7 +2209,7 @@ Tests (`g4piso`, `g4pvec`, `g4pdrm`): 20 × two-context runs correct; **A writin
 pool BO (B's code at 0x300009000) both fault** (recovery), B's buffer and code unchanged, both clients work after;
 a HEAP record is refused; `g4pvec 262144 20` 20.5 + 2.5 ms, `65536 100` 28.9 + 0.9 ms; `g4pdrm` all modes PASSED.
 
-**Still open (isolation):** user contexts copy the kernel's PC entry for the firmware heaps
+**Still open (isolation), closed in 8.81:** user contexts copy the kernel's PC entry for the firmware heaps
 (0xe1c0000000..0xe1c4600000), because the CDM reads the job's control stream and state there through the job's
 context [M]. Whether `PM_META_PROTECT` (bit 62, set on those PTEs) keeps a USC store out is untested: a store from
 a user kernel into the firmware heaps could crash the firmware and (g4p_fwinit.c, root B +0x028) leave a later RGX read hanging the
@@ -2224,3 +2224,18 @@ returns 0 for an errored fence too, so libg4p reads the error from the fence thr
 (`SYNCOBJ_HANDLE_TO_FD` with `EXPORT_SYNC_FILE`, `SYNC_IOC_FILE_INFO.status`): `g4p_wait` returns the first job
 error since its last call. `g4piso fault`: both fault cases return -14 (EFAULT), the clients work after the
 recovery; 5 × `g4piso`, `g4pvec 262144 20` (21.3 + 1.8 ms) and `g4pdrm async` PASSED.
+
+### 8.81 The firmware heaps leave user contexts (2026-11-22) [C]
+Patch 0188. Closes the isolation item left open in 8.79 without the risky store test. The CDM reads two
+firmware-heap pages through the job's context: the control stream at `misc + 0x800` (cmd+0x78 → RGX 0x480) and the
+terminate page `j->cdm` (cmd+0x68 → 0x498). A user context's PC now has **two entries only**: its own PD for the
+extra GiB (pool and user range, as before) and **its own PD for the firmware heaps' GiB, in which nothing is mapped but
+private pages of the context**: per job slot a stream page and a terminate page, read-only, at the slot's
+`misc`/`cdm` VAs. For a job in a user context the kernel writes the stream there instead of into the slot's pages.
+The real `misc` page (stamps, written by the firmware in context 0), commands, rings, the firmware's code/data
+and the **PIO register windows** (RGX, Fender, AIC at 0xe1c4200000) are not mapped in any user context.
+Test `g4piso fwread`: a user job reading 0xe1c0000000 (firmware) and 0xe1c0200000 (shared heap) faults in its
+context (`BIF fault 0x1001 / 0x48ee1c0000000`, `0x4aee1c0200000`), the wait returns -EFAULT, the client works after
+the recovery (the PIO window is under the same PC entry and was not read). No other firmware-heap access by the CDM,
+PDS or USC showed up: 20 × `g4piso`, `g4piso fault`, `g4pvec 65536 400` (800 jobs), `g4pvec 262144 20`, `g4pdrm`
+default/sep/async/multi/evict/bind all PASSED.

@@ -122,6 +122,30 @@ int main(int argc, char **argv)
 		printf("after recovery: A %u/%u (r %d), B %u/%u (r %d)\n", oa, n, ra, ob, n, rb);
 		fails += oa != n || ob != n || ra || rb;
 	}
+	if (argc > 1 && !strcmp(argv[1], "fwread")) {
+		/*
+		 * 8.81: the firmware heaps are not mapped in a user context: a job reading the shared heap
+		 * (0xe1c0200000) or firmware code/data (0xe1c0000000) must fault; reads only
+		 */
+		static const uint64_t fw[] = { 0xe1c0000000ULL, 0xe1c0200000ULL };	/* PIO: same PC entry, not read */
+		for (unsigned k = 0; k < sizeof(fw) / sizeof(fw[0]); k++) {
+			uint8_t prog[4096];
+			struct g4p_prog ops = { .n = 0 };
+			g4pasm_op_imm(&ops, "add", 0);
+			int len = g4pasm_grid_map(64, &ops, prog, sizeof(prog));
+			struct g4p_buf src = { .va = fw[k] };
+			memset(ba.cpu, 0, 4 * 64);
+			int r = g4p_dispatch(&a, prog, len, &src, &ba, 1, 64);
+			r = r ? r : g4p_wait(&a, 3000000);
+			printf("A reads firmware VA 0x%llx: r %d (want %d)\n", (unsigned long long)fw[k], r, -EFAULT);
+			fails += r != -EFAULT;
+		}
+		memset(ba.cpu, 0, 4 * n);
+		ra = run(&a, &ba, n, 7, 0x11110000);
+		oa = check(&ba, n, 7, 0x11110000);
+		printf("after: A %u/%u (r %d)\n", oa, n, ra);
+		fails += oa != n || ra;
+	}
 	{	/* 8.79: a HEAP record (raw pool write) is refused without raw_jobs */
 		uint32_t img[4 + 3 + 1] = { 0x4a503447, 1, 0, 1000, 1, 0x9000, 4, 0x12345678 };
 		struct drm_apple_g4p_submit sub = { .job = (uintptr_t)img, .job_size = sizeof(img) };
