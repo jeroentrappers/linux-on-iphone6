@@ -157,6 +157,39 @@ int main(int argc, char **argv)
 		printf("pass %d: o[0] = 0x12345678 + 0x11111111\n", it); r = run(&code, &out, usc_add, sizeof(usc_add));
 		if (r || o[0] != 0x23456789) { printf("  FAIL %08x\n", o[0]); fails++; } else printf("  ok\n");
 	}
+	if (argc > 2 && !strcmp(argv[2], "bind")) {
+		/* 8.71: VM_BIND at user-chosen VAs */
+		struct bo b, b2;
+		if (bo_new_flags(&b, 0x2000, APPLE_G4P_BO_SEPARATE | APPLE_G4P_BO_NOMAP) ||
+		    bo_new_flags(&b2, 0x1000, APPLE_G4P_BO_SEPARATE | APPLE_G4P_BO_NOMAP)) { printf("bo failed\n"); return 1; }
+		printf("NOMAP BO gpu_va %llx (0 expected)\n", (unsigned long long)b.va);
+		struct drm_apple_g4p_vm_bind vb = { .handle = b.handle, .op = APPLE_G4P_VM_BIND_MAP, .gpu_va = 0x321000000ULL };
+		int e = ioctl(fd, DRM_IOCTL_APPLE_G4P_VM_BIND, &vb) ? errno : 0;
+		r = run_va(&code, 0x321001000ULL, usc_store0, sizeof(usc_store0));	/* second page */
+		uint32_t v = *(uint32_t *)(b.cpu + 0x1000);
+		printf("bind at 0x321000000: %s; job into its 2nd page: %s (0x%08x)\n", e ? strerror(e) : "ok", !r && v == 0xd0d0cafe ? "ok" : "FAIL", v);
+		fails += e || r || v != 0xd0d0cafe;
+		struct drm_apple_g4p_vm_bind ov = { .handle = b2.handle, .op = APPLE_G4P_VM_BIND_MAP, .gpu_va = 0x321001000ULL };
+		e = ioctl(fd, DRM_IOCTL_APPLE_G4P_VM_BIND, &ov) ? errno : 0;
+		printf("overlapping bind: %s\n", e == EBUSY ? "EBUSY (expected)" : e ? strerror(e) : "ACCEPTED (bad)"); fails += e != EBUSY;
+		ov.gpu_va = 0x321000800ULL; e = ioctl(fd, DRM_IOCTL_APPLE_G4P_VM_BIND, &ov) ? errno : 0;
+		printf("unaligned bind: %s\n", e == EINVAL ? "EINVAL (expected)" : "BAD"); fails += e != EINVAL;
+		ov.gpu_va = 0x200000000ULL; e = ioctl(fd, DRM_IOCTL_APPLE_G4P_VM_BIND, &ov) ? errno : 0;
+		printf("out-of-range bind: %s\n", e == EINVAL ? "EINVAL (expected)" : "BAD"); fails += e != EINVAL;
+		vb.op = APPLE_G4P_VM_BIND_UNMAP; e = ioctl(fd, DRM_IOCTL_APPLE_G4P_VM_BIND, &vb) ? errno : 0;
+		vb.op = APPLE_G4P_VM_BIND_MAP; vb.gpu_va = 0x322000000ULL;
+		int e2 = ioctl(fd, DRM_IOCTL_APPLE_G4P_VM_BIND, &vb) ? errno : 0;
+		memset(b.cpu, 0, b.size);
+		r = run_va(&code, 0x322000000ULL, usc_many, sizeof(usc_many));
+		uint32_t *o = (uint32_t *)b.cpu;
+		printf("unmap %s, rebind at 0x322000000 %s, job: %s (%08x %08x %08x)\n", e ? strerror(e) : "ok", e2 ? strerror(e2) : "ok",
+		       !r && o[0] == 0x11110000 && o[2] == 0x33330000 ? "ok" : "FAIL", o[0], o[1], o[2]);
+		fails += e || e2 || r || o[0] != 0x11110000;
+		r = run_va(&code, 0x321001000ULL, usc_store0, sizeof(usc_store0));	/* the old VA */
+		printf("job at the old VA after the unmap: %s (fault 0x%llx/0x%llx)\n", last.fault[0] ? "FAULTS (expected)" : "NO FAULT (bad)",
+		       (unsigned long long)last.fault[0], (unsigned long long)last.fault[1]);
+		fails += !last.fault[0];
+	}
 	if (argc > 2 && !strcmp(argv[2], "evict")) {
 		/* 8.70: is the stale write after free a small MCU TLB (evicted by many other pages) or a data line? */
 		int npages = argc > 3 ? atoi(argv[3]) : 64;

@@ -2089,3 +2089,12 @@ Patch 0183: freeing a separate BO waits for the jobs in flight, unmaps, runs one
 (`g4p_flush_unmap_locked`), then frees the memory immediately (parking only if that job fails, with recovery);
 pool BOs also wait for the jobs in flight before their pages can be reused. Test: write, free, target in the
 next job → write fault, 3/3; `sep`, `multi`, `async` and unload all pass.
+
+### 8.71 VM_BIND at user-chosen GPU addresses (2026-11-22) [C]
+Patch 0184: `BO_CREATE` flags `SEPARATE | NOMAP` → a buffer with no GPU VA; `DRM_IOCTL_APPLE_G4P_VM_BIND` maps it at a
+4 KiB aligned VA in `[0x3_2000_0000, 0x3_4000_0000)` or unmaps it (one binding per buffer, overlaps → `EBUSY`;
+unmap waits for the jobs in flight and runs the flush job of 8.70); auto-placed separate BOs moved to
+`0x3_3000_0000+`. Still **one GPU address space for all clients** (per-client page catalogues are R5).
+`g4pdrm 1 bind`: NOMAP BO has VA 0; bind at `0x3_2100_0000`, job into its second page → correct; overlap →
+`EBUSY`, unaligned / out of range → `EINVAL`; unbind + rebind at `0x3_2200_0000` → three stores correct; a job at the
+old VA → write fault. `sep`, `multi`, unload: pass.
