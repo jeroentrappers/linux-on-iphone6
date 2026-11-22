@@ -2909,6 +2909,14 @@ the A8 runs Apple's (design §6, 9.18); (2) the end-of-tile mapping is a guess: 
 +0x5f0 (9.10); (3) background words BGRND1 split over +0x0b8 / +0x0c0 [M]. Next: bisect in the winsys as in C9
 (swap in the proven g4ppass objects for the background and the end of tile, one at a time), then the Apple USC
 encoder in pco for the programs Mesa generates.
+Bisect (winsys `G4P_DEBUG`): the 3D hangs also without background object and end of tile, and with the C9 values
+for ZLS (Mesa: 0), background depth / values (Mesa `0x3f800000` / `0x3ff`) and pixel output control (Mesa `0x7fc`).
+Mesa's PBE words are the 9.15 linear encoding (REG_WORD0 `0x0200007c_68800000`: linear, stride 256 B; REG_WORD1
+`0x3f_0000003f`), its background words point into the code window (`0x3_0401_1880` / `…18c0`), its pixel-event data
+at `0x3_0401_1980`. Next: the end of tile as Apple runs it, two programs: a PDS state loader (+0x5f4 / +0x600, the
+PBE state into shared registers) and a USC task block (+0x5f0, the emit); Rogue's pixel-event program does both
+in one (DOUTW of the emit words + DOUTU of a Rogue-encoded USC program). The winsys has to build the loader from
+Mesa's emit words and supply an Apple-encoded emit task.
 
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
