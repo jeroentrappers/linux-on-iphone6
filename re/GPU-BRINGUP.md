@@ -2054,3 +2054,9 @@ the driver keeps parking freed memory until power-off (patch 0178).
 Patch 0179: `SUBMIT` powers the GPU off after a job that does not complete (fault, hang); the next submit boots
 again (pool and separate BOs re-mapped). Test: fault → next job reboots (stamp sequence restarts at
 `0x5a5a0001`) and is correct; a separate BO created before the fault works after the reboot; unload clean.
+
+### 8.67 Idle power-off for the DRM path (2026-11-22) [C]
+Patch 0180: each `SUBMIT` re-arms a delayed work item (`idle_ms`, default 1000 ms; 0 = stay on); when it fires, a
+boot the DRM path started is powered off (debugfs boots are left alone), which also releases parked separate-BO
+memory (8.66). The next submit boots the firmware again. Test: `g4pdrm` run → power 1 right after, 0 two seconds
+later; a second run boots again and passes; two firmware boots in the log; unload clean.
