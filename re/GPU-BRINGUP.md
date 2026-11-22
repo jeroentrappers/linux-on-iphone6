@@ -2078,3 +2078,14 @@ which fails everything in flight and powers off; async submits wait only while a
 `g4pdrm 1 multi` (16 independent jobs, own code and output BOs, submitted async without waiting): submitted in
 1.6 ms (blocking while the 8 slots were full), last fence 1.2 ms later, **16/16 correct**, ~170 µs per job
 (~250 µs with one job in flight). Regression (`async`, `sep`, recovery, idle power-off, unload): all pass.
+
+### 8.70 The unmap is one job late; an empty job makes it effective (2026-11-22) [C]
+**Correction to 8.66** (the MCU-cache reading): `g4pdrm 0 evict N` writes a separate BO, frees it, runs N other jobs,
+then targets the freed VA. N = 1, 2, 4, 6, 8, 64, 256 other pages, 16 or 64 other lines of one page, or 1–2 empty
+jobs (header only, `STREAM_TERMINATE`): **always a write fault** at the freed VA. Only N = 0 (8.65's case, the
+very next job) did not fault. So the firmware's invalidate at a kick takes effect for the job after that one
+[M: it runs while the kicked job is already being fetched], independent of cache contents.
+Patch 0183: freeing a separate BO waits for the jobs in flight, unmaps, runs one empty job
+(`g4p_flush_unmap_locked`), then frees the memory immediately (parking only if that job fails, with recovery);
+pool BOs also wait for the jobs in flight before their pages can be reused. Test: write, free, target in the
+next job → write fault, 3/3; `sep`, `multi`, `async` and unload all pass.

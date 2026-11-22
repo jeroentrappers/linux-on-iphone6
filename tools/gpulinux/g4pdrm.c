@@ -157,6 +157,31 @@ int main(int argc, char **argv)
 		printf("pass %d: o[0] = 0x12345678 + 0x11111111\n", it); r = run(&code, &out, usc_add, sizeof(usc_add));
 		if (r || o[0] != 0x23456789) { printf("  FAIL %08x\n", o[0]); fails++; } else printf("  ok\n");
 	}
+	if (argc > 2 && !strcmp(argv[2], "evict")) {
+		/* 8.70: is the stale write after free a small MCU TLB (evicted by many other pages) or a data line? */
+		int npages = argc > 3 ? atoi(argv[3]) : 64;
+		int lines = argc > 4 && !strcmp(argv[4], "lines");	/* touch npages lines of ONE page instead */
+		int empty = argc > 4 && !strcmp(argv[4], "empty");	/* npages empty jobs (header only) instead */
+		struct bo victim, big;
+		if (bo_new_flags(&victim, 0x1000, APPLE_G4P_BO_SEPARATE) || bo_new_flags(&big, (size_t)(npages ? npages : 1) * 0x1000, APPLE_G4P_BO_SEPARATE)) {
+			printf("bo failed\n"); return 1;
+		}
+		r = run(&code, &victim, usc_store0, sizeof(usc_store0));	/* the GPU writes the victim page */
+		printf("victim 0x%llx written: %s\n", (unsigned long long)victim.va, !r && *(uint32_t *)victim.cpu == 0xd0d0cafe ? "ok" : "FAIL");
+		uint64_t vva = victim.va;
+		bo_free(&victim);
+		for (int k = 0; k < npages && empty; k++) {	/* empty job: no records -> STREAM_TERMINATE only */
+			uint32_t img[4] = { 0x4a503447, 1, 0, 1000 };
+			struct drm_apple_g4p_submit es = { .job = (uintptr_t)img, .job_size = sizeof(img) };
+			if (ioctl(fd, DRM_IOCTL_APPLE_G4P_SUBMIT, &es) || es.status) { printf("empty job failed\n"); break; }
+		}
+		for (int k = 0; k < npages && !empty; k++)	/* touch npages other pages (or lines of one page), one job each */
+			if (run_va(&code, big.va + (uint64_t)k * (lines ? 0x40 : 0x1000), usc_store0, sizeof(usc_store0))) { printf("job %d failed\n", k); break; }
+		r = run_va(&code, vva, usc_store0, sizeof(usc_store0));
+		printf("after %d other %s, freed victim VA: %s (status %u fault 0x%llx/0x%llx)\n", npages, empty ? "empty jobs" : lines ? "lines of one page" : "pages",
+		       last.fault[0] ? "FAULTS" : "no fault (still a cached path)", last.status,
+		       (unsigned long long)last.fault[0], (unsigned long long)last.fault[1]);
+	}
 	if (argc > 2 && !strcmp(argv[2], "multi")) {
 		/* 8.69: 16 independent jobs (own code and output BOs) submitted async back to back, more than the
 		 * 8 slots: the kernel blocks only while all slots are busy; then one wait for the last fence */
