@@ -3163,6 +3163,12 @@ pco's encoder: 1–4 component iterates as pairs (an odd last component through 
 `G4PVK_TRI=6`: uv from the position in the vertex shader (two varyings), texture × vertex colour in the fragment
 shader: **4096/4096 within ±1**.
 
+### 9.36 Depth testing through Vulkan (2026-11-22) [C]
+`G4PVK_TRI=7`: a D32 depth attachment (cleared to 1.0, not stored), depth test LESS with writes; a large green
+triangle at z 0.5, a small red one at 0.2, then a blue one at 0.8 over the centre: **72 red, 1610 green, 0 blue**,
+red in the centre, green around it. Mesa's ZLS words (ISP_ZLSCTL / ZLOAD_STORE_BASE, passed through by the winsys
+since 9.24) and its ISP depth state work on the A8 unchanged.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

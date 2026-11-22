@@ -99,15 +99,44 @@ int main(void)
 				       .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
 				       .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
 				       .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_GENERAL };
+	/* G4PVK_TRI=7: a D32 depth attachment (cleared to 1.0, not stored) */
+	const int depth = getenv("G4PVK_TRI") && getenv("G4PVK_TRI")[0] == '7';
+	VkImageView views[2] = { view, VK_NULL_HANDLE };
+	if (depth) {
+		VkImageCreateInfo di = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+					 .format = VK_FORMAT_D32_SFLOAT, .extent = { 64, 64, 1 }, .mipLevels = 1, .arrayLayers = 1,
+					 .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+					 .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+					 .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
+		VkImage dimg;
+		CHECK(vkCreateImage(dev, &di, NULL, &dimg));
+		VkMemoryRequirements dmr;
+		vkGetImageMemoryRequirements(dev, dimg, &dmr);
+		VkMemoryAllocateInfo dai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = dmr.size,
+					     .memoryTypeIndex = type };
+		VkDeviceMemory dmem;
+		CHECK(vkAllocateMemory(dev, &dai, NULL, &dmem));
+		CHECK(vkBindImageMemory(dev, dimg, dmem, 0));
+		VkImageViewCreateInfo dvi = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = dimg,
+					      .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = di.format,
+					      .subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 } };
+		CHECK(vkCreateImageView(dev, &dvi, NULL, &views[1]));
+	}
+	VkAttachmentDescription ads[2] = { ad, { .format = VK_FORMAT_D32_SFLOAT, .samples = VK_SAMPLE_COUNT_1_BIT,
+		.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+		.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL } };
 	VkAttachmentReference ar = { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+	VkAttachmentReference dr = { 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
 	VkSubpassDescription sd = { .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS, .colorAttachmentCount = 1,
-				    .pColorAttachments = &ar };
-	VkRenderPassCreateInfo rpi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = 1,
-				       .pAttachments = &ad, .subpassCount = 1, .pSubpasses = &sd };
+				    .pColorAttachments = &ar, .pDepthStencilAttachment = depth ? &dr : NULL };
+	VkRenderPassCreateInfo rpi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = depth ? 2 : 1,
+				       .pAttachments = ads, .subpassCount = 1, .pSubpasses = &sd };
 	VkRenderPass rp;
 	CHECK(vkCreateRenderPass(dev, &rpi, NULL, &rp));
 	VkFramebufferCreateInfo fci = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp,
-					.attachmentCount = 1, .pAttachments = &view, .width = 64, .height = 64, .layers = 1 };
+					.attachmentCount = depth ? 2 : 1, .pAttachments = views, .width = 64, .height = 64,
+					.layers = 1 };
 	VkFramebuffer fb;
 	CHECK(vkCreateFramebuffer(dev, &fci, NULL, &fb));
 	VkCommandPoolCreateInfo cpi = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
@@ -119,9 +148,10 @@ int main(void)
 	CHECK(vkAllocateCommandBuffers(dev, &cai, &cb));
 	VkCommandBufferBeginInfo cbi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 	CHECK(vkBeginCommandBuffer(cb, &cbi));
-	VkClearValue clear = { .color = { .float32 = { 1.0f, 0.5f, 0.25f, 1.0f } } };
+	VkClearValue clears[2] = { { .color = { .float32 = { 1.0f, 0.5f, 0.25f, 1.0f } } }, { .depthStencil = { 1.0f, 0 } } };
 	VkRenderPassBeginInfo rbi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = rp, .framebuffer = fb,
-				      .renderArea = { { 0, 0 }, { 64, 64 } }, .clearValueCount = 1, .pClearValues = &clear };
+				      .renderArea = { { 0, 0 }, { 64, 64 } }, .clearValueCount = depth ? 2 : 1,
+				      .pClearValues = clears };
 	vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
 	vkCmdEndRenderPass(cb);
 	CHECK(vkEndCommandBuffer(cb));
@@ -156,7 +186,7 @@ int main(void)
 	int draw_ok = 1;
 	if (getenv("G4PVK_TRI")) {
 		/* G4PVK_TRI=2: a colour per vertex (red, green, blue), interpolated */
-		const int colour = getenv("G4PVK_TRI")[0] == '2';
+		const int colour = getenv("G4PVK_TRI")[0] == '2' || depth;
 		/* G4PVK_TRI=3: position scaled and moved by push constants (scale 0.5, offset +0.25 in x) */
 		const int xform = getenv("G4PVK_TRI")[0] == '3';
 		/* G4PVK_TRI=4: a full-target quad sampling a 16 x 16 linear RGBA8 texture (nearest, clamp) */
@@ -177,8 +207,13 @@ int main(void)
 			memcpy(cverts[i], tverts[i], 16);
 			cverts[i][4] = 1; cverts[i][5] = 0.5f; cverts[i][6] = 1; cverts[i][7] = 1;
 		}
-		const float (*verts)[8] = texcol ? (const float (*)[8])cverts : textured ? tverts : tri;
-		const size_t vsize = textured ? sizeof(tverts) : sizeof(tri);
+		/* depth: green z 0.5 (big), red z 0.2 (small, centre), blue z 0.8 (medium, centre, drawn last: hidden) */
+		static const float dverts[9][8] = {
+			{ -0.9f, -0.9f, 0.5f, 1, 0, 1, 0, 1 }, { 0.9f, -0.9f, 0.5f, 1, 0, 1, 0, 1 }, { 0, 0.9f, 0.5f, 1, 0, 1, 0, 1 },
+			{ -0.2f, -0.2f, 0.2f, 1, 1, 0, 0, 1 }, { 0.2f, -0.2f, 0.2f, 1, 1, 0, 0, 1 }, { 0, 0.2f, 0.2f, 1, 1, 0, 0, 1 },
+			{ -0.4f, -0.4f, 0.8f, 1, 0, 0, 1, 1 }, { 0.4f, -0.4f, 0.8f, 1, 0, 0, 1, 1 }, { 0, 0.4f, 0.8f, 1, 0, 0, 1, 1 } };
+		const float (*verts)[8] = depth ? dverts : texcol ? (const float (*)[8])cverts : textured ? tverts : tri;
+		const size_t vsize = depth ? sizeof(dverts) : textured ? sizeof(tverts) : sizeof(tri);
 		VkBufferCreateInfo vbi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = vsize,
 					   .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT };
 		VkBuffer vbuf;
@@ -224,6 +259,8 @@ int main(void)
 			.lineWidth = 1 };
 		VkPipelineMultisampleStateCreateInfo ms = { .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
 			.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT };
+		VkPipelineDepthStencilStateCreateInfo dss = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+			.depthTestEnable = VK_TRUE, .depthWriteEnable = VK_TRUE, .depthCompareOp = VK_COMPARE_OP_LESS };
 		VkPipelineColorBlendAttachmentState cba = { .colorWriteMask = 0xf };
 		VkPipelineColorBlendStateCreateInfo cbs = { .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
 			.attachmentCount = 1, .pAttachments = &cba };
@@ -316,6 +353,7 @@ int main(void)
 		VkGraphicsPipelineCreateInfo gpi = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2,
 			.pStages = stages, .pVertexInputState = &vis, .pInputAssemblyState = &ias, .pViewportState = &vps,
 			.pRasterizationState = &rs, .pMultisampleState = &ms, .pColorBlendState = &cbs, .layout = pl,
+			.pDepthStencilState = depth ? &dss : NULL,
 			.renderPass = rp };
 		VkPipeline pipe;
 		CHECK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpi, NULL, &pipe));
@@ -344,7 +382,7 @@ int main(void)
 		}
 		if (textured)
 			vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &ds, 0, NULL);
-		vkCmdDraw(cb, textured ? 6 : 3, 1, 0, 0);
+		vkCmdDraw(cb, depth ? 9 : textured ? 6 : 3, 1, 0, 0);
 		vkCmdEndRenderPass(cb);
 		CHECK(vkEndCommandBuffer(cb));
 		CHECK(vkQueueSubmit(q, 1, &si, VK_NULL_HANDLE));
@@ -401,7 +439,19 @@ int main(void)
 				draw_ok &= rok == 256;
 			}
 		}
-		if (colour) {
+		if (depth) {
+			unsigned r = 0, g = 0, b = 0;
+			for (unsigned y = 0; y < 64; y++)
+				for (unsigned x = 0; x < 64; x++) {
+					const uint32_t v = px[y * lay.rowPitch / 4 + x];
+					r += v == 0xff0000ff;
+					g += v == 0xff00ff00;
+					b += (v & 0xffffff) == 0xff0000;
+				}
+			const uint32_t mid = px[32 * lay.rowPitch / 4 + 32], ring = px[40 * lay.rowPitch / 4 + 32];
+			printf("depth: %u red, %u green, %u blue; centre %08x, (32,40) %08x\n", r, g, b, mid, ring);
+			draw_ok = b == 0 && r > 20 && mid == 0xff0000ff && ring == 0xff00ff00;
+		} else if (colour) {
 			/* near each corner its own colour dominates (RGBA8 in memory: R in the low byte) */
 			static const unsigned at[3][2] = { { 18, 17 }, { 46, 17 }, { 32, 45 } };
 			draw_ok = 4096 - bg > 400 && 4096 - bg < 600;
