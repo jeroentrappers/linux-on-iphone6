@@ -7,6 +7,7 @@
  */
 #ifndef G4PRENDER_H
 #define G4PRENDER_H
+#define G4PR_MAX_VERTS	128
 #include <stdint.h>
 #include "libg4p.h"
 
@@ -15,11 +16,13 @@ struct g4pr_pass {
 	const float (*verts)[4];	/* clip-space positions */
 	unsigned nverts;
 	float colour[4], clear[4];	/* RGBA, 0..1 */
+	const float (*vcol)[4];		/* 9.13: per-vertex RGBA (interpolated) instead of colour; NULL = constant */
+	int depth;			/* 9.17: a depth buffer (D32F, cleared to 1.0, LESS, not stored) */
 	/* 9.15: render into an external linear buffer (a bound PRIME import: a scanout buffer) instead */
 	uint64_t ext_va;
 	uint32_t pitch;			/* bytes, multiple of 64 */
 	/* filled by g4pr_build */
-	struct g4p_buf code, data, scratch, rt;
+	struct g4p_buf code, data, scratch, rt, zbuf;
 	uint32_t ta[0x580 / 4], td[0x8c0 / 4];
 };
 
@@ -27,6 +30,8 @@ struct g4pr_pass {
 int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p);
 /* SUBMIT_RENDER: 0 done (status in *status: 0 ok, 1 TA, 2 3D did not finish) */
 int g4pr_submit(struct g4p_dev *d, struct g4pr_pass *p, uint32_t *status, uint32_t *elapsed_us);
+/* 9.17: new vertex data for a built pass (same count or fewer, same vcol layout) */
+void g4pr_set_verts(struct g4pr_pass *p, const float (*verts)[4], const float (*vcol)[4], unsigned n);
 /* pixel (x, y) of the twiddled target (Morton order, y in the low bit, 8.87) */
 uint32_t g4pr_pixel(const struct g4pr_pass *p, unsigned x, unsigned y);
 void g4pr_free(struct g4p_dev *d, struct g4pr_pass *p);

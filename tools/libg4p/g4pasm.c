@@ -177,6 +177,22 @@ void g4pasm_vertex(struct g4p_prog *p)
 	EMIT(p, 0x155e, 0xc106, 0x0003, 0x0000);
 }
 
+void g4pasm_vertex_n(struct g4p_prog *p, unsigned n)
+{
+	EMIT(p, 0x141e);
+	for (unsigned r = 1; r + 1 < n; r++)
+		EMIT(p, 0x151e, 0x0100 | 2 * r, r);
+	EMIT(p, 0x0100, 0x0100 | (0x40 - 2 * (unsigned)p->n), 0x0000);
+	while (2 * p->n < 0x40)
+		EMIT(p, 0xc000);
+	EMIT(p, 0x155e, 0xc100 | 2 * (n - 1), n - 1, 0x0000);
+}
+
+void g4pasm_pixel_varying4(struct g4p_prog *p)
+{
+	EMIT(p, 0x0118, 0xa100, 0x0104, 0x0004, 0x004d, 0x211c, 0x0900, 0x8200, 0x8000);
+}
+
 void g4pasm_pixel_const(struct g4p_prog *p, const float rgba[4])
 {
 	for (unsigned k = 0; k < 2; k++) {

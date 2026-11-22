@@ -16,7 +16,7 @@ enum {
 	C_TAT = 0xc00, C_TAE = 0xc80, C_PBK = 0xd00, C_HLT = 0xd80, C_VSD2 = 0xe00, C_SIZE = 0x1000,
 };
 /* data BO: vertices, cover vertices, stream, PPP chunks, PBE page */
-enum { D_VB = 0x0000, D_VB2 = 0x0100, D_VDM = 0x1000, D_PPP = 0x1400, D_PBE = 0x2000, D_SIZE = 0x3000 };
+enum { D_VB2 = 0x0100, D_VDM = 0x1000, D_PPP = 0x1400, D_PBE = 0x2000, D_VB = 0x3000, D_SIZE = 0x4000 };
 /* scratch BO (9.00: zero buffers): tile/region buffer, TA +0x038, +0x050.., 3D +0x068, +0x070, stream-out */
 enum { S_TB = 0x000000, S_38 = 0x200000, S_50 = 0x300000, S_68 = 0x400000, S_70 = 0x500000, S_SO = 0x600000,
        S_SIZE = 0x601000 };
@@ -47,7 +47,13 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 	unsigned n = 0;
 	int r;
 
-	memset(&p->code, 0, sizeof(p->code) * 4);
+	int var = p->vcol != NULL;
+
+	if (p->nverts > G4PR_MAX_VERTS)
+		return -EINVAL;
+	memset(&p->code, 0, sizeof(p->code) * 5);
+	if (p->depth && (r = g4p_buf_new(d, (w * h * 4 + 4095) & ~4095u, &p->zbuf)))
+		return r;
 	if ((r = g4p_code_new(d, C_SIZE, &p->code)) || (r = g4p_buf_new(d, D_SIZE, &p->data)) ||
 	    (r = g4p_buf_new(d, S_SIZE, &p->scratch)) ||
 	    (!p->ext_va && (r = g4p_buf_new(d, w * h * 4 > 4096 ? w * h * 4 : 4096, &p->rt))))
@@ -63,8 +69,8 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 		memset(p->rt.cpu, 0x5a, p->rt.size);
 #define OFF(x) ((uint32_t)(cva + (x) - CODE_BASE))
 	/* USC programs (8.99, 9.08) */
-	g.n = 0; g4pasm_vertex(&g); hws(c, C_VS, &g);
-	g.n = 0; g4pasm_pixel_const(&g, p->colour); hws(c, C_FS, &g);
+	g.n = 0; if (var) g4pasm_vertex_n(&g, 8); else g4pasm_vertex(&g); hws(c, C_VS, &g);
+	g.n = 0; if (var) g4pasm_pixel_varying4(&g); else g4pasm_pixel_const(&g, p->colour); hws(c, C_FS, &g);
 	g.n = 0; g4pasm_pixel_const(&g, p->clear); hws(c, C_BG, &g);
 	g.n = 0; g4pasm_eot_store(&g); hws(c, C_EOT, &g);
 	{	/* T40's one-instruction program, the TA's empty one: jump to the end at +0x40 */
@@ -80,7 +86,7 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 	{
 		uint64_t vb = dva + D_VB, vb2 = dva + D_VB2, pbe = dva + D_PBE, so = sva + S_SO;
 		uint32_t vsc[] = { 0xe0180002, 0xfc000102, 0xd3000000 };
-		uint32_t vsd[] = { (uint32_t)vb, vb >> 32, OFF(C_VS), 0x10, 0x80000004, 0, 0x10, 0 };
+		uint32_t vsd[] = { (uint32_t)vb, vb >> 32, OFF(C_VS), 0x10, var ? 0x80000008 : 0x80000004, 0, var ? 0x20 : 0x10, 0 };
 		uint32_t vsd2[] = { (uint32_t)vb2, vb2 >> 32, OFF(C_VS), 0x10, 0x80000004, 0, 0x10, 0 };
 		uint32_t dout1[] = { 0xf4020000, 0xd3000000 }, halt = 0xd3000000;
 		uint32_t eoc[] = { 0xf0060000, 0xf0080100, 0xf40a0200, 0xd3000000 };
@@ -102,7 +108,12 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 		const float cover[3][4] = { { -1, -1, 0, 1 }, { 3, -1, 0, 1 }, { -1, 3, 0, 1 } };
 
 		words(c, C_VSC, vsc, 3); words(c, C_VSD, vsd, 8); words(c, C_VSD2, vsd2, 8);
-		task(c, C_FSD, OFF(C_FS), 0xc0); words(c, C_FSC, dout1, 2); words(c, C_VRC, &halt, 1);
+		if (var) {	/* 9.13: varying PDS program, no texture code */
+			uint32_t vrc[] = { 3, 0, 0x030d0202, 0x80400000, 0xf0000004, 0xf4000104 };
+			task(c, C_FSD, OFF(C_FS), 0x100); words(c, C_FSC, &halt, 1); words(c, C_VRC, vrc, 6);
+		} else {
+			task(c, C_FSD, OFF(C_FS), 0xc0); words(c, C_FSC, dout1, 2); words(c, C_VRC, &halt, 1);
+		}
 		task(c, C_BGD, OFF(C_BG), 0xc0); words(c, C_BGC, dout1, 2);
 		task(c, C_EOD, OFF(C_EOT), 0xc0); words(c, C_EOC, eoc, 4);
 		words(c, C_T0, t0, 12); words(c, C_T30, t30, 4); words(c, C_T40, t40, 8); words(c, C_T60, t60, 8);
@@ -111,20 +122,28 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 		pbk[16] = 0xc0; words(c, C_PBK, pbk, 17);
 		hlt[16] = 0xd3000000; words(c, C_HLT, hlt, 17);
 		words(dt, D_PBE, pbew, 22);
-		memcpy(dt + D_VB, p->verts, 16 * p->nverts);
+		g4pr_set_verts(p, p->verts, p->vcol, p->nverts);
 		memcpy(dt + D_VB2, cover, sizeof(cover));
 	}
 	/* PPP state chunks and the VDM control stream (8.96 / 8.97, 9.10 / 9.11) */
 	{
 #define PPP(...) do { uint32_t _w[] = { __VA_ARGS__ }; unsigned _n = sizeof(_w) / 4; uint64_t _va = dva + D_PPP + 0x40 * nchunk++; \
 		words(dt, D_PPP + 0x40 * (nchunk - 1), _w, _n); s[n++] = _n << 8 | (uint32_t)(_va >> 32); s[n++] = (uint32_t)_va; } while (0)
-		s[n++] = 0x44002f80; s[n++] = OFF(C_VSC); s[n++] = 4; s[n++] = 0x842;	/* VDM_STATE: vertex program */
-		PPP(0x001c0000, 0, 0, 0);						/* no varyings */
+		s[n++] = 0x44002f80; s[n++] = OFF(C_VSC); s[n++] = var ? 8 : 4; s[n++] = 0x842;	/* VDM_STATE: VS */
+		PPP(0x001c0000, var ? 4 : 0, 0, 0);					/* varyings (f32 components) */
 		s[n++] = 0x48002f80; s[n++] = OFF(C_VSD);				/* VDM_STATE: vertex data */
-		PPP(0x000000c0, OFF(C_FSD), OFF(C_FSC), 0x00800000, 0x00800000, OFF(C_VRC));	/* fragment PDS */
-		PPP(0x00000200, OFF(C_T60));						/* PDS pointer 3 */
-		PPP(0x00020000, 0x04010000);						/* output selects */
-		PPP(0x0000001f, 0x03c40000, 0x003e0f00, 0x0e000000, 0x00100f00, 0);	/* ISP: always, no depth */
+		if (var) {
+			PPP(0x000000c0, OFF(C_FSD), OFF(C_FSC), 0x00800420, 0, OFF(C_VRC));	/* fragment PDS */
+			PPP(0x00020000, 0x08010000);					/* output selects */
+		} else {
+			PPP(0x000000c0, OFF(C_FSD), OFF(C_FSC), 0x00800000, 0x00800000, OFF(C_VRC));
+			PPP(0x00000200, OFF(C_T60));					/* PDS pointer 3 */
+			PPP(0x00020000, 0x04010000);
+		}
+		if (p->depth)	/* 9.17: depth LESS with writes (B-depth-less) */
+			PPP(0x0000001f, 0x03c00000, 0x00120f00, 0x0e000000, 0x00120f00, 0x0e000000);
+		else		/* ISP: always, no depth */
+			PPP(0x0000001f, 0x03c40000, 0x003e0f00, 0x0e000000, 0x00100f00, 0);
 		PPP(0x00000c00, 0x80000001, 0x00000001, f32(w / 2.0f), f32(w / 2.0f), f32(h / 2.0f), f32(-(h / 2.0f)),
 		    f32(0), f32(1));							/* region clip, viewport */
 		PPP(0x00210000, 0x1e3ce508, 0x000006a0);				/* PPP control, W clamp */
@@ -194,9 +213,30 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 		w32(t, 0x684, OFF(C_T40)); w32(t, 0x688, OFF(C_PBK)); w32(t, 0x68c, 0x202);
 		w32(t, 0x698, f32(1)); w32(t, 0x69c, 0x300); w32(t, 0x6a0, 2);
 		w32(t, 0x858, 1); w32(t, 0x87c, 0x10); w32(t, 0x8a0, 0x22b);
+		if (p->depth) {	/* 9.04 ZLS: depth buffer, not stored, cleared to 1.0 */
+			uint64_t zc = (uint64_t)((tx - 1) << 3) << 24 | 0x22000 | (tx - 1) << 3;
+			static const unsigned zo[] = { 0x088, 0x090, 0x628, 0x630, 0x638 };
+			w64(t, 0x080, zc); w64(t, 0x620, zc);
+			for (unsigned i = 0; i < 5; i++)
+				w64(t, zo[i], p->zbuf.va);
+		}
 	}
 #undef OFF
 	return 0;
+}
+
+void g4pr_set_verts(struct g4pr_pass *p, const float (*verts)[4], const float (*vcol)[4], unsigned n)
+{
+	float *v = (float *)((uint8_t *)p->data.cpu + D_VB);
+
+	for (unsigned i = 0; i < n && i < G4PR_MAX_VERTS; i++) {
+		memcpy(v, verts[i], 16);
+		v += 4;
+		if (vcol) {
+			memcpy(v, vcol[i], 16);
+			v += 4;
+		}
+	}
 }
 
 int g4pr_submit(struct g4p_dev *d, struct g4pr_pass *p, uint32_t *status, uint32_t *elapsed_us)
@@ -223,6 +263,8 @@ void g4pr_free(struct g4p_dev *d, struct g4pr_pass *p)
 {
 	if (!p->ext_va)
 		g4p_buf_free(d, &p->rt);
+	if (p->depth)
+		g4p_buf_free(d, &p->zbuf);
 	g4p_buf_free(d, &p->scratch);
 	g4p_buf_free(d, &p->data);
 	g4p_buf_free(d, &p->code);

@@ -33,6 +33,10 @@ void g4pasm_op_imm(struct g4p_prog *p, const char *op, uint32_t c);
  * end-of-tile store (the emit alone)
  */
 void g4pasm_vertex(struct g4p_prog *p);
+/* 9.13: r0..r(n-1) to outputs 0..n-1 (n >= 4) */
+void g4pasm_vertex_n(struct g4p_prog *p, unsigned n);
+/* 9.13: pixel output = the interpolated four-component varying */
+void g4pasm_pixel_varying4(struct g4p_prog *p);
 void g4pasm_pixel_const(struct g4p_prog *p, const float rgba[4]);
 void g4pasm_eot_store(struct g4p_prog *p);
 

@@ -2821,3 +2821,11 @@ So a `g4p` winsys for Mesa (design §3.1) is a placement job: the fragment / geo
 render-target dataset addresses go to these offsets, the free list becomes the kernel's PB (SUBMIT_RENDER), and the
 PDS / USC programs Mesa generates run unchanged except for the USC encoding (pco → Apple USC, design §6). Mesa
 source: `src/imagination/vulkan/winsys/pvr_winsys.h` (`pvr_winsys_render_submit_info`), `csbgen/rogue/cr.xml`.
+
+### 9.17 libg4p: varyings, depth, a spinning cube on the panel (2026-11-22) [M]
+libg4p render passes gain per-vertex colours (`vcol`, the 9.13 forms: 8-dword vertices, `g4pasm_vertex_n(8)`,
+`g4pasm_pixel_varying4`, the varying PDS program) and a depth buffer (`depth`: ISP `0x03c00000 0x00120f00
+0x0e000000` ×2 = depth test LESS with writes, from B-depth-less; ZLS words of 9.04, not stored, cleared to 1.0),
+`g4pr_set_verts()` to re-use a built pass. `tools/libg4p/g4pcube`: two scanout buffers imported and bound, one pass
+each; per frame the cube's 36 vertices are transformed on the CPU (no vertex-shader arithmetic yet), the GPU
+rasterises them with interpolated colours and depth into the back buffer, a page flip shows it. Not run yet (9.12).
