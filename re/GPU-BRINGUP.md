@@ -2353,3 +2353,28 @@ From the 8.85 snapshots:
 - **Render targets are twiddled** (Morton order, y in the low bit: index bits `y0 x0 y1 x1 …`): the 64×64 BGRA8
   target of `load` (pattern `0xa5 << 24 | y << 12 | x`, a triangle over it) at `0x1_0794_c000` matches for all 3584
   pattern words; uploaded 16×16 textures use the same order. Non-power-of-two layouts are still open.
+
+### 8.88 C9: replaying iOS's clear-64x64 on Linux; the TA starts and stalls (2026-11-22) [C]/[M]
+Patch 0191. **C9** (`g4p_gfx.c`, debugfs `gfx` / `gfxout`, experimental only): a data-driven harness run against a
+live firmware boot from `/lib/firmware/agx-g4p-gfx.bin`: FWPAGES (pages in the firmware heaps of the kernel
+context at given VAs), USERPAGES (an address space of its own, any VA below 64 GiB), CTX (load it into a memory
+context slot), PUSH (a device-ring entry + MTS kick), WAIT (a firmware word), READ, SLEEP. Module parameter
+`ios_layout=1` starts the driver's own shared/private heap allocations 8 MiB in, so iOS's objects fit at iOS's
+addresses. `tools/gpuios/g4pgfx.py` builds the replay of one captured pass: all 398 captured shared/private heap
+pages, all 2158 pages of iOS's context 2, the pass's TA (1) and 3D (2) ring entries pending again, stamps 0, then
+`{0, 0x43200380, 5, 1}` on ring 0, `{1, 0x43200400, 10, 1}` on ring 1, kick `0x10`.
+Kernel side (static, AGX kext): the TA command is filled from a request object `x20` (`0x851eb..0x851ee`): +0x00c/
++0x014/+0x018 = FW addresses of `[x20+0x258]`, `[x20+0x220]`, `[x20+0x228]`; `+0x220` / `+0x228` come from an object
+whose heap-7 buffer of `0x80 + n × 0xc0` bytes (`0x85113e4`) is only allocated, never written by the host: the
+uncaptured page `0xe1c3324000` (8.87) is firmware scratch, zero-initialised, so zeros in the replay are right.
+Results (one firmware boot each, clean power-off):
+- Device-ring entries consumed; **both channels linked into the firmware's DM lists** (TA state +0x1c..+0x24 = 1,
+  +0x2c/+0x34 → our list A #1; 3D → list A #2). With the state's group word (+8) left pointing at iOS's root B the
+  same; relinked to ours (`0xc0a00024`, `--rootb`) the same.
+- **TA ring: fetch index (+0x30) 4 → 5, completion index (+0x00) stays 4; 3D ring fetched both records** (its wait
+  on the TA stamp holds it). No MMU fault.
+- **Event type 4 (lockup / restart request)**: `+0xc = 0xf`, `+0x18 = 0x3d` (the channel's id word +0x14), `+0x20 = 8`,
+  `+0x24 = 0x81818105` (C1-DEBUG §3: per-unit status bytes; one unit not idle). The firmware's lockup detector saw
+  the TA make no progress: **the TA hardware ran and stalled** [M].
+Next: what the TA waits for (VDM stream, PM/parameter buffer and freelist in the user context, the PDS/USC state
+the TA command names), with lockup detection off and the TA/VDM/PM status registers read during the stall.

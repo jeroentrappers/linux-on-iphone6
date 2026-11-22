@@ -15,6 +15,7 @@ ap.add_argument('--no-3d', action='store_true', help='only the TA command')
 ap.add_argument('--first', type=int, default=1, help='"first submission" word of the device ring entries')
 ap.add_argument('--rt', type=lambda x: int(x, 0), default=0, help='render target GPU VA (poisoned, read back)')
 ap.add_argument('--rt-len', type=lambda x: int(x, 0), default=0x4000)
+ap.add_argument('--rootb', type=lambda x: int(x, 0), default=0, help="our root B FW address: relink the channel states' group word (+8) into it")
 a = ap.parse_args()
 S = gfxsnap.Session(a.dir)
 case = a.case
@@ -49,11 +50,19 @@ def patch(f, off, val):
     struct.pack_into('<I', fw[va & ~0xfff], va & 0xfff, val)
 for f in (ta_stamp, td_stamp):
     patch(f, 0, 0)
+if a.rootb:	# channel state +8 names a group list head in root B (+0x00/+0x0c/+0x18/+0x24, 8.88)
+    for k in range(9):
+        st = 0x43200000 + 0x80 * k
+        g = word(st, 8)
+        if (g & 0xffffff00) == 0xc0200000:
+            patch(st, 8, a.rootb + (g & 0xff))
 # make the pass pending again: channel ring control words = index of the pass's first entry, host write = after it
 def ring_index(base):
     return struct.unpack('<I', fw[base & ~0xfff][base & 0xfff:(base & 0xfff) + 4])[0]
+ring_end = {}
 for base, n in ((TA_RING, len(ta)), (TD_RING, len(td))):
     end = ring_index(base); start = (end - n) % 0x144
+    ring_end[base] = end
     for o in (0x00, 0x10, 0x20, 0x30):
         patch(((base + 0x40000000) & 0xffffffff) | 0x40000000, o, start)
     patch(((base + 0x40000000) & 0xffffffff) | 0x40000000, 0x40, end)
@@ -82,9 +91,9 @@ for s in (int(x) for x in a.slots.split(',')):
     rec(3, u32(s))
 slot = int(a.slots.split(',')[0])
 # device ring entries {type, FW(channel state), channel write index, first, 0}, kick 0x10 after the last
-rec(4, u32(0, 0 if not a.no_3d else 0x10, 0, TA_STATE, ring_index(TA_RING), a.first, 0))
+rec(4, u32(0, 0 if not a.no_3d else 0x10, 0, TA_STATE, ring_end[TA_RING], a.first, 0))
 if not a.no_3d:
-    rec(4, u32(1, 0x10, 1, TD_STATE, ring_index(TD_RING), a.first, 0))
+    rec(4, u32(1, 0x10, 1, TD_STATE, ring_end[TD_RING], a.first, 0))
 rec(5, u32(ta_stamp, 0xffffffff, ta_val, 2000))
 if not a.no_3d:
     rec(5, u32(td_stamp, 0xffffffff, td_val, 2000))
