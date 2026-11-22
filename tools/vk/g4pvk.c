@@ -6,7 +6,10 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <vulkan/vulkan.h>
+#include "tri_vert.h"
+#include "tri_frag.h"
 
 #define CHECK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { printf("%s -> %d\n", #x, _r); return 1; } } while (0)
 
@@ -142,6 +145,100 @@ int main(void)
 	       px[40 * lay.rowPitch / 4 + 50], px[63 * lay.rowPitch / 4 + 63]);
 	printf("clear: row pitch %llu, %u of 4096 pixels = ff4080ff, %u untouched, first %08x\n",
 	       (unsigned long long)lay.rowPitch, want, poison, px[0]);
+	/* a triangle: vertex buffer + pipeline (pass-through position, constant green), drawn after the clear */
+	int draw_ok = 1;
+	if (getenv("G4PVK_TRI")) {
+		static const float verts[3][4] = { { -0.5f, -0.5f, 0, 1 }, { 0.5f, -0.5f, 0, 1 }, { 0, 0.5f, 0, 1 } };
+		VkBufferCreateInfo vbi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sizeof(verts),
+					   .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT };
+		VkBuffer vbuf;
+		CHECK(vkCreateBuffer(dev, &vbi, NULL, &vbuf));
+		VkMemoryRequirements vmr;
+		vkGetBufferMemoryRequirements(dev, vbuf, &vmr);
+		VkMemoryAllocateInfo vai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = vmr.size,
+					     .memoryTypeIndex = type };
+		VkDeviceMemory vmem;
+		CHECK(vkAllocateMemory(dev, &vai, NULL, &vmem));
+		CHECK(vkBindBufferMemory(dev, vbuf, vmem, 0));
+		void *vm;
+		CHECK(vkMapMemory(dev, vmem, 0, VK_WHOLE_SIZE, 0, &vm));
+		memcpy(vm, verts, sizeof(verts));
+		vkUnmapMemory(dev, vmem);
+		VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+		VkShaderModule vsm, fsm;
+		smi.codeSize = sizeof(tri_vert_spv); smi.pCode = tri_vert_spv;
+		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
+		smi.codeSize = sizeof(tri_frag_spv); smi.pCode = tri_frag_spv;
+		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
+		VkPipelineShaderStageCreateInfo stages[2] = {
+			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
+			  .module = vsm, .pName = "main" },
+			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+			  .module = fsm, .pName = "main" } };
+		VkVertexInputBindingDescription vbd = { 0, 16, VK_VERTEX_INPUT_RATE_VERTEX };
+		VkVertexInputAttributeDescription vad = { 0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0 };
+		VkPipelineVertexInputStateCreateInfo vis = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+			.vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &vbd,
+			.vertexAttributeDescriptionCount = 1, .pVertexAttributeDescriptions = &vad };
+		VkPipelineInputAssemblyStateCreateInfo ias = { .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+			.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
+		VkViewport vpt = { 0, 0, 64, 64, 0, 1 };
+		VkRect2D sc = { { 0, 0 }, { 64, 64 } };
+		VkPipelineViewportStateCreateInfo vps = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+			.viewportCount = 1, .pViewports = &vpt, .scissorCount = 1, .pScissors = &sc };
+		VkPipelineRasterizationStateCreateInfo rs = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+			.polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE, .frontFace = VK_FRONT_FACE_CLOCKWISE,
+			.lineWidth = 1 };
+		VkPipelineMultisampleStateCreateInfo ms = { .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+			.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT };
+		VkPipelineColorBlendAttachmentState cba = { .colorWriteMask = 0xf };
+		VkPipelineColorBlendStateCreateInfo cbs = { .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+			.attachmentCount = 1, .pAttachments = &cba };
+		VkPipelineLayoutCreateInfo pli = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+		VkPipelineLayout pl;
+		CHECK(vkCreatePipelineLayout(dev, &pli, NULL, &pl));
+		VkGraphicsPipelineCreateInfo gpi = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2,
+			.pStages = stages, .pVertexInputState = &vis, .pInputAssemblyState = &ias, .pViewportState = &vps,
+			.pRasterizationState = &rs, .pMultisampleState = &ms, .pColorBlendState = &cbs, .layout = pl,
+			.renderPass = rp };
+		VkPipeline pipe;
+		CHECK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpi, NULL, &pipe));
+		printf("pipeline created\n");
+		memset(map, 0x5a, mr.size);
+		CHECK(vkResetCommandBuffer(cb, 0));
+		CHECK(vkBeginCommandBuffer(cb, &cbi));
+		vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+		vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+		VkDeviceSize zero = 0;
+		vkCmdBindVertexBuffers(cb, 0, 1, &vbuf, &zero);
+		vkCmdDraw(cb, 3, 1, 0, 0);
+		vkCmdEndRenderPass(cb);
+		CHECK(vkEndCommandBuffer(cb));
+		CHECK(vkQueueSubmit(q, 1, &si, VK_NULL_HANDLE));
+		CHECK(vkQueueWaitIdle(q));
+		unsigned green = 0, bg = 0;
+		for (unsigned y = 0; y < 64; y++)
+			for (unsigned x = 0; x < 64; x++) {
+				uint32_t v = px[y * lay.rowPitch / 4 + x];
+				green += v == 0xff00ff00;
+				bg += v == 0xff4080ff;
+			}
+		for (unsigned y = 0; y < 64; y += 4) {
+			for (unsigned x = 0; x < 64; x += 2) {
+				uint32_t v = px[y * lay.rowPitch / 4 + x];
+				putchar(v == 0xff00ff00 ? '#' : v == 0xff4080ff ? '.' : '?');
+			}
+			putchar('\n');
+		}
+		printf("triangle: %u green, %u clear, %u other\n", green, bg, 4096 - green - bg);
+		draw_ok = green > 400 && green + bg == 4096;
+		vkDestroyPipeline(dev, pipe, NULL);
+		vkDestroyPipelineLayout(dev, pl, NULL);
+		vkDestroyShaderModule(dev, vsm, NULL);
+		vkDestroyShaderModule(dev, fsm, NULL);
+		vkDestroyBuffer(dev, vbuf, NULL);
+		vkFreeMemory(dev, vmem, NULL);
+	}
 	vkUnmapMemory(dev, imem);
 	vkFreeCommandBuffers(dev, pool, 1, &cb);
 	vkDestroyCommandPool(dev, pool, NULL);
@@ -153,5 +250,5 @@ int main(void)
 	vkDestroyDevice(dev, NULL);
 	vkDestroyInstance(inst, NULL);
 	printf("ok\n");
-	return want == 4096 ? 0 : 1;
+	return want == 4096 && draw_ok ? 0 : 1;
 }

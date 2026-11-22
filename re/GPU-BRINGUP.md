@@ -2962,6 +2962,23 @@ Order, each step proven on the phone with Mesa (`g4pvk`) before the next:
 5. then the per-tile programs from pco instead of the winsys (emitpix with Apple's state layout), compute shaders
    (the 8.5x compute frame), and the rest of the op set as Vulkan tests need it.
 
+### 9.26 What pco emits for the first triangle (2026-11-22) [C]
+`g4pvk` with `G4PVK_TRI=1` builds a pipeline (vertex shader `gl_Position = pos`, fragment shader constant green)
+and draws one triangle; `PCO_DEBUG_PRINT=vs,fs,binary` on the phone. The pipeline is created; the submit fails
+(Rogue USC). pco's output after its passes:
+- **vertex shader: 5 instructions**, `uvsw.write` of the vertex inputs `vi0..vi3` to outputs 0..3 and of the
+  constant `sc64` to output 4 with `.emit.endtask`: maps directly onto the Apple vertex-output writes of 8.99
+  (`151e 01(2r) 00ii`, end form `155e c1(2r) 00ii`); the A8 PDS vertex DMA fills the registers the writes read.
+- **fragment shader: 27 instruction groups** for a constant colour: Mesa's sample-mask / alpha-to-coverage
+  emulation (`savmsk`, `msk_bbyp0s1`, `logical`, `shift`, `tst` + `movc` chains on the dynamic-state word in `sh0`,
+  `pck.cov`, `alphaf` with a `wdf` wait) around `pck.scale.u8888` of the colour into one 32-bit output and a move
+  to `po0`. Each of those ops needs its Apple form, most are not decoded (9.18).
+Consequences for the backend order (9.25): the vertex side can start now; for the fragment side either decode the
+Apple forms of the coverage ops (test kernels per op, as 8.55) or have pco skip the emulation when the pipeline
+does not need it (no alpha-to-coverage, full sample mask) so that a constant colour is a pack + output move; and
+the packed RGBA8 output (`pck.scale.u8888` → one register) has to be matched in the PBE set-up (the 9.24 r32
+pass-through attempt gave `0xff000000`; the f16-pair form is the proven one).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
