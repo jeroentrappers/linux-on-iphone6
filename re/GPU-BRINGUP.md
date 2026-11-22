@@ -3316,6 +3316,16 @@ body, breaks `p = 0 < cond; 01c8 h 2h a6d7`, the backward jump `0101 …`, `86d2
 (`REG()` = bank 1 in fragment programs). `G4PVK_TRI=L` (`for (k < int(b × 8)) s += 0.1`): 512 pixels, all
 exact; all other tests unchanged.
 
+### 9.50 Vertex control flow; integer == / != (2026-11-22) [C]
+iOS `vs-if` (an if / else-if chain on the vertex ID with a loop in the last branch): the vertex program (USC address
+in the vertex PDS data, word 2: `0x3680`) uses the fragment mask forms on a half register (`01c8 0101 0101 0120
+46d1`, `… 0102 66d1 / 86d0 / a6d7 / 86d2 / 46d4`, last pop `… 0182 46d2`; half 1 there) with bank-3 ALU and
+compares (`1181 … a1be`, `3181 … a0bd`). The encoder now runs vertex shaders with ifs or loops through the CF walker
+with a reserved mask register, compares in bank 3 (`3199 … 61b6 0008`). Integer `==` / `!=` against a non-zero
+value (open since 9.41): `(a ^ b)` against zero. `G4PVK_TRI=V` (colours from `if (vid == 0) … else if (vid == 1)
+… else for (k < vid) b += 0.45`): corners `ff0b0ee5` / `ff0bed06` / `ffd40e06` (R, G, 0.9 × B as interpolated);
+all other tests unchanged.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

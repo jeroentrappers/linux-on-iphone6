@@ -20,6 +20,7 @@
 #include "iff_frag.h"
 #include "disc_frag.h"
 #include "loopf_frag.h"
+#include "vif_vert.h"
 
 #define CHECK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { printf("%s -> %d\n", #x, _r); return 1; } } while (0)
 
@@ -195,7 +196,9 @@ int main(void)
 		const int disc = getenv("G4PVK_TRI")[0] == '9';
 		/* G4PVK_TRI=L: a fragment loop (g = 0.1 x int(b x 8)) */
 		const int floop = getenv("G4PVK_TRI")[0] == 'L';
-		const int colour = getenv("G4PVK_TRI")[0] == '2' || depth || fsif || disc || floop;
+		/* G4PVK_TRI=V: the TRI=2 check with the colours from vertex-shader ifs and a loop */
+		const int vif = getenv("G4PVK_TRI")[0] == 'V';
+		const int colour = getenv("G4PVK_TRI")[0] == '2' || vif || depth || fsif || disc || floop;
 		/* G4PVK_TRI=3: position scaled and moved by push constants (scale 0.5, offset +0.25 in x) */
 		const int xform = getenv("G4PVK_TRI")[0] == '3';
 		/* G4PVK_TRI=4: a full-target quad sampling a 16 x 16 linear RGBA8 texture (nearest, clamp) */
@@ -240,8 +243,8 @@ int main(void)
 		vkUnmapMemory(dev, vmem);
 		VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 		VkShaderModule vsm, fsm;
-		smi.codeSize = texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
-		smi.pCode = texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
+		smi.codeSize = vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
+		smi.pCode = vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
 		smi.codeSize = floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
 		smi.pCode = floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
