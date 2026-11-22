@@ -258,10 +258,22 @@ def vertex_program(body, outs=((1, 1), (2, 2)), last=(3, 3)):
     hw += [0xc000] * ((0x40 - 2 * len(hw)) // 2) + [0x155e, 0xc100 | 2 * last[0], last[1], 0x0000]
     return hw
 
-def fragment_const(rgba):
+def f16(x):
+    return struct.unpack('<H', struct.pack('<e', x))[0]
+
+def fragment_const(rgba, fp32=False):
+    """pixel output of a constant colour (9.08): the output registers (bank 1) are indexed in 16-bit units; for
+    8-bit and 16-bit-float targets the pixel is four f16 channels, two 32-bit moves of packed pairs (R | G << 16 to
+    0x0100, B | A << 16 to 0x0102); fp32: four f32 channels to 0x0100 | 2c (the rgba32f case). Then the emit
+    `N1c 0900 8200 8000`, N = number of 32-bit output registers. Also the background (clear) program."""
     hw = []
-    for c, v in enumerate(rgba):
-        w = mov_imm(c, struct.unpack('<I', struct.pack('<f', v))[0])
-        w[1] = 0x0100 | c
-        hw += w
+    if fp32:
+        for c, v in enumerate(rgba):
+            w = mov_imm(c, struct.unpack('<I', struct.pack('<f', v))[0]); w[1] = 0x0100 | 2 * c; hw += w
+        return hw + [0x411c, 0x0900, 0x8200, 0x8000]
+    for k in range(2):
+        w = mov_imm(2 * k, f16(rgba[2 * k]) | f16(rgba[2 * k + 1]) << 16); w[1] = 0x0100 | 2 * k; hw += w
     return hw + [0x211c, 0x0900, 0x8200, 0x8000]
+
+# 9.08: the end-of-tile program of a plain colour store: the emit alone (the tile's pixels go to the PBE)
+EOT_STORE = [0x211c, 0x0900, 0x8200, 0x8000]

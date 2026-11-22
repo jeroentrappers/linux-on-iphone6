@@ -2701,3 +2701,15 @@ rest of the heaps is the driver's own). `B-tri` renders pixel-exact.
 So the kernel's render path needs: two CL-like channels with their rings, a command pool (TA 0x580 + 3D 0x8c0),
 the nodes (0x100 / 0x140), the PM header with 36 entries and the PM buffers, a stamp page, and an uncached page for
 the +0x534 / +0x870 words.
+
+### 9.08 Pixel output registers; our own background and end-of-tile programs (2026-11-22) [C]
+- **The output registers (bank 1, `0x01xx` destination) are indexed in 16-bit units.** For 8-bit unorm (and f16)
+  targets a pixel is four f16 channels in two 32-bit registers: `mov 0x0100, R | G << 16` and `mov 0x0102, B | A <<
+  16`, then the emit `211c 0900 8200 8000` (high nibble = 32-bit output registers). iOS's programs do the same with
+  a per-channel f32 → f16 move (`018a 01cc … 01ss 4140 0104 00b0`, cc = half index); rgba32f uses 32-bit moves to
+  `0x0100 | 2c` and `411c`. The 8.98 green result was a lucky overlap of 32-bit writes at half offsets.
+  (0.2, 0.4, 0.6, 0.8) → `0xcc336699` exact as the fragment shader; (0.6, 0.2, 0.8, 1) → `0xff9933cc` as the
+  background program. `g4pasm.fragment_const()` fixed.
+- **End of tile = the emit alone** (`g4pasm.EOT_STORE`): replacing iOS's 52-halfword program by it gives the same
+  pixel-exact image (its prefix is a pixel fetch, needed for the load action).
+So all USC programs of a pass are ours: vertex (8.99), fragment, background, end of tile.
