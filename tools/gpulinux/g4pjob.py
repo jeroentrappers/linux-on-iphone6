@@ -75,7 +75,7 @@ def from_spec(spec, base):
 
 # ---------- C7 as a C8 job (g4p_c7_stream, c7_mode 2) ----------
 def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, k1_hi=0x10, set25d=None,
-       mcu_fence=False, timeout_ms=1000, k8=1 << 27, k1_kernel1=0x500 | 2 << 2, tail=None, sh=None):
+       mcu_fence=False, timeout_ms=1000, k8=1 << 27, k1_kernel1=0x500 | 2 << 2, tail=None, sh=None, dma=None):
     """heap: K0 loader 0x300/0x380, K1 kick 0x400/0x500, USC 0x600, table word pair; stream: K0, K1, terminate.
     table = the PDS-page offset loaded into every shared-register pair; 8.42: the shader uses sh14/sh15 as the
     buffer address itself, so this is where the store should land (C7 c7_mode 2 puts {0x800, 3} there)."""
@@ -85,11 +85,20 @@ def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, 
     for i in range(8):
         k0d[2 * i], k0d[2 * i + 1] = (sh[2 * i], sh[2 * i + 1]) if sh else (table, 0x3)
         k0d[16 + i] = 0x10000000 | (2 * i) << 13 | 2 | (0x80000000 if i == 7 else 0)
+    if dma:
+        # 8.49: iOS's loader (8.45 block 1, OrchardLinux a8/M2-IOS-CAPTURE.md): two DOUTDs from an argument-table
+        # entry {u64 VA, 0x00010001} at heap +0xa00: 2 dwords -> common store 0, 1 dword (entry+8) -> offset 2
+        va = PDS_VA + table
+        k0c = [0xf0040000, 0xf4060100, 0xd3000000]
+        k0d = [0xa00, 0x3, 0xa08, 0x3, 0x10000002, 0x90004001, 0x90004001, 0]
+        j.heap(0xa00, u32s([va & 0xffffffff, va >> 32, 0x00010001, 0]))
+        k0_kernel0 = 0x40008 if k0_kernel0 is None else k0_kernel0
     j.heap(0x300, u32s(k0c)).heap(0x380, u32s(k0d))
     j.heap(0x400, u32s([0xf0024001, 0xf4000002, 0xd3000000]))
     j.heap(0x500, u32s([0x600, k1_hi, 0x80000000, 0]))	# doutu exe 0x600; hi word 0x10 as iOS (temps 2)
     j.heap(0x600, usc)
-    j.heap(table, u32s([0x800, 0x3]))
+    if not dma:
+        j.heap(table, u32s([0x800, 0x3]))
     k0 = 1 << 18 | 6 << 2 if k0_kernel0 is None else k0_kernel0
     k1 = (1 << 12 | 1 << 8 | 1 << 2 | (0 if k1_target_all else 1 << 1)) if k1_kernel0 is None else k1_kernel0
     blocks = [k0, 0x380 | 1 << 1, 0x300, 0, 0, 0, k8, k1, k1_kernel1, 0x400, 0, 0, 0, k8]
@@ -142,6 +151,14 @@ def plan_ios(usc, heap):
               'exact binding + iOS words + tail blocks 3, 4 (no CDM fence)'))
     P.append(('bind-p2', c7(usc, sh=[0x2000, 0x3, 0x10001, 0] + [0] * 12), 'exact binding, buffer at 0x300002000'))
     # 8.42: the address came from dwords 14/15 in our setup; 8.48: with only dwords 0-2 set, a fault at VA 0
+    P.append(('dmabind', c7(usc, dma=True), 'iOS loader: DOUTD x2 from the entry {VA 0x300000900, 0x10001}'))
+    P.append(('dmabind-ios', c7(usc, dma=True, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500),
+              'dmabind + iOS kick KERNEL0/1/8'))
+    P.append(('dmabind-p2', c7(usc, dma=True, table=0x2000), 'dmabind, buffer at 0x300002000'))
+    P.append(('dmabind-unmapped', c7(usc, dma=True, table=0x20000), 'control: entry VA 0x300020000 (unmapped): fault there if the DMA path works'))
+    P.append(('dmabind-tail', c7(usc, dma=True, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500,
+                                 tail=ios_tail(heap, block3=True, fence=False, dma_words=[0x900, 0x3])),
+              'dmabind-ios + tail blocks 3 (fence ptr = buffer), 4'))
     P.append(('bind14', c7(usc, sh=[0x900, 0x3, 0x10001, 0] + [0] * 10 + [0x900, 0x3]), 'binding at 0-2 and the VA at 14/15'))
     P.append(('bind14-only', c7(usc, sh=[0, 0, 0x10001, 0] + [0] * 10 + [0x900, 0x3]), 'VA only at 14/15, count at dword 2'))
     P.append(('bind14-p2', c7(usc, sh=[0, 0, 0x10001, 0] + [0] * 10 + [0x2000, 0x3]), 'as bind14-only, buffer at 0x300002000'))

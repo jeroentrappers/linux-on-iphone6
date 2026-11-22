@@ -1739,3 +1739,29 @@ Linux (same boot as 8.46, module reloads only):
   (8.46, page stays 0 while `MCU_FENCE = 0x203_0000_3c00`) — never reach our memory, with no BIF fault in either
   bank, while MCU reads work. Next: compare the BIF/MCU/SLC write-path registers (`BIF_CAT_BASE_INDEX`, `BIF_CTRL`,
   SLC/MCU control) between the iOS register diff (`var/gpu-diff/`) and our boot — not more job variants.
+
+### 8.49 Narrowing the write path offline; DOUTW vs DOUTD binding (2026-11-22) [C]/[M]
+Offline register survey (`fwregs.py` over the firmware listing, scratchpad): the firmware writes 235 RGX offsets
+itself. Of the BIF/SLC/MCU registers it leaves to the host only `BIF_CAT_BASE0..7`, `BIF_CAT_BASE_INDEX 0x1240`,
+`BIF_CTRL 0x12a8`, `SLC_CTRL_MISC 0x3800`, `0x3808`, `AXI_ACE_LITE_CONFIGURATION 0x38c0`, `SLC_CTRL_MISC2 0x3930`,
+`SOFT_RESET2`. iOS's host writes exactly what ours does (GPU-META-BOOT §1.3/§6: CAT_BASE0, `SLC_CTRL_MISC =
+0x00200001`, `0x3808 = 1`, no CAT_BASE_INDEX, no AXI/ACE set-up). The host config values we leave 0 feed only
+non-write-path registers: config `+0x188` (border-colour table) → `0x1790/0x17a0/0x17a8`; `+0x28` (`3 << 32`) →
+`0x4008` (code base); list A #6 `+0x0` → TE (8.47). `0x1510..0x1588` (8 × {base, ctrl}) come from a render command
+(`0x10000c34`, `+0x540`), `0xb50` (`MTS_GARTEN_WRAPPER_CONFIG`) from config `+0x4b0`. **No missing host-side
+write-path setting found.**
+
+Key reread: C5 (8.39) stored through the MCU with a PDS `st` (write-through) and the word landed, so MCU writes to
+our pages work. What does not land is the USC store (write-back) — or it never runs.
+
+New reading of 8.42/8.48 [M]: our loader's 8 DOUTWs (control `0x1000_0002 | (2i) << 13`) all land at common-store
+dwords 0/1 (offset field ignored, last one wins). It explains every fault: binding only in pair 0 → VA 0; last
+pair = `{0x10001, 0}` → `0x10000`; last pair = VA → no fault. Then dword 2 (the thread count of the prologue
+`1181 8189`) is never written by C7.
+
+Linux (same boot): iOS's loader exactly (`f0040000 f4060100 d3000000`, data `{entry, entry + 8, 0x10000002,
+0x90004001, …}`, entry `{VA, 0x00010001}`): completes, no store; **with the entry's VA unmapped: no fault either**
+— so with the DOUTD binding the kernel does not touch memory (binding not delivered, or lanes masked). Not more
+blind variants; next offline: the DOUT field semantics (Mesa `pvr_rogue_pds_defs.h` DOUTD/DOUTW SRC1 fields:
+DEST, CMODE, AO, BSIZE) against our control words, and the A10 driver code that works (OrchardLinux/orchard
+`kernel/patches/drivers/gpu/0001`, record 0 operands `f0001000 f4001808`), to design one decisive test.
