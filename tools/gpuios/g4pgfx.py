@@ -31,6 +31,7 @@ ap.add_argument('--colour', default='', help='r,g,b,a: our own clear colour (8.9
 ap.add_argument('--new-rt', type=lambda x: int(x, 0), default=0, help='render into this VA instead (mapped, poisoned)')
 ap.add_argument('--verts', default='', help='VA:x,y,z,w,...: our own vertex floats (8.95)')
 ap.add_argument('--poke', default='', help='VA=u32,...: user-memory words to set (8.96: VDM control stream fields)')
+ap.add_argument('--restream', type=lambda x: int(x, 0), default=0, help='8.97: re-emit the pass VDM stream (our encoder) at this VA, its PPP chunks copied next to it, TA +0x0a0 pointed at it')
 ap.add_argument('--rootb', type=lambda x: int(x, 0), default=0, help="our root B FW address: relink the channel states' group word (+8) into it")
 a = ap.parse_args()
 S = gfxsnap.Session(a.dir)
@@ -126,6 +127,34 @@ if a.verts:
 for kv in (x for x in a.poke.split(',') if x):
     pva, pv = (int(v, 0) for v in kv.split('='))
     struct.pack_into('<I', user[pva & ~0xfff], pva & 0xfff, pv)
+if a.restream:
+    import vdmdec
+    old = (word(ta_cmd, 0xa4) << 32) | word(ta_cmd, 0xa0)
+    words = list(struct.unpack('<%dI' % (0x200 // 4), b''.join(bytes(user[old + o & ~0xfff][(old + o) & 0xfff:((old + o) & 0xfff) + 4]) for o in range(0, 0x200, 4))))
+    base = a.restream; chunk = base + 0x400; out = []
+    def emit(*w): out.extend(w)
+    def copy_chunk(va, n):	# PPP state chunk -> our page
+        global chunk
+        data = b''.join(bytes(user[(va + 4 * k) & ~0xfff][((va + 4 * k) & 0xfff):((va + 4 * k) & 0xfff) + 4]) for k in range(n))
+        new = chunk; chunk += (4 * n + 15) & ~15
+        page = user.setdefault(new & ~0xfff, bytearray(4096)); page[new & 0xfff:(new & 0xfff) + 4 * n] = data
+        return new
+    i = 0
+    for at, txt in vdmdec.decode(words):
+        w = words[at]; t = w >> 29
+        if t == 0:	# PPP_STATE: our encoding, chunk relocated
+            n = (w >> 8) & 0xff; va = ((w & 0xff) << 32) | (words[at + 1] & ~3)
+            nv = copy_chunk(va, n)
+            emit((0 << 29) | (n << 8) | (nv >> 32), nv & 0xffffffff)
+        elif t == 6:
+            emit(0xc0000000); break
+        else:	# VDM / PDS state and index lists: re-emitted word for word from the decode
+            nxt = [x for x, _ in vdmdec.decode(words[at:])][1] + at if t != 6 else at + 1
+            emit(*words[at:nxt])
+    page = user.setdefault(base & ~0xfff, bytearray(4096))
+    struct.pack_into('<%dI' % len(out), page, base & 0xfff, *out)
+    patch(ta_cmd, 0xa0, base & 0xffffffff); patch(ta_cmd, 0xa4, base >> 32)
+    print('re-emitted VDM stream: %d words at %x (was %x), chunks up to %x' % (len(out), base, old, chunk))
 if a.colour or a.new_rt:
     pbe = user[a.pbe]
     if a.colour:

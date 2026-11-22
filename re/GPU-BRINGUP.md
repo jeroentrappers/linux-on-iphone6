@@ -2548,3 +2548,14 @@ PDS code `0x2400`, output size 4, unified 2, temps 1, data 2), PPP_STATE ×1, VD
 PPP_STATE ×7 (4/6/2/2/6/9/3/2/4 words at `0x1_002a_00xx`, `0x1_0040_c000`, `0x1_0002_40a0`), **INDEX_LIST TRI_LIST 3**,
 then a PDS_STATE (data `0x1340`, code `0x1240`), a second vertex program (`0x12c0`) with PPP state and a TRI_STRIP of
 4 (a full-target quad, iOS's own), TERMINATE.
+
+### 8.97 Our own VDM control stream renders the triangle (2026-11-22) [C]
+PPP state chunks follow Mesa's `ppp.xml` (STATE_HEADER presence bits, then the words): `B-tri` has a viewport chunk
+(header `0xc00` = region clip + viewport: clip `0x80000001 0x00000001`, viewport x scale 32 / offset 32, y −32 / 32,
+z 0 / 1), ISP state (header `0x1f`: ISPCTL `0x03c40000`, FA `0x003e0f00`, FB `0x0e000000`, BA `0x00100f00`, BB 0),
+fragment PDS pointers (header `0xc0`: shader base `0x2240`, tex/uniform code `0x2140`, size info `0x800000` × 2,
+varying base `0x21c0`), output selects (`0x20000`: `0x04010000`), PPP control + W clamp (`0x210000`: `0x1e3ce508`,
+`0x6a0`), varying words (`0x1c0000`), depth-bias/scissor index (`0x20`: 0), stream-out (`0xc00000`).
+`g4pgfx.py --restream VA` re-emits the pass's stream with our encoder at our own VA (state words from the decode,
+every PPP chunk copied into our page and the PPP_STATE words re-encoded for the new addresses) and points TA +0x0a0
+there: **`B-tri` renders 4096/4096 pixels equal to iOS**. Control-stream generation works on the A8.
