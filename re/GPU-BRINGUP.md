@@ -2665,3 +2665,24 @@ captured passes generated word for word** (all depth / stencil / occlusion / dep
   `0x800000` → `0x1800000`, +0x3c0 / +0x670 / +0x684 `0x20040` → `0x20030`, +0x858 0, +0x868 1; don't-care store:
   +0x0cc / +0x5dc 0, +0x3b0 / +0x69c `0x100`. With these as parameters (`tb`), mrt2, mrt4, rgba32f, load,
   dontcare, linear 64 / 750×1334, mip and the multi-pass cases are generated word for word as well.
+
+### 9.06 Which firmware objects a pass needs; the scheduler nodes, generated (2026-11-22) [C]
+`g4pgfx.py --fwkeep` (only these captured firmware-heap pages, the rest of the heaps zero) and a delta-debugging
+search (`ddmin` over 4-page groups of the shared heap below `0xe1c0260000` and the private heap's first MiB, 72
+phone runs): beyond the channel states, rings, the commands and the stamps, B-tri needs 66 captured pages in
+`0xe1c0254000`+4 (PB manager state: the descriptor addresses `0xc0264188 / 0xc0264104` of devctl 12 at +0x1fd8),
+`0xe1c025c000` (the uncached stamps TA +0x534 / 3D +0x870), the TA pool around the command, the 3D command's slot
+(0x23000 bytes, the command at its end) and the scheduler-node areas. All other private-heap and shared-heap pages
+(list B copies, the other pools, `0xc02c8bdc` named by TA +0x00c) may be zero.
+**Scheduler nodes** (`g4prender.gen_tanode`, `gen_3dnode`), checked against all captures (0 differing words except
+the blit's other layout):
+- TA node, type 0x23, 0x100 bytes: `{0x23, TA+0x3ac, TA+0x28, PM entry, list A + 0x1864, TA channel state, 2,
+  counter, 3, 0, seq − 1, 0, TA+0x46c, …, +0x40 id (= TA +0x54c), 0x80000018, TA+0x558, TA+0x560 ×2, id, 0x801,
+  0x18, TA+0x558, TA+0x560, TA+0x564, id, 0x24, PM entry, PM header, list A + 0x1864, TA state, 2, 0, TA+0x46c, …,
+  +0x98 id, TA stamp, seq, 0xffffff90, 0x40000017}`;
+- 3D node, type 0x25, 0x140 bytes: the same pattern over 3D +0x3a8 / +0x60 / +0x7d8 / +0x7dc / +0x860 / +0x6c0 /
+  +0x894 / +0x8a0 / +0x8a8 / +0x8ac, list A + 0x2224, the 3D command itself (+0x24, +0x114), a constant block (+0x74
+  `0x201 0x138204 0x10 0xf`, +0x88 `0x14 0x109f 0x104000a 0x1f 0x1f 0xf48008 0x10000015 4 0 0x14 0x109f 0x13000a
+  0x4000 0x4000 0x138204 0x4000 0x104000a 8 8 0x18`), id (= 3D +0x888), the 3D stamp and its value, +0x120 = 1 with
+  an occlusion query.
+TA +0x45c and 3D +0x00c name the nodes. So every firmware object of a pass is now generated from parameters.

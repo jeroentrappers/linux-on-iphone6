@@ -104,6 +104,43 @@ def pbe_words(fmt=0x60a00000, linear_pitch=0):
     0x2000000 | 1 twiddled, or | (pitch / 2 - 4) for a linear target (pitch in bytes, 64-byte aligned)"""
     return (fmt, 0x2000000 | (((linear_pitch + 63) & ~63) // 2 - 4 if linear_pitch else 1))
 
+def gen_tanode(p):
+    """type-0x23 scheduler node of a TA command (0x100 bytes; 9.06). p: ta (FW address of the TA command),
+    pmentry, pmhdr, la_ta (list A slot), chan_ta, seq, id (= TA +0x54c), ctr1c, stamp_fw"""
+    c = bytearray(0x100)
+    W = lambda o, v: struct.pack_into('<I', c, o, v & 0xffffffff)
+    ta = p['ta']
+    for o, v in ((0x00, 0x23), (0x04, ta + 0x3ac), (0x08, ta + 0x28), (0x0c, p['pmentry']), (0x10, p['la_ta']),
+                 (0x14, p['chan_ta']), (0x18, 2), (0x1c, p['ctr1c']), (0x20, 3), (0x28, p['seq'] - 1), (0x30, ta + 0x46c),
+                 (0x40, p['id']), (0x44, 0x80000018), (0x48, ta + 0x558), (0x4c, ta + 0x560), (0x50, ta + 0x560),
+                 (0x54, p['id']), (0x58, 0x801), (0x5c, 0x18), (0x60, ta + 0x558), (0x64, ta + 0x560), (0x68, ta + 0x564),
+                 (0x6c, p['id']), (0x70, 0x24), (0x74, p['pmentry']), (0x78, p['pmhdr']), (0x7c, p['la_ta']),
+                 (0x80, p['chan_ta']), (0x84, 2), (0x8c, ta + 0x46c), (0x98, p['id']), (0x9c, p['stamp_fw']),
+                 (0xa0, p['seq']), (0xa4, 0xffffff90), (0xa8, 0x40000017)):
+        W(o, v)
+    return bytes(c)
+
+def gen_3dnode(p):
+    """type-0x25 scheduler node of a 3D command (0x140 bytes; 9.06). p: td, pmentry, pmhdr, la_3d, chan_3d,
+    seq (3D stamp value), id3d (= 3D +0x888), ctr1c, stamp3d_fw"""
+    c = bytearray(0x140)
+    W = lambda o, v: struct.pack_into('<I', c, o, v & 0xffffffff)
+    td = p['td']
+    for o, v in ((0x00, 0x25), (0x04, td + 0x3a8), (0x08, td + 0x60), (0x0c, p['pmentry']), (0x10, p['la_3d']),
+                 (0x14, td + 0x7d8), (0x18, td + 0x7dc), (0x1c, td + 0x860), (0x20, p['chan_3d']), (0x24, td),
+                 (0x28, 2), (0x2c, p['ctr1c']), (0x30, 3), (0x38, p['seq'] - 1), (0x40, td + 0x6c0), (0x44, td + 0x894),
+                 (0x5c, p['id3d']), (0x60, 0x80000018), (0x64, td + 0x8a0), (0x68, td + 0x8a8), (0x6c, td + 0x8a8),
+                 (0x70, p['id3d']), (0x74, 0x201), (0x78, 0x138204), (0x7c, 0x10), (0x80, 0xf), (0x84, p['la_3d']),
+                 (0x88, 0x14), (0x8c, 0x109f), (0x90, 0x104000a), (0x94, 0x1f), (0x98, 0x1f), (0x9c, 0xf48008),
+                 (0xa0, 0x10000015), (0xa4, 4), (0xac, 0x14), (0xb0, 0x109f), (0xb4, 0x13000a), (0xb8, 0x4000),
+                 (0xbc, 0x4000), (0xc0, 0x138204), (0xc4, 0x4000), (0xc8, 0x104000a), (0xcc, 8), (0xd0, 8), (0xd4, 0x18),
+                 (0xd8, td + 0x8a0), (0xdc, td + 0x8a8), (0xe0, td + 0x8ac), (0xe4, p['id3d']), (0xe8, 0x26),
+                 (0xec, p['id3d']), (0xf0, p['stamp3d_fw']), (0xf4, p['seq']), (0xf8, p['pmentry']), (0xfc, p['pmhdr']),
+                 (0x100, 1), (0x104, p['la_3d']), (0x108, td + 0x860), (0x10c, td + 0x7d8), (0x110, p['chan_3d']),
+                 (0x114, td), (0x118, 2), (0x11c, td + 0x6c0), (0x120, 1 if p.get('occlusion') else 0), (0x12c, 0xffffff18), (0x130, 0x40000017)):
+        W(o, v)
+    return bytes(c)
+
 TA_CTR = (0x468, 0x51c, 0x54c, 0x550, 0x558)
 TD_CTR = (0x850, 0x888, 0x88c, 0x8a0, 0x8ac)
 
@@ -144,4 +181,15 @@ if __name__ == '__main__' and sys.argv[1] == 'check':
         for name, gen, cap in (('TA', gen_ta(p), ta), ('3D', gen_3d(p), td)):
             d = [o for o in range(0, len(cap), 4) if gen[o:o + 4] != cap[o:o + 4]]
             out.append('%s %d diff%s' % (name, len(d), (' ' + ' '.join('+%x:%x/%x' % (o, R(gen, o), R(cap, o)) for o in d[:8])) if d else ''))
+        # 9.06 scheduler nodes
+        tan, tdn = R(ta, 0x45c), R(td, 0xc)
+        nta = S.read(c, 0, gfxsnap.fw2gpu(tan), 0x100); ntd = S.read(c, 0, gfxsnap.fw2gpu(tdn), 0x140)
+        R2 = lambda b, o: struct.unpack_from('<I', b, o)[0]
+        q = dict(ta=ta_f, td=td_f, pmentry=p['pmentry'], pmhdr=p['pmhdr'], la_ta=R2(nta, 0x10), la_3d=R2(ntd, 0x10),
+                 chan_ta=R2(nta, 0x14), chan_3d=p['chan3d'], id=R(ta, 0x54c), id3d=R(td, 0x888), stamp_fw=p['stamp_fw'],
+                 stamp3d_fw=p['stamp3d_fw'])
+        for name, gen, cap in (('TAn', gen_tanode(dict(q, seq=p['seq'], ctr1c=R2(nta, 0x1c))), nta),
+                               ('3Dn', gen_3dnode(dict(q, seq=p['seq3d'], ctr1c=R2(ntd, 0x2c), occlusion=p['occlusion'])), ntd)):
+            d = [o for o in range(0, len(cap), 4) if gen[o:o + 4] != cap[o:o + 4]]
+            out.append('%s %d%s' % (name, len(d), (' ' + ' '.join('+%x:%x/%x' % (o, R(gen, o), R(cap, o)) for o in d[:6])) if d else ''))
         print('%-28s %4dx%-4d %s' % (c, w, h, ' | '.join(out)))
