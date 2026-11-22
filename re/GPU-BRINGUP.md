@@ -3308,6 +3308,14 @@ demote, with `sample_mask_in` = 1 so the helper state starts false; pass type fa
 `G4PVK_TRI=9` (`if (v_colour.r < 0.3) discard;`): 253 pixels drawn, none with R < 0.3, 259 discarded; all
 graphics, compute (TG/MINMAX/SEL/BRANCH/LOOP/NEST, 3 × 40) and transfer tests unchanged.
 
+### 9.49 Fragment loops (2026-11-22) [C]
+The compute loop (9.44) on the fragment mask half, as in iOS `fs-loop`: outside any if, a push with an immediate
+source (p = 0 < 1: every pixel; iOS opens the loop the same way after its guard compare), `01c8 h 2h 86d0`, the
+body, breaks `p = 0 < cond; 01c8 h 2h a6d7`, the backward jump `0101 …`, `86d2`, the last pop `01c8 h (2h|0x80)
+46d2`. The integer adds needed by loop counters (`iadd32`, `imadd32` with a constant) now use the program's bank
+(`REG()` = bank 1 in fragment programs). `G4PVK_TRI=L` (`for (k < int(b × 8)) s += 0.1`): 512 pixels, all
+exact; all other tests unchanged.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

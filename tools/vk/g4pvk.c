@@ -19,6 +19,7 @@
 #include "texcol_frag.h"
 #include "iff_frag.h"
 #include "disc_frag.h"
+#include "loopf_frag.h"
 
 #define CHECK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { printf("%s -> %d\n", #x, _r); return 1; } } while (0)
 
@@ -192,7 +193,9 @@ int main(void)
 		const int fsif = getenv("G4PVK_TRI")[0] == '8';
 		/* G4PVK_TRI=9: discard where r < 0.3 */
 		const int disc = getenv("G4PVK_TRI")[0] == '9';
-		const int colour = getenv("G4PVK_TRI")[0] == '2' || depth || fsif || disc;
+		/* G4PVK_TRI=L: a fragment loop (g = 0.1 x int(b x 8)) */
+		const int floop = getenv("G4PVK_TRI")[0] == 'L';
+		const int colour = getenv("G4PVK_TRI")[0] == '2' || depth || fsif || disc || floop;
 		/* G4PVK_TRI=3: position scaled and moved by push constants (scale 0.5, offset +0.25 in x) */
 		const int xform = getenv("G4PVK_TRI")[0] == '3';
 		/* G4PVK_TRI=4: a full-target quad sampling a 16 x 16 linear RGBA8 texture (nearest, clamp) */
@@ -240,8 +243,8 @@ int main(void)
 		smi.codeSize = texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
 		smi.pCode = texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
-		smi.codeSize = disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
-		smi.pCode = disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
+		smi.codeSize = floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
+		smi.pCode = floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -457,6 +460,29 @@ int main(void)
 			const uint32_t mid = px[32 * lay.rowPitch / 4 + 32], ring = px[40 * lay.rowPitch / 4 + 32];
 			printf("depth: %u red, %u green, %u blue; centre %08x, (32,40) %08x\n", r, g, b, mid, ring);
 			draw_ok = b == 0 && r > 20 && mid == 0xff0000ff && ring == 0xff00ff00;
+		} else if (floop) {
+			/* every drawn pixel: g = 0.1 x int(b x 8) (b read back in 8 bits: either neighbour count accepted) */
+			unsigned drawn = 0, bad = 0;
+			for (unsigned y = 0; y < 64; y++)
+				for (unsigned x = 0; x < 64; x++) {
+					const uint32_t v = px[y * lay.rowPitch / 4 + x];
+					if (v == px[0])
+						continue;
+					drawn++;
+					const float b = ((v >> 16) & 0xff) / 255.0f, g = ((v >> 8) & 0xff) / 255.0f;
+					int ok = 0;
+					for (int d = -1; d <= 1; d++) {
+						int nn = (int)((b + d / 255.0f) * 8.0f);
+						if (nn < 0)
+							nn = 0;
+						float e = 0.1f * nn;
+						ok |= (e > 1 ? 1 : e) - g < 0.012f && g - (e > 1 ? 1 : e) < 0.012f;
+					}
+					if (!ok && bad++ < 4)
+						printf("pixel (%u,%u) %08x: g %.3f for b %.3f\n", x, y, v, g, b);
+				}
+			draw_ok = drawn > 400 && !bad;
+			printf("fragment loop: %u drawn, %u wrong: %s\n", drawn, bad, draw_ok ? "ok" : "WRONG");
 		} else if (disc) {
 			/* every pixel: R < 0.3 (77) must be the clear colour, others drawn */
 			unsigned kept = 0, bad = 0;
