@@ -3238,6 +3238,20 @@ predicate (9.42: compares set it to their truth), then `46d1` / then-body / `46d
 frame's mask register (programs with an if always start with the frame). Rogue's cndst / cndef / br bookkeeping in
 the prologue / interlogue / epilogue is not encoded. Not yet: nested ifs, loops, fragment / vertex control flow.
 
+### 9.44 Loops (2026-11-22) [C]
+From the corpus (`mem.while`) and `g4psel` (a hand-built bit-count loop, 64-lane groups, exits diverging by lane:
+counts 21 / 22 exact): `21c8 m m 86d0` opens the loop; a compare sets p; `21c8 m m a6d7` **drops the p lanes**
+until the loop ends; `0101 W1 W2` jumps back while any lane is active — byte offset from the jump, W1 = off[7:1] |
+off[8] (bit 0) | 0x100 | off[15:9], W2 = off[23:16] | off[30:24] << 9 (iOS's −0x2c fits two layouts; Mesa's
+−0x144 decided it); `21c8 m m 86d2` closes. Predicated moves (`21f8`) inside the loop are fine. libg4p's frame now
+drops its skip branch when the body is longer than its 255-byte reach.
+pco: a loop's body holds break-ifs whose then-block is only `cndsm`; the encoder emits p = 0 < cond + `a6d7` for
+them, `86d0` / jump / `86d2` around the body (pco's prologue / interlogue / epilogue bookkeeping skipped). Also new:
+right shifts by a register (logical `199a … 04f4`, arithmetic `3199 … 00fc`), logical xnor, s32 and constant-zero
+operands in eq / ne tests. `g4pvkcomp` `LOOP=1` (`while (v != 0 && n < 40) { v >>= 1; n++; }`): **256/256 and
+4096/4096 correct**; all other tests unchanged.
+Not yet: loops / ifs nested in each other, continue, fragment / vertex control flow.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

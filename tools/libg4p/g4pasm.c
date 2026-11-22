@@ -79,8 +79,12 @@ int g4pasm_frame(const struct g4p_prog *body, const struct g4p_prog *stores, uns
 	emit(&w, stores->w, stores->n);
 	size_t pop = w.n;
 	w.w[skip + 1] = 0x0100 | (2 * (pop - skip));
-	if (2 * (pop - skip) > 0xff)
-		return -1;
+	if (2 * (pop - skip) > 0xff) {
+		/* too far for the skip's byte offset: drop the skip (optional, 9.30) */
+		memmove(&w.w[skip], &w.w[skip + 3], 2 * (w.n - skip - 3));
+		w.n -= 3;
+		pop -= 3;
+	}
 	EMIT(&w, 0x21c8, 0x0300 | rr, 0x0180 | 2 * rr, 0x46d2);
 	size_t jmp = w.n, end = ((2 * (jmp + 3) + 63) / 64) * 64;
 	EMIT(&w, 0x0100, 0x0100 | (end - 2 * jmp), 0x0000);

@@ -19,3 +19,4 @@ g4pvkcube
 minmax_comp.h
 sel_comp.h
 branch_comp.h
+loop_comp.h
