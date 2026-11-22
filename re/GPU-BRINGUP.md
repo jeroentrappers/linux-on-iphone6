@@ -2462,3 +2462,21 @@ waiting; module parameter `timer_us`).
 Decision (user): no further iOS capture; the per-pass object's host fields have to come from static analysis.
 Next: find which buffers iOS puts there (candidates from the TA command: +0x030 `0x1_059f_8000` with its repeating
 structure, +0x038/+0x44c `0x1_0093_c000` of size +0x454, +0x470 `0x1_02e4_c000`), then fill the object in C9.
+
+### 8.91 The parameter buffer installs (2026-11-22) [C]
+Kernel side (`0x85125f0`, PM manager reset) **fills the per-context PM header** (the 0x80-byte object the TA command
+names at +0x14): +0x0c = 0x7f, **+0x18 = GPU VA of the free-page stack** (manager +0x28 buffer, `n_blocks × 32 × 4`
+bytes), +0x20 its size, +0x24.. = `{0, ~0, 0, 0}` (`0x…71345b0`), +0x38 = page size (0x1000), **+0x44 = FW address
+of the PB descriptor buffer** (descriptors at +0x80), +0x58 = 1, **+0x5c = max pages `0x300 << 5`**, **+0x60 = `0x100
+<< 5`** (accel vt 0xab0 = 0x40000 = PB min, vt 0xab8 = 0x6000000; +0x1270 = 0x6000000 / 3; manager +0x178 =
+0x100 blocks, +0x180 = 0x300, `AGXParameterBufferMaxSize*` properties). iOS's devctl 12 cookie was **1 = memory
+context 1** (the 7-page context at `0x8_0000_0000`): the free-page stack lives in a GPU context, not a firmware heap.
+C9 (`g4pgfx.py --pb 11 --pmhdr --rec5`): header rebuilt, 11 PB blocks, the free-page stack at `0x8_0002_0000` in the
+C9 address space (slot 2), and the **type-5 ring record `{5, slot 2, PM index 3, FW(header), FW(desc 1), FW(desc 0)}`
+on the TA ring before the TA command** (fw `0x10013014` → `0x1000781c`; devctl 12 needs a current PM context, which
+the empty table at boot does not have). **The firmware installs the PB**: header +0x08 = 3, +0x14 = tail descriptor,
++0x24 = 0x140 pages (10 blocks × 32), +0x28 = 0x13f (stack top), and the free-page stack holds the blocks' page
+numbers (`0x800da0, 0x800da1, …`). (With the stack in the firmware heap instead the install itself halts: it is
+translated through the record's memory context.) The TA still aborts as before: the per-pass entries (+0x80..,
+0xc0 each) stay zero, so the PM registers they feed (vheap table / MLIST / macrotile array, +0x00/+0x08/+0xa0) are 0.
+Next: what fills the per-pass entries.

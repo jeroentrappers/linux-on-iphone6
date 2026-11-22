@@ -19,6 +19,10 @@ ap.add_argument('--relocate', default='0x4330c000:0x5000:0x43a00000,0xc0208000:0
                 help="FROM:LEN:TO,...: rebase words pointing into iOS's list A / list B onto the driver's (FW addresses)")
 ap.add_argument('--pb', type=int, default=0, help='PBALLOC: blocks of parameter buffer + devctl 12 before the pass (8.89)')
 ap.add_argument('--pb-desc', type=lambda x: int(x, 0), default=0xe1c0264104, help="descriptor address (iOS's)")
+ap.add_argument('--pmhdr', action='store_true', help="fill the per-context PM header (TA +0x14 object) as the kext's reset does (8.91)")
+ap.add_argument('--fstack', type=lambda x: int(x, 0), default=0x800020000, help='free-page stack GPU VA: in the memory context the PB is installed for (iOS: context 1 at 0x8_0000_0000)')
+ap.add_argument('--rec5', action='store_true', help='install the PB with a type-5 record on the TA ring before the TA command (fw 0x10013014) instead of devctl 12')
+ap.add_argument('--rec5-va', type=lambda x: int(x, 0), default=0xe1c0618000)
 ap.add_argument('--rootb', type=lambda x: int(x, 0), default=0, help="our root B FW address: relink the channel states' group word (+8) into it")
 a = ap.parse_args()
 S = gfxsnap.Session(a.dir)
@@ -86,6 +90,25 @@ for base, n in ((TA_RING, len(ta)), (TD_RING, len(td))):
         patch(((base + 0x40000000) & 0xffffffff) | 0x40000000, o, start)
     patch(((base + 0x40000000) & 0xffffffff) | 0x40000000, 0x40, end)
     print('ring %x: %d pending from %d' % (base, n, start))
+if a.rec5:
+    # record {5, memory context slot, PM index, FW(PM header), FW(first descriptor), FW(head descriptor)}
+    slot0 = int(a.slots.split(',')[-1])
+    hdr_fw = word(ta_cmd, 0x14)
+    r5 = struct.pack('<6I', 5, slot0, word(ta_cmd, 0x10), hdr_fw,
+                     ((a.pb_desc + 0x84 + 0x40000000) & 0xffffffff) | 0xc0000000,
+                     ((a.pb_desc + 0x40000000) & 0xffffffff) | 0xc0000000)
+    fw[a.rec5_va] = bytearray(r5 + bytes(4096 - len(r5)))
+    base = TA_RING; end = ring_end[base]; start = (end - len(ta)) % 0x144
+    arr = base + 0x60
+    def setent(i, val):
+        va = arr + 4 * (i % 0x144)
+        struct.pack_into('<I', fw[va & ~0xfff], va & 0xfff, val)
+    setent(start, ((a.rec5_va + 0x40000000) & 0xffffffff) | 0xc0000000)
+    for k, e in enumerate(ta):
+        setent(start + 1 + k, e)
+    ring_end[base] = (end + 1) % 0x144
+    patch(((base + 0x40000000) & 0xffffffff) | 0x40000000, 0x40, ring_end[base])
+    print('type-5 record at %x, TA ring now %d..%d' % (a.rec5_va, start, ring_end[base]))
 w2, mem2 = S.view(case, 2)
 user = {vpn << 12: bytearray(mem2.get(ppn, b'\0' * 4096)) for vpn, (ppn, fl) in w2.items()}
 if a.rt:
@@ -102,25 +125,51 @@ def runs(pages):
     return out
 rec(0, b'')	# placeholder removed below
 recs.pop()
+if a.pmhdr:
+    # kext 0x85125f0 (PM manager reset) on the 0x80-byte header the TA command names at +0x14 (8.91)
+    hdr = gfxsnap.fw2gpu(word(ta_cmd, 0x14))
+    pg = fw.setdefault(hdr & ~0xfff, bytearray(4096))
+    o = hdr & 0xfff
+    pg[o:o + 0x80] = bytes(0x80)
+    W = lambda off, v: struct.pack_into('<I', pg, o + off, v & 0xffffffff)
+    W(0x0c, 0x7f)
+    struct.pack_into('<Q', pg, o + 0x18, a.fstack)	# free-page stack (manager +0x28 buffer)
+    W(0x20, 0x6000 * 4)	# its size word [M: bytes for 0x300 blocks x 32 pages]
+    W(0x28, 0xffffffff)	# 16-byte constant {0, ~0, 0, 0} at +0x24
+    W(0x38, 0x1000)		# page size
+    W(0x44, ((a.pb_desc - 0x80) + 0x40000000) & 0xffffffff | 0xc0000000)	# FW (uncached) of the descriptor buffer
+    W(0x58, 1)
+    W(0x5c, 0x300 << 5)	# max pages (96 MiB)
+    W(0x60, 0x100 << 5)	# never-memless max pages (32 MiB)
+    FSTACK = [va for va in range(a.fstack, a.fstack + 0x18000, 0x1000)]
+    if a.pb:	# descriptor buffer header: base +0x40.. = 0, base +0x60 = 1 (cpu [x19+0x78] +0x20)
+        dpg = fw.setdefault(a.pb_desc & ~0xfff, bytearray(4096))
+        struct.pack_into('<I', dpg, ((a.pb_desc - 0x80 + 0x60) & 0xfff), 1)
+    print('PM header at %x, free-page stack %x' % (hdr, a.fstack))
 if a.pb:
     pg = a.pb_desc & ~0xfff
-    assert pg not in fw, 'descriptor page collides with a captured page'
-    fw[pg] = bytearray(4096)
+    fw.setdefault(pg, bytearray(4096))
 for va, data in runs(fw):
     rec(1, struct.pack('<Q', va) + bytes(data))
+if a.pmhdr:
+    for va in FSTACK:
+        assert va not in user, 'free-page stack collides with a captured page'
+        user[va] = bytearray(4096)
 for va, data in runs(user):
     rec(2, struct.pack('<Q', va) + bytes(data))
 for s in (int(x) for x in a.slots.split(',')):
     rec(3, u32(s))
 slot = int(a.slots.split(',')[0])
+if a.pb and a.rec5:	# descriptors before the ring names them (the type-5 record installs them)
+    rec(8, u32(a.pb, 1) + struct.pack('<Q', a.pb_desc))
 
 # device ring entries {type, FW(channel state), channel write index, first, 0}, kick 0x10 after the last
 rec(4, u32(0, 0 if not a.no_3d else 0x10, 0, TA_STATE, ring_end[TA_RING], a.first, 0))
 if not a.no_3d:
     rec(4, u32(1, 0x10, 1, TD_STATE, ring_end[TD_RING], a.first, 0))
-if a.pb:	# the TA registers its PM context (table[TA+0x10] = TA+0x14, fw 0x100132b4), then devctl 12 applies to it
+if a.pb and not a.rec5:	# the TA registers its PM context (table[TA+0x10] = TA+0x14, fw 0x100132b4), then devctl 12 applies to it
     rec(9, b'')
-    rec(8, u32(a.pb, 0) + struct.pack('<Q', a.pb_desc))
+    rec(8, u32(a.pb, 1 if a.rec5 else 0) + struct.pack('<Q', a.pb_desc))
 REGS = [0x130, 0x190, 0x240, 0x248, 0x250, 0x268, 0x2b8, 0x2d8, 0x1240, 0x1248, 0x1250, 0x1260, 0x1400, 0x1408, 0x1410,
         0x6008, 0x6010, 0x6018, 0x6020, 0x6028, 0x6030]
 PM = [0x190, 0x240, 0x248, 0x250, 0x268, 0x2b8, 0x2d8, 0x1240, 0x1248, 0x1250, 0x1260, 0x1400, 0x1408, 0x1410, 0x6020]
@@ -142,6 +191,9 @@ if a.rt:
     rec(6, u32(1, a.rt_len) + struct.pack('<Q', a.rt))
 # the driver's own list A (#1 TA DM, #2 3D DM, #5 lockup/fault state) under ios_layout: 0xe1c3a00000
 rec(6, u32(2, 0x43a0) + struct.pack('<Q', 0xe1c3a00000))
+if a.pmhdr:	# PM header + per-pass entries, free-page stack (after the install)
+    rec(6, u32(0, 0x400) + struct.pack('<Q', gfxsnap.fw2gpu(word(ta_cmd, 0x14))))
+    rec(6, u32(1, 0x200) + struct.pack('<Q', a.fstack))
 img = struct.pack('<4I', 0x47503447, 1, 0, 0) + b''.join(recs)
 open(a.out, 'wb').write(img)
 print('%s: %d records, %d bytes (%d firmware pages, %d user pages)' % (a.out, len(recs), len(img), len(fw), len(user)))
