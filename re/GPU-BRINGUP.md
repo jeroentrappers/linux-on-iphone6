@@ -3340,6 +3340,18 @@ bits): `G4PVK_WRAP=repeat|mirror|clamp` with uv in [-0.5, 1.5]: **4096/4096 each
 4, iOS "clamp to zero") **takes an MMU fault in the app's context and the job is lost** (the GPU recovers): it
 reads a border-colour table whose address we never set; mapped to clamp to edge until that state is found.
 
+### 9.52 OpenGL ES through Zink (2026-11-22) [C]
+A second cross build of the same Mesa tree, `mesa-arm-zink` (`-Dgallium-drivers=zink -Degl=enabled -Dgbm=enabled
+-Dgles2=enabled -Dopengl=true -Dplatforms=`, otherwise as `mesa-arm`), gives libEGL / libGLESv2 / libgbm /
+libgallium; on the phone they sit next to the Vulkan ICD in `/tmp/vk`, run with `MESA_LOADER_DRIVER_OVERRIDE=zink`
+(surfaceless EGL on renderD128). Two blockers on the way: Zink creates **timeline semaphores** (the g4p winsys now
+emulates them on the binary syncobjs, as pvrsrvkm does: the kernel has no timeline syncobjs), and Zink turns on
+**dynamic colour write enables**, which pco emulates with a framebuffer read of the pixel output registers (`mbyp
+r, po0` before any output: not known on the A8): EXT_color_write_enable is no longer exposed on the A8.
+`tools/gl/g4pgl` (GLES 2: 64 × 64 RGBA8 FBO, clear, vertex-coloured triangle, glReadPixels): **`GL_RENDERER zink
+Vulkan 1.2 (PowerVR Rogue GX6250)`, `OpenGL ES 3.1`, 512 pixels drawn, corners `ff140ae1` / `ff14e902` /
+`fff30a02`: correct.** The Vulkan tests are unchanged.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
