@@ -32,6 +32,7 @@ ap.add_argument('--new-rt', type=lambda x: int(x, 0), default=0, help='render in
 ap.add_argument('--verts', default='', help='VA:x,y,z,w,...: our own vertex floats (8.95)')
 ap.add_argument('--poke', default='', help='VA=u32,...: user-memory words to set (8.96: VDM control stream fields)')
 ap.add_argument('--restream', type=lambda x: int(x, 0), default=0, help='8.97: re-emit the pass VDM stream (our encoder) at this VA, its PPP chunks copied next to it, TA +0x0a0 pointed at it')
+ap.add_argument('--viewport', default='', help='x,y,w,h: with --restream, encode the viewport PPP words ourselves (8.98)')
 ap.add_argument('--rootb', type=lambda x: int(x, 0), default=0, help="our root B FW address: relink the channel states' group word (+8) into it")
 a = ap.parse_args()
 S = gfxsnap.Session(a.dir)
@@ -136,6 +137,13 @@ if a.restream:
     def copy_chunk(va, n):	# PPP state chunk -> our page
         global chunk
         data = b''.join(bytes(user[(va + 4 * k) & ~0xfff][((va + 4 * k) & 0xfff):((va + 4 * k) & 0xfff) + 4]) for k in range(n))
+        hdr = struct.unpack_from('<I', data)[0]
+        if a.viewport and hdr & (1 << 11):	# STATE_HEADER pres_viewport: after the region clip (2 words) if present
+            vx, vy, vw, vh = (float(v) for v in a.viewport.split(','))
+            off = 4 + (8 if hdr & (1 << 10) else 0)
+            # per axis: offset, scale (iOS: 32, 32, 32, -32, 0, 1 for 64x64)
+            data = data[:off] + struct.pack('<6f', vx + vw / 2, vw / 2, vy + vh / 2, -vh / 2, 0.0, 1.0) + data[off + 24:]
+            print('viewport encoded: %s' % a.viewport)
         new = chunk; chunk += (4 * n + 15) & ~15
         page = user.setdefault(new & ~0xfff, bytearray(4096)); page[new & 0xfff:(new & 0xfff) + 4 * n] = data
         return new

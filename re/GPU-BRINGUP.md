@@ -2559,3 +2559,5 @@ varying base `0x21c0`), output selects (`0x20000`: `0x04010000`), PPP control + 
 `g4pgfx.py --restream VA` re-emits the pass's stream with our encoder at our own VA (state words from the decode,
 every PPP chunk copied into our page and the PPP_STATE words re-encoded for the new addresses) and points TA +0x0a0
 there: **`B-tri` renders 4096/4096 pixels equal to iOS**. Control-stream generation works on the A8.
+**Our own PPP state**: `--viewport 0,0,32,64` encodes the viewport words (per axis offset then scale) → the triangle is
+drawn into the left half (256 px instead of 512), the rest clear.
