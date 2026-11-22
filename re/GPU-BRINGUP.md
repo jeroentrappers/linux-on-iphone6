@@ -1861,3 +1861,16 @@ into r0) and the iOS loader (second DOUTD now 3 dwords: `0x90004003`). `g4pjob.p
   is unknown — and block 5 (CDM fence) never gets its acknowledgement.
 Next: the content of iOS's block-3 data (AGXMetalA8: who fills the 12 dwords at GPU VA `0x1_0000_0000`; or find the
 buffer in the iOS capture by its CPU mapping), then the tail; ALU ops in g4pasm from the corpus.
+
+### 8.54 Offline: where iOS's per-dispatch tail comes from (2026-11-22) [C]/[M]
+AGXMetalA8 dispatch emitter (`0x1a170afd0`) calls the 8.43 block writer (`0x1a16ed908`, loader + kick) and then
+**`0x1a16eddd4`**, which reserves `0x54` bytes (3 × 7 words; overflow chains with a `0x40000000 | addr` link) and
+copies three **precomputed** records from objects at `[encoder]+56` (+100: block 3), `+48` (+76: block 4) and
+`+40` (+24: block 5) — iOS's `encodeBarrier` equivalent (as AGXMetalA10's, OrchardLinux/gpu a10/COMPUTE.md). So
+blocks 3–5 belong to internal pipelines built once per device; block 3's DOUTD source (GPU VA `0x1_0000_0000`, 12
+dwords) is that pipeline's buffer binding. Its USC (`0x1300`, 1234 bytes) is large enough to be the `agc.fence`
+variant with `texture2d()` (8.48): the 12 dwords are most likely {scratch pointer, image words, sampler words} [M].
+Our replay (pointer + zeros) faults reading VA 0 — consistent with a sample through a zero image descriptor [G].
+Open for the tail: iOS's 12 words (an iOS read of that buffer: find its CPU mapping via the internal pipeline's
+binding object) or a valid image/sampler descriptor (R7); and why block 5 (CDM fence) never gets its
+acknowledgement after a correct dispatch (`wb-tail5`, with and without `mcu_fence_va`).
