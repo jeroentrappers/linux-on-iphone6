@@ -2541,5 +2541,10 @@ case's `0x6e000900` = TRI_STRIP, `0xc0000000` = STREAM_TERMINATE. Experiments (`
 - full-screen triangle (−1,−1), (3,−1), (−1,3) with count 3 → **4096/4096 pixels red**;
 - count 3 → 6 with six vertices (a quad): only one of the four tiles is processed (1024 clear, the rest
   untouched): changing the count alone leaves other per-draw state (the VDM state / vertex output sizes) behind.
-So Mesa's control-stream definitions apply to the A8 as they are; generating streams is a matter of the per-draw
-state words.
+So Mesa's control-stream definitions apply to the A8; generating streams is a matter of the per-draw state words.
+`tools/gpuios/vdmdec.py` decodes a whole pass. One 6XT difference: a VDM_STATE header with vs_other carries three
+words (PDS code address, vs_output_size, STATE5 sizes) and vs_data one (PDS data address). `B-tri`: VDM_STATE (VS
+PDS code `0x2400`, output size 4, unified 2, temps 1, data 2), PPP_STATE ×1, VDM_STATE (VS PDS data `0x14060`),
+PPP_STATE ×7 (4/6/2/2/6/9/3/2/4 words at `0x1_002a_00xx`, `0x1_0040_c000`, `0x1_0002_40a0`), **INDEX_LIST TRI_LIST 3**,
+then a PDS_STATE (data `0x1340`, code `0x1240`), a second vertex program (`0x12c0`) with PPP state and a TRI_STRIP of
+4 (a full-target quad, iOS's own), TERMINATE.
