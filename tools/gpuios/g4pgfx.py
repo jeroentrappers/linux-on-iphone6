@@ -36,6 +36,9 @@ ap.add_argument('--viewport', default='', help='x,y,w,h: with --restream, encode
 ap.add_argument('--keep', default='', help='VA:LEN,...: map only these captured context-2 ranges (plus our own pages): what a pass needs (9.00)')
 ap.add_argument('--zero', default='', help='VA:LEN,...: replace these captured ranges by zero pages of ours (9.00)')
 ap.add_argument('--fwkeep', default='', help='VA:LEN,...: only these captured firmware-heap ranges (9.01)')
+ap.add_argument('--gen-fw', action='store_true', help='9.07: the pass\'s firmware objects generated (g4prender) into fresh pages; with --fwkeep, the only captured ones are those named')
+ap.add_argument('--fwset', default='', help='FWVA=u32,...: words in fresh generated firmware pages (with --gen-fw)')
+ap.add_argument('--gen-state', default='', help="with --gen-fw: 'full' / 'min' generated channel states, ring control and wait record (9.07)")
 ap.add_argument('--rootb', type=lambda x: int(x, 0), default=0, help="our root B FW address: relink the channel states' group word (+8) into it")
 a = ap.parse_args()
 S = gfxsnap.Session(a.dir)
@@ -228,13 +231,77 @@ if a.pmhdr:
 if a.pb:
     pg = a.pb_desc & ~0xfff
     fw.setdefault(pg, bytearray(4096))
+own = {}
+if a.gen_fw:
+    import g4prender as G
+    def fwread(f, n):
+        va = gfxsnap.fw2gpu(f)
+        return b''.join(bytes(fw[(va + o) & ~0xfff][((va + o) & 0xfff):((va + o) & 0xfff) + 4]) for o in range(0, n, 4))
+    def put(f, data):
+        va = gfxsnap.fw2gpu(f) if f < 0xe100000000 else f
+        for o in range(0, len(data), 4):
+            pg = own.setdefault((va + o) & ~0xfff, bytearray(4096))
+            pg[(va + o) & 0xfff:((va + o) & 0xfff) + 4] = data[o:o + 4]
+    R = lambda b, o: struct.unpack_from('<I', b, o)[0]
+    tab = fwread(ta_cmd, 0x580); tdb = fwread(td_cmd, 0x8c0)
+    h = (R(tdb, 0x120) & 0xffffff) + 1; w = (R(tdb, 0x124) & 0xffffff) + 1
+    P = G.params_from_capture(tab, tdb, w, h)
+    tan, tdn = R(tab, 0x45c), R(tdb, 0xc)
+    nta = fwread(tan, 0x100); ntd = fwread(tdn, 0x140)
+    q = dict(ta=ta_cmd, td=td_cmd, pmentry=P['pmentry'], pmhdr=P['pmhdr'], la_ta=R(nta, 0x10), la_3d=R(ntd, 0x10),
+             chan_ta=R(nta, 0x14), chan_3d=P['chan3d'], id=R(tab, 0x54c), id3d=R(tdb, 0x888), stamp_fw=P['stamp_fw'],
+             stamp3d_fw=P['stamp3d_fw'])
+    put(ta_cmd, G.gen_ta(P)); put(td_cmd, G.gen_3d(P))
+    put(tan, G.gen_tanode(dict(q, seq=P['seq'], ctr1c=R(nta, 0x1c))))
+    put(tdn, G.gen_3dnode(dict(q, seq=P['seq3d'], ctr1c=R(ntd, 0x2c), occlusion=P['occlusion'])))
+    for f in td:	# the 3D ring's other entries: the type-4 wait
+        if f != td_cmd:
+            put(f, fwread(f, 0x10))
+    for base, ents in ((TA_RING, ta), (TD_RING, td)):	# ring control (0x60) and the pending array entries
+        put(base, bytes(fwread(((base + 0x40000000) & 0xffffffff) | 0x40000000, 0x60)))
+        end = ring_end[base]
+        for i in range(1 + len(ents) + 2):
+            e = base + 0x60 + 4 * ((end - i) % 0x144)
+            put(e, fw[e & ~0xfff][e & 0xfff:(e & 0xfff) + 4])
+    for st in (TA_STATE, TD_STATE):
+        put(st, fwread(st, 0x80))
+    if a.gen_state:
+        for f in td:	# wait {4, TA stamp, value, 3D id}
+            if f != td_cmd:
+                put(f, struct.pack('<4I', 4, P['stamp_fw'], P['seq'], R(tdb, 0x888)))
+        for base, st in ((TA_RING, TA_STATE), (TD_RING, TD_STATE)):
+            old = fwread(((base + 0x40000000) & 0xffffffff) | 0x40000000, 0x60)
+            start, end = R(old, 0), R(old, 0x40)
+            ctl = bytearray(0x60)
+            for o in (0x00, 0x10, 0x20, 0x30):
+                struct.pack_into('<I', ctl, o, start)
+            struct.pack_into('<I', ctl, 0x40, end); struct.pack_into('<I', ctl, 0x50, 0x144)
+            put(base, bytes(ctl))
+            fctl = ((base + 0x40000000) & 0xffffffff) | 0x40000000
+            stw = bytearray(0x80); old_st = fwread(st, 0x80)
+            for o, v in ((0x00, fctl), (0x04, fctl + 0x60), (0x18, 0xffffffff)):
+                struct.pack_into('<I', stw, o, v)
+            if a.gen_state == 'full':
+                for o, v in ((0x08, R(old_st, 0x08)), (0x0c, 2), (0x10, 0xff), (0x14, 0x3d), (0x2c, R(old_st, 0x2c)),
+                             (0x34, R(old_st, 0x34)), (0x4c, 0x21), (0x54, 0x180)):
+                    struct.pack_into('<I', stw, o, v)
+            put(st, bytes(stw))
+            print('generated %s state %08x: ring %08x, %d..%d' % (a.gen_state, st, fctl, start, end))
+    if a.pmhdr:
+        put(hdr, fwread(word(ta_cmd, 0x14), 0x80 + 0xc0 * a.pm_entries))
+    put(0xe1c3314000, bytes(4096))	# stamps
+    for kv in (x for x in a.fwset.split(',') if x):
+        fva, fv = (int(v, 0) for v in kv.split('='))
+        put(fva, struct.pack('<I', fv))
+    print('--gen-fw: %d generated firmware pages' % len(own))
 if a.fwkeep:
     fk = [tuple(int(v, 0) for v in r.split(':')) for r in a.fwkeep.split(',')]
     fcap = set(vpn << 12 for vpn in w0)
     n0 = len(fw)
     fw = {va: d for va, d in fw.items() if va not in fcap or any(b <= va < b + n for b, n in fk)
-          or (a.pmhdr and va in (hdr & ~0xfff, (hdr + 0x80 + 0xc0 * a.pm_entries) & ~0xfff))}
+          or (not a.gen_fw and a.pmhdr and va in (hdr & ~0xfff, (hdr + 0x80 + 0xc0 * a.pm_entries) & ~0xfff))}
     print('--fwkeep: %d of %d firmware pages' % (len(fw), n0))
+fw.update(own)
 for va, data in runs(fw):
     rec(1, struct.pack('<Q', va) + bytes(data))
 if a.pmhdr:

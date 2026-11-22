@@ -2686,3 +2686,18 @@ the blit's other layout):
   0x4000 0x4000 0x138204 0x4000 0x104000a 8 8 0x18`), id (= 3D +0x888), the 3D stamp and its value, +0x120 = 1 with
   an occlusion query.
 TA +0x45c and 3D +0x00c name the nodes. So every firmware object of a pass is now generated from parameters.
+
+### 9.07 The pass runs on generated firmware objects only (2026-11-22) [C]
+`g4pgfx.py --gen-fw --gen-state min --fwkeep <nothing of the pass>`: the TA and 3D commands (`gen_ta` / `gen_3d`),
+both scheduler nodes, the wait record `{4, TA stamp, value, 3D id}`, both channel states and ring controls, the PM
+header with 36 entries and the stamps are written into 13 fresh pages; **no captured firmware page** is mapped (the
+rest of the heaps is the driver's own). `B-tri` renders pixel-exact.
+- Channel state as the CL one (8.63): only +0x00 ring control, +0x04 ring array, +0x18 = ~0 (the group word, list A
+  pointers and +0x0c..+0x54 of iOS's states are not needed). Ring control: read indices +0x00..+0x30 = start, write
+  index +0x40, size +0x50 = 0x144, array of cached FW command addresses from +0x60.
+- The uncached stamp block `0xc025c000` (TA +0x534, 3D +0x870) only has to be mapped; zero is fine.
+- The 9.06 search over-counted: the file server of the phone runs died after its 20th test, every later test
+  failed for that reason.
+So the kernel's render path needs: two CL-like channels with their rings, a command pool (TA 0x580 + 3D 0x8c0),
+the nodes (0x100 / 0x140), the PM header with 36 entries and the PM buffers, a stamp page, and an uncached page for
+the +0x534 / +0x870 words.
