@@ -39,6 +39,11 @@ ap.add_argument('--fwkeep', default='', help='VA:LEN,...: only these captured fi
 ap.add_argument('--gen-fw', action='store_true', help='9.07: the pass\'s firmware objects generated (g4prender) into fresh pages; with --fwkeep, the only captured ones are those named')
 ap.add_argument('--fwset', default='', help='FWVA=u32,...: words in fresh generated firmware pages (with --gen-fw)')
 ap.add_argument('--gen-state', default='', help="with --gen-fw: 'full' / 'min' generated channel states, ring control and wait record (9.07)")
+ap.add_argument('--gen-user', action='store_true', help='9.10: every user page generated (g4ppass.build), none captured; use --rt, not --new-rt')
+ap.add_argument('--gen-colour', default='1,0,0,1'); ap.add_argument('--gen-clear', default='0.25,0.5,0.75,1')
+ap.add_argument('--gen-verts', default='', help='x,y,z,w;... (default: the corpus triangle)')
+ap.add_argument('--gen-ios', default='', help='with --gen-parts stream: stream pieces kept at iOS objects (g4ppass ios=)')
+ap.add_argument('--gen-parts', default='', help='9.10 bisect: generated user memory next to the captured one; these command fields use it: stream,scratch,bg,eot,tb')
 ap.add_argument('--rootb', type=lambda x: int(x, 0), default=0, help="our root B FW address: relink the channel states' group word (+8) into it")
 a = ap.parse_args()
 S = gfxsnap.Session(a.dir)
@@ -127,6 +132,23 @@ if a.rec5:
     print('type-5 record at %x, TA ring now %d..%d' % (a.rec5_va, start, ring_end[base]))
 w2, mem2 = S.view(case, 2)
 user = {vpn << 12: bytearray(mem2.get(ppn, b'\0' * 4096)) for vpn, (ppn, fl) in w2.items()}
+UP = None
+if a.gen_user:
+    import g4ppass
+    kw = dict(colour=[float(v) for v in a.gen_colour.split(',')], clear=[float(v) for v in a.gen_clear.split(',')],
+              rt=a.rt or 0x109000000)
+    if a.gen_verts:
+        kw['verts'] = [tuple(float(x) for x in v.split(',')) for v in a.gen_verts.split(';')]
+    user, UP = g4ppass.build(**kw)
+    w2 = {}	# nothing captured is mapped in the user space
+    print('--gen-user: %d generated user pages' % len(user))
+elif a.gen_parts:
+    import g4ppass
+    gp, UPP = g4ppass.build(code=0x300010000, data=0x10c000000, scratch=0x10d000000, rt=a.rt or 0x109000000,
+                            ios=[x for x in a.gen_ios.split(',') if x],
+                            colour=[float(v) for v in a.gen_colour.split(',')], clear=[float(v) for v in a.gen_clear.split(',')])
+    assert not set(gp) & set(user)
+    user.update(gp)
 if a.verts:
     vva, vs = a.verts.split(':')
     vva = int(vva, 0); fl = [float(v) for v in vs.split(',')]
@@ -246,6 +268,23 @@ if a.gen_fw:
     tab = fwread(ta_cmd, 0x580); tdb = fwread(td_cmd, 0x8c0)
     h = (R(tdb, 0x120) & 0xffffff) + 1; w = (R(tdb, 0x124) & 0xffffff) + 1
     P = G.params_from_capture(tab, tdb, w, h)
+    if UP:	# the pass's user-side parameters are ours (9.10)
+        P.update(UP); P.update(pbe=(0x60a00000, 0x2000001), zls=None, occlusion=0, more_rts=[])
+        P['tb'] = dict(UP['tb'])
+    if a.gen_parts:
+        sel = a.gen_parts.split(',')
+        for part, keys in (('stream', ('stream',)), ('scratch', ('tilebuf', 'scr38', 'scr50', 'scr58', 'scr470', 'scr68', 'scr70')),
+                           ('bg', ('bg',)), ('eot', ('eot',)), ('tb', ('tb',))):
+            if part in sel:
+                for k in keys:
+                    P[k] = UPP[k]
+        if 'bgdata' in sel:
+            P['bg'] = (UPP['bg'][0], P['bg'][1])
+        if 'bgcode' in sel:
+            P['bg'] = (P['bg'][0], UPP['bg'][1])
+        if 'tb-no40' in sel:	# our T0 / T30, iOS's T40
+            P['tb'] = {o: v for o, v in UPP['tb'].items() if o not in (0x3c0, 0x670, 0x684)}
+        print('--gen-parts:', sel)
     tan, tdn = R(tab, 0x45c), R(tdb, 0xc)
     nta = fwread(tan, 0x100); ntd = fwread(tdn, 0x140)
     q = dict(ta=ta_cmd, td=td_cmd, pmentry=P['pmentry'], pmhdr=P['pmhdr'], la_ta=R(nta, 0x10), la_3d=R(ntd, 0x10),

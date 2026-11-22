@@ -38,6 +38,8 @@ def gen_ta(p):
     W(0x534, p['stamp_cfw']); W(0x538, p['stamp_fw']); W(0x53c, p['seq']); W(0x540, 0xf)
     for o, v in p.get('ctr', {}).items():
         W(o, v)
+    for o, v in p.get('ta_over', {}).items():	# 9.10: the TA's own PDS programs (+0x068..+0x090)
+        W(o, v)
     return bytes(c)
 
 def gen_3d(p):

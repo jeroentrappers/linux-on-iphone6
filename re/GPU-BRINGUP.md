@@ -2713,3 +2713,27 @@ the +0x534 / +0x870 words.
 - **End of tile = the emit alone** (`g4pasm.EOT_STORE`): replacing iOS's 52-halfword program by it gives the same
   pixel-exact image (its prefix is a pixel fetch, needed for the load action).
 So all USC programs of a pass are ours: vertex (8.99), fragment, background, end of tile.
+
+### 9.10 A render pass from generated memory only (2026-11-22) [C]
+`tools/gpuios/g4ppass.py` builds every user-side object of a pass from parameters; `g4pgfx.py --gen-user --gen-fw
+--gen-state min` maps no captured page at all (user or firmware). **`B-tri` geometry renders pixel-exact** (512 red
+on 3584 clear) into our own target. What a pass consists of, all now generated:
+- USC (ours, 8.99 / 9.08): vertex, fragment, background, end of tile, and two empty task programs (jump to the end
+  word / instruction: `… 8000`, `… 015e a000`) plus a one-instruction one (`011e 7000`, T40 below).
+- **A "USC task block" is a small PDS program, not plain data**: `{USC offset, 0x10}`, its code `f4000002` at
+  +0x20, `0xc0` (or `0x1c0`) at +0x40. The PPP fragment pointer, 3D +0x0b0 / +0x5c0 (background) and +0x5f0
+  (end of tile) name such blocks; with only the first two words the 3D hangs.
+- `f4…` is DOUTD with end (8.49), not DOUTU. Programs and their data segments (3D): end of tile code (+0x5f4,
+  three DMAs) with data T0 (+0x600: PBE page +0x00 / +0x10 / +0x20); background code (+0x0b4 / +0x5c4, one DMA)
+  with T30 (+0x0c0 / +0x5d0: the clear colour); a target program (code +0x3bc / +0x674 / +0x688 `f0020000 f4000202`)
+  with T40 (+0x3c0 / +0x670 / +0x684: PBE +0x48 = **the target VA**, then the task block of `011e 7000`); a halt
+  block (+0x3d4). The fragment PDS (PPP pointer 3) gets a uniform table (T60).
+- **The TA runs two PDS programs of its own**, named by the "constant" TA words +0x060..+0x090 (`0x22000802 0x14005
+  code data code+0x10`, `0x20800802 0x14021 code data code+0x10 task`): three DOUTs from a zero data block and a
+  task block for an empty program. Without them in the code heap the TA halts in the firmware's lockup handler.
+- **The VDM stream must end with PPP terminate state** (ppp.xml STATE_TERMINATE0/1: header `0x02000000`, clip
+  right / top / bottom in tiles, `(tx − 1) << 18 | (ty − 1)`, then left / render target 0) before STREAM_TERMINATE;
+  iOS's second draw carried it.
+- PDS / USC offsets well above iOS's (0x80000, 0x100000 from the code base) worked once the blocks were right.
+Bisected with `--gen-parts` (generated objects next to the captured ones, command fields switched group by group)
+and `--gen-ios` (stream pieces back at iOS's objects).
