@@ -84,6 +84,24 @@ int main(int argc, char **argv)
 		}
 		return 0;
 	}
+	if (argc > 1 && !strcmp(argv[1], "linear")) {
+		/* a linear texture with the linear image words; argv[2]: image word 0 override */
+		struct g4p_prog fs = { .n = 0 };
+		g4pasm_pixel_tex2d(&fs);
+		struct g4pr_pass p = { .w = 64, .h = 64, .verts = v, .nverts = 6, .clear = { 0, 0, 0, 1 },
+				       .tex = texels, .tex_w = 16, .tex_h = 16, .uvs = uv, .tex_linear = 1 };
+		uint32_t status = 0, us = 0;
+		if ((r = g4pr_build(&d, &p)) || (r = g4pr_submit(&d, &p, &status, &us)))
+			return 2;
+		unsigned ok = 0;
+		for (unsigned y = 0; y < 64; y++)
+			for (unsigned xx = 0; xx < 64; xx++)
+				ok += g4pr_pixel(&p, xx, y) == (0xff000000 | (16 * (xx / 4)) << 16 | (16 * (15 - y / 4)) << 8 | 0x80);
+		printf("linear texture: status %u, %u/4096 correct, (32,32) %08x (5,60) %08x\n", status, ok,
+		       g4pr_pixel(&p, 32, 32), g4pr_pixel(&p, 5, 60));
+		g4pr_free(&d, &p);
+		return 0;
+	}
 	if (argc > 1 && !strcmp(argv[1], "shraw")) {
 		/* raw readout: the fragment program stores shared register k to o[k] (index field k << 2, k < 32) */
 		static uint32_t tb[16 * 16];
@@ -133,13 +151,32 @@ int main(int argc, char **argv)
 				sw[wi - 1] = (sw[wi - 1] & 0x00ff) | b << 8;
 			else
 				sw[wi - 1] = (sw[wi - 1] & 0xff00) | b;
-			uint16_t w[] = { 0x1118, 0x8100, 0x0004, 0x004d, 0x591a, sw[0], sw[1], sw[2], sw[3], sw[4], 0x004d,
-					 0x211c, 0x0900, 0x8200, 0x8000 };
+			const uint16_t w0 = getenv("W0") ? (uint16_t)strtol(getenv("W0"), NULL, 0) : 0x591a;
+			/* PRE / POST: hex halfwords before the sample / before the emit; S: the five sample words */
+			if (getenv("S"))
+				sscanf(getenv("S"), "%hx %hx %hx %hx %hx", &sw[0], &sw[1], &sw[2], &sw[3], &sw[4]);
+			uint16_t w[] = { 0x1118, 0x8100, 0x0004, 0x004d };
 			memcpy(fs.w, w, sizeof(w));
-			fs.n = sizeof(w) / 2;
+			fs.n = 4;
+			for (const char *q = getenv("PRE"); q && *q;) {
+				char *e;
+				fs.w[fs.n++] = strtol(q, &e, 16);
+				q = *e ? e + 1 : e;
+			}
+			uint16_t w2[] = { w0, sw[0], sw[1], sw[2], sw[3], sw[4], 0x004d, 0x044d };
+			memcpy(fs.w + fs.n, w2, sizeof(w2));
+			fs.n += 8;
+			for (const char *q = getenv("POST"); q && *q;) {
+				char *e;
+				fs.w[fs.n++] = strtol(q, &e, 16);
+				q = *e ? e + 1 : e;
+			}
+			uint16_t w3[] = { 0x211c, 0x0900, 0x8200, 0x8000 };
+			memcpy(fs.w + fs.n, w3, sizeof(w3));
+			fs.n += 4;
 			struct g4pr_pass p = { .w = 64, .h = 64, .verts = v, .nverts = 6, .clear = { 0, 0, 0, 1 },
 					       .tex = texels, .tex2 = tb, .tex_w = 16, .tex_h = 16, .uvs = uv,
-					       .fs_prog = &fs, .tex_sizeinfo2 = 0x01000000 };
+					       .fs_prog = &fs, .tex_sizeinfo2 = 0x01000000, .tex2_packed = getenv("PACKED") != NULL };
 			uint32_t status = 0, us = 0;
 			if ((r = g4pr_build(&d, &p)) || (r = g4pr_submit(&d, &p, &status, &us))) {
 				printf("W%u %04x: build/submit %d\n", wi, sw[wi - 1], r);
@@ -153,7 +190,7 @@ int main(int argc, char **argv)
 					na += got == (0xff000000 | (16 * tx) << 16 | (16 * ty) << 8 | 0x80);
 					nb += got == (0xff000000 | (255 - 16 * tx) << 16 | (255 - 16 * ty) << 8 | 0x20);
 				}
-			printf("W%u %04x: status %u, A %4u, B %4u, (32,32) %08x\n", wi, sw[wi - 1], status, na, nb,
+			printf("W0 %04x W%u %04x: status %u, A %4u, B %4u, (32,32) %08x\n", w0, wi, sw[wi - 1], status, na, nb,
 			       g4pr_pixel(&p, 32, 32));
 			g4pr_free(&d, &p);
 			if (status) {

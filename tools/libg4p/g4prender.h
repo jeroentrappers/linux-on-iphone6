@@ -37,6 +37,8 @@ struct g4pr_pass {
 	uint32_t tex_sizeinfo2;		/* PPP fragment PDS SIZEINFO2 (0x00800000) */
 	/* 9.32: a second texture (same size), its image + sampler state DMA'd to shared 8..15 (needs SIZEINFO2 2) */
 	const uint32_t *tex2;
+	int tex2_packed;		/* iOS's layout (9.33): images at shared 0 / 4, one sampler at 8 */
+	int tex_linear;			/* 9.32: linear texels (pitch tex_w * 4) and the linear image words */
 	/* filled by g4pr_build */
 	struct g4p_buf code, data, scratch, rt, zbuf, texbuf;
 	uint32_t ta[0x580 / 4], td[0x8c0 / 4];

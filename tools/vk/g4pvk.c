@@ -13,6 +13,8 @@
 #include "col_vert.h"
 #include "col_frag.h"
 #include "xf_vert.h"
+#include "tex_vert.h"
+#include "tex_frag.h"
 
 #define CHECK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { printf("%s -> %d\n", #x, _r); return 1; } } while (0)
 
@@ -155,9 +157,15 @@ int main(void)
 		const int colour = getenv("G4PVK_TRI")[0] == '2';
 		/* G4PVK_TRI=3: position scaled and moved by push constants (scale 0.5, offset +0.25 in x) */
 		const int xform = getenv("G4PVK_TRI")[0] == '3';
-		static const float verts[3][8] = { { -0.5f, -0.5f, 0, 1, 1, 0, 0, 1 }, { 0.5f, -0.5f, 0, 1, 0, 1, 0, 1 },
-						   { 0, 0.5f, 0, 1, 0, 0, 1, 1 } };
-		VkBufferCreateInfo vbi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sizeof(verts),
+		/* G4PVK_TRI=4: a full-target quad sampling a 16 x 16 linear RGBA8 texture (nearest, clamp) */
+		const int textured = getenv("G4PVK_TRI")[0] == '4';
+		static const float tverts[6][8] = { { -1, -1, 0, 1, 0, 0, 0, 0 }, { 1, -1, 0, 1, 1, 0, 0, 0 }, { -1, 1, 0, 1, 0, 1, 0, 0 },
+						    { 1, -1, 0, 1, 1, 0, 0, 0 }, { 1, 1, 0, 1, 1, 1, 0, 0 }, { -1, 1, 0, 1, 0, 1, 0, 0 } };
+		static const float tri[3][8] = { { -0.5f, -0.5f, 0, 1, 1, 0, 0, 1 }, { 0.5f, -0.5f, 0, 1, 0, 1, 0, 1 },
+						 { 0, 0.5f, 0, 1, 0, 0, 1, 1 } };
+		const float (*verts)[8] = textured ? tverts : tri;
+		const size_t vsize = textured ? sizeof(tverts) : sizeof(tri);
+		VkBufferCreateInfo vbi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = vsize,
 					   .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT };
 		VkBuffer vbuf;
 		CHECK(vkCreateBuffer(dev, &vbi, NULL, &vbuf));
@@ -170,15 +178,15 @@ int main(void)
 		CHECK(vkBindBufferMemory(dev, vbuf, vmem, 0));
 		void *vm;
 		CHECK(vkMapMemory(dev, vmem, 0, VK_WHOLE_SIZE, 0, &vm));
-		memcpy(vm, verts, sizeof(verts));
+		memcpy(vm, verts, vsize);
 		vkUnmapMemory(dev, vmem);
 		VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 		VkShaderModule vsm, fsm;
-		smi.codeSize = colour ? sizeof(col_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
-		smi.pCode = colour ? col_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
+		smi.codeSize = textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
+		smi.pCode = textured ? tex_vert_spv : colour ? col_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
-		smi.codeSize = colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
-		smi.pCode = colour ? col_frag_spv : tri_frag_spv;
+		smi.codeSize = textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
+		smi.pCode = textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -190,7 +198,7 @@ int main(void)
 							     { 1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16 } };
 		VkPipelineVertexInputStateCreateInfo vis = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
 			.vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &vbd,
-			.vertexAttributeDescriptionCount = colour ? 2 : 1, .pVertexAttributeDescriptions = vad };
+			.vertexAttributeDescriptionCount = colour || textured ? 2 : 1, .pVertexAttributeDescriptions = vad };
 		VkPipelineInputAssemblyStateCreateInfo ias = { .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
 			.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
 		VkViewport vpt = { 0, 0, 64, 64, 0, 1 };
@@ -206,8 +214,63 @@ int main(void)
 		VkPipelineColorBlendStateCreateInfo cbs = { .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
 			.attachmentCount = 1, .pAttachments = &cba };
 		VkPushConstantRange pcr = { VK_SHADER_STAGE_VERTEX_BIT, 0, 16 };
+		/* the texture: linear, host visible, written by the CPU; a combined image sampler at set 0 binding 0 */
+		VkDescriptorSetLayout dsl = VK_NULL_HANDLE;
+		VkDescriptorSet ds = VK_NULL_HANDLE;
+		VkImage timg = VK_NULL_HANDLE;
+		if (textured) {
+			VkImageCreateInfo ti = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+						 .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { 16, 16, 1 }, .mipLevels = 1,
+						 .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_LINEAR,
+						 .usage = VK_IMAGE_USAGE_SAMPLED_BIT, .initialLayout = VK_IMAGE_LAYOUT_PREINITIALIZED };
+			CHECK(vkCreateImage(dev, &ti, NULL, &timg));
+			VkMemoryRequirements tmr;
+			vkGetImageMemoryRequirements(dev, timg, &tmr);
+			VkMemoryAllocateInfo tai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = tmr.size,
+						     .memoryTypeIndex = type };
+			VkDeviceMemory tmem;
+			CHECK(vkAllocateMemory(dev, &tai, NULL, &tmem));
+			CHECK(vkBindImageMemory(dev, timg, tmem, 0));
+			VkSubresourceLayout tl;
+			vkGetImageSubresourceLayout(dev, timg, &isr, &tl);
+			uint8_t *tm;
+			CHECK(vkMapMemory(dev, tmem, 0, VK_WHOLE_SIZE, 0, (void **)&tm));
+			for (unsigned y = 0; y < 16; y++)
+				for (unsigned x = 0; x < 16; x++)
+					((uint32_t *)(tm + tl.offset + y * tl.rowPitch))[x] = 0xff800000 | (16 * y) << 8 | 16 * x;
+			printf("texture: row pitch %llu\n", (unsigned long long)tl.rowPitch);
+			VkImageViewCreateInfo tvi = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = timg,
+						      .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = ti.format,
+						      .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
+			VkImageView tview;
+			CHECK(vkCreateImageView(dev, &tvi, NULL, &tview));
+			VkSamplerCreateInfo sci = { .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_NEAREST,
+						    .minFilter = VK_FILTER_NEAREST, .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+						    .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+						    .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .maxLod = 0 };
+			VkSampler smp;
+			CHECK(vkCreateSampler(dev, &sci, NULL, &smp));
+			VkDescriptorSetLayoutBinding lb = { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT };
+			VkDescriptorSetLayoutCreateInfo dli = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+								.bindingCount = 1, .pBindings = &lb };
+			CHECK(vkCreateDescriptorSetLayout(dev, &dli, NULL, &dsl));
+			VkDescriptorPoolSize dps = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1 };
+			VkDescriptorPoolCreateInfo dpi = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1,
+							   .poolSizeCount = 1, .pPoolSizes = &dps };
+			VkDescriptorPool dp;
+			CHECK(vkCreateDescriptorPool(dev, &dpi, NULL, &dp));
+			VkDescriptorSetAllocateInfo dai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+							    .descriptorPool = dp, .descriptorSetCount = 1, .pSetLayouts = &dsl };
+			CHECK(vkAllocateDescriptorSets(dev, &dai, &ds));
+			VkDescriptorImageInfo dii = { smp, tview, VK_IMAGE_LAYOUT_GENERAL };
+			VkWriteDescriptorSet w = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0,
+						   .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+						   .pImageInfo = &dii };
+			vkUpdateDescriptorSets(dev, 1, &w, 0, NULL);
+		}
 		VkPipelineLayoutCreateInfo pli = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-						   .pushConstantRangeCount = xform, .pPushConstantRanges = &pcr };
+						   .pushConstantRangeCount = xform, .pPushConstantRanges = &pcr,
+						   .setLayoutCount = textured, .pSetLayouts = &dsl };
 		VkPipelineLayout pl;
 		CHECK(vkCreatePipelineLayout(dev, &pli, NULL, &pl));
 		VkGraphicsPipelineCreateInfo gpi = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2,
@@ -228,7 +291,9 @@ int main(void)
 			static const float pcv[4] = { 0.5f, 0.5f, 0.25f, 0 };
 			vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pcv), pcv);
 		}
-		vkCmdDraw(cb, 3, 1, 0, 0);
+		if (textured)
+			vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &ds, 0, NULL);
+		vkCmdDraw(cb, textured ? 6 : 3, 1, 0, 0);
 		vkCmdEndRenderPass(cb);
 		CHECK(vkEndCommandBuffer(cb));
 		CHECK(vkQueueSubmit(q, 1, &si, VK_NULL_HANDLE));
@@ -258,6 +323,19 @@ int main(void)
 			const double cx = green ? (double)sx / green : 0;
 			printf("transformed: centre x %.1f (want ~39.5)\n", cx);
 			draw_ok = green > 100 && green < 160 && green + bg == 4096 && cx > 37 && cx < 42;
+		}
+		if (textured) {
+			/* pixel (x, y) = texel (x / 4, y / 4); the target is RGBA8 (R in the low byte) */
+			unsigned ok = 0, shown = 0;
+			for (unsigned y = 0; y < 64; y++)
+				for (unsigned x = 0; x < 64; x++) {
+					const uint32_t v = px[y * lay.rowPitch / 4 + x], e = 0xff800000 | (16 * (y / 4)) << 8 | 16 * (x / 4);
+					ok += v == e;
+					if (v != e && shown++ < 4)
+						printf("  (%u,%u) = %08x want %08x\n", x, y, v, e);
+				}
+			printf("textured: %u/4096 exact\n", ok);
+			draw_ok = ok == 4096;
 		}
 		if (colour) {
 			/* near each corner its own colour dominates (RGBA8 in memory: R in the low byte) */

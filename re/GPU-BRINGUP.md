@@ -3111,6 +3111,35 @@ emit). `tools/libg4p/g4ptex`: a 64 × 64 quad with a 16 × 16 gradient texture, 
   **Hang-heavy sweeps need a DFU restart budget**; next session: one hang-free sweep at a time, or recovery
   hardened first.
 
+### 9.33 The sample instruction decoded (iOS capture + Linux); a textured quad through Vulkan (2026-11-22) [C]
+iOS capture `var/gpu-cap/gfx-20261122-173657` (one checkra1n boot, phase B, no panic; `tools/g4pisa/texcap.py`):
+tex-t1 / tex-t3s2 / tex-s1 (one texture at Metal index 1 / 3, sampler 2 / 1) DMA exactly as tex-nearest (image
+state → shared 0–3, sampler → 4–7): **iOS compacts bindings**. tex-two: 8 words (both images) → shared 0–7, the
+sampler → 8; tex-two-s2: samplers → 8 and 12. The two samples differ in W0 (`b91a` / `f91a`), W1, W2, W4.
+Confirmed on Linux (`g4ptex two` with both textures' state resident, hang-free):
+
+| word | meaning |
+|---|---|
+| W0 `x91a` | bits 15:14 = **sampler state offset / 4** (shared 0/4/8/12); bit 13 = f32 result in 4 registers (clear: f16 pairs in 2); bits 12/11 change the written channels |
+| W1 `41xx` | **destination register** `0x4100 | 2r` |
+| W2 `01xx` | **image state offset** `0x0100 | 2 × dword` (aligned down to 4) |
+| W3 `0188` | mode: 2D normalised (bit 3 required; `01a8` + W5 `8010` explicit LOD, `01c8` 3D, `0998` cube in the corpus) |
+| W4 `01xx` | **coordinate register** `0x0100 | 2r` |
+| W5 `8000` | low byte: LOD etc. (no effect for 2D) |
+
+(9.32's "W4 = coordinates, W2 = destination" readings were stale registers.) Also: fragment programs keep all
+registers in **bank 1** (`0x01xx` words: iterate, sample, moves `0198 d (0x0100 | s << 2) 0154 0038`, output
+registers 0.. read by the emit); the f32 → f16 pack `0189 (0x0100 | half) (0x01 | (0x01 | s << 2) << 8) 01a0 0b44
+0070` reads bank 1, `1189` bank 3 (compute temporaries). Linear textures sample with word 0 low nibble 4 and the
+address word `(VA >> 2) << 16 | (pitch − 1) | 1 << 60` (as the linear PBE words).
+**Vulkan (Mesa fork):** A8 images are linear; image views pack Apple's image words, samplers Apple's sampler words;
+pco encodes the iterate, the sample (state offsets from its shared-register operands: Mesa DMAs the descriptor set
+to shared 4 → image 4, sampler 12), the packs; fragment temporaries live in bank 1 above the outputs.
+`G4PVK_TRI=4` (`tools/vk/g4pvk`): a full-target quad sampling a 16 × 16 linear RGBA8 texture through a combined
+image sampler: **4096/4096 pixels exact**. Triangles, compute (incl. TG 100), transfers, the 60 fps panel unchanged.
+Not yet: other formats' word 0 (BGRA, sRGB, …), mipmaps, arrays / cube / 3D, LOD / bias / gradients, more than
+four samplers (2-bit field), image copies through the compute path, a second varying (other coefficient starts).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
