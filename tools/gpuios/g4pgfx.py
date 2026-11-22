@@ -23,6 +23,8 @@ ap.add_argument('--pmhdr', action='store_true', help="fill the per-context PM he
 ap.add_argument('--fstack', type=lambda x: int(x, 0), default=0x800020000, help='free-page stack GPU VA: in the memory context the PB is installed for (iOS: context 1 at 0x8_0000_0000)')
 ap.add_argument('--rec5', action='store_true', help='install the PB with a type-5 record on the TA ring before the TA command (fw 0x10013014) instead of devctl 12')
 ap.add_argument('--rec5-va', type=lambda x: int(x, 0), default=0xe1c0618000)
+ap.add_argument('--pmbuf', type=lambda x: int(x, 0), default=0x800100000, help='PM per-entry buffer (n x (0x80 + 0x10000) + 0x600) GPU VA in the PB context (8.92)')
+ap.add_argument('--pm-entries', type=int, default=8)
 ap.add_argument('--rootb', type=lambda x: int(x, 0), default=0, help="our root B FW address: relink the channel states' group word (+8) into it")
 a = ap.parse_args()
 S = gfxsnap.Session(a.dir)
@@ -145,15 +147,27 @@ if a.pmhdr:
     if a.pb:	# descriptor buffer header: base +0x40.. = 0, base +0x60 = 1 (cpu [x19+0x78] +0x20)
         dpg = fw.setdefault(a.pb_desc & ~0xfff, bytearray(4096))
         struct.pack_into('<I', dpg, ((a.pb_desc - 0x80 + 0x60) & 0xfff), 1)
-    print('PM header at %x, free-page stack %x' % (hdr, a.fstack))
+    # kext 0x851ae4c: per-pass entries at header +0x80 + 0xc0 i, sizes {0x20, 0x80, 0x10000, 0x600} (0x850aef0)
+    n = a.pm_entries
+    for i in range(n):
+        e = hdr + 0x80 + 0xc0 * i
+        epg = fw.setdefault(e & ~0xfff, bytearray(4096))
+        eo = e & 0xfff
+        epg[eo:eo + 0xc0] = bytes(0xc0)
+        struct.pack_into('<Q', epg, eo + 0xa8, a.pmbuf + 0x80 * i)
+        struct.pack_into('<Q', epg, eo + 0xa0, a.pmbuf + n * 0x80 + 0x10000 * i)
+        struct.pack_into('<Q', epg, eo + 0xb0, a.pmbuf + n * 0x80 + n * 0x10000)
+        struct.pack_into('<I', epg, eo + 0xb8, ((a.pb_desc - 0x80 + 0x40 + 0x40000000) & 0xffffffff) | 0xc0000000)
+    PMBUF = list(range(a.pmbuf, a.pmbuf + ((n * 0x10080 + 0x600 + 0xfff) & ~0xfff), 0x1000))
+    print('PM header at %x, free-page stack %x, %d entries, PM buffer %x (%d pages)' % (hdr, a.fstack, n, a.pmbuf, len(PMBUF)))
 if a.pb:
     pg = a.pb_desc & ~0xfff
     fw.setdefault(pg, bytearray(4096))
 for va, data in runs(fw):
     rec(1, struct.pack('<Q', va) + bytes(data))
 if a.pmhdr:
-    for va in FSTACK:
-        assert va not in user, 'free-page stack collides with a captured page'
+    for va in FSTACK + PMBUF:
+        assert va not in user, 'PM buffer collides with a captured page'
         user[va] = bytearray(4096)
 for va, data in runs(user):
     rec(2, struct.pack('<Q', va) + bytes(data))

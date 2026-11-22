@@ -2480,3 +2480,21 @@ numbers (`0x800da0, 0x800da1, …`). (With the stack in the firmware heap instea
 translated through the record's memory context.) The TA still aborts as before: the per-pass entries (+0x80..,
 0xc0 each) stay zero, so the PM registers they feed (vheap table / MLIST / macrotile array, +0x00/+0x08/+0xa0) are 0.
 Next: what fills the per-pass entries.
+
+### 8.92 First render on Linux: iOS's clear-64x64 replayed, 4096/4096 pixels (2026-11-22) [C]
+The per-pass PM entries (0xc0 each at the PM header + 0x80) are **host-initialised** (kext `0x851ae4c`,
+AGXParameterManagementPhysical): one GPU buffer of `n × (A + B) + C` bytes in the PB's memory context with the
+G4P sizes `{pages/block 0x20, A 0x80, B 0x10000, C 0x600}` (`0x850aef0`, constant `0x…7135c30`); per entry i:
+**+0xa8 = base + A·i** (→ RGX `0x240`), **+0xa0 = base + n·A + B·i** (64 KiB, → `0x2d8`), **+0xb0 = base + n·A + n·B**
+(C = 0x600 = Mesa's PM_VHEAP_TABLE_SIZE, shared, → `0x248`), +0xb8 = FW address of the PB descriptor buffer
++0x40; everything else 0 (PM state: +0x00/+0x08 → `0x268`/`0x2b8`, catalogue bases). PB growth: event 7 →
+`accel+0x1770` = the context's PM manager (`accel[0x16b8][ev+8]`) → grow → devctl 12.
+C9 replay (`g4pgfx.py B-clear-64x64 --slots 3,2 --pb 11 --pmhdr --rec5`, 8 entries at `0x8_0010_0000`, free-page
+stack at `0x8_0002_0000`, both in the C9 address space, slot 2):
+- RGX after the kick: `0x240 = 0x8_0010_0280` (entry 5), `0x248 = 0x8_0018_0400`, `0x2d8 = 0x8_0015_0400`, **PM catalogue
+  bases `0x1248`/`0x1250`/`0x1260` = PB pages** (`0x800edb001`, `0x800ec8001`, `0x800ec1001`): the PM built its tables
+  in our parameter buffer. `PERF_TA_PHASE` / `PERF_3D_PHASE` = 1.
+- Events: type 1 (stamps) with masks `0x8000` and `0x10000`, **no type 4**. **TA stamp `0x4331403c` = 5, 3D stamp
+  `0x43314040` = 5.**
+- **The render target (64×64 BGRA8 at `0x1_05a1_8000`, poisoned with 0x5a before the run) reads back 4096/4096
+  pixels `0xff4080bf` = iOS's clear colour (0.25, 0.5, 0.75, 1).** The first GPU render on Linux.
