@@ -63,6 +63,11 @@ int g4p_buf_new(struct g4p_dev *d, size_t size, struct g4p_buf *b)
 	return bo_new(d, (size + 4095) & ~(size_t)4095, APPLE_G4P_BO_SEPARATE, b);
 }
 
+int g4p_code_new(struct g4p_dev *d, size_t size, struct g4p_buf *b)
+{
+	return bo_new(d, (size + 4095) & ~(size_t)4095, 0, b);
+}
+
 void g4p_buf_free(struct g4p_dev *d, struct g4p_buf *b)
 {
 	struct drm_gem_close c = { .handle = b->handle };

@@ -141,3 +141,53 @@ int g4pasm_grid_map(unsigned n, const struct g4p_prog *ops, uint8_t *out, size_t
 	g4pasm_store_u32(&b);
 	return g4pasm_frame(&e, &b, 7, 8, 1, out, cap);
 }
+
+/* IEEE half from float (round to nearest even), for the f16 pixel outputs */
+static uint16_t f16(float x)
+{
+	uint32_t u, sign, e, m;
+
+	memcpy(&u, &x, 4);
+	sign = (u >> 16) & 0x8000;
+	e = (u >> 23) & 0xff;
+	m = u & 0x7fffff;
+	if (e == 0xff)
+		return sign | 0x7c00 | (m ? 0x200 : 0);
+	if (e < 113) {	/* subnormal or zero */
+		if (e < 102)
+			return sign;
+		m |= 0x800000;
+		uint32_t sh = 126 - e, r = m >> sh, rem = m & ((1u << sh) - 1), half = 1u << (sh - 1);
+		r += rem > half || (rem == half && (r & 1));
+		return sign | r;
+	}
+	if (e > 142)
+		return sign | 0x7c00;
+	uint32_t h = (e - 112) << 10 | m >> 13, rem = m & 0x1fff;
+	h += rem > 0x1000 || (rem == 0x1000 && (h & 1));
+	return sign | h;
+}
+
+void g4pasm_vertex(struct g4p_prog *p)
+{
+	EMIT(p, 0x141e, 0x151e, 0x0102, 0x0001, 0x151e, 0x0104, 0x0002);
+	EMIT(p, 0x0100, 0x0100 | (0x40 - 2 * (unsigned)p->n), 0x0000);	/* jump to the final write at +0x40 */
+	while (2 * p->n < 0x40)
+		EMIT(p, 0xc000);
+	EMIT(p, 0x155e, 0xc106, 0x0003, 0x0000);
+}
+
+void g4pasm_pixel_const(struct g4p_prog *p, const float rgba[4])
+{
+	for (unsigned k = 0; k < 2; k++) {
+		size_t at = p->n;
+		g4pasm_mov_imm(p, 2 * k, f16(rgba[2 * k]) | (uint32_t)f16(rgba[2 * k + 1]) << 16);
+		p->w[at + 1] = 0x0100 | 2 * k;	/* bank 1: output registers, 16-bit index */
+	}
+	EMIT(p, 0x211c, 0x0900, 0x8200, 0x8000);
+}
+
+void g4pasm_eot_store(struct g4p_prog *p)
+{
+	EMIT(p, 0x211c, 0x0900, 0x8200, 0x8000);
+}

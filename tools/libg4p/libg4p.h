@@ -36,6 +36,8 @@ void g4p_close(struct g4p_dev *d);
 /* data buffer (separate allocation, mapped, CPU-visible) */
 int g4p_buf_new(struct g4p_dev *d, size_t size, struct g4p_buf *b);
 void g4p_buf_free(struct g4p_dev *d, struct g4p_buf *b);
+/* 9.12: a pool buffer (code heap: PDS / USC programs, offsets relative to the pool base) */
+int g4p_code_new(struct g4p_dev *d, size_t size, struct g4p_buf *b);
 /*
  * o[i] = prog(a[i]) for i < groups * tg (prog from g4pasm_grid_map(tg, ...)); a == NULL: one-buffer program
  * (g4pasm_grid_1d). Asynchronous: returns after the submit; g4p_wait() waits for the last job.

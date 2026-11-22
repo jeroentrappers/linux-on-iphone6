@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: GPL-2.0-only OR MIT */
+/*
+ * g4prender.h - render passes on the apple-g4p DRM node (re/GPU-BRINGUP.md 9.12): a port of
+ * tools/gpuios/g4ppass.py (the user-side memory of a pass) and of the user words of g4prender.gen_ta / gen_3d
+ * (the firmware TA / 3D command bodies; the kernel fills in the firmware words, SUBMIT_RENDER).
+ * One BGRA8 twiddled colour target, no depth, one triangle list of float4 positions, a constant fragment colour.
+ */
+#ifndef G4PRENDER_H
+#define G4PRENDER_H
+#include <stdint.h>
+#include "libg4p.h"
+
+struct g4pr_pass {
+	unsigned w, h;			/* target size (power-of-two tiles are not required) */
+	const float (*verts)[4];	/* clip-space positions */
+	unsigned nverts;
+	float colour[4], clear[4];	/* RGBA, 0..1 */
+	/* filled by g4pr_build */
+	struct g4p_buf code, data, scratch, rt;
+	uint32_t ta[0x580 / 4], td[0x8c0 / 4];
+};
+
+/* buffers, programs, stream and both command bodies */
+int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p);
+/* SUBMIT_RENDER: 0 done (status in *status: 0 ok, 1 TA, 2 3D did not finish) */
+int g4pr_submit(struct g4p_dev *d, struct g4pr_pass *p, uint32_t *status, uint32_t *elapsed_us);
+/* pixel (x, y) of the twiddled target (Morton order, y in the low bit, 8.87) */
+uint32_t g4pr_pixel(const struct g4pr_pass *p, unsigned x, unsigned y);
+void g4pr_free(struct g4p_dev *d, struct g4pr_pass *p);
+#endif

@@ -2744,3 +2744,19 @@ second draw is the cure: a draw over the whole target whose fragments never pass
 on, compare NEVER; ISP B `0x0000ff00` = stencil compare NEVER; Mesa ppp.xml STATE_ISPA / ISPB), so that every tile
 has geometry. g4ppass's cover draw: the same vertex program on (−1, −1), (3, −1), (−1, 3) with that ISP state.
 Our triangle (−1, −1), (1, −1), (−1, 1) green on a blue clear: **2016 green + 2080 blue = all 4096 pixels**.
+
+### 9.12 Render submission through DRM; libg4p render passes (2026-11-22) [C]/[M]
+Patch 0196: `DRM_IOCTL_APPLE_G4P_SUBMIT_RENDER` {TA body, 3D body} (raw_jobs, synchronous; `g4p_render.c`): the
+kernel owns the channels, submission slots (commands, nodes, wait record), PB blocks and descriptors, PM header and
+entries, the PM buffers / free-page stack at `0x3_3c00_0000` of the submitting space (USER_VA_END lowered), the
+stamps, and fills every firmware word of the bodies. `tools/libg4p/g4prender.{c,h}`: the C port of g4ppass and of
+the user words of gen_ta / gen_3d (code in a pool buffer, data / scratch / target in separate buffers);
+`g4ptri` draws and checks a triangle. A host harness (stub buffers at the phone's VAs) shows the C builder equal
+to `g4ppass.build` byte for byte (code, data, scratch, every user word of both bodies).
+First run on the phone: PB installed, both channel rings consumed by the firmware (read index 2 of 2), no MMU
+fault, but no TA stamp (META T0 at `0x10025a44`, PCX `0x10013098`, the TA path). Found afterwards: the nodes'
+"constants" 2 and 3 (TA node +0x18 / +0x84, +0x20; 3D node +0x28 / +0x118, +0x30) are iOS's memory-context slot and
+PM context index (its space was in slot 2, TA +0x010 = 3, the type-5 record named slot 2); the kernel set TA
++0x010 and the record to the submitter's slot but left the nodes at 2 / 3. Fixed (all = the hardware slot), not yet
+run: the timeout diagnostics called a CL-only debug dump that oopsed inside the ioctl with the driver lock held
+(removed); the driver is stuck until the next boot.
