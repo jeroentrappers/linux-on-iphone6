@@ -2270,3 +2270,18 @@ drops them). Without a fault the oldest job still times out after 1 s (-ETIMEDOU
 faults are failed 20–35 ms after the kick (was 1 s each), both PASSED. Regressions unchanged: 10 × `g4piso`, 10 ×
 `BATCH=1 g4pvec 4096 64`, `g4pvec 65536 400` (118 + 0.9 ms), `g4pvec 262144 20` (17.3 + 2.2 ms), `g4pdrm` all modes
 PASSED, no stalls.
+
+### 8.84 Address spaces apart from the seven context slots (2026-11-22) [C]
+Patch 0190. An open file now gets a GPU address space 1..31 (`GET_PARAM` 5), not a firmware memory context. The page
+tables belong to the address space (`b->mmu.ctx[vm]`, built per boot as before). A submit **binds** the
+address space to one of the seven hardware slots: the one it has, a free one, or the least recently kicked slot
+whose jobs are all done (the last job kicked in the slot has its stamp, or its job slot was reused). The
+binding writes the context table entry and, once the firmware runs, sends device-control type 3 (loads
+CAT_BASE[slot], copies the invalidate word, flushes the MMU caches). The kick names the slot, and so do the
+invalidate word and the fault status (`0x6001` = slot 6 → its address space). An unmap in an address space that
+is in no slot needs no flush job: its jobs are done and binding it again flushes. All seven slots busy →
+-EAGAIN inside the submit: wait for the jobs in flight, bind again (not reachable with four submits in flight).
+Test `tools/libg4p/g4pmany N rounds [fault]`: N clients, every buffer at GPU VA 0x320000000, per round all submit
+before any waits. 12 × 3 and **31 × 5 correct**; a 32nd open is refused (EBUSY); 5 × `g4pmany 20 4` correct;
+client 0 faulting in slot 6 gets -EFAULT, the other 30 are correct, all work after the recovery. Regressions:
+`g4piso` (10 ×, fault, fwread), `g4pvec 65536 400`, `BATCH=1 g4pvec 4096 64`, `g4pdrm` all modes PASSED, no stalls.

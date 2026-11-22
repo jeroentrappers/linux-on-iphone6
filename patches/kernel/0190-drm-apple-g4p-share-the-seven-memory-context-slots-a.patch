@@ -1,0 +1,432 @@
+From 73659835da928314ae6d0f78ce25b7a8020e040a Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Sun, 22 Nov 2026 07:13:06 +0100
+Subject: [PATCH] drm/apple-g4p: share the seven memory context slots among 31
+ address spaces
+
+The firmware has seven memory context slots for user jobs, and every open
+file held one, so an eighth open failed. Give each file an address space
+of its own instead (its page tables) and bind it to a hardware slot when
+it submits: the slot it already has, a free one, or the least recently
+kicked slot whose jobs are done. Binding loads the slot's page catalogue
+with a device-control command, which also flushes the MMU caches, so an
+unbound address space needs no flush job on unmap. The fault status
+names the slot, which maps back to its address space.
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p.h      |  11 ++-
+ drivers/gpu/drm/apple-g4p/g4p_boot.c | 112 +++++++++++++++++++++++----
+ drivers/gpu/drm/apple-g4p/g4p_drm.c  |  37 +++++++--
+ drivers/gpu/drm/apple-g4p/g4p_mmu.c  |  13 ++--
+ include/uapi/drm/apple_g4p_drm.h     |   6 +-
+ 5 files changed, 145 insertions(+), 34 deletions(-)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index 32cacd43b63b..709482993bce 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -80,16 +80,16 @@ struct g4p {
+ 	struct list_head sep_bos;		/* separate BOs (8.65), mapped into every boot */
+ 	struct list_head zombies;		/* their memory, freed while the GPU was on */
+ 	u64 sep_next;				/* next free GPU VA for them (context 0) */
+-	unsigned long ctx_used;			/* R5: memory contexts owned by DRM files (bit n = context n) */
++	unsigned long ctx_used;			/* R5: address spaces owned by DRM files (bit n = address space n) */
+ 	u8 *pool_owner;				/* 8.79: per pool page, the context of the file that owns it */
+-	unsigned int job_ctx;			/* set during a DRM submit: the job's memory context */
++	unsigned int job_ctx;			/* set during a DRM submit: the job's address space (8.84) */
+ 	struct delayed_work idle_work;		/* 8.67: power off after idle_ms without a submit */
+ 	/* 8.68: the one asynchronous job in flight */
+ 	bool job_async;				/* set during a submit: g4p_boot_cl_job returns after the kick */
+ 	spinlock_t fence_lock;
+ 	struct dma_fence *fq[8];		/* 8.69: jobs in flight, oldest at fq_tail; IRQ / timeout signal */
+ 	u32 fq_job[8];				/* their job numbers in the boot */
+-	u8 fq_ctx[8];				/* their memory contexts (8.83: whose job faulted) */
++	u8 fq_ctx[8];				/* their address spaces (8.83: whose job faulted) */
+ 	unsigned long fq_deadline;		/* 8.83: jiffies when the oldest job times out */
+ 	unsigned int fq_head, fq_tail;
+ 	u64 fence_ctx, fence_seq;
+@@ -116,6 +116,7 @@ enum g4p_heap {
+ 
+ #define G4P_CTX_FW_PAGES	16	/* 8.81: two per job slot */
+ #define G4P_NR_CTX	8	/* firmware memory contexts (CAT_BASE0..7); 0 = kernel */
++#define G4P_NR_VM	32	/* 8.84: GPU address spaces (one per open file, 0 = kernel), in slots 1..7 */
+ 
+ struct g4p_mmu {
+ 	u32 *pc;
+@@ -150,7 +151,7 @@ struct g4p_mmu {
+ 		dma_addr_t fpd_dma, fpt_dma[512];
+ 		void *fpage[G4P_CTX_FW_PAGES];
+ 		dma_addr_t fpage_dma[G4P_CTX_FW_PAGES];
+-	} *ctx[G4P_NR_CTX];
++	} *ctx[G4P_NR_VM];	/* per address space (8.84), not per hardware slot */
+ };
+ 
+ int g4p_mmu_init(struct device *dev, struct g4p_mmu *mmu);
+@@ -210,6 +211,8 @@ int g4p_boot_ctx_attach(struct g4p *g, unsigned int ctx);
+ int g4p_boot_pool_map(struct g4p *g, unsigned int ctx, unsigned int first, unsigned int n);
+ void g4p_boot_pool_unmap(struct g4p *g, unsigned int ctx, unsigned int first, unsigned int n);
+ void g4p_boot_ctx_detach(struct g4p *g, unsigned int ctx);
++int g4p_boot_ctx_bind(struct g4p *g, unsigned int ctx);
++bool g4p_boot_ctx_resident(struct g4p *g, unsigned int ctx);
+ int g4p_drm_map_separate(struct g4p *g);	/* g4p_drm.c: map all separate BOs into a new boot */
+ void g4p_boot_job_result(struct g4p *g, u32 *stamp, u32 *us, u64 *fault);
+ bool g4p_boot_job_done(struct g4p *g, u32 n);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_boot.c b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+index ff1c085e09ac..b0e1f4529890 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_boot.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+@@ -25,6 +25,7 @@
+ 
+ #include "g4p.h"
+ 
++#define G4P_STAMP_VALUE		0x5a5a0001
+ #define G4P_JOB_SLOTS	8
+ 
+ /* Rogue registers (upstream ROGUE_CR_*), as AGX writes them (re/GPU-BRINGUP.md 4.1) */
+@@ -112,6 +113,13 @@ struct g4p_boot {
+ 		u64 fault[4];
+ 	} jobs[G4P_JOB_SLOTS];	/* 8.69: job slots, used round robin */
+ 	u32 events_seen;	/* firmware events drained after the boot (8.78) */
++	/*
++	 * 8.84: which address space each hardware context slot 1..7 holds in this boot, and back; the job number
++	 * of the slot's last kick (its jobs are done once that one is) and whether it had one
++	 */
++	u8 slot_vm[G4P_NR_CTX], vm_slot[G4P_NR_VM];
++	u32 slot_last[G4P_NR_CTX];
++	bool slot_kicked[G4P_NR_CTX];
+ 	u32 job_n;		/* jobs kicked in this boot; job k uses slot k % G4P_JOB_SLOTS, stamp base + k */
+ 	int cl_ret;
+ 	u32 cl_us, cl_state_1c, cl_state_38, cl_ring_30, cl_rd, cl_state_24;
+@@ -561,22 +569,89 @@ int g4p_boot_ctx_attach(struct g4p *g, unsigned int ctx)
+ 			return ret;
+ 		}
+ 	}
+-	g4p_fwinit_set_ctx(&b->fi, ctx, b->mmu.ctx[ctx]->pc_dma);
+-	if (fresh && b->alive)
+-		return g4p_boot_devctl(g, 3, ctx);
+ 	return 0;
+ }
+ 
++/* 8.84: all jobs kicked in hardware slot @s are complete (jobs run in order; a reused job slot means done) */
++static bool g4p_boot_slot_idle(struct g4p_boot *b, unsigned int s)
++{
++	u32 n = b->slot_last[s];
++	struct g4p_cljob *j = &b->jobs[n % G4P_JOB_SLOTS];
++
++	if (!b->slot_kicked[s] || j->expect != G4P_STAMP_VALUE + n)
++		return true;
++	return j->stamp0 == j->expect || READ_ONCE(*(u32 *)j->misc.cpu) == j->expect;
++}
++
++bool g4p_boot_ctx_resident(struct g4p *g, unsigned int ctx)
++{
++	return !ctx || (g->boot && ctx < G4P_NR_VM && g->boot->vm_slot[ctx]);
++}
++
+ /*
+- * the context's owner went away: drop its table entry. Its tables stay until the boot ends (CAT_BASE[ctx]
+- * still points at them); a later owner of the same number reuses them, by then empty in the user half.
++ * 8.84: load address space @ctx into a hardware context slot for a kick: the slot it already has, a free one,
++ * or the least recently kicked slot whose jobs are all done (its address space keeps its tables and gets a
++ * slot again on its next submit). The context table entry, and once the firmware runs a device-control type 3
++ * (loads CAT_BASE[slot], copies the slot's invalidate word, flushes the MMU caches). -EAGAIN: every slot has
++ * jobs in flight (the caller waits for them and retries).
++ */
++int g4p_boot_ctx_bind(struct g4p *g, unsigned int ctx)
++{
++	struct g4p_boot *b = g->boot;
++	unsigned int s, best = 0;
++	int ret;
++
++	if (!b || !ctx)
++		return 0;
++	if (ctx >= G4P_NR_VM)
++		return -EINVAL;
++	ret = g4p_boot_ctx_attach(g, ctx);
++	if (ret || b->vm_slot[ctx])
++		return ret;
++	for (s = 1; s < G4P_NR_CTX && !best; s++)
++		if (!b->slot_vm[s])
++			best = s;
++	for (s = 1; s < G4P_NR_CTX && !best; s++)
++		if (g4p_boot_slot_idle(b, s))
++			best = s;
++	for (s = best + 1; best && b->slot_vm[best] && s < G4P_NR_CTX; s++)	/* the least recently kicked */
++		if (b->slot_vm[s] && g4p_boot_slot_idle(b, s) &&
++		    (!b->slot_kicked[s] || (b->slot_kicked[best] && (s32)(b->slot_last[s] - b->slot_last[best]) < 0)))
++			best = s;
++	if (!best)
++		return -EAGAIN;
++	if (b->slot_vm[best])
++		b->vm_slot[b->slot_vm[best]] = 0;
++	b->slot_vm[best] = ctx;
++	b->vm_slot[ctx] = best;
++	b->slot_kicked[best] = false;
++	g4p_fwinit_set_ctx(&b->fi, best, b->mmu.ctx[ctx]->pc_dma);
++	if (b->alive) {
++		ret = g4p_boot_devctl(g, 3, best);
++		if (ret) {
++			b->slot_vm[best] = 0;
++			b->vm_slot[ctx] = 0;
++			g4p_fwinit_set_ctx(&b->fi, best, 0);
++		}
++	}
++	return ret;
++}
++
++/*
++ * the address space's owner went away: out of its slot. Its tables stay until the boot ends (CAT_BASE[slot]
++ * may still point at them until the slot is reused); a later owner of the same number reuses them, by then
++ * empty in the user half.
+  */
+ void g4p_boot_ctx_detach(struct g4p *g, unsigned int ctx)
+ {
+ 	struct g4p_boot *b = g->boot;
++	unsigned int s;
+ 
+-	if (b && ctx && b->mmu.ctx[ctx])
+-		g4p_fwinit_set_ctx(&b->fi, ctx, 0);
++	if (!b || !ctx || ctx >= G4P_NR_VM || !(s = b->vm_slot[ctx]))
++		return;
++	g4p_fwinit_set_ctx(&b->fi, s, 0);
++	b->slot_vm[s] = 0;
++	b->vm_slot[ctx] = 0;
+ }
+ 
+ /* 8.79: a new pool BO of context @ctx in the running boot (attaching the context maps all its pool pages) */
+@@ -726,7 +801,6 @@ int g4p_boot_cl_c1(struct g4p *g)
+  * {FW(stamp0), FW(stamp1), value, index}. Results: channel ring read index, stamp, events, live BIF faults.
+  */
+ #define G4P_CDM_CMD_SIZE	0x2c0	/* iOS CDM pool slot size (capture 1) */
+-#define G4P_STAMP_VALUE		0x5a5a0001
+ 
+ static void w32a(void *p, u32 off, u32 v)
+ {
+@@ -1115,7 +1189,7 @@ int g4p_boot_cl_job(struct g4p *g, unsigned int which)
+ 	u32 entry[5] = { 2 };
+ 	u32 fcmd, fchan, fa3, *w;
+ 	void *ctl;
+-	unsigned int n = 0, end;
++	unsigned int n = 0, end, hw;
+ 	int wr, cwr, ret;
+ 	u32 stamp;
+ 	bool first;
+@@ -1165,6 +1239,9 @@ int g4p_boot_cl_job(struct g4p *g, unsigned int which)
+ 	 * 8.81: a job in a user context reads its stream and terminate page from that context's private copies,
+ 	 * mapped read-only at the slot's VAs in the context only; the slot's own pages (stamps) stay unreachable.
+ 	 */
++	hw = which == 8 && g->job_ctx < G4P_NR_VM ? b->vm_slot[g->job_ctx] : 0;
++	if (which == 8 && g->job_ctx && !hw)
++		return -EINVAL;	/* not bound (g4p_boot_ctx_bind) */
+ 	j->sp = j->misc.cpu;
+ 	j->tp = j->cdm.cpu;
+ 	if (which == 8 && g->job_ctx) {
+@@ -1265,7 +1342,7 @@ int g4p_boot_cl_job(struct g4p *g, unsigned int which)
+ 
+ 		/* 2: CDM kick */
+ 		w[n++] = hdr2; w[n++] = fcmd + 0x18; w[n++] = fcmd + 0x68; w[n++] = fa3 + 0x720; w[n++] = fchan;
+-		w[n++] = g->job_ctx;	/* +16: memory context (fw 0x10021648: CDM CAT_BASE index, 8.77) */
++		w[n++] = hw;	/* +16: memory context slot (fw 0x10021648: CDM CAT_BASE index, 8.77, 8.84) */
+ 		w[n++] = 0; w[n++] = 0; w[n++] = 0; w[n++] = fcmd + 0x1f0; w[n++] = 0; w[n++] = 0;
+ 		w[n++] = 0;
+ 		/* 3: timestamps */
+@@ -1292,7 +1369,11 @@ int g4p_boot_cl_job(struct g4p *g, unsigned int which)
+ 	cwr = (cwr + 1) % G4P_CHAN_RING_SIZE;
+ 	*(u32 *)(ctl + 0x40) = cwr;
+ 	if (gart_inval)
+-		g4p_fwinit_gart_inval(&b->fi, g->job_ctx);
++		g4p_fwinit_gart_inval(&b->fi, hw);
++	if (hw) {
++		b->slot_last[hw] = b->job_n;
++		b->slot_kicked[hw] = true;
++	}
+ 
+ 	entry[1] = fchan;
+ 	entry[2] = cwr;
+@@ -1436,8 +1517,8 @@ void g4p_boot_stall_dbg(struct g4p *g)
+ }
+ 
+ /*
+- * 8.80/8.83: an MMU fault latched in bank 0 or 1 (MMU status bit 0 valid, bits 15:12 the memory context, as
+- * 0x1001 for context 1): returns 1 + that context, or 0 (none, or the GPU is not on and running)
++ * 8.80/8.83: an MMU fault latched in bank 0 or 1 (MMU status bit 0 valid, bits 15:12 the memory context slot,
++ * as 0x1001 for slot 1): returns 1 + the address space in that slot, or 0 (none, or the GPU is not on and running)
+  */
+ int g4p_boot_mmu_fault(struct g4p *g)
+ {
+@@ -1448,7 +1529,10 @@ int g4p_boot_mmu_fault(struct g4p *g)
+ 	v = readq(g->rgx + RGX_CR_BIF_FAULT_BANK0_MMU);
+ 	if (!(v & 1))
+ 		v = readq(g->rgx + RGX_CR_BIF_FAULT_BANK1_MMU);
+-	return v & 1 ? 1 + ((v >> 12) & 0xf) : 0;
++	if (!(v & 1))
++		return 0;
++	v = (v >> 12) & 0xf;	/* the hardware slot: its address space (8.84) */
++	return 1 + (v && v < G4P_NR_CTX ? g->boot->slot_vm[v] : 0);
+ }
+ 
+ /* diagnostics for a stuck fence entry: slot state of job n */
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drm.c b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+index d99e7c9bbbe7..e08e46180399 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drm.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+@@ -137,12 +137,17 @@ static int g4p_flush_unmap_locked(struct g4p *g)
+ 	return ret;
+ }
+ 
+-/* 8.79: the same, in memory context @ctx (an unmap there: its invalidate word changes) */
++/*
++ * 8.79: the same, in address space @ctx (an unmap there: its invalidate word changes). 8.84: one that is in no
++ * hardware slot needs none: its jobs are done, and loading it into a slot again flushes the MMU caches.
++ */
+ static int g4p_flush_ctx_locked(struct g4p *g, unsigned int ctx)
+ {
+ 	unsigned int saved = g->job_ctx;
+ 	int ret;
+ 
++	if (!g4p_boot_ctx_resident(g, ctx))
++		return 0;
+ 	g->job_ctx = ctx;
+ 	ret = g4p_flush_unmap_locked(g);
+ 	g->job_ctx = saved;
+@@ -641,8 +646,21 @@ static int g4p_ioctl_submit(struct drm_device *drm, void *data, struct drm_file
+ 	ret = g4p_pool_get_locked(g);
+ 	if (!ret)
+ 		ret = g4p_ensure_booted_locked(g);
+-	if (!ret)	/* R5: the file's memory context in this boot (CAT_BASE[ctx] loaded before the kick) */
+-		ret = g4p_boot_ctx_attach(g, ((struct g4p_file *)file->driver_priv)->ctx);
++	/* R5: the file's address space in a hardware slot of this boot (CAT_BASE[slot] loaded before the kick) */
++	while (!ret && (ret = g4p_boot_ctx_bind(g, ((struct g4p_file *)file->driver_priv)->ctx)) == -EAGAIN) {
++		/* 8.84: all seven slots have jobs in flight: wait for them, then bind again */
++		mutex_unlock(&g->lock);
++		ret = 0;
++		while (!ret && (prev = g4p_wait_target(g, true))) {
++			ret = dma_fence_wait(prev, true);
++			dma_fence_put(prev);
++		}
++		mutex_lock(&g->lock);
++		if (!ret)
++			ret = g4p_pool_get_locked(g);
++		if (!ret)
++			ret = g4p_ensure_booted_locked(g);
++	}
+ 	g->job_ctx = ((struct g4p_file *)file->driver_priv)->ctx;
+ 	if (!ret && async) {
+ 		struct dma_fence *f = kzalloc(sizeof(*f), GFP_KERNEL);
+@@ -718,7 +736,10 @@ static const struct drm_ioctl_desc g4p_ioctls[] = {
+ 	DRM_IOCTL_DEF_DRV(APPLE_G4P_VM_BIND, g4p_ioctl_vm_bind, DRM_RENDER_ALLOW),
+ };
+ 
+-/* R5 (8.77): each open file gets one of the firmware's memory contexts 1..7 (0 is the kernel's) */
++/*
++ * R5 (8.77): each open file gets its own GPU address space 1..G4P_NR_VM - 1 (0 is the kernel's); 8.84: it is
++ * loaded into one of the firmware's seven memory context slots when the file submits
++ */
+ static int g4p_drm_open(struct drm_device *drm, struct drm_file *file)
+ {
+ 	struct g4p *g = to_g4p(drm);
+@@ -728,13 +749,13 @@ static int g4p_drm_open(struct drm_device *drm, struct drm_file *file)
+ 	if (!gf)
+ 		return -ENOMEM;
+ 	mutex_lock(&g->lock);
+-	c = find_next_zero_bit(&g->ctx_used, G4P_NR_CTX, 1);
+-	if (c < G4P_NR_CTX)
++	c = find_next_zero_bit(&g->ctx_used, G4P_NR_VM, 1);
++	if (c < G4P_NR_VM)
+ 		set_bit(c, &g->ctx_used);
+ 	mutex_unlock(&g->lock);
+-	if (c >= G4P_NR_CTX) {
++	if (c >= G4P_NR_VM) {
+ 		kfree(gf);
+-		return -EBUSY;	/* all seven in use */
++		return -EBUSY;	/* all address spaces in use */
+ 	}
+ 	gf->ctx = c;
+ 	file->driver_priv = gf;
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_mmu.c b/drivers/gpu/drm/apple-g4p/g4p_mmu.c
+index 2ddc1d8e448e..90c0628bef77 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_mmu.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_mmu.c
+@@ -71,7 +71,7 @@ int g4p_mmu_init(struct device *dev, struct g4p_mmu *mmu)
+ 
+ void g4p_mmu_fini(struct device *dev, struct g4p_mmu *mmu)
+ {
+-	for (unsigned int c = 1; c < G4P_NR_CTX; c++)
++	for (unsigned int c = 1; c < G4P_NR_VM; c++)
+ 		g4p_mmu_ctx_fini(dev, mmu, c);
+ 	for (unsigned int i = 0; i < ARRAY_SIZE(mmu->xpt); i++)
+ 		if (mmu->xpt[i])
+@@ -152,7 +152,8 @@ int g4p_mmu_map_page(struct device *dev, struct g4p_mmu *mmu, u64 va, phys_addr_
+ }
+ 
+ /*
+- * R5 (8.77, 8.79): memory context @ctx (1..7). Its PC is the kernel's with the extra entry replaced by the
++ * R5 (8.77, 8.79, 8.84): address space @ctx (1..G4P_NR_VM - 1; loaded into a hardware context slot by
++ * g4p_boot_ctx_bind). Its PC is the kernel's with the extra entry replaced by the
+  * context's own PD; that PD starts empty and has page tables of its own only: nothing of the extra GiB is
+  * shared with the kernel or other contexts (the caller maps the pool pages the context may use). Idempotent.
+  */
+@@ -161,7 +162,7 @@ int g4p_mmu_ctx_init(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx)
+ 	struct g4p_mmu_ctx *c;
+ 	int ret;
+ 
+-	if (!ctx || ctx >= G4P_NR_CTX)
++	if (!ctx || ctx >= G4P_NR_VM)
+ 		return -EINVAL;
+ 	if (mmu->ctx[ctx])
+ 		return 0;
+@@ -224,7 +225,7 @@ void g4p_mmu_ctx_fini(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx)
+ int g4p_mmu_ctx_map_fw_page(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx, u64 va, unsigned int page,
+ 			    u64 flags)
+ {
+-	struct g4p_mmu_ctx *c = ctx && ctx < G4P_NR_CTX ? mmu->ctx[ctx] : NULL;
++	struct g4p_mmu_ctx *c = ctx && ctx < G4P_NR_VM ? mmu->ctx[ctx] : NULL;
+ 	unsigned int d = MMU_PD_INDEX(va);
+ 	u64 pte;
+ 
+@@ -247,7 +248,7 @@ int g4p_mmu_ctx_map_fw_page(struct device *dev, struct g4p_mmu *mmu, unsigned in
+ int g4p_mmu_ctx_map_page(struct device *dev, struct g4p_mmu *mmu, unsigned int ctx, u64 va, phys_addr_t pa,
+ 			 u64 flags)
+ {
+-	struct g4p_mmu_ctx *c = ctx && ctx < G4P_NR_CTX ? mmu->ctx[ctx] : NULL;
++	struct g4p_mmu_ctx *c = ctx && ctx < G4P_NR_VM ? mmu->ctx[ctx] : NULL;
+ 	unsigned int d = MMU_PD_INDEX(va);
+ 
+ 	if (!c || (va & ~(u64)(SZ_1G - 1)) != mmu->xva || !IS_ALIGNED(va | pa, SZ_4K) || pa & ~GENMASK_ULL(39, 0))
+@@ -266,7 +267,7 @@ int g4p_mmu_ctx_map_page(struct device *dev, struct g4p_mmu *mmu, unsigned int c
+ 
+ void g4p_mmu_ctx_unmap_page(struct g4p_mmu *mmu, unsigned int ctx, u64 va)
+ {
+-	struct g4p_mmu_ctx *c = ctx && ctx < G4P_NR_CTX ? mmu->ctx[ctx] : NULL;
++	struct g4p_mmu_ctx *c = ctx && ctx < G4P_NR_VM ? mmu->ctx[ctx] : NULL;
+ 	unsigned int d = MMU_PD_INDEX(va);
+ 
+ 	if (c && (va & ~(u64)(SZ_1G - 1)) == mmu->xva && c->pt[d])
+diff --git a/include/uapi/drm/apple_g4p_drm.h b/include/uapi/drm/apple_g4p_drm.h
+index 40ad9908423e..2f42fe826450 100644
+--- a/include/uapi/drm/apple_g4p_drm.h
++++ b/include/uapi/drm/apple_g4p_drm.h
+@@ -32,7 +32,7 @@ enum drm_apple_g4p_param {
+ 	DRM_APPLE_G4P_PARAM_POOL_SIZE = 2,	/* bytes */
+ 	DRM_APPLE_G4P_PARAM_CORE_ID = 3,	/* RGX CORE_ID, valid once the GPU has been powered */
+ 	DRM_APPLE_G4P_PARAM_CORE_REVISION = 4,
+-	DRM_APPLE_G4P_PARAM_MEMORY_CONTEXT = 5,	/* this file's GPU memory context (1..7), 8.77 */
++	DRM_APPLE_G4P_PARAM_MEMORY_CONTEXT = 5,	/* this file's GPU address space (1..31), 8.77, 8.84 */
+ };
+ 
+ struct drm_apple_g4p_get_param {
+@@ -85,7 +85,9 @@ struct drm_apple_g4p_submit {
+ /*
+  * VM_BIND (8.71): map a NOMAP buffer at a GPU VA chosen by user space, or unmap it. Since 8.77 every open file
+  * has its own GPU address space for the user range [APPLE_G4P_USER_VA_START, APPLE_G4P_USER_VA_END): separate
+- * buffers are only visible to the jobs of the file that created them, like its pool buffers. At most seven files can be open at once (open fails with EBUSY). Bindings are 4 KiB aligned, one per
++ * buffers are only visible to the jobs of the file that created them, like its pool buffers. At most 31 files can be
++ * open at once (open fails with EBUSY); the firmware's seven memory context slots are shared among them (8.84).
++ * Bindings are 4 KiB aligned, one per
+  * buffer, whole buffer, no overlaps. Unmapping (and freeing a bound buffer) waits for the jobs in flight and
+  * makes the unmap effective before it returns.
+  */
+-- 
+2.47.3
+
