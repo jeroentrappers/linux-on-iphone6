@@ -2332,3 +2332,21 @@ Per pass (clear only): one TA command and one 3D command. Fields that follow the
   state buffer as the CDM command's +0x78), PDS words in the CDM form (TA +0x060: `0x22000802`, code/data offsets),
   FW pointers to per-queue objects (+0x00c, +0x014, +0x018; TA +0x45c → `0xe1c32e3f00..`, 0x100 apart) and counters
   (TA +0x51c.., 3D +0x850..).
+
+### 8.87 Render submission protocol: device rings 0/1, channel states, the TA → 3D wait (2026-11-22) [C]
+From the 8.85 snapshots:
+- **Channel states**: a pool at `0xe1c3200000`, 0x80 apart (9 in use): `{+0 FW ring ctl, +4 FW ring array (= ctl +
+  0x60), +8 FW group word (0xc0200000 / +0xc / +0x18 / +0x24, list B), +0xc 0 or 2, +0x10 0xffffff00 / 0xff000000,
+  +0x14 0x41 / 0x3d, +0x18 0xffffffff}`. Our Linux CL state sets only +0, +4 and +0x18 (8.63).
+- SpringBoard's Metal queue uses states `0x43200300` (CL ring `0xe1c02e8000`), `0x43200380` (TA ring
+  `0xe1c02e8570`, array +0x60) and `0x43200400` (3D ring `0xe1c02ec000`), all with group word `0xc0200024`.
+- **Device rings** (list B; iOS's list B starts at `0xe1c0208000`, our LB_RING(n) = +0x4a3c0 + 0x1400 n matches):
+  ring 0 entries `{0, FW(TA state), channel write index, first, 0}`, ring 1 `{1, FW(3D state), …}`, ring 2 `{2, FW(CL
+  state), …}` (the CL form our driver uses). Per render pass: one TA ring entry (+1 command) and one 3D entry (+2).
+- **TA → 3D ordering**: the TA command ends by writing stamp `FW 0x4331403c` (+0x538) = value (+0x53c); the 3D
+  channel's first record is **type 4 = wait: `{4, FW stamp, value, seq}`**, then the 3D command. The TA command also
+  names the 3D channel state (+0x464 → `0x43200400`).
+- Per-pass objects at `0x43324000 + 0xc0 k` (TA +0x014/+0x018, 3D +0x018/+0x01c) are in `0xe1c3324000`, the one
+  firmware page outside the validated physmap route (8.85): **not captured**; their layout has to come from the
+  kernel's code. Scheduler nodes: TA +0x45c → type 0x23 nodes (`0xe1c32e3f00..`), 3D +0x00c → type 0x25 nodes
+  (`0xe1c32f29c0..`), both pointing back into their command.
