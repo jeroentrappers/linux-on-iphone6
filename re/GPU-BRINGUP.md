@@ -3000,6 +3000,24 @@ constant green) gives **512 of 4096 pixels green, the rest the clear colour**, t
 - Mesa's vertex PDS program (DDMAD of the attribute, DOUTU), its VDM state, index list, PPP block (one 25-word
   block with a single header, no varying-program pointer) and its PDS uniform program all work as Mesa makes them.
 
+### 9.28 Varyings, uniforms and float ALU from pco; the vertex register window (2026-11-22) [C]
+- **Interpolated colour** (`g4pvk` `G4PVK_TRI=2`: a colour per vertex): pco's `fitrp` (4 components, coefficients
+  from `cf4`, W from `cf0..3`) + f16 packs + moves to `po0` / `po1` is encoded as iOS's `0118 a100 0104 0004`,
+  `004d`, emit (9.13, first run): red / green / blue corners interpolated over the 512 pixels. Mesa's coefficient
+  program, varying words and output selects work as Mesa makes them.
+- **Shared registers** (push constants, uniforms): source operand `0x0181 | n << 2` in the move form `0198 dd ss 4100
+  0154 0038` (iOS's programs: `0181` sh0, `0185` sh1, `0189`, `018d`, `01ad` sh11).
+- **Push-constant transform** (`G4PVK_TRI=3`: `pos.xy * scale + offset`): shared moves, `fmad` as `fmul` into a
+  scratch register + `fadd` (3199 forms, 8.55): **128 px centred at x 39.5, as computed**.
+- **The USC register file is not cleared between jobs**: a vertex program that never writes r4/r5 but outputs them
+  draws whatever an earlier run left there. Experiments have to poison the registers first (a program writing
+  constants to them) or produce a result that differs from every earlier one; several "passes" of the bisection
+  were stale values.
+- **VDM_STATE5 `vs_usc_unified_size` is the vertex shader's register window** (vertex inputs and temporaries,
+  4 registers per unit): Mesa sized it from the vertex inputs only, iOS / our cover use 2 units, and every
+  register past the window reads and writes nothing (an output write of r8 hung the TA, 9.27; ALU results in r8+
+  vanished). Mesa now sizes it over all registers on the A8 and the r0..r7 limit is gone.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

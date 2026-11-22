@@ -12,6 +12,7 @@
 #include "tri_frag.h"
 #include "col_vert.h"
 #include "col_frag.h"
+#include "xf_vert.h"
 
 #define CHECK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { printf("%s -> %d\n", #x, _r); return 1; } } while (0)
 
@@ -152,6 +153,8 @@ int main(void)
 	if (getenv("G4PVK_TRI")) {
 		/* G4PVK_TRI=2: a colour per vertex (red, green, blue), interpolated */
 		const int colour = getenv("G4PVK_TRI")[0] == '2';
+		/* G4PVK_TRI=3: position scaled and moved by push constants (scale 0.5, offset +0.25 in x) */
+		const int xform = getenv("G4PVK_TRI")[0] == '3';
 		static const float verts[3][8] = { { -0.5f, -0.5f, 0, 1, 1, 0, 0, 1 }, { 0.5f, -0.5f, 0, 1, 0, 1, 0, 1 },
 						   { 0, 0.5f, 0, 1, 0, 0, 1, 1 } };
 		VkBufferCreateInfo vbi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sizeof(verts),
@@ -171,8 +174,8 @@ int main(void)
 		vkUnmapMemory(dev, vmem);
 		VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 		VkShaderModule vsm, fsm;
-		smi.codeSize = colour ? sizeof(col_vert_spv) : sizeof(tri_vert_spv);
-		smi.pCode = colour ? col_vert_spv : tri_vert_spv;
+		smi.codeSize = colour ? sizeof(col_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
+		smi.pCode = colour ? col_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
 		smi.codeSize = colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
 		smi.pCode = colour ? col_frag_spv : tri_frag_spv;
@@ -202,7 +205,9 @@ int main(void)
 		VkPipelineColorBlendAttachmentState cba = { .colorWriteMask = 0xf };
 		VkPipelineColorBlendStateCreateInfo cbs = { .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
 			.attachmentCount = 1, .pAttachments = &cba };
-		VkPipelineLayoutCreateInfo pli = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+		VkPushConstantRange pcr = { VK_SHADER_STAGE_VERTEX_BIT, 0, 16 };
+		VkPipelineLayoutCreateInfo pli = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+						   .pushConstantRangeCount = xform, .pPushConstantRanges = &pcr };
 		VkPipelineLayout pl;
 		CHECK(vkCreatePipelineLayout(dev, &pli, NULL, &pl));
 		VkGraphicsPipelineCreateInfo gpi = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2,
@@ -219,6 +224,10 @@ int main(void)
 		vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
 		VkDeviceSize zero = 0;
 		vkCmdBindVertexBuffers(cb, 0, 1, &vbuf, &zero);
+		if (xform) {
+			static const float pcv[4] = { 0.5f, 0.5f, 0.25f, 0 };
+			vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pcv), pcv);
+		}
 		vkCmdDraw(cb, 3, 1, 0, 0);
 		vkCmdEndRenderPass(cb);
 		CHECK(vkEndCommandBuffer(cb));
@@ -240,6 +249,16 @@ int main(void)
 		}
 		printf("triangle: %u green, %u clear, %u other\n", green, bg, 4096 - green - bg);
 		draw_ok = green > 400 && green + bg == 4096;
+		if (xform) {
+			/* half size (128 px), centred 8 px right of the middle */
+			unsigned long sx = 0;
+			for (unsigned y = 0; y < 64; y++)
+				for (unsigned x = 0; x < 64; x++)
+					sx += px[y * lay.rowPitch / 4 + x] == 0xff00ff00 ? x : 0;
+			const double cx = green ? (double)sx / green : 0;
+			printf("transformed: centre x %.1f (want ~39.5)\n", cx);
+			draw_ok = green > 100 && green < 160 && green + bg == 4096 && cx > 37 && cx < 42;
+		}
 		if (colour) {
 			/* near each corner its own colour dominates (RGBA8 in memory: R in the low byte) */
 			static const unsigned at[3][2] = { { 18, 17 }, { 46, 17 }, { 32, 45 } };
