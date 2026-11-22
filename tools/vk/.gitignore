@@ -14,3 +14,5 @@ tex_vert.h
 tex_frag.h
 texcol_vert.h
 texcol_frag.h
+cube_vert.h
+g4pvkcube

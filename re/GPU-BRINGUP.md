@@ -3169,6 +3169,15 @@ triangle at z 0.5, a small red one at 0.2, then a blue one at 0.8 over the centr
 red in the centre, green around it. Mesa's ZLS words (ISP_ZLSCTL / ZLOAD_STORE_BASE, passed through by the winsys
 since 9.24) and its ISP depth state work on the A8 unchanged.
 
+### 9.37 A spinning textured cube on the panel (2026-11-22) [C]
+`tools/vk/g4pvkcube`: VK_KHR_display swapchain, a D32 depth buffer, 36 vertices (position + uv), a push-constant MVP
+(the 4 × 4 multiply in the vertex shader: 16 fmads from shared registers), a 64 × 64 checker texture uploaded with
+`vkCmdCopyBufferToImage` (9.34), linear filtering and repeat: **60.0 fps** (901 frames in 15 s), screenshots
+clean. The encoder needed a scratch-register ring for vertex / fragment ALU ops (the matrix ran past r31).
+Seen on the panel: occasional tearing; adp-t7000 completes a flip when the display block reports the packet
+applied (`fifo_sync`), not at the next vertical blank, so FIFO presentation can render into the buffer still being
+scanned out. Kernel fix pending (needs a new image and a DFU restart).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
