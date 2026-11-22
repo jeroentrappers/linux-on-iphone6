@@ -25,6 +25,7 @@ ap.add_argument('--rec5', action='store_true', help='install the PB with a type-
 ap.add_argument('--rec5-va', type=lambda x: int(x, 0), default=0xe1c0618000)
 ap.add_argument('--pmbuf', type=lambda x: int(x, 0), default=0x800100000, help='PM per-entry buffer (n x (0x80 + 0x10000) + 0x600) GPU VA in the PB context (8.92)')
 ap.add_argument('--pm-entries', type=int, default=8)
+ap.add_argument('--zero-region', default='0x107600000:0x200000', help='VA:LEN,... mapped as zero pages where the capture has none (the unread page table of context 2, 8.92)')
 ap.add_argument('--rootb', type=lambda x: int(x, 0), default=0, help="our root B FW address: relink the channel states' group word (+8) into it")
 a = ap.parse_args()
 S = gfxsnap.Session(a.dir)
@@ -113,10 +114,13 @@ if a.rec5:
     print('type-5 record at %x, TA ring now %d..%d' % (a.rec5_va, start, ring_end[base]))
 w2, mem2 = S.view(case, 2)
 user = {vpn << 12: bytearray(mem2.get(ppn, b'\0' * 4096)) for vpn, (ppn, fl) in w2.items()}
-if a.rt:
+for r in (x for x in a.zero_region.split(',') if x):
+    zva, zlen = (int(v, 0) for v in r.split(':'))
+    for va in range(zva, zva + zlen, 0x1000):
+        user.setdefault(va, bytearray(4096))
+if a.rt:	# poisoned; mapped here if the capture lacks it (a page table in the unread route, 8.85)
     for va in range(a.rt, a.rt + a.rt_len, 0x1000):
-        if va in user:
-            user[va][:] = b'\x5a' * 4096
+        user.setdefault(va, bytearray(4096))[:] = b'\x5a' * 4096
 def runs(pages):
     out = []
     for va in sorted(pages):

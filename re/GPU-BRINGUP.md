@@ -2498,3 +2498,14 @@ stack at `0x8_0002_0000`, both in the C9 address space, slot 2):
   `0x43314040` = 5.**
 - **The render target (64×64 BGRA8 at `0x1_05a1_8000`, poisoned with 0x5a before the run) reads back 4096/4096
   pixels `0xff4080bf` = iOS's clear colour (0.25, 0.5, 0.75, 1).** The first GPU render on Linux.
+
+### 8.93 A triangle on Linux, pixel-exact with iOS (2026-11-22) [C]
+The draw cases' TA +0x030 / 3D +0x020 buffers (one 4 KiB page per pass, `0x1_076c_0000..`) and most render targets
+lie in context 2's 2 MiB region `0x1_0760_0000..0x1_0780_0000`, behind the one page table in the unread physmap
+route (8.85). TA +0x030 is written by the TA (in the clear case it held `…60000000 00600000…` only after the run),
+so zero pages stand in: `g4pgfx.py --zero-region 0x107600000:0x200000` (default) maps the region as zeros where
+the capture has nothing, `--rt` poisons and maps the target. The render target address of a pass is in its PBE
+shared data (`0x1_002a_c048` in these captures: u64 target VA, after the clear colour as floats at +0x38..+0x44).
+**`B-tri` (64×64 BGRA8, red triangle) replayed: TA and 3D stamps `0x1a`, stamp events only, and the target reads
+back 4096/4096 pixels equal to iOS's result** (Metal's linear readback of phase A, converted to the twiddled
+order: 3584 clear + 512 red).
