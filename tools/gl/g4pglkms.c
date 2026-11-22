@@ -6,6 +6,7 @@
  *   MESA_LOADER_DRIVER_OVERRIDE=zink g4pglkms [SECONDS]
  * (Orchard must not hold the display.)
  */
+#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
@@ -139,12 +140,14 @@ int main(int argc, char **argv)
 		glClear(GL_COLOR_BUFFER_BIT);
 		glUniform1f(ua, (float)(now() - t0) * 2);
 		glDrawArrays(GL_TRIANGLES, 0, 3);
+		if (getenv("G4PGL_FINISH"))	/* the frame complete before its flip (no implicit fences yet) */
+			glFinish();
 		eglSwapBuffers(dpy, surf);
 		struct gbm_bo *bo = gbm_surface_lock_front_buffer(gs);
 		const int dfd = gbm_bo_get_fd(bo);
 		uint32_t handle, fb;
 		if (dfd < 0 || drmPrimeFDToHandle(kfd, dfd, &handle)) {
-			printf("dma-buf import failed\n");
+			printf("dma-buf import failed: fd %d, errno %d (%s)\n", dfd, errno, strerror(errno));
 			return 1;
 		}
 		close(dfd);

@@ -3391,6 +3391,19 @@ The one-source op family `2198 / 219c d s op` (corpus): `0040` floor, `8040` cei
 `0084` log2, `0085` exp2, `0086` (sin / cos step), `00c5` not, `00e4` bit reverse, `00e8` popcount / ctz, `00ec`
 clz: not used yet. (g4psel's frame gives a 7-register window: probes on r8+ there read zero.)
 
+### 9.56 OpenGL ES on the screen (2026-11-22) [C]
+Two blockers between Zink's GBM buffers and KMS: (1) pvr opened the display device only with VK_KHR_display, so
+Zink's device had no display fd and exportable memory could not be display memory: on the A8 it is opened
+always (render device compatible "apple…"); (2) **adp-t7000 had no PRIME import**: its dma-bufs use custom ops and
+the core's self-import only knows the generic ones, so a buffer exported on one open file (Mesa's display fd) could
+not be imported on another (the app's KMS fd): `adpt_gem_prime_import` takes our own dma-bufs (kernel commit on
+n61; image `var/m1n1-gpu-imp.bin`, cold DFU boot). `tools/gl/g4pglkms` (GBM + EGL window surface on renderD128,
+page flips on card1, 750 × 1334): **a spinning vertex-coloured triangle (uniform rotation through sin / cos) at
+59 fps for 20 s, no corruption or tearing (user)**. The user saw an "echo" on the dark background: the same with
+`G4PGL_FINISH=1` (glFinish before every swap), so not frames flipped before the GPU finished: the LCD's
+persistence. Open: implicit fencing between the GPU and KMS (the flip does not wait for the render; glFinish or
+the Vulkan WSI's waits cover it today).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
