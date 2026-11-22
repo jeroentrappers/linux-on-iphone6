@@ -25,6 +25,10 @@ struct g4p_dev {
 	int err;			/* first job error not yet returned by g4p_wait */
 	struct g4p_buf code;		/* G4P_SLOTS x 4 KiB job slots (pool memory: code offsets) */
 	unsigned next;
+	unsigned own[G4P_SLOTS];	/* the slot whose syncobj carries this slot's job (batches, 8.82) */
+	int batch;			/* g4p_batch(): dispatches collect into one job until g4p_flush() */
+	unsigned npend, pend_slot[G4P_SLOTS];
+	uint32_t pend[14 * G4P_SLOTS + 1];
 };
 
 int g4p_open(struct g4p_dev *d);
@@ -41,4 +45,10 @@ int g4p_dispatch(struct g4p_dev *d, const uint8_t *prog, size_t len, const struc
 /* 0, the first job error since the last call (-EFAULT: GPU MMU fault, -ECANCELED: queued behind a failed job,
  * -ETIMEDOUT: hang), or -ETIME (not done in time) */
 int g4p_wait(struct g4p_dev *d, int64_t timeout_us);
+/*
+ * 8.82: g4p_batch(d, 1): later dispatches are collected into one job (one control stream, up to G4P_SLOTS
+ * dispatches; a full batch is submitted on its own) and submitted by g4p_flush (also by g4p_wait).
+ */
+void g4p_batch(struct g4p_dev *d, int on);
+int g4p_flush(struct g4p_dev *d);
 #endif

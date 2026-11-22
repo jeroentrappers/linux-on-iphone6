@@ -46,6 +46,7 @@ int g4p_open(struct g4p_dev *d)
 		if (ioctl(d->fd, DRM_IOCTL_SYNCOBJ_CREATE, &sc))
 			return -errno;
 		d->sync[i] = sc.handle;
+		d->own[i] = i;
 	}
 	return bo_new(d, G4P_SLOTS * 4096, 0, &d->code);
 }
@@ -95,7 +96,7 @@ static int fence_error(struct g4p_dev *d, unsigned s)
 
 static int wait_slot(struct g4p_dev *d, unsigned s, int64_t timeout_us)
 {
-	struct drm_syncobj_wait w = { .handles = (uintptr_t)&d->sync[s], .count_handles = 1,
+	struct drm_syncobj_wait w = { .handles = (uintptr_t)&d->sync[d->own[s]], .count_handles = 1,
 				      .timeout_nsec = (int64_t)(now_ns() + (uint64_t)timeout_us * 1000) };
 	int r;
 	if (!d->used[s])
@@ -103,7 +104,7 @@ static int wait_slot(struct g4p_dev *d, unsigned s, int64_t timeout_us)
 	if (ioctl(d->fd, DRM_IOCTL_SYNCOBJ_WAIT, &w))
 		return -errno;	/* not signalled in time (-ETIME) */
 	d->used[s] = 0;
-	r = fence_error(d, s);
+	r = fence_error(d, d->own[s]);
 	if (r && !d->err)
 		d->err = r;	/* reported by the next g4p_wait */
 	return 0;
@@ -113,7 +114,9 @@ static int wait_slot(struct g4p_dev *d, unsigned s, int64_t timeout_us)
  * the last g4p_wait (and clears it), or -ETIME. */
 int g4p_wait(struct g4p_dev *d, int64_t timeout_us)
 {
-	int r = 0;
+	int r = g4p_flush(d);
+	if (r)
+		return r;
 	for (unsigned i = 0; i < G4P_SLOTS && !r; i++)
 		r = wait_slot(d, (d->next + i) % G4P_SLOTS, timeout_us);	/* oldest first */
 	if (r)
@@ -162,15 +165,38 @@ int g4p_dispatch(struct g4p_dev *d, const uint8_t *prog, size_t len, const struc
 	w32(p + 0x180, off + 0x400); w32(p + 0x184, 0x10); w32(p + 0x188, 0x90000000); w32(p + 0x18c, 0x80000000);
 	memcpy(p + 0x400, prog, len);
 	__sync_synchronize();
-	uint32_t stream[15] = { 0x40008, (off + 0x80) | 2, off, 0, 0, 0, 0x40000000,
+	uint32_t stream[14] = { 0x40008, (off + 0x80) | 2, off, 0, 0, 0, 0x40000000,
 				0x42106, off + 0x180, off + 0x100, groups - 1, 0, 0,
-				(tg % 32) << 27 | (tg - 1) << 18, 0x80000000 };
-	uint32_t img[4 + 3 + 15] = { 0x4a503447, 1, 0, 1000, 2, 0, sizeof(stream) };
-	memcpy(img + 7, stream, sizeof(stream));
-	struct drm_apple_g4p_submit sub = { .job = (uintptr_t)img, .job_size = sizeof(img),
-					    .flags = APPLE_G4P_SUBMIT_ASYNC, .out_sync = d->sync[s] };
+				(tg % 32) << 27 | (tg - 1) << 18 };
+	memcpy(d->pend + 14 * d->npend, stream, sizeof(stream));
+	d->pend_slot[d->npend++] = s;
+	return d->batch && d->npend < G4P_SLOTS ? 0 : g4p_flush(d);
+}
+
+void g4p_batch(struct g4p_dev *d, int on)
+{
+	d->batch = on;
+}
+
+/* submit the collected dispatches as one job: loader + kick per dispatch, one STREAM_TERMINATE */
+int g4p_flush(struct g4p_dev *d)
+{
+	uint32_t img[4 + 3 + 14 * G4P_SLOTS + 1] = { 0x4a503447, 1, 0, 1000, 2, 0 };
+	unsigned n = d->npend, last;
+	if (!n)
+		return 0;
+	last = d->pend_slot[n - 1];
+	d->pend[14 * n] = 0x80000000;
+	img[6] = 4 * (14 * n + 1);
+	memcpy(img + 7, d->pend, img[6]);
+	d->npend = 0;
+	struct drm_apple_g4p_submit sub = { .job = (uintptr_t)img, .job_size = 4 * 7 + img[6],
+					    .flags = APPLE_G4P_SUBMIT_ASYNC, .out_sync = d->sync[last] };
 	if (ioctl(d->fd, DRM_IOCTL_APPLE_G4P_SUBMIT, &sub))
 		return -errno;
-	d->used[s] = 1;
+	for (unsigned i = 0; i < n; i++) {
+		d->own[d->pend_slot[i]] = last;
+		d->used[d->pend_slot[i]] = 1;
+	}
 	return 0;
 }

@@ -2239,3 +2239,25 @@ context (`BIF fault 0x1001 / 0x48ee1c0000000`, `0x4aee1c0200000`), the wait retu
 the recovery (the PIO window is under the same PC entry and was not read). No other firmware-heap access by the CDM,
 PDS or USC showed up: 20 × `g4piso`, `g4piso fault`, `g4pvec 65536 400` (800 jobs), `g4pvec 262144 20`, `g4pdrm`
 default/sep/async/multi/evict/bind all PASSED.
+
+### 8.82 Several dispatches per job (2026-11-22) [C]
+libg4p only, no kernel change. `g4p_batch(d, 1)` collects dispatches into one job: one control stream with a
+loader + kick block pair per dispatch and one `STREAM_TERMINATE` (up to 8 dispatches, one per code slot; a full
+batch is submitted on its own; `g4p_flush`, also run by `g4p_wait`). **Dependent dispatches in one stream are
+ordered and see each other's stores**: `BATCH=1 g4pvec` chains (dispatch k reads dispatch k−1's output) 45/45
+correct (15 × `262144 8`, `4096 64`, `65536 100`), no stalls, no barrier kernel needed (iOS's fence tail still hangs
+on Linux, 8.46). Timing (submit + wait, three runs each):
+
+| case | one job per dispatch | batched |
+|---|---|---|
+| 4096 × 8 | 2.9 ms | 0.8 ms |
+| 4096 × 64 | 21.9 ms | 5.5 ms |
+| 65536 × 8 | 2.7 ms | 3.6 ms |
+| 262144 × 8 | 8.0 ms | 13.0 ms |
+
+Small dispatches gain (per-job overhead ~0.3 ms); large ones are slower in one stream, probably the CDM runs the
+kernels of a stream back to back without overlap, while separate jobs overlap the next kick with the tail of
+the previous one [M]. Batching stays opt-in.
+Not done, on purpose: a kernel-built control stream (a "structured" compute submit). Since 8.81 a user stream
+runs in its own context only and can reach nothing but its own memory, so a kernel-built stream would change
+the interface, not what user space can do; it waits for a real user-space driver to say what it needs.

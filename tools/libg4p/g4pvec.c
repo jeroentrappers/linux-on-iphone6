@@ -21,6 +21,8 @@ int main(int argc, char **argv)
 	for (unsigned i = 0; i < n; i++)
 		x[i] = ref[i] = i * 7;
 	/* step k: o[i] = (a[i] + k + 1) ^ 0x5555aaaa, ping-pong between the two buffers */
+	if (getenv("BATCH"))
+		g4p_batch(&d, 1);	/* 8.82: up to G4P_SLOTS dispatches per job */
 	double t0 = now();
 	for (unsigned k = 0; k < steps; k++) {
 		struct g4p_prog ops = { .n = 0 };
