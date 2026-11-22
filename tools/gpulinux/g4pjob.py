@@ -180,6 +180,13 @@ def plan_ios(usc, heap):
     P.append(('m6-p2', c7(usc, table=0x2000, tail=T(fence=False), **B), 'M6 recipe, binding moved to 0x300002000'))
     P.append(('m6-p1-40', c7(usc, table=0x1040, tail=T(fence=False), **B), 'M6 recipe, binding moved to 0x300001040'))
     P.append(('m6-oldkick', c7(usc, dma=True, tail=T(fence=False), **W), 'control: M6 recipe with our old kick program'))
+    # 8.52 M7: programs from tools/g4pisa/g4pasm.py (our encoder) with the M6 recipe
+    sys.path.insert(0, os.path.join(repo, 'tools', 'g4pisa')); import g4pasm
+    P.append(('own-cafef00d', c7(g4pasm.store_const(0xcafef00d), **B), 'own program: o[0] = 0xcafef00d'))
+    P.append(('own-at-8', c7(g4pasm.store_const_at(8, 0x8888), **B), 'own program: o[2] = 0x8888'))
+    P.append(('own-many', c7(g4pasm.store_many([(0, 0x11111111), (4, 0x22222222), (20, 0x55555555)]), **B),
+              'own composition: o[0], o[1], o[5]'))
+    P.append(('apple-ref', c7(usc, **B), 'control: Apple program, M6 recipe'))
     P.append(('dmabind-unmapped', c7(usc, dma=True, table=0x20000), 'control: entry VA 0x300020000 (unmapped): fault there if the DMA path works'))
     P.append(('dmabind-tail', c7(usc, dma=True, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500,
                                  tail=ios_tail(heap, block3=True, fence=False, dma_words=[0x900, 0x3])),

@@ -1821,3 +1821,23 @@ OrchardLinux/gpu's A10/A8 notes (GPL-2.0-or-later, read only).
 
 Next (M7): a shader of our own (encoder from the Orchard length rule + our 470-kernel corpus), multi-dispatch
 ordering (blocks 3–5), and the C8 recipe as the base of the DRM job path.
+
+### 8.52 M7 start: our own USC programs run (2026-11-22) [C]
+`tools/g4pisa/` (no Apple bytes; encodings only): `seg.py` splits USC code with the length rule (OrchardLinux/gpu
+a10/ISA.md: bit 8 of a halfword = another word follows); `g4pasm.py` assembles the one-buffer program frame,
+moves and stores.
+- **Move immediate** (from the 27 `out[0] = C` captures of 8.41 and Orchard's A10 table): `0198|b9<<13 03rr W2 W3
+  [W4] 0154 0038`; W2 = `0x0101 | imm[5:0] << 1`; W3 = `0x0120 | imm[8:6] << 1 | imm[10] << 4 | imm[15:14] << 6 |
+  imm[13:11] << 12`; ≥ `0x10000`: W3 bit 0, W3 bit 15 = imm[24], W4 = `0x0100 | imm[23:16] | imm[31:25] << 9`.
+- **Frame** (prologue `1181 8189 4100 acb7`, mask push `01c8 03rr 0101 0120 46d1`, skip `0900 01oo 0000`, pop
+  `21c8 03rr 01rr' 46d2`, jump `0100 01pp 0000` to the `8000` end word at the next 64-byte boundary, `c000`
+  padding) and **store** `2510 0504 8100 4020` (r2 → [r0:r1]); **address + imm** as Apple's `o[1] = C`
+  (`819e 0300 <imm> 0101 4100 01a5 00b0`, `1199 0302 8385 4100 08a1`, `019a 0300 <imm> 0181 4100 01a1 00b0`).
+- **Byte-exact against Apple's compiler:** all 27 constant kernels (16-bit and 32-bit forms, padding and end word)
+  and `o[1] = 0x2222`.
+- **On the GPU** (M6 recipe, same Linux boot): `own-cafef00d` → `0x300000900 = 0xcafef00d`; `own-at-8` →
+  `0x300000908 = 0x8888`; `own-many` (our composition, not a compiler output: three address/data/store sequences)
+  → exactly `o[0] = 0x11111111`, `o[1] = 0x22222222`, `o[5] = 0x55555555`; Apple's program as control.
+
+Next: thread IDs over a grid (needs iOS's per-dispatch binding layout beyond dword 2 and the kick's workgroup
+words), ALU ops from the corpus, then the tail (blocks 3–5) for dispatch ordering.

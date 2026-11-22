@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+# g4pasm.py - a minimal assembler for the A8 (G4P) USC, written from observed encodings (re/GPU-BRINGUP.md 8.52):
+# Apple's compiler output captured on iOS (var/gpu-cap/, not in git) and the length rule / program frame
+# documented for the A10 in OrchardLinux/gpu a10/ISA.md. Only what has been checked byte for byte against
+# Apple's output is here.
+#
+# Program frame of a one-buffer compute kernel (binding: common store dwords 0/1 = buffer VA, dword 2 = thread
+# count, loaded by the iOS loader, GPU-BRINGUP 8.51):
+#   1181 8189 4100 acb7          prologue: lanes >= the thread count (common store half 4) are masked
+#   01c8 03rr 0101 0120 46d1     push the execution mask, rr = 2 * (registers used)
+#   ... body ...
+#   0900 01oo 0000               skip to the epilogue if no lane is active (oo = byte distance)
+#   <stores>
+#   21c8 03rr 01rr' 46d2         pop
+#   0100 01pp 0000               jump to the end word (pp = byte distance)
+#   c000 ... padding, 8000 at the next 64-byte boundary
+import struct, sys
+
+def hw(*ws):
+    return list(ws)
+
+def mov_imm(r, imm):
+    """r[r] = imm (32-bit); the 16-bit form below 0x10000. Followed by `0154 0038` as the compiler emits it."""
+    imm &= 0xffffffff
+    w0 = 0x0198 | ((imm >> 9) & 1) << 13
+    w1 = 0x0300 | 2 * r
+    w2 = 0x0101 | (imm & 0x3f) << 1
+    w3 = (0x0120 | ((imm >> 6) & 7) << 1 | ((imm >> 10) & 1) << 4 | ((imm >> 14) & 3) << 6 |
+          ((imm >> 11) & 7) << 12)
+    out = [w0, w1, w2, w3]
+    if imm >= 0x10000:
+        out[3] |= 1 | ((imm >> 24) & 1) << 15
+        out.append(0x0100 | ((imm >> 16) & 0xff) | ((imm >> 25) & 0x7f) << 9)
+    return out + [0x0154, 0x0038]
+
+def mov_uniform(r, half):
+    """r[r] = common store 32-bit value at 16-bit index `half` (dword half / 2); + `0154 0038`."""
+    return [0x0198, 0x0300 | 2 * r, 0x0181 | (half // 2) << 2 if half < 64 else None, 0x4100, 0x0154, 0x0038]
+
+STORE_U32 = [0x2510, 0x0504, 0x8100, 0x4020]	# store r2 to the address in r0:r1 (the only form verified so far)
+
+def frame(body, stores, nregs):
+    """assemble prologue + body + skip + stores + epilogue + end jump; returns bytes padded to 64 B + end word"""
+    rr = 2 * nregs
+    pro = [0x1181, 0x8189, 0x4100, 0xacb7, 0x01c8, 0x0300 | rr, 0x0101, 0x0120, 0x46d1]
+    pop = [0x21c8, 0x0300 | rr, 0x0180 | 2 * rr, 0x46d2]
+    words = pro + body
+    skip_at = len(words)
+    words += [0x0900, None, 0x0000]
+    words += stores
+    pop_at = len(words)
+    words[skip_at + 1] = 0x0100 | (2 * (pop_at - skip_at))
+    words += pop
+    jmp_at = len(words)
+    end = ((2 * (jmp_at + 3) + 63) // 64) * 64	# first 64-byte boundary after the jump
+    words += [0x0100, 0x0100 | (end - 2 * jmp_at), 0x0000]
+    while 2 * len(words) < end:
+        words.append(0xc000)
+    words.append(0x8000)
+    return struct.pack('<%dH' % len(words), *words)
+
+def imm16_w2w3(imm):
+    """W2/W3 of the 16-bit immediate form (as in mov_imm), for immediates < 0x200 in ALU sources"""
+    assert 0 <= imm < 0x200
+    return [0x0101 | (imm & 0x3f) << 1, 0x0120 | ((imm >> 6) & 7) << 1]
+
+def addr_add(off):
+    """r0:r1 = buffer base (common store dwords 0/1) + off, as Apple's `o[1] = C` kernel computes it (8.52):
+    819e 0300 <imm> 0101 4100 01a5 00b0 ; 1199 0302 8385 4100 08a1 ; ... ; 019a 0300 <imm> 0181 4100 01a1 00b0.
+    Returned as (before the data move, after it); verified for off = 4 only."""
+    i = imm16_w2w3(off)
+    a = [0x819e, 0x0300] + i + [0x0101, 0x4100, 0x01a5, 0x00b0] + [0x1199, 0x0302, 0x8385, 0x4100, 0x08a1]
+    b = [0x019a, 0x0300] + i + [0x0181, 0x4100, 0x01a1, 0x00b0]
+    return a, b
+
+def store_const_at(off, c):
+    """o[off / 4] = c, the shape of Apple's `o[1] = C` kernel (body after the skip as in Apple's)"""
+    if off == 0:
+        return store_const(c)
+    a, b = addr_add(off)
+    return frame(a + mov_imm(2, c) + b, STORE_U32, 3)
+
+def store_many(pairs):
+    """our own composition: for each (off, c): address, data, store; one skip before all of them"""
+    seq = []
+    for off, c in pairs:
+        if off == 0:
+            seq += mov_uniform(1, 2) + mov_imm(2, c) + mov_uniform(0, 0)
+        else:
+            a, b = addr_add(off)
+            seq += a + mov_imm(2, c) + b
+        seq += STORE_U32
+    return frame([], seq, 3)
+
+def store_const(c):
+    """o[0] = c, the shape of Apple's `out[0] = C` kernel"""
+    body = mov_uniform(1, 2) + mov_imm(2, c) + mov_uniform(0, 0)
+    return frame(body, STORE_U32, 3)
+
+if __name__ == '__main__':
+    if len(sys.argv) > 2 and sys.argv[1] == 'store':
+        sys.stdout.buffer.write(store_const(int(sys.argv[2], 0)))
