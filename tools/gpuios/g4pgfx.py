@@ -41,6 +41,7 @@ ap.add_argument('--fwset', default='', help='FWVA=u32,...: words in fresh genera
 ap.add_argument('--gen-state', default='', help="with --gen-fw: 'full' / 'min' generated channel states, ring control and wait record (9.07)")
 ap.add_argument('--gen-user', action='store_true', help='9.10: every user page generated (g4ppass.build), none captured; use --rt, not --new-rt')
 ap.add_argument('--gen-colour', default='1,0,0,1'); ap.add_argument('--gen-clear', default='0.25,0.5,0.75,1')
+ap.add_argument('--gen-vcolours', default='', help='r,g,b,a;... per-vertex colours (9.13 varyings)')
 ap.add_argument('--gen-verts', default='', help='x,y,z,w;... (default: the corpus triangle)')
 ap.add_argument('--gen-ios', default='', help='with --gen-parts stream: stream pieces kept at iOS objects (g4ppass ios=)')
 ap.add_argument('--gen-parts', default='', help='9.10 bisect: generated user memory next to the captured one; these command fields use it: stream,scratch,bg,eot,tb')
@@ -137,6 +138,8 @@ if a.gen_user:
     import g4ppass
     kw = dict(colour=[float(v) for v in a.gen_colour.split(',')], clear=[float(v) for v in a.gen_clear.split(',')],
               rt=a.rt or 0x109000000)
+    if a.gen_vcolours:
+        kw['vcolours'] = [tuple(float(x) for x in v.split(',')) for v in a.gen_vcolours.split(';')]
     if a.gen_verts:
         kw['verts'] = [tuple(float(x) for x in v.split(',')) for v in a.gen_verts.split(';')]
     user, UP = g4ppass.build(**kw)

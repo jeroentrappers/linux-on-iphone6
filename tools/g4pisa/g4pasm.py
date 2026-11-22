@@ -275,5 +275,14 @@ def fragment_const(rgba, fp32=False):
         w = mov_imm(2 * k, f16(rgba[2 * k]) | f16(rgba[2 * k + 1]) << 16); w[1] = 0x0100 | 2 * k; hw += w
     return hw + [0x211c, 0x0900, 0x8200, 0x8000]
 
+# 9.13: pixel program of an interpolated four-component varying (B-varying): iterate into the output registers
+# (`0118 a100 0104 0004`), wait, emit [M: field meanings]
+FRAGMENT_VARYING4 = [0x0118, 0xa100, 0x0104, 0x0004, 0x004d, 0x211c, 0x0900, 0x8200, 0x8000]
+
+# 9.14: pixel program sampling a 2D texture at an interpolated (u, v) (B-tex-nearest): iterate the two-component
+# varying, wait, sample with the texture / sampler state the PDS loaded into shared registers, wait, emit [M]
+FRAGMENT_TEX2D = [0x1118, 0x8100, 0x0004, 0x004d, 0x591a, 0x4100, 0x0100, 0x0188, 0x0100, 0x8000, 0x004d,
+                  0x211c, 0x0900, 0x8200, 0x8000]
+
 # 9.08: the end-of-tile program of a plain colour store: the emit alone (the tile's pixels go to the PBE)
 EOT_STORE = [0x211c, 0x0900, 0x8200, 0x8000]

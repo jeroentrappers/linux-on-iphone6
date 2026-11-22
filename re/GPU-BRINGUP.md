@@ -2760,3 +2760,25 @@ PM context index (its space was in slot 2, TA +0x010 = 3, the type-5 record name
 +0x010 and the record to the submitter's slot but left the nodes at 2 / 3. Fixed (all = the hardware slot), not yet
 run: the timeout diagnostics called a CL-only debug dump that oopsed inside the ioctl with the driver lock held
 (removed); the driver is stuck until the next boot.
+
+### 9.13 Varyings, decoded from B-varying (2026-11-22) [C]/[M]
+The pass differs from B-tri in: VDM vertex output size 8; PPP varying word 0 = 4 (f32 components); output selects
+`0x08010000` (vertex output count << 24); fragment PDS pointers {task block (+0x40 = `0x100`), code `d3000000`,
+size info `0x00800420`, 0, varying program}; the **varying PDS program** = iterator data `{3, 0, 0x030d0202,
+0x80400000}` and `f0000004 f4000104`; the **fragment program `0118 a100 0104 0004 004d` + emit**: one iteration of
+the four-component varying into the output registers. The vertex program writes r0..r7 to outputs 0..7.
+`g4ppass.build(vcolours=…)`: position + colour per vertex (stride 32, an 8-dword vertex DMA `0x80000008` / 0x20),
+`g4pasm.FRAGMENT_VARYING4`; `g4pgfx.py --gen-vcolours`. [M]: not run yet (the phone's driver is stuck, 9.12).
+
+### 9.14 Textures, decoded from the B-tex cases (2026-11-22) [C]/[M]
+- **Texture image state = the PBE page's word format** (9.10): format word (`0x60000a61` RGBA8, `0x00002d81` R8,
+  `0xe0000a61` RGBA16F), (h − 1) << 16 | (w − 1)·4, (VA >> 2) << 16 | 1 (twiddled); **sampler** {`0xfff`,
+  `0x02002400` nearest + clamp, `0x02002450` linear, `0x02000000` repeat, 0, 0}. (The render target's PBE page is
+  the same image + sampler pair: the end-of-tile pixel fetch samples the target.)
+- The fragment PDS code `f0040000 f4060100 d3000000` (the compute loader form) DMAs both into shared registers from
+  the PDS-pointer-3 table {image VA, sampler VA, `0x10000004`, `0x90008004`}; varying program as 9.13 with
+  `0x03050202` (two components); size info `0x01000410`; task block +0x40 = `0x80`.
+- **Fragment program**: `1118 8100 0004 004d` (iterate u, v), `591a 4100 0100 0188 0100 8000 004d` (**sample**, the
+  instruction of the end-of-tile prefix too), emit (`g4pasm.FRAGMENT_TEX2D`). Vertex output size 6 (position, u,
+  v), output selects `0x06010000`.
+`g4ppass.build(texture=dict(w, h, rgba, filter, wrap), uvs=…)` uploads the texels twiddled. [M]: not run yet.
