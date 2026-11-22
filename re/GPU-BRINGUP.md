@@ -3204,6 +3204,16 @@ pco legalises min / max into {mbyp, mbyp, tst.<cond>, movc}; the encoder recogni
 with `MINMAX=1` (umin / umax with constants, iclamp, float max with a u2f / f2u round trip): **256/256 and
 4096/4096 correct**; all earlier compute, transfer and graphics tests unchanged.
 
+### 9.41 Compare and select (2026-11-22) [C]
+`tools/libg4p/g4psel` (ops on a loaded a[i], per-element check): the u32 compare `3199 d [a b] 61b6 0008` writes
+a when a < b and 0 otherwise and sets the predicate; `21f8 d (0x0100 | s << 2 [| 0x80 last use]) 0154 0038` moves s
+exactly when the compare was false (`01f8` is another form). So d = cond ? X : Y = { t = X; compare; 21f8 t = Y; d =
+t }. pco emits compares as {mbyp, mbyp, [pck.zero], tst.<type>.<cond>, movc} groups (booleans 0 / ~0, and selects
+testing a value against zero); the encoder maps them with f32 lt / le / eq (`6159` / `615d` / `6155`), u32 lt
+(`61b6`), s32 lt (`61be`), swapping operands / X and Y for the other conditions. `g4pvkcomp` `SEL=1` (u32 >, f32 <,
+s32 >= 0, nested in arithmetic): **256/256 and 4096/4096 correct**; all other tests unchanged.
+Not yet: integer == / != against non-zero values, branches (if / loops with divergent control flow).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

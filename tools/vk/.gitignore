@@ -17,3 +17,4 @@ texcol_frag.h
 cube_vert.h
 g4pvkcube
 minmax_comp.h
+sel_comp.h
