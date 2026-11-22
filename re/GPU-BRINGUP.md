@@ -1765,3 +1765,22 @@ Linux (same boot): iOS's loader exactly (`f0040000 f4060100 d3000000`, data `{en
 blind variants; next offline: the DOUT field semantics (Mesa `pvr_rogue_pds_defs.h` DOUTD/DOUTW SRC1 fields:
 DEST, CMODE, AO, BSIZE) against our control words, and the A10 driver code that works (OrchardLinux/orchard
 `kernel/patches/drivers/gpu/0001`, record 0 operands `f0001000 f4001808`), to design one decisive test.
+
+### 8.50 Correction: the C7 loader was not 8 DOUTWs (2026-11-22, offline) [C]
+`g4p_c7_stream` builds K0's code as `0xf0100001 + i * 0x10101`, which increments the DOUT **destination field**
+(bits 2:0, Mesa `PVR_ROGUE_PDSINST_DOUT_DST_SHIFT 0`, `DSTDOUT_MASK 7`) as well as the source indices. Only i = 0
+(`f0100001`) is a DOUTW. The others are i = 1 **DOUTU** (`f0110102`: kicks a USC task from `const64[1]`), 2 DOUTV,
+3 DOUTI, 4 **DOUTC** (`f0140405`), 5/6 reserved, and 7 **DOUTD** (`f0170708`: DMA of 2 dwords from the 64-bit
+`const64[7]` = pair 7 into common store offset 14, control `0x9001c002`).
+- So the read faults at "the sh14/sh15 value" (8.42) and at `0x0`/`0x10000` (8.48), all tag 0xE, RNW = 1, were this
+  **PDS DOUTD reading from pair 7's value**, not the shader. 8.42's "the shader uses sh14/sh15" and 8.48's "the
+  store executes" are **withdrawn**. The C7 programs ran with common store dwords 0/1 = pair 0 (the only DOUTW),
+  dword 2 never written, plus a stray USC task and a DOUTC.
+- 8.49's DOUTD loader (iOS's code) is the clean experiment: the binding goes where iOS puts it, and the store
+  kernel does **not access memory at all** (no fault with the entry's VA unmapped). So the question is now why
+  Apple's `out[0] = 0x1234` program skips its store with iOS's binding: lane mask (thread count `0x10001` vs r0 =
+  vi0 from the kick's DOUTW), the kick PDS program (ours has no `c2c00002` guard and a plain `f4000002` DOUTU;
+  iOS's `fc000002` is conditional), or the USC task not being issued (exe/temps). Each is a single
+  fault-or-store probe with the iOS loader in place: (a) exe offset → unmapped (USC fetch fault ⇒ the USC runs),
+  (b) iOS's kick program verbatim (`c2c00002 d3000000 f0024001 fc000002 d3000000`), (c) entry count `0xffff`.
+- The C7 code in the driver should be fixed or removed (C8 job images make it redundant).
