@@ -2830,6 +2830,18 @@ libg4p render passes gain per-vertex colours (`vcol`, the 9.13 forms: 8-dword ve
 each; per frame the cube's 36 vertices are transformed on the CPU (no vertex-shader arithmetic yet), the GPU
 rasterises them with interpolated colours and depth into the back buffer, a page flip shows it. Not run yet (9.12).
 
+### 9.19 SUBMIT_RENDER works; scanout attempt (2026-11-22) [C]
+After a cold boot, with the node fix of 9.12 (memory-context slot / PM index in the nodes = the submitter's slot):
+**`g4ptri` renders through `DRM_IOCTL_APPLE_G4P_SUBMIT_RENDER`, 512 red + 3584 clear pixels exact, TA and 3D done
+in 650 µs**, the pass built entirely by libg4p in user space, every firmware object by the kernel. Compute jobs of
+the same boot keep working.
+Scanout: PRIME import from the display driver failed, ADP's carveout buffers have no `get_sg_table` (`ENOSYS` in
+`drm_gem_map_attach`). Patch 0198 exports them with one DMA range at the physical address. But **adp-t7000 cannot be
+reloaded in a running boot** (second probe: `-ENODEV: power domains`, also with the original module), so the test
+needs a boot blob with the new module baked in (`M1N1=m1n1-src/build/m1n1.bin OUT=var/m1n1-gpu.bin bin/mkblob`,
+GPU firmware in `var/extra-rd/lib/firmware/apple/`). Patch 0199: VM_BIND into a code window `0x3_0400_0000`..
+`0x3_2000_0000` (program heaps relative to the code base, for Mesa's PDS / USC heaps).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
