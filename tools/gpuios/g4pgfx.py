@@ -121,8 +121,12 @@ if not a.no_3d:
 if a.pb:	# the TA registers its PM context (table[TA+0x10] = TA+0x14, fw 0x100132b4), then devctl 12 applies to it
     rec(9, b'')
     rec(8, u32(a.pb, 0) + struct.pack('<Q', a.pb_desc))
+REGS = [0x130, 0x190, 0x240, 0x248, 0x250, 0x268, 0x2b8, 0x2d8, 0x1240, 0x1248, 0x1250, 0x1260, 0x1400, 0x1408, 0x1410,
+        0x6008, 0x6010, 0x6018, 0x6020, 0x6028, 0x6030]
+rec(7, u32(20))
+rec(10, u32(len(REGS), *REGS))
 rec(9, b'')	# META PCs after the kick (and after devctl 12)
-rec(5, u32(ta_stamp, 0xffffffff, ta_val, 2000))
+rec(5, u32(ta_stamp, 0xffffffff, ta_val, 4000))
 rec(9, b'')
 if not a.no_3d:
     rec(5, u32(td_stamp, 0xffffffff, td_val, 2000))

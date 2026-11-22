@@ -2440,4 +2440,14 @@ waiting; module parameter `timer_us`).
   (no PB) / `0x10013098` (PB)**, both in the TA record processing (`0x10012eb8..0x10013468`), which also calls the PM
   install `0x1000781c` for one record type: the firmware rejects something in the TA command while parsing it;
   `timer_us=200000` (agf_timer_period) does not change it, so it is not the periodic lockup verdict.
-Next: which check in `fw:0x10012eb8..` leads to the event-4 halt (the records it reads from the TA command / ring).
+- Channel ring loop (`fw:0x10012eb8..`): record word 0 = type: **0 = TA command** (`0x100131d4`), 4 = wait
+  (`0x10013168`), **5 = PM-allocation record** (`0x10013014` → `0x1000781c`), 6 (`0x100130d8`); 1..3 skipped.
+- C9 REGS (RGX reads, gated) 20 ms after the kick: **the firmware has already halted** (event 4) although
+  `timer_us=1000000`: not the periodic verdict. `0x190` and all PM catalogue registers read 0 (reset by then),
+  **`BIF_CAT_BASE_INDEX` 0x1240 = `0x202`** (the TA ran in memory context slot 2), the TA cycle counter `0x6020` =
+  `0x727938`: the TA ran briefly. List A #5 = 2 with an empty fault record; devctl 12 never consumed.
+- Reading: the TA (or its parameter manager, with catalogue bases 0 = physical address 0) faults or aborts at
+  once. Whether the PM catalogue bases in the per-pass objects come from the host (kext, `AGXParameterManagement-
+  Physical`) or from the firmware is exactly what the one uncaptured page (`0xe1c3324000`, 8.85) holds.
+Next: capture that page on iOS (needs reading the second ptov route, memory below the kernel, by construction), or
+find the kext code that writes the per-pass objects.

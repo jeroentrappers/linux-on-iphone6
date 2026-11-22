@@ -1,0 +1,73 @@
+From 11f10e592d819cfb21d1bb5988b493d2f1235547 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Sun, 22 Nov 2026 08:35:04 +0100
+Subject: [PATCH] drm/apple-g4p: C9 RGX register readout
+
+A C9 record that logs a list of RGX registers, read only while the GPU is
+running, for diagnosing the graphics replay.
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p.h      |  1 +
+ drivers/gpu/drm/apple-g4p/g4p_boot.c |  9 +++++++++
+ drivers/gpu/drm/apple-g4p/g4p_gfx.c  | 12 ++++++++++++
+ 3 files changed, 22 insertions(+)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index e9eeb1552330..987b35d25cea 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -206,6 +206,7 @@ int g4p_gfx_run(struct g4p *g);
+ ssize_t g4p_gfx_out(struct g4p *g, char __user *ubuf, size_t len, loff_t *pos);
+ void g4p_gfx_free(struct g4p *g);
+ bool g4p_boot_alive(struct g4p *g);
++int g4p_boot_rgx_read(struct g4p *g, u32 off, u64 *val);
+ int g4p_boot_meta_core_read(struct g4p *g, unsigned int thr, unsigned int unit, unsigned int reg, u32 *val);
+ void g4p_boot_ack_rings(struct g4p *g);
+ u64 g4p_boot_heap_pte(void);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_boot.c b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+index a2d7c41f84eb..253a7ffac0ce 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_boot.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+@@ -634,6 +634,15 @@ int g4p_boot_meta_core_read(struct g4p *g, unsigned int thr, unsigned int unit,
+ 	return ret ? ret : -ETIMEDOUT;
+ }
+ 
++/* 8.90: RGX registers for C9 diagnostics: 64-bit reads, only while the GPU runs, offsets < 0x10000, 8-aligned */
++int g4p_boot_rgx_read(struct g4p *g, u32 off, u64 *val)
++{
++	if (!g->boot || !g->powered || !g4p_gpu_running(g) || off >= 0x10000 || (off & 7))
++		return -ENODEV;
++	*val = readq(g->rgx + off);
++	return 0;
++}
++
+ bool g4p_boot_alive(struct g4p *g)
+ {
+ 	return g->boot && g->boot->alive && g->powered && g4p_gpu_running(g);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_gfx.c b/drivers/gpu/drm/apple-g4p/g4p_gfx.c
+index cba92c3c8c5b..672ef2e3f79a 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_gfx.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_gfx.c
+@@ -382,6 +382,18 @@ int g4p_gfx_run(struct g4p *g)
+ 			dev_info(g->dev, "C9 META: T0 PC %08x PCX %08x, T1 PC %08x PCX %08x\n", v[0], v[1], v[2], v[3]);
+ 			break;
+ 		}
++		case 10: {	/* REGS {u32 n, u32 off[n]}: RGX registers into the log */
++			u32 n = len >= 4 ? get_unaligned_le32(p) : 0;
++
++			for (u32 i = 0; i < n && 4 + 4 * (i + 1) <= len; i++) {
++				u32 off = get_unaligned_le32(p + 4 + 4 * i);
++				u64 v = 0;
++				int r = g4p_boot_rgx_read(g, off, &v);
++
++				dev_info(g->dev, "C9 RGX %04x = %016llx%s\n", off, v, r ? " (not read)" : "");
++			}
++			break;
++		}
+ 		case 7:	/* SLEEP */
+ 			msleep(min(len >= 4 ? get_unaligned_le32(p) : 0, 10000U));
+ 			break;
+-- 
+2.47.3
+
