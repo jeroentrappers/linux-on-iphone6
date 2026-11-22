@@ -66,7 +66,25 @@ def gen_3d(p):
     W(0x5f0, p['eot'][0]); W(0x5f4, p['eot'][1]); W(0x600, 0x20000); W(0x608, 0x1800000); W(0x60c, 0x800000)
     W(0x670, 0x20040); W(0x674, 0x2000); W(0x678, 0x202); W(0x684, 0x20040); W(0x688, 0x2000); W(0x68c, 0x202)
     W(0x698, 0x3f800000); W(0x69c, 0x300); W(0x6a0, 2)
-    W(0x858, 1); W(0x870, p['stamp3d_cfw']); W(0x874, p['stamp3d_fw']); W(0x878, p['seq']); W(0x87c, 0x10)
+    # 9.04 depth / stencil (ZLS): p['zls'] = {depth: VA, stencil: VA, store: bool, clear_depth: float, clear_stencil}
+    z = p.get('zls')
+    if z:
+        zc = ((tx - 1) << 3) << 24 | 0x22000 | (tx - 1) << 3
+        if z.get('store'):
+            zc |= 0x80004
+        Q(0x080, zc); Q(0x620, zc)
+        if z.get('depth'):
+            for o in (0x088, 0x090, 0x628, 0x630, 0x638):
+                Q(o, z['depth'])
+        if z.get('stencil'):
+            for o in (0x098, 0x0a0, 0x648, 0x650):
+                Q(o, z['stencil'] | 1)
+        cd = struct.unpack('<I', struct.pack('<f', z.get('clear_depth', 1.0)))[0]
+        W(0x3ac, cd); W(0x698, cd)
+        W(0x3b0, 0x300 | z.get('clear_stencil', 0)); W(0x69c, 0x300 | z.get('clear_stencil', 0))
+    if p.get('occlusion'):
+        Q(0x078, p['occlusion']); Q(0x4b8, p['occlusion'])
+    W(0x858, 1); W(0x870, p['stamp3d_cfw']); W(0x874, p['stamp3d_fw']); W(0x878, p.get('seq3d', p['seq'])); W(0x87c, 0x10)
     for o, v in p.get('ctr3d', {}).items():
         W(o, v)
     return bytes(c)
@@ -84,7 +102,10 @@ def params_from_capture(ta, td, w, h):
                 seq=R(ta, 0x53c), ta454=R(ta, 0x454), ctr={o: R(ta, o) for o in TA_CTR},
                 node3d=R(td, 0xc), scr68=RQ(td, 0x68), scr70=RQ(td, 0x70), bg=(R(td, 0xb0), R(td, 0xb4)),
                 eot=(R(td, 0x5f0), R(td, 0x5f4)), stamp3d_cfw=R(td, 0x870), stamp3d_fw=R(td, 0x874),
-                pbe=(R(td, 0x118), R(td, 0x11c)), ctr3d={o: R(td, o) for o in TD_CTR})
+                pbe=(R(td, 0x118), R(td, 0x11c)), ctr3d={o: R(td, o) for o in TD_CTR}, seq3d=R(td, 0x878),
+                zls=dict(depth=RQ(td, 0x88), stencil=RQ(td, 0x98) & ~1, store=bool(R(td, 0x80) & 4),
+                         clear_depth=struct.unpack('<f', td[0x3ac:0x3b0])[0], clear_stencil=R(td, 0x3b0) & 0xff)
+                if R(td, 0x80) else None, occlusion=RQ(td, 0x78))
 
 if __name__ == '__main__' and sys.argv[1] == 'check':
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

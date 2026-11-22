@@ -2643,3 +2643,12 @@ textures, blending, scissor, viewport, culling). The others differ exactly in th
 stencil (3D +0x080..+0x0a4 and +0x620..+0x654: buffer VAs and `0x8022008`-type words), more targets (slots 1..),
 MSAA (TA +0x040/+0x048, 3D +0x028/+0x030/+0x034), load action (+0x0c0/+0x0c8/+0x3c0/+0x3c8/+0x3d4), linear targets,
 multi-pass (+0x064/+0x07c `0x2c0xx`, 3D +0x0c0 `0x38xxx`), the blit (another 3D layout).
+
+### 9.04 Depth, stencil, occlusion in the generated 3D command (2026-11-22) [C]
+ZLS words: 3D +0x080 (u64) = `((tx − 1) << 3) << 24 | 0x22000 | (tx − 1) << 3`, store adds `0x80004`; +0x088 / +0x090
+depth buffer VA (load / store), +0x098 / +0x0a0 stencil buffer VA | 1; +0x3ac depth clear (float), +0x3b0 `0x300 |`
+stencil clear; second copies at +0x620 / +0x628 / +0x630 / +0x638 / +0x648 / +0x650 / +0x698 / +0x69c; occlusion
+(visibility) buffer +0x078 / +0x4b8. The 3D stamp value (+0x878) is its own sequence. `g4prender.py check`: **71
+captured passes generated word for word** (all depth / stencil / occlusion / depth-bias cases added); left: MRT
+(slots 1.., +0x3bc / +0x3cc / +0x6a0 tile-buffer sizes), MSAA, load action, linear targets, the multi-pass
+`0x2c0xx` / `0x38xxx` words, the blit layout.
