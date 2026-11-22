@@ -10,6 +10,8 @@
 #include <vulkan/vulkan.h>
 #include "tri_vert.h"
 #include "tri_frag.h"
+#include "col_vert.h"
+#include "col_frag.h"
 
 #define CHECK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { printf("%s -> %d\n", #x, _r); return 1; } } while (0)
 
@@ -148,7 +150,10 @@ int main(void)
 	/* a triangle: vertex buffer + pipeline (pass-through position, constant green), drawn after the clear */
 	int draw_ok = 1;
 	if (getenv("G4PVK_TRI")) {
-		static const float verts[3][4] = { { -0.5f, -0.5f, 0, 1 }, { 0.5f, -0.5f, 0, 1 }, { 0, 0.5f, 0, 1 } };
+		/* G4PVK_TRI=2: a colour per vertex (red, green, blue), interpolated */
+		const int colour = getenv("G4PVK_TRI")[0] == '2';
+		static const float verts[3][8] = { { -0.5f, -0.5f, 0, 1, 1, 0, 0, 1 }, { 0.5f, -0.5f, 0, 1, 0, 1, 0, 1 },
+						   { 0, 0.5f, 0, 1, 0, 0, 1, 1 } };
 		VkBufferCreateInfo vbi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sizeof(verts),
 					   .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT };
 		VkBuffer vbuf;
@@ -166,20 +171,23 @@ int main(void)
 		vkUnmapMemory(dev, vmem);
 		VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 		VkShaderModule vsm, fsm;
-		smi.codeSize = sizeof(tri_vert_spv); smi.pCode = tri_vert_spv;
+		smi.codeSize = colour ? sizeof(col_vert_spv) : sizeof(tri_vert_spv);
+		smi.pCode = colour ? col_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
-		smi.codeSize = sizeof(tri_frag_spv); smi.pCode = tri_frag_spv;
+		smi.codeSize = colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
+		smi.pCode = colour ? col_frag_spv : tri_frag_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
 			  .module = vsm, .pName = "main" },
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
 			  .module = fsm, .pName = "main" } };
-		VkVertexInputBindingDescription vbd = { 0, 16, VK_VERTEX_INPUT_RATE_VERTEX };
-		VkVertexInputAttributeDescription vad = { 0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0 };
+		VkVertexInputBindingDescription vbd = { 0, 32, VK_VERTEX_INPUT_RATE_VERTEX };
+		VkVertexInputAttributeDescription vad[2] = { { 0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0 },
+							     { 1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16 } };
 		VkPipelineVertexInputStateCreateInfo vis = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
 			.vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &vbd,
-			.vertexAttributeDescriptionCount = 1, .pVertexAttributeDescriptions = &vad };
+			.vertexAttributeDescriptionCount = colour ? 2 : 1, .pVertexAttributeDescriptions = vad };
 		VkPipelineInputAssemblyStateCreateInfo ias = { .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
 			.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
 		VkViewport vpt = { 0, 0, 64, 64, 0, 1 };
@@ -232,6 +240,19 @@ int main(void)
 		}
 		printf("triangle: %u green, %u clear, %u other\n", green, bg, 4096 - green - bg);
 		draw_ok = green > 400 && green + bg == 4096;
+		if (colour) {
+			/* near each corner its own colour dominates (RGBA8 in memory: R in the low byte) */
+			static const unsigned at[3][2] = { { 18, 17 }, { 46, 17 }, { 32, 45 } };
+			draw_ok = 4096 - bg > 400 && 4096 - bg < 600;
+			for (unsigned k = 0; k < 3; k++) {
+				const uint32_t v = px[at[k][1] * lay.rowPitch / 4 + at[k][0]];
+				const unsigned c[3] = { v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff };
+				printf("corner %u (%u,%u): %08x\n", k, at[k][0], at[k][1], v);
+				draw_ok &= c[k] > 160 && c[(k + 1) % 3] < 100 && c[(k + 2) % 3] < 100;
+			}
+			const uint32_t mid = px[30 * lay.rowPitch / 4 + 32];
+			printf("centre (32,30): %08x\n", mid);
+		}
 		vkDestroyPipeline(dev, pipe, NULL);
 		vkDestroyPipelineLayout(dev, pl, NULL);
 		vkDestroyShaderModule(dev, vsm, NULL);
