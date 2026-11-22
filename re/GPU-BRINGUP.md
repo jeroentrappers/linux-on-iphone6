@@ -2309,3 +2309,26 @@ Session (checkra1n, `tools/gpuios/gpugfx.py`, data in `var/gpu-cap/gfx-20261122/
   Linux value), stream base +0x68 = `0x1_02e5_2010` (in the user context), stamps +0x260**; the result word 0x1234
   is in context 2. A triangle changes ~40 firmware pages (rings, pools at `0xe1c321b000..`, state).
 Offline reader: `tools/gpuios/gfxsnap.py` (memory of any context at any case, diffs, searches).
+
+### 8.86 Render channels and the TA / 3D commands, first decode (2026-11-22) [C]/[M]
+Offline, from the 8.85 snapshots (`tools/gpuios/gfxring.py`, `gfxwdiff.py`, `gfxgraph.py`, `gfxcmd.py`). Rings have
+the Linux CL layout (indices at +0x00..+0x40, size `0x144` at +0x50, FW-address array at +0x60):
+- **CL ring `0xe1c02e8000`**: CDM commands (type 3, `0xe1c3298000..`, stride 0x2bc0..).
+- **TA ring `0xe1c02e8580`** (array at +0x50+…, entries from +0x14 words): **0x580-byte commands, type word +4 = 2**,
+  pool P0 `0xe1c3204000` (4 × 0xb000).
+- **3D ring `0xe1c02ec000`**: per pass a **type-4 record** (0x40 B at `0xe1c32b5940..`: `{4, FW stamp 0x4331403c,
+  value, seq 0x03000d..}`) then a **0x8c0-byte command** (type +4 = 1) in pool T1 (`0xe1c322c000`, 2 × 0x23000).
+Per pass (clear only): one TA command and one 3D command. Fields that follow the target (clears 1×1..2048²):
+- TA +0x3b4 = `(w16 − 1) | (h − 1) << 16` (width rounded up to 16); **+0x3b8 = (tiles_x − 1) | (tiles_y − 1) << 12,
+  32×32 tiles**; +0x3bc/+0x3c0 `0x0010100c` (≤ 256²) / `0x00202018` (1024²) / `0x00404030` (2048²); +0x3c4 `0x10` /
+  `0x40` / `0x100` (macrotile count?); +0x454 `0x800` / `0x2000` / `0x8000`.
+- 3D +0x120 / +0x124 = `ceil_log2(h) << 28 | (h − 1)` / same for w (again at +0x4c8/+0x4cc, +0x548/+0x54c);
+  +0x034 = macrotiles `0x00040004` / `0x00080008` / `0x00100010`; +0x038 `0x50` / `0x140` / `0x500`; +0x0a8 `0x14` / …
+- Formats (3D): **+0x118 colour word** r8 `0x96800000`, rg8 `0x94800000`, rgba8/rgba16f/rgba32f `0x68800000`, bgra8
+  `0x60a00000`; MRT: per extra target a 0x10-byte entry `{word, 0x02000001, hword, wword}` at +0x128.. (and +0x4d0..,
+  +0x550..); the PDS code/data offsets of the per-pass programs (+0x0b0/+0x0b4, +0x5c0.., +0x5f0..) change per
+  format (iOS compiles them per format); +0x3bc / +0x6a0 scale with the pixel size (2 / 4 / 8).
+- Both carry user-context buffers (TA +0x030, +0x038, +0x050, +0x058, +0x0a0 = `0x1_002b8000`, the same context
+  state buffer as the CDM command's +0x78), PDS words in the CDM form (TA +0x060: `0x22000802`, code/data offsets),
+  FW pointers to per-queue objects (+0x00c, +0x014, +0x018; TA +0x45c → `0xe1c32e3f00..`, 0x100 apart) and counters
+  (TA +0x51c.., 3D +0x850..).
