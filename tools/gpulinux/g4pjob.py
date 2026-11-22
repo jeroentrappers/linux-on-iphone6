@@ -206,6 +206,12 @@ def plan_ios(usc, heap):
     P.append(('own-many', c7(g4pasm.store_many([(0, 0x11111111), (4, 0x22222222), (20, 0x55555555)]), **B),
               'own composition: o[0], o[1], o[5]'))
     P.append(('apple-ref', c7(usc, **B), 'control: Apple program, M6 recipe'))
+    import struct as _s
+    f = lambda x: _s.unpack('<I', _s.pack('<f', x))[0]
+    for op, a, b in (('add', 0x12345678, 0x11111111), ('sub', 0x50000000, 0x12345678), ('and', 0xff00ff00, 0x0ff00ff0),
+                     ('or', 0xf0000000, 0x0000000f), ('xor', 0xffff0000, 0x12345678),
+                     ('fadd', f(1.5), f(2.25)), ('fsub', f(10.0), f(2.5)), ('fmul', f(3.0), f(-1.25))):
+        P.append(('alu-' + op, c7(g4pasm.alu_const(op, a, b), **B), 'own: o[0] = 0x%x %s 0x%x' % (a, op, b)))
     E = (0x00400040, 0x00010040, 0x00010001)	# guess (8.53): count both halves, {tg x, tg y}, {groups x, y}
     for nm, k0, k8 in (('g-a', 0x2106, 0x40fc0000), ('g-b', 0x2106, 0x00fc0000), ('g-c', 0x42106, 0x40fc0000), ('g-d', 0x42106, 0x00fc0000)):
         P.append((nm, apple_kernel('bigdispatch', entry_tail=E, k0=k0, k8=k8), 'Apple o[i] = i, 1 x 64 threads, K0 %x K8 %x' % (k0, k8)))

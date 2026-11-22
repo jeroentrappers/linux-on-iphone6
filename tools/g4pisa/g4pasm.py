@@ -92,6 +92,22 @@ def store_many(pairs):
         seq += STORE_U32
     return frame([], seq, 3)
 
+# two-source ALU (8.55): 3199 03dd <b:a> <op>; a = 0x80 | ra << 2 (low byte), b = 0x81 | rb << 2 (high byte),
+# bit 7 of each = last use [M]. Op words from corpus diffs (int.add/and/or/xor/sub, float.mul/sub).
+ALU32 = {'add': 0x00a1, 'sub': 0x00a9, 'and': 0x00c8, 'or': 0x00ce, 'xor': 0x00c6,
+         'fadd': 0x0044, 'fsub': 0x4044, 'fmul': 0x0048}
+
+def alu2(op, rd, ra, rb):
+    return [0x3199, 0x0300 | 2 * rd, (0x80 | ra << 2) | (0x81 | rb << 2) << 8, ALU32[op]]
+
+def alu_const(op, a, b):
+    """o[0] = a op b, computed on the GPU: r3 = a, r2 = b, r2 = r3 op r2 (sub: r2 = r2 - r3 as Apple orders it)"""
+    if op in ('sub', 'fsub'):
+        body = mov_uniform(1, 2) + mov_imm(2, a) + mov_imm(3, b) + alu2(op, 2, 2, 3) + mov_uniform(0, 0)
+    else:
+        body = mov_uniform(1, 2) + mov_imm(3, a) + mov_imm(2, b) + alu2(op, 2, 3, 2) + mov_uniform(0, 0)
+    return frame(body, STORE_U32, 4)
+
 def store_const(c):
     """o[0] = c, the shape of Apple's `out[0] = C` kernel"""
     body = mov_uniform(1, 2) + mov_imm(2, c) + mov_uniform(0, 0)

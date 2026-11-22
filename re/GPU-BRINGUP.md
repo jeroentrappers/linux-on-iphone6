@@ -1874,3 +1874,13 @@ Our replay (pointer + zeros) faults reading VA 0 — consistent with a sample th
 Open for the tail: iOS's 12 words (an iOS read of that buffer: find its CPU mapping via the internal pipeline's
 binding object) or a valid image/sampler descriptor (R7); and why block 5 (CDM fence) never gets its
 acknowledgement after a correct dispatch (`wb-tail5`, with and without `mcu_fence_va`).
+
+### 8.55 M7: two-source ALU in g4pasm, verified on the GPU (2026-11-22) [C]
+Corpus diffs (each kernel against `<type>.add` of the same type; only single-instruction differences used):
+two-source ALU = `3199 03dd <b:a> <op>` (32-bit; `3189` 16-bit), a = `0x80 | ra << 2` (low byte), b =
+`0x81 | rb << 2` (high byte; bit 7 of each = last use [M]). Op words, 32-bit int: add `00a1`, sub `00a9` (Apple's
+operand order: rd = a − b), and `00c8`, or `00ce`, xor `00c6`; 16/8-bit int: `0ea1`/`0ea9`/`0ac8`/`0ace`/`0ac6`, mul
+`0ea2`, ge `eeba` (u: `eeb2`); f32: add `0044`, sub `4044` (bit 14 = negate b [M]), mul `0048`; f16: mul `0008`, sub
+`2004`. Matches OrchardLinux/gpu's A10 table (a1/a5/a2/c8/ce/c6/44/48) except int sub (`a9` here).
+GPU check (M6 recipe, `g4pasm.alu_const`: two immediates, one ALU op, store): add, sub, and, or, xor, fadd, fsub,
+fmul all give the exact expected result (e.g. `0x12345678 + 0x11111111 = 0x23456789`, `3.0 × −1.25 = −3.75`).
