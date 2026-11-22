@@ -18,8 +18,14 @@ int main(int argc, char **argv)
 	uint8_t prog[4096];
 	if (g4p_open(&d) || g4p_buf_new(&d, 4 * n, &a) || g4p_buf_new(&d, 4 * n, &o))
 		return 2;
-	for (unsigned i = 0; i < n; i++)
-		((uint32_t *)a.cpu)[i] = i << 16 | 7;
+	const int fin = getenv("FLOATIN") != NULL;	/* a[i] = (i - 32) * 0.37 as floats; results printed as floats */
+	for (unsigned i = 0; i < n; i++) {
+		const float f = ((int)i - 32) * 0.37f;
+		if (fin)
+			memcpy(&((uint32_t *)a.cpu)[i], &f, 4);
+		else
+			((uint32_t *)a.cpu)[i] = i << 16 | 7;
+	}
 	for (int v = 1; v < argc; v++) {
 		struct g4p_prog ops = { .n = 0 };
 		for (const char *q = argv[v]; *q;) {
@@ -34,8 +40,14 @@ int main(int argc, char **argv)
 			r = g4p_wait(&d, 2000000);
 		const uint32_t *res = o.cpu;
 		printf("variant %d: r %d:", v, r);
-		for (unsigned i = 28; i < 36; i++)
-			printf(" [%u]%s%x", i, (i << 16 | 7) < 0x200000 ? "<" : ">=", res[i]);
+		for (unsigned i = 28; i < 36; i++) {
+			if (fin) {
+				float f;
+				memcpy(&f, &res[i], 4);
+				printf(" %.2f->%.2f", ((int)i - 32) * 0.37f, f);
+			} else
+				printf(" [%u]%s%x", i, (i << 16 | 7) < 0x200000 ? "<" : ">=", res[i]);
+		}
 		printf("\n");
 	}
 	g4p_close(&d);

@@ -1,3 +1,4 @@
+#include <stdlib.h>
 // SPDX-License-Identifier: GPL-2.0-only OR MIT
 /* g4pasm.c - see g4pasm.h; mirrors tools/g4pisa/g4pasm.py function by function */
 #include <string.h>
@@ -143,7 +144,9 @@ int g4pasm_grid_map(unsigned n, const struct g4p_prog *ops, uint8_t *out, size_t
 	g4pasm_alu2(&b, "add", 0, 0, 5, 1, 1);
 	g4pasm_mov_uniform(&b, 1, 6);
 	g4pasm_store_u32(&b);
-	return g4pasm_frame(&e, &b, 7, 8, 1, out, cap);
+	/* G4P_NREGS: a bigger register window for probes past r6 (9.55) */
+	const unsigned nr = getenv("G4P_NREGS") ? (unsigned)atoi(getenv("G4P_NREGS")) : 7;
+	return g4pasm_frame(&e, &b, nr, 8, 1, out, cap);
 }
 
 /* IEEE half from float (round to nearest even), for the f16 pixel outputs */

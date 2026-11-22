@@ -3380,6 +3380,17 @@ the mask leaves no lane active**. iOS puts a skip (`0900 (0x0100 | bytes) 0000`,
 fragment ifs now do the same after the push and after the else. `g4pgl G4PGL_VS=1` (`pos × (a + 1)`): a = 0 512 px,
 a = 1 2048 px (× 2 scale): **GL uniforms work**. Open: floor (sin / cos need it: `G4PGL_VS=0`).
 
+### 9.55 Source modifiers were dropped; floor (2026-11-22) [C]
+The vs2 / 9.53 "floor is a plain move" was wrong: the encoded binary (`PCO_DEBUG_PRINT=binary`) showed neither the
+floor nor the abs: pco keeps source modifiers on the instruction's operand (`fadd ft0, s0.flr, s1`), the encoder's
+`group_src()` returned the group's plain register. With the modifiers carried over: floor `219c d (0x0100 | s << 2)
+0040` (iOS float.fract; float.floor's `2198 d (0x0180 | s << 2) 0040` also floors in g4psel, sources ≤ r2 seen),
+negate / abs via the f32 move (9.53). `g4pgl`: `G4PGL_VS=2` (`abs(floor(a + 0.5))`) and `G4PGL_VS=0` (rotation by
+a uniform through sin / cos) **512 px**; a = π/2, π, π/4 keep the area (512 / 512 / 506 px) with the colours moved.
+The one-source op family `2198 / 219c d s op` (corpus): `0040` floor, `8040` ceil, `0080` rcp, `0081` rsqrt,
+`0084` log2, `0085` exp2, `0086` (sin / cos step), `00c5` not, `00e4` bit reverse, `00e8` popcount / ctz, `00ec`
+clz: not used yet. (g4psel's frame gives a 7-register window: probes on r8+ there read zero.)
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
