@@ -243,3 +243,25 @@ def ops_add_xor(c, d):
 if __name__ == '__main__':
     if len(sys.argv) > 2 and sys.argv[1] == 'store':
         sys.stdout.buffer.write(store_const(int(sys.argv[2], 0)))
+
+# 8.98 / 8.99: graphics programs. Vertex: at entry r0..r3 hold the fetched float4 (PDS vertex DMA); outputs are
+# written by `151e 01(2r) 00ii` (r -> output i; `141e` = r0 -> 0; `155e c1(2r) 00ii` = the same as the last
+# instruction of the program), the body jumps to the final write at +0x40 (`0100 01pp 0000`, pp = byte distance).
+# Fragment: the colour is written to bank 1 (`0x0100 | channel` as the destination of a move), then `211c 0900 8200
+# 8000` (emit, iOS's own).
+def vertex_program(body, outs=((1, 1), (2, 2)), last=(3, 3)):
+    hw = list(body) + [0x141e]
+    for r, i in outs:
+        hw += [0x151e, 0x0100 | 2 * r, i]
+    hw += [0x0100, 0x0100 | (0x40 - 2 * len(hw)), 0x0000]
+    assert 2 * len(hw) <= 0x40, 'vertex body too long for the fixed end block'
+    hw += [0xc000] * ((0x40 - 2 * len(hw)) // 2) + [0x155e, 0xc100 | 2 * last[0], last[1], 0x0000]
+    return hw
+
+def fragment_const(rgba):
+    hw = []
+    for c, v in enumerate(rgba):
+        w = mov_imm(c, struct.unpack('<I', struct.pack('<f', v))[0])
+        w[1] = 0x0100 | c
+        hw += w
+    return hw + [0x211c, 0x0900, 0x8200, 0x8000]

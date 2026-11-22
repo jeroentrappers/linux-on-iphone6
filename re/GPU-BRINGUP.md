@@ -2570,3 +2570,17 @@ four moves of (0, 1, 0, 1) as floats and the same emit word:
 - destination word `0x0300 | 2r` (temporaries, as in compute): 128 px `0xff400000`, 240 px 0: wrong output;
 - **destination word `0x0100 | c` (bank 1 = pixel output registers, index = channel): the triangle is green,
   512/512 px `0xff00ff00`, the rest clear** — the first shader of ours on the A8's fragment pipeline.
+
+### 8.99 Our own vertex shaders (2026-11-22) [C]
+`tools/gpuios/vsprogs.py` lists every captured pass's vertex programs (VDM_STATE → PDS data `{buffer VA, 1,
+USC offset, 0x10, …}` → USC program). Six distinct programs; the shape is always the same: optional body (moves /
+ALU), output writes **`151e 01(2r) 00ii` = register r → vertex output i** (`141e` = r0 → 0), a jump `0100 01pp 0000`
+to a fixed block at +0x40 holding the last write with the end flag (`155e c1(2r) 00ii`). At entry r0..r3 hold the
+vertex's float4 (fetched by the PDS); iOS's own clear quad sets w with `mov r3, 1.0`; `vs` (with colour varyings)
+writes r0..r7 → outputs 0..7.
+Generated with `g4pasm.vertex_program()` over `B-tri`'s program (code `0x22c0`):
+- `mov r3, 2.0` → the triangle at half size (128 px instead of 512);
+- `fadd r0, r0, r0` → twice as wide (1024 px).
+Together with 8.97 (control stream) and 8.98 (fragment program, `g4pasm.fragment_const()`): stream, PPP state,
+vertex and fragment programs of a draw are all ours; the remaining iOS-made pieces of a pass are the TA/3D
+command bodies, the PDS programs and the PBE/epilogue state.
