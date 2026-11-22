@@ -158,7 +158,8 @@ def build(w=64, h=64, verts=((-0.5, -0.5, 0, 1), (0.5, -0.5, 0, 1), (0, 0.5, 0, 
     c_p3 = ppp([0x00000200, off(T60)])			# PDS state pointer 3 (uniform DMA)
     c_out = ppp([0x00020000, 0x06010000 if tex else 0x08010000 if var else 0x04010000])	# output selects (count << 24)
     c_isp = ppp([0x0000001f, 0x03c40000, 0x003e0f00, 0x0e000000, 0x00100f00, 0])	# ISP control / A / B
-    c_vp = ppp([0x00000c00, 0x80000001, 0x00000001, f32(vx + vw / 2), f32(vw / 2), f32(vy + vh / 2), f32(-vh / 2),
+    c_vp = ppp([0x00000c00, 0x80000000 | ((w + 31) // 32 - 1), (h + 31) // 32 - 1,	# region clip in tiles (9.20)
+                f32(vx + vw / 2), f32(vw / 2), f32(vy + vh / 2), f32(-vh / 2),
                 f32(0), f32(1)])			# region clip, viewport (offset, scale per axis)
     c_ctl = ppp([0x00210000, 0x1e3ce508, 0x000006a0])	# PPP control, W clamp
     c_dbs = ppp([0x00000020, 0])			# depth bias / scissor index

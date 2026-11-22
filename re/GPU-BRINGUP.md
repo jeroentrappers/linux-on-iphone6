@@ -2842,6 +2842,21 @@ needs a boot blob with the new module baked in (`M1N1=m1n1-src/build/m1n1.bin OU
 GPU firmware in `var/extra-rd/lib/firmware/apple/`). Patch 0199: VM_BIND into a code window `0x3_0400_0000`..
 `0x3_2000_0000` (program heaps relative to the code base, for Mesa's PDS / USC heaps).
 
+### 9.20 On the panel: region clip, the spinning cube, a display-side flicker (2026-11-22) [C]
+- **PPP REGION_CLIP0/1 are in tiles** (ppp.xml: mode 31, left 16..24, right 0..8 / top 16..24, bottom 0..8); g4ppass
+  and libg4p had the 64×64 words (`0x80000001 0x00000001`) for every size, so targets above 2×2 tiles were drawn
+  only in their first tiles (the rest untouched: the "garbage" and the left-over home screen on the panel). Now
+  `0x80000000 | (tx − 1)`, `ty − 1`: `tools/libg4p/g4plin` (linear target in a CPU-visible buffer) gives exact counts
+  at 64×64, 128×128, 256×256, 750×64, 64×1334 and **750×1334 (124 874 red ≈ ¼ of the screen, no untouched pixel)**.
+  libg4p's scratch buffers packed (2.2 MiB per pass instead of 6) so two full-screen passes fit.
+- With the boot blob of 9.19 (ADP with PRIME export): `g4pscan` renders a triangle straight into the panel's
+  scanout buffer; **`g4pcube` spins a depth-tested, per-face-coloured cube on the panel at 60 fps (vsync), slowest
+  GPU frame 5.5 ms**, double-buffered with page flips; confirmed on the panel, and `tools/disp/shot` (GETCRTC →
+  GETFB → MAP_DUMB, as PPM) read back a clean frame.
+- The panel **flickers in this boot regardless of the GPU**: a CPU-drawn still (`tools/disp/still`) flickers the
+  same, Orchard flickers with apple-g4p unloaded. To check: the normal boot blob, and ADP with the export patch
+  (the only ADP change since that blob) [open].
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

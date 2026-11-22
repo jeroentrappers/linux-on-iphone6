@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #include "apple_g4p_drm.h"
 #include "g4prender.h"
@@ -83,6 +84,19 @@ int main(int argc, char **argv)
 	if (ioctl(kfd, DRM_IOCTL_MODE_SETCRTC, &sc))
 		die("SETCRTC");
 	sleep(argc > 1 ? atoi(argv[1]) : 10);
+	if (argc > 2) {	/* 9.20 flicker test: the CPU rewrites every pixel (same values), then show it as long again */
+		struct drm_mode_map_dumb m = { .handle = db.handle };
+		if (ioctl(kfd, DRM_IOCTL_MODE_MAP_DUMB, &m))
+			die("MAP_DUMB");
+		volatile uint32_t *px = mmap(NULL, db.size, PROT_READ | PROT_WRITE, MAP_SHARED, kfd, m.offset);
+		if (px == MAP_FAILED)
+			die("mmap");
+		for (size_t i = 0; i < db.size / 4; i++)
+			px[i] = px[i];
+		printf("CPU rewrite done\n");
+		fflush(stdout);
+		sleep(atoi(argv[1]));
+	}
 	g4pr_free(&d, &p);
 	g4p_close(&d);
 	return status ? 1 : 0;

@@ -18,8 +18,8 @@ enum {
 /* data BO: vertices, cover vertices, stream, PPP chunks, PBE page */
 enum { D_VB2 = 0x0100, D_VDM = 0x1000, D_PPP = 0x1400, D_PBE = 0x2000, D_VB = 0x3000, D_SIZE = 0x4000 };
 /* scratch BO (9.00: zero buffers): tile/region buffer, TA +0x038, +0x050.., 3D +0x068, +0x070, stream-out */
-enum { S_TB = 0x000000, S_38 = 0x200000, S_50 = 0x300000, S_68 = 0x400000, S_70 = 0x500000, S_SO = 0x600000,
-       S_SIZE = 0x601000 };
+enum { S_TB = 0x000000, S_38 = 0x200000, S_50 = 0x208000, S_68 = 0x210000, S_70 = 0x220000, S_SO = 0x230000,
+       S_SIZE = 0x231000 };
 
 static void w32(void *p, unsigned off, uint32_t v) { memcpy((uint8_t *)p + off, &v, 4); }
 static void w64(void *p, unsigned off, uint64_t v) { memcpy((uint8_t *)p + off, &v, 8); }
@@ -144,7 +144,8 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 			PPP(0x0000001f, 0x03c00000, 0x00120f00, 0x0e000000, 0x00120f00, 0x0e000000);
 		else		/* ISP: always, no depth */
 			PPP(0x0000001f, 0x03c40000, 0x003e0f00, 0x0e000000, 0x00100f00, 0);
-		PPP(0x00000c00, 0x80000001, 0x00000001, f32(w / 2.0f), f32(w / 2.0f), f32(h / 2.0f), f32(-(h / 2.0f)),
+		PPP(0x00000c00, 0x80000000 | (tx - 1), ty - 1,	/* region clip in tiles (ppp.xml REGION_CLIP0/1, 9.20) */
+		    f32(w / 2.0f), f32(w / 2.0f), f32(h / 2.0f), f32(-(h / 2.0f)),
 		    f32(0), f32(1));							/* region clip, viewport */
 		PPP(0x00210000, 0x1e3ce508, 0x000006a0);				/* PPP control, W clamp */
 		PPP(0x00000020, 0);							/* depth bias / scissor */
