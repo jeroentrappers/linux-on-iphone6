@@ -1,0 +1,126 @@
+From cdf75dba431407cbdb99a7753be8eabe260e8d53 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Sun, 22 Nov 2026 08:12:20 +0100
+Subject: [PATCH] drm/apple-g4p: lockup_detect parameter, C9 readback of the
+ driver's lists
+
+Bring-up aids for the graphics replay: module parameter lockup_detect
+sets the firmware config's lockup detection word, and C9 READ records
+can read the driver's own list A / list B (scheduler and lockup state).
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p.h        |  1 +
+ drivers/gpu/drm/apple-g4p/g4p_boot.c   | 15 +++++++++++++++
+ drivers/gpu/drm/apple-g4p/g4p_fwinit.c |  6 +++++-
+ drivers/gpu/drm/apple-g4p/g4p_gfx.c    | 10 ++++++----
+ 4 files changed, 27 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index 08a96360fb55..35937ae06c13 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -213,6 +213,7 @@ int g4p_boot_load_ctx(struct g4p *g, unsigned int slot, u64 pc_dma);
+ int g4p_boot_ring_kick(struct g4p *g, unsigned int ring, const u32 *entry, u32 kick, unsigned int slot);
+ u64 g4p_fw_to_gpuva(u32 fwaddr);
+ int g4p_mmu_heap_of(u64 va);
++u32 *g4p_boot_drv_ptr(struct g4p *g, u64 va);
+ int g4p_boot_cl_c1(struct g4p *g);
+ int g4p_boot_cl_job(struct g4p *g, unsigned int which);
+ ssize_t g4p_boot_c8mem(struct g4p *g, void **bufp);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_boot.c b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+index 27afece0069e..f7b6c2d3885e 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_boot.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+@@ -581,6 +581,21 @@ bool g4p_boot_alive(struct g4p *g)
+ 	return g->boot && g->boot->alive && g->powered && g4p_gpu_running(g);
+ }
+ 
++/* a word of the driver's own list A / list B at GPU VA va (C9 READ where 2), or NULL */
++u32 *g4p_boot_drv_ptr(struct g4p *g, u64 va)
++{
++	struct g4p_bo *l[2];
++
++	if (!g->boot)
++		return NULL;
++	l[0] = &g->boot->fi.list_a;
++	l[1] = &g->boot->fi.list_b;
++	for (unsigned int i = 0; i < 2; i++)
++		if (l[i]->cpu && va >= l[i]->gpuva && va + 4 <= l[i]->gpuva + l[i]->size)
++			return l[i]->cpu + (va - l[i]->gpuva);
++	return NULL;
++}
++
+ u64 g4p_boot_heap_pte(void)
+ {
+ 	return heap_pte;
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_fwinit.c b/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
+index cd0740aeb4d0..83eacce96e4b 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
+@@ -20,6 +20,10 @@
+ #include "g4p.h"
+ 
+ /* list A (§1.2) and list B (§1.3) object offsets */
++static unsigned int lockup_detect = 1;
++module_param(lockup_detect, uint, 0644);
++MODULE_PARM_DESC(lockup_detect, "firmware lockup detection (config +0x254, read at boot): 1 = on (iOS), 0 = off (bring-up)");
++
+ #define LA_ROOT_A	0x0000
+ #define LA_1		0x1140
+ #define LA_2		0x1b00
+@@ -174,7 +178,7 @@ static void g4p_config(struct g4p *g, void *c, const u64 *pio_va)
+ 	w64(c, 0x190 + 16 * 3, 0x201000000ULL);		/* slot 3 RGXRegs: listed, not mapped */
+ 	w32(c, 0x190 + 16 * 3 + 0xc, 0x20000);
+ 	w32(c, 0x250, 0);		/* GPC mode off: direct boot */
+-	w32(c, 0x254, 1);		/* lockup detection */
++	w32(c, 0x254, lockup_detect);	/* lockup detection (8.88: 0 to watch a stalled TA) */
+ 	w32(c, 0x258, 1);
+ 	w32(c, 0x274, 1);		/* agf_timeslice */
+ 	w32(c, 0x278, 1);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_gfx.c b/drivers/gpu/drm/apple-g4p/g4p_gfx.c
+index b372c9bb90a8..c0cd92737a39 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_gfx.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_gfx.c
+@@ -11,7 +11,8 @@
+  *   4 PUSH     {u32 ring, u32 kick, u32 entry[5]}: a device ring entry (ring 0 TA, 1 3D, 2 CL), then
+  *              MTS_SCHEDULE = kick if non-zero
+  *   5 WAIT     {u32 fwaddr, u32 mask, u32 value, u32 timeout_ms}: until (word & mask) == value
+- *   6 READ     {u32 where (0 firmware heaps, 1 C9 space), u32 len, u64 gpuva}: appended to gfxout
++ *   6 READ     {u32 where (0 C9's firmware heap pages, 1 C9 space, 2 the driver's own lists A/B), u32 len,
++ *              u64 gpuva}: appended to gfxout
+  *   7 SLEEP    {u32 ms}
+  * Only for bring-up (module parameter experimental), only pages that C9 mapped itself are written or read, and the
+  * firmware heap pages must not collide with the driver's own (module parameter ios_layout moves those away).
+@@ -176,8 +177,9 @@ void g4p_gfx_free(struct g4p *g)
+ 	g->gfx = NULL;
+ }
+ 
+-static int g4p_gfx_read(struct g4p_gfx *x, bool user, u64 va, u32 len)
++static int g4p_gfx_read(struct g4p *g, struct g4p_gfx *x, u32 where, u64 va, u32 len)
+ {
++	bool user = where == 1;
+ 	void *n;
+ 
+ 	if (x->out_len + 16 + len > G4P_GFX_OUT_MAX)
+@@ -191,7 +193,7 @@ static int g4p_gfx_read(struct g4p_gfx *x, bool user, u64 va, u32 len)
+ 	*(u32 *)(x->out + x->out_len + 12) = len;
+ 	x->out_len += 16;
+ 	for (u32 o = 0; o < len; o += 4) {
+-		u32 *s = g4p_gfx_ptr(x, va + o, user);
++		u32 *s = where == 2 ? g4p_boot_drv_ptr(g, va + o) : g4p_gfx_ptr(x, va + o, user);
+ 
+ 		*(u32 *)(x->out + x->out_len + o) = s ? READ_ONCE(*s) : 0xeeeeeeee;
+ 	}
+@@ -307,7 +309,7 @@ int g4p_gfx_run(struct g4p *g)
+ 				break;
+ 			}
+ 			rmb();
+-			ret = g4p_gfx_read(x, get_unaligned_le32(p) == 1, get_unaligned_le64(p + 8), get_unaligned_le32(p + 4));
++			ret = g4p_gfx_read(g, x, get_unaligned_le32(p), get_unaligned_le64(p + 8), get_unaligned_le32(p + 4));
+ 			break;
+ 		case 7:	/* SLEEP */
+ 			msleep(min(len >= 4 ? get_unaligned_le32(p) : 0, 10000U));
+-- 
+2.47.3
+

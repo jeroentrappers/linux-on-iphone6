@@ -2376,5 +2376,14 @@ Results (one firmware boot each, clean power-off):
 - **Event type 4 (lockup / restart request)**: `+0xc = 0xf`, `+0x18 = 0x3d` (the channel's id word +0x14), `+0x20 = 8`,
   `+0x24 = 0x81818105` (C1-DEBUG §3: per-unit status bytes; one unit not idle). The firmware's lockup detector saw
   the TA make no progress: **the TA hardware ran and stalled** [M].
-Next: what the TA waits for (VDM stream, PM/parameter buffer and freelist in the user context, the PDS/USC state
-the TA command names), with lockup detection off and the TA/VDM/PM status registers read during the stall.
+- With `lockup_detect=0` (config +0x254) the same event: +0x254 is not what drives this path. C9 READ where 2 (the
+  driver's own lists): **list A #5 state = 2, +0x14 = 1, fault record (+0x18..) empty**: the periodic lockup path, not
+  the page-fault path. **List A #1 (TA DM) holds our channel `0x43200380` and the TA command's type-0x23 node
+  `0x432e4300`, flag `0x80000000`**: the firmware started the TA from the node, whose words point at two blocks inside
+  the TA command (+0x3ac.. and +0x28..: the hardware register values, cf. mainline `rogue_fwif_geom_regs`).
+- User buffers named by the TA command: +0x030 `0x1_059f_8000` holds a repeating structure after the clear
+  (`60000000 00600000 00006000 00000060 …`) and is zero in later cases: an output of the TA (region headers / tail
+  pointers) [M], not an input; +0x0a0 `0x1_002b_8000` (also the CDM command's +0x78) starts `00000401 00024020
+  20000001 00001340 …`: control-stream-like state words [M]; +0x038, +0x050, +0x058, +0x470 are zero on iOS too.
+Next: what the TA waits for: the register blocks of the node against Rogue's geometry registers, the PDS programs
+they name (code heap offsets in context 2), and the PM / parameter-buffer set-up (event type 7 never came).

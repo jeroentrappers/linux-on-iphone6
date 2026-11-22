@@ -104,6 +104,8 @@ for base in (TA_RING, TD_RING, 0xe1c3200380, 0xe1c3200400):
 rec(6, u32(0, 0x580) + struct.pack('<Q', gfxsnap.fw2gpu(ta_cmd)))
 if a.rt:
     rec(6, u32(1, a.rt_len) + struct.pack('<Q', a.rt))
+# the driver's own list A (#1 TA DM, #2 3D DM, #5 lockup/fault state) under ios_layout: 0xe1c3a00000
+rec(6, u32(2, 0x43a0) + struct.pack('<Q', 0xe1c3a00000))
 img = struct.pack('<4I', 0x47503447, 1, 0, 0) + b''.join(recs)
 open(a.out, 'wb').write(img)
 print('%s: %d records, %d bytes (%d firmware pages, %d user pages)' % (a.out, len(recs), len(img), len(fw), len(user)))
