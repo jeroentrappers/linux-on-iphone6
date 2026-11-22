@@ -3187,6 +3187,12 @@ the flip in that interrupt; without vblank interrupts it writes directly as befo
 for each flip, so the extra frame halves any swapchain, 3 images too); completing at the writing VBI: **the cube at
 60.0 fps** (2700 frames in 45 s), tearing check by eye pending.
 
+### 9.39 vkCmdClearColorImage as a strided fill (2026-11-22) [C]
+The 9.34 rectangle program gained a fill form (the value from shared register 5); clears of linear 4-byte-texel
+colour images pack the clear colour (`util_format_pack_rgba`) and fill each level / layer. `g4pvkxfer`: a 20 × 7
+RGBA8 image with 32-texel rows cleared to (1, 0.5, 0, 1): **140/140 texels `0xff0080ff`, 84/84 padding words
+untouched**. Not yet: 8 / 16-byte texels, depth / stencil clears outside render passes.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

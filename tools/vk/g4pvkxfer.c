@@ -87,6 +87,29 @@ int main(int argc, char **argv)
 			     NULL);
 	VkBufferCopy all = { .size = 4 * total };
 	vkCmdCopyBuffer(cb, f, d, 1, &all);
+	/* vkCmdClearColorImage on a 20 x 7 linear RGBA8 image (rows padded: a strided fill) */
+	VkImageCreateInfo ii = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+				 .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { 20, 7, 1 }, .mipLevels = 1, .arrayLayers = 1,
+				 .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_LINEAR,
+				 .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT, .initialLayout = VK_IMAGE_LAYOUT_PREINITIALIZED };
+	VkImage img;
+	CHECK(vkCreateImage(dev, &ii, NULL, &img));
+	VkMemoryRequirements imr;
+	vkGetImageMemoryRequirements(dev, img, &imr);
+	VkMemoryAllocateInfo iai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = imr.size,
+				     .memoryTypeIndex = 0 };
+	VkDeviceMemory imem;
+	CHECK(vkAllocateMemory(dev, &iai, NULL, &imem));
+	CHECK(vkBindImageMemory(dev, img, imem, 0));
+	uint8_t *im;
+	CHECK(vkMapMemory(dev, imem, 0, VK_WHOLE_SIZE, 0, (void **)&im));
+	memset(im, 0x5a, imr.size);
+	VkImageSubresource isr = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0 };
+	VkSubresourceLayout il;
+	vkGetImageSubresourceLayout(dev, img, &isr, &il);
+	VkClearColorValue cc = { .float32 = { 1, 0.5f, 0, 1 } };
+	VkImageSubresourceRange rr = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+	vkCmdClearColorImage(cb, img, VK_IMAGE_LAYOUT_GENERAL, &cc, 1, &rr);
 	CHECK(vkEndCommandBuffer(cb));
 	VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb };
 	CHECK(vkQueueSubmit(q, 1, &si, VK_NULL_HANDLE));
@@ -104,7 +127,18 @@ int main(int argc, char **argv)
 	}
 	for (unsigned i = 0; i < 64; i++)
 		oku += um[i] == (i >= 4 && i < 20 ? upd[i - 4] : 0x5a5a5a5a);
+	unsigned okc2 = 0, padok = 0;
+	for (unsigned y = 0; y < 7; y++)
+		for (unsigned x = 0; x < il.rowPitch / 4; x++) {
+			const uint32_t v = ((uint32_t *)(im + il.offset + y * il.rowPitch))[x];
+			if (x < 20)
+				okc2 += v == 0xff0080ff;
+			else
+				padok += v == 0x5a5a5a5a;
+		}
+	printf("clear image (pitch %llu): %u/140 texels, %u/%llu padding untouched\n", (unsigned long long)il.rowPitch,
+	       okc2, padok, (unsigned long long)(7 * (il.rowPitch / 4 - 20)));
 	printf("transfer %u words: fill %u/%u, copy %u/%u, update %u/64, copy of the fill %u/%u\n", n, okf, total, okc,
 	       total, oku, okd, total);
-	return okf == total && okc == total && oku == 64 && okd == total ? 0 : 2;
+	return okf == total && okc == total && oku == 64 && okd == total && okc2 == 140 ? 0 : 2;
 }
