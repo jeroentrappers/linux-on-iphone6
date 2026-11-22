@@ -3440,6 +3440,56 @@ Reduced off screen with `g4pgl` variants (`G4PGL_FRAMES / FLUSH / NODRAW / DEPTH
 **glmark2 `build` and `build:use-vbo=true`: 60 FPS each (vsync), score 59**; `tools/gl/fbgrab` (the CRTC's
 framebuffer via GETFB + MAP_DUMB, raw to stdout) grabbed a clean lit horse at 750 × 1334.
 
+### 9.59 Textures, shading, fragment control flow, blending (2026-11-22) [C]
+Reduced with `g4pvk` (modes `8` fragment if, `9` discard, `L` fragment loop, `V` vertex if, `U` vertex UBO, `C`
+vec3 varying, `G4PVK_FMT` / `G4PVK_WRAP` textures) and `g4pgl` (`TEX`, `MIPMAP`, `TEXL`, `FSU`, `BLEND`, `VEC3`):
+- **Float compares**: `6159` a < b, `615d` **a >= b** (9.50 had it as le: lequal / gequal were inverted),
+  `6155` eq; eq / ne on integers through xor.
+- One-source ops `219c d (0x0100 | s << 2) op` (bank 3) and **`019c`** in fragment programs: `0040` floor (`8040`
+  ceil), `0080` rcp, `0081` rsqrt, `0084` log2, `0085` exp2. Negate / abs: `1199 / 0199 t (0x01 | (0x01 | s << 2)
+  << 8) 01a0 (0944 | neg << 15) (0070 | abs << 15)` (abs before neg); f16 → f32 the same move with W4 `0d44`.
+- Loads per word `2510 (0x0500 | 2d) (0x0100 | 2a) 0020` then one `004d`, from a copy of the address (a
+  destination may overlap it); zero-lane loads skipped (null-descriptor guard).
+- Discard: `6004` keeps the pixel when r0 bit 0 is set (fast punch-through pass, as iOS); fragment loops and
+  breaks through the mask; skips `0900 W1 W2` (0101 layout).
+- Blending / framebuffer fetch: `211c 2900 0200` + `004d` loads the tile into the pixel output registers, read
+  back from bank 1 r i (= po i). **Colour outputs are f16 pairs** (two registers per 8 / 16-bit target): store
+  ranges, placeholder targets and load-op programs sized for it.
+- Texture formats (word 0 bits 15:4 = R / G / B / A source fields at 13 / 10 / 7 / 4, no constant sources): RGBA8,
+  BGRA8 (+ sRGB bit 3 / address bit 59), RGB10A2, RG8, R8, 565, R16F, R32F, R32U, RGBA16F, RGBA32F; Vulkan swizzles
+  by permuting the channel map; 3-byte formats are not offered (GL RGB falls back to RGB565; Zink: no X8 formats).
+  Sampler: per-axis wrap 0 repeat / 1 mirror / 2 clamp to edge (border: clamp to edge, warned); filters `0x40` min,
+  `0x10` mag. glGenerateMipmap: same-size / 2:1 blits of 4-byte formats as rect ops (no transfer jobs yet).
+- A vec3 varying lost its third component: the coefficient allocation is padded by one set when an input is
+  odd-sized; iterators sorted by destination.
+glmark2: `texture` (nearest / linear), `shading` (gouraud, blinn-phong-inf, phong, cel), `pulsar`, `shadow`,
+`desktop:effect=shadow` render.
+
+### 9.60 Fragment uniforms, gl_FragCoord, 32 registers (2026-11-23) [C]
+- **Fragment programs get nothing back from LD** (Vulkan `G4PVK_TRI=F`: a UBO colour reads 0; the descriptor
+  address arrives, ≈ 0x3_2000_0000; word 3 / destination / address prefixes tried). iOS never loads in fragment
+  programs: its PDS DMAs constant buffers into the shared registers (PDS table `… 90004004 …`). Mesa now does the
+  same: fragment UBO bindings read at constant offsets of element 0 (≤ 128 dwords) get a shared range and a
+  `PVR_BUFFER_TYPE_APPLE_UBO` DMA whose source is the bound buffer's address (+ dynamic offset) at draw time; the
+  loads become shared moves, without robustness checks. `G4PVK_TRI=F` exact (`cc996633`).
+- **gl_FragCoord**: `211c 6800` + `004d` (iOS `fs_uint4`) puts the sample position in r0 / r1 **in 1/16 pixels**
+  (pixel centre 16 x + 8); u2f (`0199 d (0x81 | r << 2) << 8 | 0x15 0120 0468`) and × 1/16 in a prologue
+  (`g4pgl G4PGL_FC`: 4096/4096). Single-sampled checks are constants on the A8 (no fs_meta bit field).
+- **32 registers**: pco allocates for Rogue. Selects take scratch only for operands that have to be materialised;
+  fragment temporaries start after the output registers in use (2 for one target, was 8); pco's allocator is
+  capped at 22 temps (fragment) / 24 (others), an error is logged when it spills (memory spills cannot work in
+  fragment programs). Sample data vectors are rebuilt from their used words (the 16-word NIR vector, undef padding,
+  stayed live: effect2d 29 → 15 temps); no null-descriptor guards around textures and fragment UBOs (an if with
+  copies each; Zink requires nullDescriptor, so a null image descriptor would fault: TODO dummy texture state).
+- Repeated moves (`rpt` mbyp) are expanded per word.
+- Sampler state past shared 12: the sample's word-0 bits 15:14 hold sampler offset / 4 relative to the image
+  state (`g4ptex`: image at 8 / 16 with the sampler 4 after it samples correctly; an absolute sampler at 16 does
+  not, nor do W5 bits 0..4 / 8, W3 bit 0 / 4, W0 bit 0). Open (bump normals, jellyfish, refract).
+glmark2 now: **22 of the 32 default scenes clean** (build ×2, texture ×2, shading ×4, effect2d ×2, pulsar, desktop
+shadow, shadow, conditionals ×3, function ×2, loop ×3), 60 FPS where vsync bound. Open: texture mipmap, bump (smp
+offset, pck), desktop blur (vk_command_buffer_end), buffer (map / subdata), ideas (mbyp form), jellyfish / refract
+(sampler offset, OOM in the BO VA allocator), terrain (spills, imadd64).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

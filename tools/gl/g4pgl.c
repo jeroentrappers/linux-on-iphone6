@@ -98,6 +98,50 @@ static int tex_test(const char *spec)
 	return ok != 4096;
 }
 
+/* G4PGL_FC: gl_FragCoord over a full quad: pixel (x, y) = ((x + 0.5) / 64, (y + 0.5) / 64) */
+static int fc_test(void)
+{
+	GLuint p = glCreateProgram();
+	glAttachShader(p, shader(GL_VERTEX_SHADER, "attribute vec2 pos; void main() { gl_Position = vec4(pos, 0, 1); }\n"));
+	const float fdiv = getenv("G4PGL_FCDIV") ? atof(getenv("G4PGL_FCDIV")) : 64.0f;
+	char fsrc[256];
+	snprintf(fsrc, sizeof(fsrc), "precision highp float;\n"
+		 "%svoid main() { gl_FragColor = vec4(gl_FragCoord.xy / %.1f, 0.0, 1.0)%s; }\n",
+		 getenv("G4PGL_FCU") ? "uniform float one; " : "", fdiv, getenv("G4PGL_FCU") ? " * one" : "");
+	glAttachShader(p, shader(GL_FRAGMENT_SHADER, fsrc));
+	glBindAttribLocation(p, 0, "pos");
+	glLinkProgram(p);
+	glUseProgram(p);
+	if (getenv("G4PGL_FCU"))
+		glUniform1f(glGetUniformLocation(p, "one"), 1.0f);
+	static const float q[] = { -1, -1, 1, -1, -1, 1, 1, -1, 1, 1, -1, 1 };
+	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, q);
+	glEnableVertexAttribArray(0);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	static uint32_t px[64 * 64];
+	glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, px);
+	unsigned ok = 0, shown = 0;
+	if (fdiv != 64.0f) {
+		for (unsigned y = 0; y < 64; y += 9)
+			for (unsigned x = 0; x < 64; x += 21)
+				printf("  (%u,%u) r %3u g %3u\n", x, y, px[y * 64 + x] & 0xff, (px[y * 64 + x] >> 8) & 0xff);
+		return 0;
+	}
+	for (unsigned y = 0; y < 64; y++)
+		for (unsigned x = 0; x < 64; x++) {
+			const uint32_t v = px[y * 64 + x];
+			const int r = v & 0xff, g = (v >> 8) & 0xff;
+			const int er = (int)((x + 0.5f) / 64 * 255 + 0.5f), eg = (int)((y + 0.5f) / 64 * 255 + 0.5f);
+			if (abs(r - er) <= 2 && abs(g - eg) <= 2)
+				ok++;
+			else if (shown++ < 4)
+				printf("  (%u,%u) = %08x want r %02x g %02x\n", x, y, v, er, eg);
+		}
+	printf("fragcoord: %u/4096 within 2\n", ok);
+	return ok != 4096;
+}
+
 int main(void)
 {
 	PFNEGLGETPLATFORMDISPLAYEXTPROC gpd = (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
@@ -140,6 +184,8 @@ int main(void)
 	glViewport(0, 0, W, Hh);
 	if (getenv("G4PGL_TEX"))
 		return tex_test(getenv("G4PGL_TEX"));
+	if (getenv("G4PGL_FC"))
+		return fc_test();
 	glClearColor(0, 0, 0, 1);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 

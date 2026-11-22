@@ -23,6 +23,7 @@
 #include "loopf_frag.h"
 #include "vif_vert.h"
 #include "xfu_vert.h"
+#include "fsu_frag.h"
 #include "col3_vert.h"
 #include "col3_frag.h"
 
@@ -269,6 +270,8 @@ int main(void)
 		/* G4PVK_TRI=3: position scaled and moved by push constants (scale 0.5, offset +0.25 in x) */
 		/* G4PVK_TRI=U: the TRI=3 transform from a uniform buffer (vertex-shader UBO loads) */
 		const int xubo = getenv("G4PVK_TRI")[0] == 'U';
+		/* G4PVK_TRI=F: the triangle's colour (0, 1, 0, 1) from a uniform buffer in the fragment shader */
+		const int fubo = getenv("G4PVK_TRI")[0] == 'F';
 		const int xform = getenv("G4PVK_TRI")[0] == '3' || xubo;
 		/* G4PVK_TRI=4: a full-target quad sampling a 16 x 16 linear RGBA8 texture (nearest, clamp) */
 		/* G4PVK_TRI=6: uv from the position in the vertex shader, texture x a vertex colour (1, 0.5, 1, 1) */
@@ -333,8 +336,8 @@ int main(void)
 		smi.codeSize = col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
 		smi.pCode = col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
-		smi.codeSize = col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
-		smi.pCode = col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
+		smi.codeSize = fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
+		smi.pCode = fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -444,8 +447,9 @@ int main(void)
 						   .pImageInfo = &dii };
 			vkUpdateDescriptorSets(dev, 1, &w, 0, NULL);
 		}
-		if (xubo) {	/* the uniform buffer: { scale 0.5 0.5, offset 0.25 0 } */
-			static const float uv4[4] = { 0.5f, 0.5f, 0.25f, 0 };
+		if (xubo || fubo) {	/* the uniform buffer: { scale 0.5 0.5, offset 0.25 0 } / the colour */
+			static const float uv4x[4] = { 0.5f, 0.5f, 0.25f, 0 }, uv4f[4] = { 0.2f, 0.4f, 0.6f, 0.8f };
+			const float *uv4 = fubo ? uv4f : uv4x;
 			VkBufferCreateInfo ubi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 512,
 						   .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT };
 			VkBuffer ub;
@@ -462,8 +466,8 @@ int main(void)
 			/* G4PVK_DYN: a dynamic uniform buffer, the data at a dynamic offset of 256 (Zink's uniform path) */
 			const int dyn = getenv("G4PVK_DYN") != NULL;
 			const VkDescriptorType ut = dyn ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-			memcpy((char *)up + (dyn ? 256 : 0), uv4, sizeof(uv4));
-			VkDescriptorSetLayoutBinding lb = { 0, ut, 1, VK_SHADER_STAGE_VERTEX_BIT };
+			memcpy((char *)up + (dyn ? 256 : 0), uv4, 16);
+			VkDescriptorSetLayoutBinding lb = { 0, ut, 1, fubo ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT };
 			VkDescriptorSetLayoutCreateInfo dli = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
 								.bindingCount = 1, .pBindings = &lb };
 			CHECK(vkCreateDescriptorSetLayout(dev, &dli, NULL, &dsl));
@@ -483,7 +487,7 @@ int main(void)
 		}
 		VkPipelineLayoutCreateInfo pli = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
 						   .pushConstantRangeCount = xform && !xubo, .pPushConstantRanges = &pcr,
-						   .setLayoutCount = textured || xubo, .pSetLayouts = &dsl };
+						   .setLayoutCount = textured || xubo || fubo, .pSetLayouts = &dsl };
 		VkPipelineLayout pl;
 		CHECK(vkCreatePipelineLayout(dev, &pli, NULL, &pl));
 		VkGraphicsPipelineCreateInfo gpi = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2,
@@ -516,9 +520,9 @@ int main(void)
 			static const float pcv[4] = { 0.5f, 0.5f, 0.25f, 0 };
 			vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pcv), pcv);
 		}
-		if (textured || xubo) {
+		if (textured || xubo || fubo) {
 			const uint32_t doff = 256;
-			const int dynb = xubo && getenv("G4PVK_DYN");
+			const int dynb = (xubo || fubo) && getenv("G4PVK_DYN");
 			vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &ds, dynb, dynb ? &doff : NULL);
 		}
 		vkCmdDraw(cb, depth ? 9 : textured ? 6 : 3, 1, 0, 0);
@@ -541,6 +545,8 @@ int main(void)
 			putchar('\n');
 		}
 		printf("triangle: %u green, %u clear, %u other\n", green, bg, 4096 - green - bg);
+		if (fubo)
+			printf("fs ubo: centre %08x (want ff00ff00)\n", px[36 * lay.rowPitch / 4 + 32]);
 		draw_ok = green > 400 && green + bg == 4096;
 		if (xform) {
 			/* half size (128 px), centred 8 px right of the middle */
