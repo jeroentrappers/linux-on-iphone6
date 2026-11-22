@@ -22,6 +22,7 @@
 #include "disc_frag.h"
 #include "loopf_frag.h"
 #include "vif_vert.h"
+#include "xfu_vert.h"
 
 #define CHECK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { printf("%s -> %d\n", #x, _r); return 1; } } while (0)
 
@@ -262,7 +263,9 @@ int main(void)
 		const int vif = getenv("G4PVK_TRI")[0] == 'V';
 		const int colour = getenv("G4PVK_TRI")[0] == '2' || vif || depth || fsif || disc || floop;
 		/* G4PVK_TRI=3: position scaled and moved by push constants (scale 0.5, offset +0.25 in x) */
-		const int xform = getenv("G4PVK_TRI")[0] == '3';
+		/* G4PVK_TRI=U: the TRI=3 transform from a uniform buffer (vertex-shader UBO loads) */
+		const int xubo = getenv("G4PVK_TRI")[0] == 'U';
+		const int xform = getenv("G4PVK_TRI")[0] == '3' || xubo;
 		/* G4PVK_TRI=4: a full-target quad sampling a 16 x 16 linear RGBA8 texture (nearest, clamp) */
 		/* G4PVK_TRI=6: uv from the position in the vertex shader, texture x a vertex colour (1, 0.5, 1, 1) */
 		const int texcol = getenv("G4PVK_TRI")[0] == '6';
@@ -323,8 +326,8 @@ int main(void)
 		vkUnmapMemory(dev, vmem);
 		VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 		VkShaderModule vsm, fsm;
-		smi.codeSize = vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
-		smi.pCode = vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
+		smi.codeSize = vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
+		smi.pCode = vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
 		smi.codeSize = floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
 		smi.pCode = floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
@@ -437,9 +440,43 @@ int main(void)
 						   .pImageInfo = &dii };
 			vkUpdateDescriptorSets(dev, 1, &w, 0, NULL);
 		}
+		if (xubo) {	/* the uniform buffer: { scale 0.5 0.5, offset 0.25 0 } */
+			static const float uv4[4] = { 0.5f, 0.5f, 0.25f, 0 };
+			VkBufferCreateInfo ubi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 256,
+						   .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT };
+			VkBuffer ub;
+			CHECK(vkCreateBuffer(dev, &ubi, NULL, &ub));
+			VkMemoryRequirements umr;
+			vkGetBufferMemoryRequirements(dev, ub, &umr);
+			VkMemoryAllocateInfo uai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = umr.size,
+						     .memoryTypeIndex = type };
+			VkDeviceMemory um;
+			CHECK(vkAllocateMemory(dev, &uai, NULL, &um));
+			CHECK(vkBindBufferMemory(dev, ub, um, 0));
+			void *up;
+			CHECK(vkMapMemory(dev, um, 0, VK_WHOLE_SIZE, 0, &up));
+			memcpy(up, uv4, sizeof(uv4));
+			VkDescriptorSetLayoutBinding lb = { 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT };
+			VkDescriptorSetLayoutCreateInfo dli = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+								.bindingCount = 1, .pBindings = &lb };
+			CHECK(vkCreateDescriptorSetLayout(dev, &dli, NULL, &dsl));
+			VkDescriptorPoolSize dps = { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1 };
+			VkDescriptorPoolCreateInfo dpi = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1,
+							   .poolSizeCount = 1, .pPoolSizes = &dps };
+			VkDescriptorPool dp;
+			CHECK(vkCreateDescriptorPool(dev, &dpi, NULL, &dp));
+			VkDescriptorSetAllocateInfo dai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+							    .descriptorPool = dp, .descriptorSetCount = 1, .pSetLayouts = &dsl };
+			CHECK(vkAllocateDescriptorSets(dev, &dai, &ds));
+			VkDescriptorBufferInfo dbi = { ub, 0, 16 };
+			VkWriteDescriptorSet w = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0,
+						   .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+						   .pBufferInfo = &dbi };
+			vkUpdateDescriptorSets(dev, 1, &w, 0, NULL);
+		}
 		VkPipelineLayoutCreateInfo pli = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-						   .pushConstantRangeCount = xform, .pPushConstantRanges = &pcr,
-						   .setLayoutCount = textured, .pSetLayouts = &dsl };
+						   .pushConstantRangeCount = xform && !xubo, .pPushConstantRanges = &pcr,
+						   .setLayoutCount = textured || xubo, .pSetLayouts = &dsl };
 		VkPipelineLayout pl;
 		CHECK(vkCreatePipelineLayout(dev, &pli, NULL, &pl));
 		VkGraphicsPipelineCreateInfo gpi = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2,
@@ -468,11 +505,11 @@ int main(void)
 		vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
 		VkDeviceSize zero = 0;
 		vkCmdBindVertexBuffers(cb, 0, 1, &vbuf, &zero);
-		if (xform) {
+		if (xform && !xubo) {
 			static const float pcv[4] = { 0.5f, 0.5f, 0.25f, 0 };
 			vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pcv), pcv);
 		}
-		if (textured)
+		if (textured || xubo)
 			vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &ds, 0, NULL);
 		vkCmdDraw(cb, depth ? 9 : textured ? 6 : 3, 1, 0, 0);
 		vkCmdEndRenderPass(cb);

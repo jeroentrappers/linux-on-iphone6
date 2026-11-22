@@ -3368,6 +3368,18 @@ full; Orchard restarted). Found on the way, with `g4pgl` variants (`G4PGL_VS=0..
   word 4 / word 5 bit 15 (iOS float.neg / float.abs; abs checked by `G4PGL_VS=2`). **Floor**: the corpus form
   `2198 d (0x0180 | s << 2) 0040` acted as a plain move here (x 1.5 kept) [M]: left unencoded.
 
+### 9.54 Uniform buffers in vertex shaders; skips (2026-11-22) [C]
+The render-hang message now prints BIF_FAULT_BANK0/1 MMU / REQ (kernel `g4p_render.c`). `G4PVK_TRI=U` (the TRI=3
+transform from a UBO) faulted at `0x3_3f000000`: 0.5f, the UBO's first word, as an address. Not the descriptors
+(they arrive in sh0..sh3 by the PDS DOUTD as for textures): pco's `ld r0..r3 <- [r1:r2]` has the address among its
+destinations, and the encoder's word-by-word loads overwrote it after the first word. Loads now use the corpus form
+with any registers (`2510 (0x0500 | 2d) (0x0100 | 2a) 0020`), from a copy of the address, one `004d` after the
+last; also in vertex programs with `add64_32`: **TRI=U exact** (centre 39.5, 128 px, as push constants).
+Zink's uniform reads are guarded (`if (descriptor != 0) ld …`): fault at address 0, so **a load issues even when
+the mask leaves no lane active**. iOS puts a skip (`0900 (0x0100 | bytes) 0000`, 9.30) after each push; vertex /
+fragment ifs now do the same after the push and after the else. `g4pgl G4PGL_VS=1` (`pos × (a + 1)`): a = 0 512 px,
+a = 1 2048 px (× 2 scale): **GL uniforms work**. Open: floor (sin / cos need it: `G4PGL_VS=0`).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
