@@ -3250,7 +3250,10 @@ them, `86d0` / jump / `86d2` around the body (pco's prologue / interlogue / epil
 right shifts by a register (logical `199a … 04f4`, arithmetic `3199 … 00fc`), logical xnor, s32 and constant-zero
 operands in eq / ne tests. `g4pvkcomp` `LOOP=1` (`while (v != 0 && n < 40) { v >>= 1; n++; }`): **256/256 and
 4096/4096 correct**; all other tests unchanged.
-Not yet: loops / ifs nested in each other, continue, fragment / vertex control flow.
+Nesting (same day): ifs and loops nest on the one mask register m (as in iOS's `mem.while`, where a loop sits in an
+if on the same m: the stack is the hardware's). `g4pvkcomp` `NEST=1` (a per-lane trip-count `for` loop with an if /
+else inside, then an if / else nested in an if / else): **256/256 and 4096/4096 correct**.
+Not yet: continue, fragment / vertex control flow.
 
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
