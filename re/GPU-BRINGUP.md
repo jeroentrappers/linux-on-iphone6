@@ -3255,6 +3255,14 @@ if on the same m: the stack is the hardware's). `g4pvkcomp` `NEST=1` (a per-lane
 else inside, then an if / else nested in an if / else): **256/256 and 4096/4096 correct**.
 Not yet: continue, fragment / vertex control flow.
 
+### 9.45 Fragment control flow: open (2026-11-22) [C]
+`g4pvar` probes in a fragment program (vertex-colour pass, all registers in bank 1): an f32 compare (`0199` or
+`3199` form, `6159` R < 0.25) followed by a predicated move (`21f8`) never moves (the red corner keeps R = 0xe0), and
+a mask push (`01c8` after an always-true compare) + `46d1` / `46d2` runs the body on every pixel. So the compute
+forms do not carry over to fragment programs as they are (other predicate / bank forms, or a fragment-specific
+setup). The phase-B capture has no fragment program with a branch (discard / front-facing replays failed, 8.94):
+next iOS capture: fragment shaders with `if`, a loop and `discard_fragment`, then the same probes.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

@@ -266,6 +266,9 @@ fragment float4 fs_tex_two_s2(VO in [[stage_in]], texture2d<float> a [[texture(0
                               sampler s0 [[sampler(0)]], sampler s1 [[sampler(1)]]) { return a.sample(s0, in.uv) + b.sample(s1, in.uv); }
 fragment float4 fs_tex_mul(VO in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) { return t.sample(s, in.uv) * float4(0.5, 0.25, 1, 1); }
 fragment float4 fs_tex_read(VO in [[stage_in]], texture2d<float> t [[texture(0)]]) { return t.read(uint2(in.pos.xy) / 4); }
+fragment float4 fs_if(VO in [[stage_in]]) { float4 c = in.col; if (c.x < 0.25) c.x = 1.0; else c.y = 0.0; return c; }
+fragment float4 fs_loop(VO in [[stage_in]]) { float s = 0; for (int k = 0; k < int(in.pos.x) % 7; k++) s += 0.1; return float4(s, in.col.yzw); }
+fragment float4 fs_sel(VO in [[stage_in]]) { return in.col.x < 0.5 ? in.col : in.col.zyxw; }
 struct MRT4 { float4 a [[color(0)]]; float4 b [[color(1)]]; float4 c [[color(2)]]; float4 d [[color(3)]]; };
 fragment MRT4 fs_mrt4(VO in [[stage_in]]) { MRT4 m; m.a = in.col; m.b = 1 - in.col; m.c = in.col.yzxw; m.d = float4(in.uv, 0, 1); return m; }
 '''
@@ -379,6 +382,9 @@ def gfx_cases():
     A(('tex-two-s2', gspec([gpass(draws=[gdraw(fs='fs_tex_two_s2', verts=QUAD, count=6, textures=[tex(), tex('rgba8', 8, 8, idx=1)],
                                                 samplers=[{'idx': 0}, {'idx': 1, 'linear': 1}])])])))
     A(('tex-mul', gspec([gpass(draws=[gdraw(fs='fs_tex_mul', verts=QUAD, count=6, textures=[tex()])])])))
+    A(('fs-if', gspec([gpass(draws=[gdraw(fs='fs_if')])])))
+    A(('fs-loop', gspec([gpass(draws=[gdraw(fs='fs_loop')])])))
+    A(('fs-sel', gspec([gpass(draws=[gdraw(fs='fs_sel')])])))
     A(('tex-read', gspec([gpass(draws=[gdraw(fs='fs_tex_read', verts=QUAD, count=6, textures=[tex()])])])))
     for cn, cf in (('etc2', 180), ('astc4x4', 204), ('pvrtc4', 166), ('eac-r11', 170)):	# MTLPixelFormat ETC2_RGB8, ASTC_4x4_LDR, PVRTC_RGBA_4BPP, EAC_R11Unorm
         A(('tex-' + cn, gspec([gpass(draws=[gdraw(fs='fs_tex', verts=QUAD, count=6, textures=[{'fmt': cf, 'w': 16, 'h': 16, 'usage': 1}])])])))

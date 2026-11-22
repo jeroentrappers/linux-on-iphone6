@@ -59,8 +59,9 @@ int main(int argc, char **argv)
 			}
 			near += ok;
 		}
-		printf("variant %d: status %d, %u/4096 identical, %u within 2, centre %08x\n", a, st, same, near,
-		       got[32 * 64 + 32]);
+		printf("variant %d: status %d, %u/4096 identical, %u within 2, centre %08x; red corner %08x/%08x green %08x/%08x "
+		       "blue %08x/%08x\n", a, st, same, near, got[32 * 64 + 32], got[57 * 64 + 12], ref[57 * 64 + 12],
+		       got[57 * 64 + 51], ref[57 * 64 + 51], got[9 * 64 + 32], ref[9 * 64 + 32]);
 	}
 	g4p_close(&d);
 	return 0;
