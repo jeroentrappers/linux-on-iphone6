@@ -56,6 +56,14 @@ tools/disp/flipt
 tools/disp/vbltest
 tools/isp/ispcat
 tools/isp/ispfocus
+tools/isp/isptorch
+tools/bbact/bbact
+tools/callfx/callfx
+tools/gnssd/gnssd
+tools/i2crw/i2crw
+tools/telephonyd/telephonyd
+tools/usbctl/usbctl
+tools/usbpeek/usbpeek
 
 # Orchard
 ui/assets/icons/raw/
