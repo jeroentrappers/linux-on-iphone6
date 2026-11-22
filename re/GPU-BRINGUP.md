@@ -1954,3 +1954,19 @@ Open: what acknowledges a CDM fence on this core. Candidates for offline reading
 path for fence-related registers (`0x0400`–`0x04ff` CDM block, `MCU_FENCE` consumers), and the USC side
 (Apple's driver shader for `agc.flush.fw_interrupt` = `nop.dbg 2`: a firmware interrupt that the firmware may
 answer by acknowledging the fence).
+
+### 8.60 Offline: the firmware's CDM kick and event handling (2026-11-22) [C]/[M]
+- **CDM kick handler** `0x1001b130` (stream record 2; payload words: +0 FW(cmd+0x18), +4 FW(cmd+0x68), +8 A#3
+  record, +12 channel, +16 memory context, +32 FW(cmd+0x1f0)): `0x10021648(+16)` writes the context index bytes
+  `0x1242`, `0x131e`, `0x131f` (`BIF_CAT_BASE_INDEX` CDM byte + two more); `0x100214f0(cmd+0x18, cmd+0x68)` loads
+  `0x4c0 ← +0x18` (TERMINATE_PDS1), **`0x4c8 ← +0x1c` (item mode)**, `0x498 ← +0x68`, `0x4b8 ← +0x70`,
+  `0x480 ← +0x78`, and four u64 per core from `+0x80..+0x9f` into `0xe040` (index register `0x8000` stepped);
+  if `[cmd+0x1f0] ≠ 0` it does a context load (`0x4a8/0x4b0 ← cmd+0x1f0+84/+92`, `0x490 = 1`, poll), else
+  `0x478 = 1` (start). So iOS's `+0x1f4/+0x1fc` GPU VAs (8.31) belong to the context-store record, not a fence.
+- **Event masks per DM** (`[A1GbP+188]` = `0x1001a73c`): DM0 `0xe0` (TA finished/terminate, PM OOM), DM1 `0x108`
+  (PBE end render, PM 3D mem free), **DM2 (compute) `0x4` = COMPUTE_FINISHED** only. `USC_TRIGGER` (bit 15) is not
+  in any mask; the firmware never answers the USC `nop.dbg 2` of tail block 4 (`agc.flush.fw_interrupt`) [M].
+- So nothing on the firmware side acknowledges a CDM fence; it is hardware (USC → MCU fence → CDM). With
+  `MCU_FENCE` programmed the fence page stays 0 (8.59): the USC never issues the fence it waits for [M]. Open:
+  which USC instruction issues it (block 3's `0110 8100 00xx` run and the `idf`/`memfence` of `agc.fence` are the
+  candidates), and whether block 3's store into `ptr` (`+0x30`, still 0 on Linux) actually executes.
