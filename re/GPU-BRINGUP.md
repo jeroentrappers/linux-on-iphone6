@@ -2007,3 +2007,5 @@ power off at the end. Test: 6 jobs in one boot — four stores (`o[0] = a0000001
 a0000003`, `o[0] = a0000004`: the window accumulates as expected), `grid64` 8 × 16 (128/128), a store + CDM fence —
 all complete, stamps `0x5a5a0001..6`, ring 2 and channel read indices 1..6. So the channel/ring protocol carries
 on beyond the first job; the DRM submit path can use one boot for the device's lifetime.
+- **Ring wrap:** 200 jobs in one boot (each `o[i mod 64] = 0xb0000000 + i`), past the 144-entry channel ring: all
+  200 stamps (`0x5a5a0001 + i`) and values correct; about 0.1 s per job including the 1 MB `c8mem` readback.
