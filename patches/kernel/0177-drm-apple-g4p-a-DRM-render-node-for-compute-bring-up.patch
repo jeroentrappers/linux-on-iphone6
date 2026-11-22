@@ -1,0 +1,684 @@
+From 21e5a315ad45091be5f6dcd17622e2f9b51c3845 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Sun, 22 Nov 2026 02:08:58 +0100
+Subject: [PATCH] drm/apple-g4p: a DRM render node for compute (bring-up)
+
+Register a DRM device (GEM, render node) with three ioctls:
+GET_PARAM, BO_CREATE (allocates from a pool and returns handle, GPU VA
+and mmap offset) and SUBMIT (runs a job image in the C8 record format
+and waits for its completion stamp).
+
+The pool is one contiguous coherent buffer (pool_mb, default 4 MiB)
+mapped at GPU VA 0x300000000 before every firmware boot that the DRM
+path starts, so buffers need no mapping after the boot; a buffer's GPU
+VA minus the base is also its PDS/USC code offset. Page 0 keeps the
+driver's PDS programs. The extra GPU MMU window grows from one 2 MiB
+page table to one per 2 MiB within its 1 GiB entry.
+
+The firmware is booted on the first submit and jobs follow each other
+on its compute channel. Experimental UAPI: no VM_BIND, sync objects,
+scheduler or runtime PM yet.
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/Kconfig    |   1 +
+ drivers/gpu/drm/apple-g4p/Makefile   |   2 +-
+ drivers/gpu/drm/apple-g4p/g4p.h      |  50 ++++--
+ drivers/gpu/drm/apple-g4p/g4p_boot.c |  51 ++++--
+ drivers/gpu/drm/apple-g4p/g4p_drm.c  | 238 +++++++++++++++++++++++++++
+ drivers/gpu/drm/apple-g4p/g4p_drv.c  |  33 +++-
+ drivers/gpu/drm/apple-g4p/g4p_mmu.c  |  29 ++--
+ include/uapi/drm/apple_g4p_drm.h     |  66 ++++++++
+ 8 files changed, 432 insertions(+), 38 deletions(-)
+ create mode 100644 drivers/gpu/drm/apple-g4p/g4p_drm.c
+ create mode 100644 include/uapi/drm/apple_g4p_drm.h
+
+diff --git a/drivers/gpu/drm/apple-g4p/Kconfig b/drivers/gpu/drm/apple-g4p/Kconfig
+index 7e893c865214..a1d6c2b51b97 100644
+--- a/drivers/gpu/drm/apple-g4p/Kconfig
++++ b/drivers/gpu/drm/apple-g4p/Kconfig
+@@ -5,6 +5,7 @@ config DRM_APPLE_G4P
+ 	depends on OF && PM
+ 	select CRC32
+ 	select FW_LOADER
++	depends on DRM
+ 	help
+ 	  Bring-up driver for the PowerVR Rogue based GPU of the Apple A8 (T7000, iPhone 6). It binds without
+ 	  touching the hardware and powers the GPU up only on request through debugfs (module parameter
+diff --git a/drivers/gpu/drm/apple-g4p/Makefile b/drivers/gpu/drm/apple-g4p/Makefile
+index 999c2549017c..4448c4102649 100644
+--- a/drivers/gpu/drm/apple-g4p/Makefile
++++ b/drivers/gpu/drm/apple-g4p/Makefile
+@@ -1,3 +1,3 @@
+ # SPDX-License-Identifier: GPL-2.0-only OR MIT
+ obj-$(CONFIG_DRM_APPLE_G4P) += apple-g4p.o
+-apple-g4p-y := g4p_drv.o g4p_fw.o g4p_mmu.o g4p_fwinit.o g4p_boot.o
++apple-g4p-y := g4p_drv.o g4p_fw.o g4p_mmu.o g4p_fwinit.o g4p_boot.o g4p_drm.o
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index cf1ed96c7803..64ff8752669e 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -11,6 +11,8 @@
+ #include <linux/wait.h>
+ #include <linux/types.h>
+ 
++#include <drm/drm_device.h>
++
+ #include "g4p_fw.h"
+ 
+ struct dentry;
+@@ -34,7 +36,16 @@ struct seq_file;
+ /* PMGR MiscACG (XNU _regGroups[kRegGroupMiscACG]); bit 0 = auto clock gating enable */
+ #define PMGR_MISC_ACG_EN	BIT(0)
+ 
++struct g4p_bo {
++	void *cpu;
++	dma_addr_t dma;
++	size_t size;
++	u64 gpuva;
++	bool view;	/* carved out of another buffer: not freed on its own */
++};
++
+ struct g4p {
++	struct drm_device drm;			/* render node (g4p_drm.c, GPU-BRINGUP 8.64) */
+ 	struct device *dev;
+ 	void __iomem *rgx;
+ 	void __iomem *fender;
+@@ -55,6 +66,15 @@ struct g4p {
+ 	wait_queue_head_t irq_wq;
+ 	bool irq_on;
+ 	struct g4p_boot *boot;			/* GPU memory of a META boot; freed after power-off */
++	/*
++	 * DRM pool (8.64): one contiguous buffer, mapped at G4P_PDS_VA (0x300000000) before each firmware boot
++	 * that the DRM path starts; page 0 holds the driver's PDS programs, BOs are page ranges after it.
++	 */
++	struct g4p_bo pool;
++	unsigned long *pool_map;		/* bitmap of used pages */
++	unsigned int pool_pages;
++	const void *job_img;			/* set during a DRM submit: C8 job image from memory */
++	size_t job_img_size;
+ };
+ 
+ /* g4p_mmu.c: GPU MMU and buffers in the firmware heaps (AGXGart heaps 5..8) */
+@@ -80,18 +100,13 @@ struct g4p_mmu {
+ 	u64 *pt[512];
+ 	dma_addr_t pt_dma[512];
+ 	u64 heap_next[G4P_NR_HEAPS];
+-	/* one extra 2 MiB window outside the firmware heaps (the PDS heap at 0x300000000, GPU-BRINGUP 8.35) */
+-	u64 *xpd, *xpt;
+-	dma_addr_t xpd_dma, xpt_dma;
+-	u64 xva;		/* 2 MiB aligned base of the window, 0 = none */
+-};
+-
+-struct g4p_bo {
+-	void *cpu;
+-	dma_addr_t dma;
+-	size_t size;
+-	u64 gpuva;
+-	bool view;	/* carved out of another buffer: not freed on its own */
++	/*
++	 * One extra 1 GiB PC entry outside the firmware heaps (the code heap / user pool at 0x300000000,
++	 * GPU-BRINGUP 8.35, 8.64): its PD and page tables on demand, one per 2 MiB.
++	 */
++	u64 *xpd, *xpt[512];
++	dma_addr_t xpd_dma, xpt_dma[512];
++	u64 xva;		/* 1 GiB aligned base of the entry, 0 = none */
+ };
+ 
+ int g4p_mmu_init(struct device *dev, struct g4p_mmu *mmu);
+@@ -134,6 +149,17 @@ int g4p_boot_cl_job(struct g4p *g, unsigned int which);
+ ssize_t g4p_boot_c8mem(struct g4p *g, void **bufp);
+ void g4p_boot_irq_off(struct g4p *g);
+ void g4p_boot_irq_rings(struct g4p *g);
++bool g4p_boot_uses_pool(struct g4p *g);
++void g4p_boot_job_result(struct g4p *g, u32 *stamp, u32 *us, u64 *fault);
++
++/* g4p_drv.c */
++int g4p_ensure_booted_locked(struct g4p *g);
++
++/* g4p_drm.c */
++struct g4p *g4p_drm_alloc(struct device *dev);
++int g4p_drm_register(struct g4p *g);
++void g4p_drm_unregister(struct g4p *g);
++void g4p_drm_pool_free(struct g4p *g);
+ 
+ 
+ #endif
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_boot.c b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+index 68f52371bdbd..e68ecec1c603 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_boot.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+@@ -237,11 +237,19 @@ static int g4p_boot_pds_page(struct g4p *g, struct g4p_boot *b)
+ 	size_t size = clamp(heap_pages, 1U, (unsigned int)G4P_HEAP_PAGES_MAX) * SZ_4K;
+ 	int ret = 0;
+ 
+-	p->cpu = dma_alloc_coherent(g->dev, size, &p->dma, GFP_KERNEL);
+-	if (!p->cpu)
+-		return -ENOMEM;
+-	p->size = size;
+-	p->gpuva = G4P_PDS_VA + (c4_prog == 4 ? SZ_4K : 0);
++	if (g->pool.cpu) {
++		/* 8.64: the DRM pool replaces the window (same VA); the driver programs go to its page 0 */
++		*p = (struct g4p_bo){ .cpu = g->pool.cpu, .dma = g->pool.dma, .size = g->pool.size,
++				      .gpuva = G4P_PDS_VA, .view = true };
++		memset(p->cpu, 0, SZ_4K);
++		size = p->size;
++	} else {
++		p->cpu = dma_alloc_coherent(g->dev, size, &p->dma, GFP_KERNEL);
++		if (!p->cpu)
++			return -ENOMEM;
++		p->size = size;
++		p->gpuva = G4P_PDS_VA + (c4_prog == 4 ? SZ_4K : 0);
++	}
+ 	if (c4_prog == 3)
+ 		*(u32 *)p->cpu = 0xd3000000;	/* halt: for a program that the CDM runs from a zero register */
+ 	*(u32 *)(p->cpu + 0x300) = 0xd3000000;	/* halt: c4_ctx's context program; data at +0x400 (zero) */
+@@ -861,9 +869,15 @@ static int g4p_c8_job(struct g4p *g, struct g4p_boot *b, struct g4p_cljob *j)
+ 	unsigned int nrec = 0;
+ 	int ret;
+ 
+-	ret = request_firmware(&fw, "agx-g4p-job.bin", g->dev);
+-	if (ret)
+-		return ret;
++	struct firmware mem = { .data = g->job_img, .size = g->job_img_size };
++
++	if (g->job_img) {
++		fw = &mem;	/* 8.64: a DRM submit's job image */
++	} else {
++		ret = request_firmware(&fw, "agx-g4p-job.bin", g->dev);
++		if (ret)
++			return ret;
++	}
+ 	ret = -EINVAL;
+ 	if (fw->size < sizeof(hdr) || fw->size > SZ_1M)
+ 		goto out;
+@@ -929,7 +943,8 @@ static int g4p_c8_job(struct g4p *g, struct g4p_boot *b, struct g4p_cljob *j)
+ out:
+ 	if (ret)
+ 		dev_err(g->dev, "C8: bad job image at record %u\n", nrec);
+-	release_firmware(fw);
++	if (fw != &mem)
++		release_firmware(fw);
+ 	return ret;
+ }
+ 
+@@ -968,7 +983,7 @@ ssize_t g4p_boot_c8mem(struct g4p *g, void **bufp)
+ 		memcpy(buf + 0x2000, j->stream.cpu, SZ_4K);
+ 	if (j->cdm.cpu)
+ 		memcpy(buf + 0x3000, j->cdm.cpu, SZ_4K);
+-	memcpy(buf + G4P_C8MEM_HEAP, b->pds.cpu, b->pds.size);
++	memcpy(buf + G4P_C8MEM_HEAP, b->pds.cpu, min_t(size_t, b->pds.size, G4P_C8MEM_IMAGE - G4P_C8MEM_HEAP));
+ 	if (b->image.cpu)
+ 		memcpy(buf + G4P_C8MEM_IMAGE, b->image.cpu, min_t(size_t, b->image.size, SZ_256K));
+ 	if (b->fi.list_a.cpu)
+@@ -1205,6 +1220,22 @@ int g4p_boot_cl_job(struct g4p *g, unsigned int which)
+ 	return j->stamp0 == stamp || (which == 2 && j->chan_rd == (u32)cwr) ? 0 : -ETIMEDOUT;
+ }
+ 
++/* 8.64: did the running boot map the DRM pool? */
++bool g4p_boot_uses_pool(struct g4p *g)
++{
++	return g->boot && g->pool.cpu && g->boot->pds.view && g->boot->pds.cpu == g->pool.cpu;
++}
++
++void g4p_boot_job_result(struct g4p *g, u32 *stamp, u32 *us, u64 *fault)
++{
++	struct g4p_cljob *j = &g->boot->job;
++
++	*stamp = j->stamp0;
++	*us = j->us;
++	fault[0] = j->fault[0];
++	fault[1] = j->fault[1];
++}
++
+ void g4p_boot_show(struct seq_file *s, struct g4p *g)
+ {
+ 	struct g4p_boot *b = g->boot;
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drm.c b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+new file mode 100644
+index 000000000000..961307b20812
+--- /dev/null
++++ b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+@@ -0,0 +1,238 @@
++// SPDX-License-Identifier: GPL-2.0-only OR MIT
++/*
++ * Apple A8 GPU (G4P): DRM render node, bring-up version (linux-on-iphone6 re/GPU-BRINGUP.md 8.64).
++ *
++ * Compute only. One contiguous pool (module parameter pool_mb) is allocated on first use and mapped at GPU VA
++ * 0x300000000 before every firmware boot the DRM path starts, so buffers need no mapping after the boot
++ * (post-boot mappings are not reliable yet, 8.34). Buffers are page ranges of the pool; page 0 holds the
++ * driver's own PDS programs. SUBMIT runs a job image in the C8 record format (g4p_boot.c g4p_c8_job) on the
++ * firmware's compute channel and waits for its completion stamp; jobs follow each other in one firmware boot
++ * (8.63). Not yet: VM_BIND, sync objects, a scheduler, runtime PM.
++ */
++
++#include <linux/bitmap.h>
++#include <linux/dma-mapping.h>
++#include <linux/mm.h>
++#include <linux/module.h>
++#include <linux/sizes.h>
++#include <linux/slab.h>
++#include <linux/vmalloc.h>
++
++#include <drm/drm_drv.h>
++#include <drm/drm_file.h>
++#include <drm/drm_gem.h>
++#include <drm/drm_ioctl.h>
++#include <drm/drm_print.h>
++#include <uapi/drm/apple_g4p_drm.h>
++
++#include "g4p.h"
++
++static unsigned int pool_mb = 4;
++module_param(pool_mb, uint, 0444);
++MODULE_PARM_DESC(pool_mb, "size of the DRM pool in MiB (contiguous, from CMA; mapped at GPU VA 0x300000000)");
++
++struct g4p_gem {
++	struct drm_gem_object base;
++	unsigned int first, npages;	/* pool pages */
++};
++
++#define to_g4p(d)	container_of(d, struct g4p, drm)
++#define to_g4p_gem(o)	container_of(o, struct g4p_gem, base)
++
++static int g4p_pool_get_locked(struct g4p *g)
++{
++	size_t size = (size_t)clamp(pool_mb, 1U, 64U) * SZ_1M;
++
++	if (g->pool.cpu)
++		return 0;
++	g->pool_map = bitmap_zalloc(size / SZ_4K, GFP_KERNEL);
++	if (!g->pool_map)
++		return -ENOMEM;
++	g->pool.cpu = dma_alloc_coherent(g->dev, size, &g->pool.dma, GFP_KERNEL);
++	if (!g->pool.cpu) {
++		bitmap_free(g->pool_map);
++		g->pool_map = NULL;
++		return -ENOMEM;
++	}
++	g->pool.size = size;
++	g->pool.gpuva = APPLE_G4P_POOL_VA;
++	g->pool_pages = size / SZ_4K;
++	set_bit(0, g->pool_map);	/* the driver's PDS programs (terminate at +0x100, data at +0x200) */
++	return 0;
++}
++
++static void g4p_gem_free(struct drm_gem_object *obj)
++{
++	struct g4p *g = to_g4p(obj->dev);
++	struct g4p_gem *bo = to_g4p_gem(obj);
++
++	mutex_lock(&g->lock);
++	bitmap_clear(g->pool_map, bo->first, bo->npages);
++	mutex_unlock(&g->lock);
++	drm_gem_object_release(obj);
++	kfree(bo);
++}
++
++static int g4p_gem_mmap(struct drm_gem_object *obj, struct vm_area_struct *vma)
++{
++	struct g4p *g = to_g4p(obj->dev);
++	struct g4p_gem *bo = to_g4p_gem(obj);
++
++	if (vma->vm_end - vma->vm_start > (unsigned long)bo->npages * SZ_4K)
++		return -EINVAL;
++	/* dma_mmap_coherent() maps the pool from page vm_pgoff: point it at this buffer's pages */
++	vma->vm_pgoff = bo->first;
++	vm_flags_set(vma, VM_IO | VM_DONTEXPAND | VM_DONTDUMP);
++	return dma_mmap_coherent(g->dev, vma, g->pool.cpu, g->pool.dma, g->pool.size);
++}
++
++static const struct drm_gem_object_funcs g4p_gem_funcs = {
++	.free = g4p_gem_free,
++	.mmap = g4p_gem_mmap,
++};
++
++static int g4p_ioctl_get_param(struct drm_device *drm, void *data, struct drm_file *file)
++{
++	struct g4p *g = to_g4p(drm);
++	struct drm_apple_g4p_get_param *a = data;
++
++	switch (a->param) {
++	case DRM_APPLE_G4P_PARAM_POOL_VA:
++		a->value = APPLE_G4P_POOL_VA;
++		return 0;
++	case DRM_APPLE_G4P_PARAM_POOL_SIZE:
++		a->value = (u64)clamp(pool_mb, 1U, 64U) * SZ_1M;
++		return 0;
++	case DRM_APPLE_G4P_PARAM_CORE_ID:
++		a->value = g->have_id ? g->core_id : 0;
++		return 0;
++	case DRM_APPLE_G4P_PARAM_CORE_REVISION:
++		a->value = g->have_id ? g->core_rev : 0;
++		return 0;
++	}
++	return -EINVAL;
++}
++
++static int g4p_ioctl_bo_create(struct drm_device *drm, void *data, struct drm_file *file)
++{
++	struct g4p *g = to_g4p(drm);
++	struct drm_apple_g4p_bo_create *a = data;
++	struct g4p_gem *bo;
++	unsigned long first;
++	unsigned int n;
++	int ret;
++
++	if (a->flags || !a->size || a->size > SZ_64M)
++		return -EINVAL;
++	n = DIV_ROUND_UP(a->size, SZ_4K);
++	bo = kzalloc(sizeof(*bo), GFP_KERNEL);
++	if (!bo)
++		return -ENOMEM;
++	mutex_lock(&g->lock);
++	ret = g4p_pool_get_locked(g);
++	if (!ret) {
++		first = bitmap_find_next_zero_area(g->pool_map, g->pool_pages, 1, n, 0);
++		if (first >= g->pool_pages)
++			ret = -ENOSPC;
++		else
++			bitmap_set(g->pool_map, first, n);
++	}
++	mutex_unlock(&g->lock);
++	if (ret) {
++		kfree(bo);
++		return ret;
++	}
++	bo->first = first;
++	bo->npages = n;
++	bo->base.funcs = &g4p_gem_funcs;
++	drm_gem_private_object_init(drm, &bo->base, (size_t)n * SZ_4K);
++	memset(g->pool.cpu + (size_t)first * SZ_4K, 0, (size_t)n * SZ_4K);
++	ret = drm_gem_create_mmap_offset(&bo->base);
++	if (!ret)
++		ret = drm_gem_handle_create(file, &bo->base, &a->handle);
++	if (ret) {
++		drm_gem_object_put(&bo->base);
++		return ret;
++	}
++	a->gpu_va = APPLE_G4P_POOL_VA + (u64)first * SZ_4K;
++	a->mmap_offset = drm_vma_node_offset_addr(&bo->base.vma_node);
++	drm_gem_object_put(&bo->base);	/* the handle holds the reference */
++	return 0;
++}
++
++static int g4p_ioctl_submit(struct drm_device *drm, void *data, struct drm_file *file)
++{
++	struct g4p *g = to_g4p(drm);
++	struct drm_apple_g4p_submit *a = data;
++	void *img;
++	int ret;
++
++	if (a->flags || !a->job_size || a->job_size > SZ_1M)
++		return -EINVAL;
++	img = vmemdup_user(u64_to_user_ptr(a->job), a->job_size);
++	if (IS_ERR(img))
++		return PTR_ERR(img);
++	mutex_lock(&g->lock);
++	ret = g4p_pool_get_locked(g);
++	if (!ret)
++		ret = g4p_ensure_booted_locked(g);
++	if (!ret) {
++		g->job_img = img;
++		g->job_img_size = a->job_size;
++		ret = g4p_boot_cl_job(g, 8);
++		g->job_img = NULL;
++		if (ret == 0 || ret == -ETIMEDOUT) {
++			g4p_boot_job_result(g, &a->stamp, &a->elapsed_us, a->fault);
++			a->status = ret ? 1 : 0;
++			ret = 0;
++		}
++	}
++	mutex_unlock(&g->lock);
++	kvfree(img);
++	return ret;
++}
++
++static const struct drm_ioctl_desc g4p_ioctls[] = {
++	DRM_IOCTL_DEF_DRV(APPLE_G4P_GET_PARAM, g4p_ioctl_get_param, DRM_RENDER_ALLOW),
++	DRM_IOCTL_DEF_DRV(APPLE_G4P_BO_CREATE, g4p_ioctl_bo_create, DRM_RENDER_ALLOW),
++	DRM_IOCTL_DEF_DRV(APPLE_G4P_SUBMIT, g4p_ioctl_submit, DRM_RENDER_ALLOW),
++};
++
++DEFINE_DRM_GEM_FOPS(g4p_drm_fops);
++
++static const struct drm_driver g4p_drm_driver = {
++	.driver_features = DRIVER_GEM | DRIVER_RENDER,
++	.ioctls = g4p_ioctls,
++	.num_ioctls = ARRAY_SIZE(g4p_ioctls),
++	.fops = &g4p_drm_fops,
++	.name = "apple-g4p",
++	.desc = "Apple A8 GPU (bring-up)",
++	.major = 0,
++	.minor = 1,
++};
++
++struct g4p *g4p_drm_alloc(struct device *dev)
++{
++	return devm_drm_dev_alloc(dev, &g4p_drm_driver, struct g4p, drm);
++}
++
++int g4p_drm_register(struct g4p *g)
++{
++	return drm_dev_register(&g->drm, 0);
++}
++
++void g4p_drm_unregister(struct g4p *g)
++{
++	drm_dev_unplug(&g->drm);
++}
++
++/* only once the GPU is powered off: until then it may still access the pool */
++void g4p_drm_pool_free(struct g4p *g)
++{
++	WARN_ON(g->powered);
++	if (g->pool.cpu)
++		dma_free_coherent(g->dev, g->pool.size, g->pool.cpu, g->pool.dma);
++	g->pool.cpu = NULL;
++	bitmap_free(g->pool_map);
++	g->pool_map = NULL;
++}
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drv.c b/drivers/gpu/drm/apple-g4p/g4p_drv.c
+index 5400e28a6001..f8ecce431b17 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drv.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drv.c
+@@ -290,6 +290,28 @@ static int g4p_boot_set(void *data, u64 val)
+ }
+ DEFINE_DEBUGFS_ATTRIBUTE(g4p_boot_fops, NULL, g4p_boot_set, "%llu\n");
+ 
++/*
++ * 8.64: for the DRM path. Power up and boot the firmware with the DRM pool mapped, unless a boot that maps it
++ * is already running. A boot started through debugfs without the pool is refused (power it off first).
++ */
++int g4p_ensure_booted_locked(struct g4p *g)
++{
++	int ret;
++
++	if (!experimental)
++		return -EPERM;
++	if (g->boot)
++		return g4p_boot_uses_pool(g) ? 0 : -EBUSY;
++	ret = g4p_fw_load_locked(g);
++	if (!ret)
++		ret = g4p_power_on_locked(g);
++	if (!ret && !g->have_id)
++		ret = -ENODEV;
++	if (!ret)
++		ret = g4p_boot_start(g);
++	return ret;
++}
++
+ /* M5: echo 9 > devctl queues a device-control no-op (types 9..11 only) and waits for the firmware */
+ static int g4p_devctl_set(void *data, u64 val)
+ {
+@@ -361,9 +383,9 @@ static int g4p_probe(struct platform_device *pdev)
+ 	struct g4p *g;
+ 	int ret;
+ 
+-	g = devm_kzalloc(dev, sizeof(*g), GFP_KERNEL);
+-	if (!g)
+-		return -ENOMEM;
++	g = g4p_drm_alloc(dev);
++	if (IS_ERR(g))
++		return PTR_ERR(g);
+ 	g->dev = dev;
+ 	mutex_init(&g->lock);
+ 
+@@ -421,6 +443,9 @@ static int g4p_probe(struct platform_device *pdev)
+ 	debugfs_create_file("devctl", 0200, g->debugfs, g, &g4p_devctl_fops);
+ 	debugfs_create_file("cl", 0200, g->debugfs, g, &g4p_cl_fops);
+ 	debugfs_create_file("c8mem", 0400, g->debugfs, g, &g4p_c8mem_fops);
++	ret = g4p_drm_register(g);
++	if (ret)
++		dev_warn(dev, "DRM device not registered: %d\n", ret);
+ 	dev_info(dev, "bound; GPU left off (power-up: experimental=1, debugfs apple-g4p/power)\n");
+ 	return 0;
+ }
+@@ -429,9 +454,11 @@ static void g4p_remove(struct platform_device *pdev)
+ {
+ 	struct g4p *g = platform_get_drvdata(pdev);
+ 
++	g4p_drm_unregister(g);
+ 	debugfs_remove_recursive(g->debugfs);
+ 	mutex_lock(&g->lock);
+ 	g4p_power_off_locked(g);
++	g4p_drm_pool_free(g);
+ 	vfree(g->fw_image);
+ 	g4p_fw_release(&g->fw);
+ 	mutex_unlock(&g->lock);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_mmu.c b/drivers/gpu/drm/apple-g4p/g4p_mmu.c
+index dc9005697b69..2a5977213dbd 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_mmu.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_mmu.c
+@@ -70,8 +70,9 @@ int g4p_mmu_init(struct device *dev, struct g4p_mmu *mmu)
+ 
+ void g4p_mmu_fini(struct device *dev, struct g4p_mmu *mmu)
+ {
+-	if (mmu->xpt)
+-		dma_free_coherent(dev, SZ_4K, mmu->xpt, mmu->xpt_dma);
++	for (unsigned int i = 0; i < ARRAY_SIZE(mmu->xpt); i++)
++		if (mmu->xpt[i])
++			dma_free_coherent(dev, SZ_4K, mmu->xpt[i], mmu->xpt_dma[i]);
+ 	if (mmu->xpd)
+ 		dma_free_coherent(dev, SZ_4K, mmu->xpd, mmu->xpd_dma);
+ 	for (unsigned int i = 0; i < ARRAY_SIZE(mmu->pt); i++)
+@@ -108,30 +109,34 @@ int g4p_mmu_map(struct device *dev, struct g4p_mmu *mmu, u64 va, phys_addr_t pa,
+ }
+ 
+ /*
+- * One 4 KiB page at @va outside the firmware heaps' PC entry: all such pages share one 2 MiB window (own PD
+- * and PT), set by the first call. For bring-up programs at fixed GPU VAs (the PDS heap, GPU-BRINGUP 8.35).
++ * One 4 KiB page at @va outside the firmware heaps' PC entry: all such pages share one 1 GiB PC entry (own PD,
++ * page tables per 2 MiB on demand), set by the first call. For the code heap / user pool at 0x300000000.
+  */
+ int g4p_mmu_map_page(struct device *dev, struct g4p_mmu *mmu, u64 va, phys_addr_t pa, u64 flags)
+ {
+-	unsigned int pc = MMU_PC_INDEX(va);
++	unsigned int pc = MMU_PC_INDEX(va), d = MMU_PD_INDEX(va);
+ 
+ 	if (!IS_ALIGNED(va | pa, SZ_4K) || pc == mmu->pc_index || va & ~GENMASK_ULL(39, 0) ||
+ 	    pa & ~GENMASK_ULL(39, 0))
+ 		return -EINVAL;
+ 	if (!mmu->xpd) {
+ 		mmu->xpd = dma_alloc_coherent(dev, SZ_4K, &mmu->xpd_dma, GFP_KERNEL);
+-		mmu->xpt = dma_alloc_coherent(dev, SZ_4K, &mmu->xpt_dma, GFP_KERNEL);
+-		if (!mmu->xpd || !mmu->xpt)
++		if (!mmu->xpd)
+ 			return -ENOMEM;
+-		mmu->xva = va & ~(u64)(SZ_2M - 1);
+-		mmu->xpd[MMU_PD_INDEX(va)] = (mmu->xpt_dma & MMU_PA_MASK) | MMU_PD_VALID;
++		mmu->xva = va & ~(u64)(SZ_1G - 1);
+ 		mmu->pc[pc] = ((mmu->xpd_dma >> 12) << 4) | MMU_PC_VALID;
+ 	}
+-	if ((va & ~(u64)(SZ_2M - 1)) != mmu->xva)
++	if ((va & ~(u64)(SZ_1G - 1)) != mmu->xva)
+ 		return -EINVAL;
+-	if (mmu->xpt[MMU_PT_INDEX(va)])
++	if (!mmu->xpt[d]) {
++		mmu->xpt[d] = dma_alloc_coherent(dev, SZ_4K, &mmu->xpt_dma[d], GFP_KERNEL);
++		if (!mmu->xpt[d])
++			return -ENOMEM;
++		mmu->xpd[d] = (mmu->xpt_dma[d] & MMU_PA_MASK) | MMU_PD_VALID;
++	}
++	if (mmu->xpt[d][MMU_PT_INDEX(va)])
+ 		return -EEXIST;
+-	mmu->xpt[MMU_PT_INDEX(va)] = (pa & MMU_PA_MASK) | flags | G4P_PTE_VALID;
++	mmu->xpt[d][MMU_PT_INDEX(va)] = (pa & MMU_PA_MASK) | flags | G4P_PTE_VALID;
+ 	return 0;
+ }
+ 
+diff --git a/include/uapi/drm/apple_g4p_drm.h b/include/uapi/drm/apple_g4p_drm.h
+new file mode 100644
+index 000000000000..430b4a27ed6d
+--- /dev/null
++++ b/include/uapi/drm/apple_g4p_drm.h
+@@ -0,0 +1,66 @@
++/* SPDX-License-Identifier: (GPL-2.0-only WITH Linux-syscall-note) OR MIT */
++/*
++ * Apple A8 GPU (G4P) DRM interface, bring-up version (linux-on-iphone6 re/GPU-BRINGUP.md 8.64).
++ *
++ * Experimental and not stable: compute only, one GPU-visible pool, synchronous submission. Buffers are carved
++ * from a pool that is mapped at GPU VA APPLE_G4P_POOL_VA before the firmware boots; a buffer's GPU VA minus
++ * that base is also its PDS/USC code offset. A submission is a job image in the record format of the C8 debugfs
++ * harness (tools/gpulinux/g4pjob.py): a header and records that write the pool, the CDM control stream and
++ * command fields. The call returns when the job's completion stamp is seen or the timeout expires.
++ */
++#ifndef _UAPI_APPLE_G4P_DRM_H_
++#define _UAPI_APPLE_G4P_DRM_H_
++
++#include "drm.h"
++
++#if defined(__cplusplus)
++extern "C" {
++#endif
++
++#define APPLE_G4P_POOL_VA		0x300000000ULL
++
++#define DRM_APPLE_G4P_GET_PARAM		0x00
++#define DRM_APPLE_G4P_BO_CREATE		0x01
++#define DRM_APPLE_G4P_SUBMIT		0x02
++
++enum drm_apple_g4p_param {
++	DRM_APPLE_G4P_PARAM_POOL_VA = 1,	/* GPU VA of the pool (APPLE_G4P_POOL_VA) */
++	DRM_APPLE_G4P_PARAM_POOL_SIZE = 2,	/* bytes */
++	DRM_APPLE_G4P_PARAM_CORE_ID = 3,	/* RGX CORE_ID, valid once the GPU has been powered */
++	DRM_APPLE_G4P_PARAM_CORE_REVISION = 4,
++};
++
++struct drm_apple_g4p_get_param {
++	__u32 param;		/* in: enum drm_apple_g4p_param */
++	__u32 pad;
++	__u64 value;		/* out */
++};
++
++struct drm_apple_g4p_bo_create {
++	__u64 size;		/* in: bytes, rounded up to 4 KiB */
++	__u32 flags;		/* in: 0 */
++	__u32 handle;		/* out: GEM handle */
++	__u64 gpu_va;		/* out: GPU VA (pool offset = gpu_va - APPLE_G4P_POOL_VA) */
++	__u64 mmap_offset;	/* out: offset for mmap() on the DRM fd */
++};
++
++struct drm_apple_g4p_submit {
++	__u64 job;		/* in: user pointer to a job image */
++	__u32 job_size;		/* in: bytes, at most 1 MiB */
++	__u32 flags;		/* in: 0 */
++	__u32 status;		/* out: 0 = done, 1 = timed out */
++	__u32 stamp;		/* out: the completion stamp read back */
++	__u32 elapsed_us;	/* out */
++	__u32 pad;
++	__u64 fault[2];		/* out: BIF fault bank 0 MMU / REQ status after the job */
++};
++
++#define DRM_IOCTL_APPLE_G4P_GET_PARAM	DRM_IOWR(DRM_COMMAND_BASE + DRM_APPLE_G4P_GET_PARAM, struct drm_apple_g4p_get_param)
++#define DRM_IOCTL_APPLE_G4P_BO_CREATE	DRM_IOWR(DRM_COMMAND_BASE + DRM_APPLE_G4P_BO_CREATE, struct drm_apple_g4p_bo_create)
++#define DRM_IOCTL_APPLE_G4P_SUBMIT	DRM_IOWR(DRM_COMMAND_BASE + DRM_APPLE_G4P_SUBMIT, struct drm_apple_g4p_submit)
++
++#if defined(__cplusplus)
++}
++#endif
++
++#endif /* _UAPI_APPLE_G4P_DRM_H_ */
+-- 
+2.47.3
+

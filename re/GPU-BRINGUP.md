@@ -2009,3 +2009,19 @@ all complete, stamps `0x5a5a0001..6`, ring 2 and channel read indices 1..6. So t
 on beyond the first job; the DRM submit path can use one boot for the device's lifetime.
 - **Ring wrap:** 200 jobs in one boot (each `o[i mod 64] = 0xb0000000 + i`), past the 144-entry channel ring: all
   200 stamps (`0x5a5a0001 + i`) and values correct; about 0.1 s per job including the 1 MB `c8mem` readback.
+
+### 8.64 M7a: a DRM render node runs compute jobs from user space (2026-11-22) [C]
+Patch 0177 (`21e5a315ad45`): `apple-g4p` registers a DRM device (GEM, render node; `[drm] Initialized apple-g4p
+0.1.0`). UAPI `include/uapi/drm/apple_g4p_drm.h` (experimental): `GET_PARAM` (pool VA/size, core ID/revision),
+`BO_CREATE` (handle + GPU VA + mmap offset), `SUBMIT` (a C8-format job image from user memory; synchronous, returns
+status, stamp, time, BIF fault). Buffers come from one contiguous coherent pool (`pool_mb`, default 4 MiB) mapped
+at GPU VA `0x3_0000_0000` before every firmware boot the DRM path starts (post-boot mappings are avoided, 8.34);
+a BO's GPU VA minus the base is its PDS/USC offset; page 0 keeps the driver's PDS programs; mmap through
+`dma_mmap_coherent`. The extra GPU MMU entry now has a page table per 2 MiB. The firmware boots on the first
+submit; jobs follow each other on the compute channel (8.63).
+Test `tools/gpulinux/g4pdrm` (static aarch64, `mkg4pdrm`; USC programs from `g4pasm` via `mkusc.py`, no Apple
+bytes): opens the render node, creates a code and an output BO, writes the M6 recipe (iOS loader DMA of the
+binding, iOS kick program) and our own programs, submits — 3 passes × {`o[0] = 0xd0d0cafe`, three stores,
+`0x12345678 + 0x11111111`}: **9/9 correct**, ~200 µs per submit, stamps `0x5a5a0001..9`, no faults.
+Not yet: VM_BIND (all BOs in one pool), sync objects / async completion (IRQ), scheduler, runtime PM (the GPU stays
+on until debugfs power 0), a Mesa winsys.

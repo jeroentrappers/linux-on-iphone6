@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * g4pdrm - user-space test of the apple-g4p DRM render node (re/GPU-BRINGUP.md 8.64). No debugfs: buffers come
+ * from BO_CREATE + mmap, the job is the M6 recipe (iOS loader DMA of the binding, iOS kick program, our own USC
+ * program from g4pasm) as a C8-format job image, run by SUBMIT. Checks the results in the output buffer.
+ * build: tools/gpulinux/mkg4pdrm   run on the phone: ./g4pdrm   (module loaded with experimental=1)
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include "apple_g4p_drm.h"
+#include "g4pdrm-usc.h"
+
+static int fd;
+
+static int open_node(void)
+{
+	char path[64], name[32];
+	for (int i = 128; i < 136; i++) {
+		snprintf(path, sizeof(path), "/dev/dri/renderD%d", i);
+		int f = open(path, O_RDWR);
+		if (f < 0)
+			continue;
+		struct drm_version v = { .name = name, .name_len = sizeof(name) - 1 };
+		memset(name, 0, sizeof(name));
+		if (!ioctl(f, DRM_IOCTL_VERSION, &v) && !strcmp(name, "apple-g4p")) {
+			printf("%s: %s %d.%d\n", path, name, v.version_major, v.version_minor);
+			return f;
+		}
+		close(f);
+	}
+	return -1;
+}
+
+struct bo { uint32_t handle; uint64_t va; uint8_t *cpu; size_t size; };
+
+static int bo_new(struct bo *b, size_t size)
+{
+	struct drm_apple_g4p_bo_create c = { .size = size };
+	if (ioctl(fd, DRM_IOCTL_APPLE_G4P_BO_CREATE, &c))
+		return -errno;
+	b->handle = c.handle; b->va = c.gpu_va; b->size = size;
+	b->cpu = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, c.mmap_offset);
+	if (b->cpu == MAP_FAILED)
+		return -errno;
+	return 0;
+}
+
+static void w32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
+
+/* one dispatch of `usc` (1 thread) writing through the binding {out VA, 0x00010001} */
+static int run(struct bo *code, struct bo *out, const unsigned char *usc, size_t usc_len)
+{
+	uint64_t pool = APPLE_G4P_POOL_VA, c = code->va, o = code->va - pool;
+	uint8_t *p = code->cpu;
+	memset(p, 0, code->size);
+	/* loader (iOS 8.45 block 1): 2 x DOUTD from the entry at +0x200 */
+	w32(p + 0x000, 0xf0040000); w32(p + 0x004, 0xf4060100); w32(p + 0x008, 0xd3000000);
+	uint64_t e = c + 0x200;
+	w32(p + 0x080, e); w32(p + 0x084, e >> 32); w32(p + 0x088, e + 8); w32(p + 0x08c, (e + 8) >> 32);
+	w32(p + 0x090, 0x10000002); w32(p + 0x094, 0x90004001); w32(p + 0x098, 0x90004001);
+	/* kick (iOS program): guard, doutw temp0 -> vi0, conditional doutu end, halt; data {USC, 0x10, 0x80000000} */
+	uint32_t kick[5] = { 0xc2c00002, 0xd3000000, 0xf0024001, 0xfc000002, 0xd3000000 };
+	memcpy(p + 0x100, kick, sizeof(kick));
+	w32(p + 0x180, o + 0x400); w32(p + 0x184, 0x10); w32(p + 0x188, 0x80000000);
+	/* binding entry: buffer VA, thread count */
+	w32(p + 0x200, out->va); w32(p + 0x204, out->va >> 32); w32(p + 0x208, 0x00010001);
+	memcpy(p + 0x400, usc, usc_len);
+	__sync_synchronize();
+	/* job image: header + one STREAM record (loader block, kick block, terminate) */
+	uint32_t stream[15] = { 0x40008, (o + 0x80) | 2, o, 0, 0, 0, 0x40000000,
+				0x2106, o + 0x180, o + 0x100, 0, 0, 0, 0x40000000, 0x80000000 };
+	uint32_t img[4 + 3 + 15] = { 0x4a503447, 1, 0, 1000, 2, 0, sizeof(stream) };
+	memcpy(img + 7, stream, sizeof(stream));
+	struct drm_apple_g4p_submit s = { .job = (uintptr_t)img, .job_size = sizeof(img) };
+	if (ioctl(fd, DRM_IOCTL_APPLE_G4P_SUBMIT, &s))
+		return -errno;
+	printf("  submit: status %u stamp 0x%08x %u us fault 0x%llx/0x%llx\n", s.status, s.stamp, s.elapsed_us,
+	       (unsigned long long)s.fault[0], (unsigned long long)s.fault[1]);
+	return s.status ? -ETIMEDOUT : 0;
+}
+
+int main(int argc, char **argv)
+{
+	int fails = 0, n = argc > 1 ? atoi(argv[1]) : 3;
+	fd = open_node();
+	if (fd < 0) { fprintf(stderr, "no apple-g4p render node\n"); return 1; }
+	struct drm_apple_g4p_get_param gp = { .param = DRM_APPLE_G4P_PARAM_POOL_SIZE };
+	ioctl(fd, DRM_IOCTL_APPLE_G4P_GET_PARAM, &gp);
+	printf("pool 0x%llx bytes at GPU VA 0x%llx\n", (unsigned long long)gp.value, (unsigned long long)APPLE_G4P_POOL_VA);
+	struct bo code, out;
+	int r = bo_new(&code, 0x1000);
+	if (!r) r = bo_new(&out, 0x1000);
+	if (r) { fprintf(stderr, "bo: %s\n", strerror(-r)); return 1; }
+	printf("code BO at GPU VA 0x%llx, out BO at 0x%llx\n", (unsigned long long)code.va, (unsigned long long)out.va);
+	for (int it = 0; it < n; it++) {
+		uint32_t *o = (uint32_t *)out.cpu;
+		memset(out.cpu, 0, out.size);
+		printf("pass %d: o[0] = 0xd0d0cafe\n", it); r = run(&code, &out, usc_store0, sizeof(usc_store0));
+		if (r || o[0] != 0xd0d0cafe) { printf("  FAIL r %d o[0] %08x\n", r, o[0]); fails++; } else printf("  ok\n");
+		printf("pass %d: o[0..2] = 11110000 22220000 33330000\n", it); r = run(&code, &out, usc_many, sizeof(usc_many));
+		if (r || o[0] != 0x11110000 || o[1] != 0x22220000 || o[2] != 0x33330000) { printf("  FAIL %08x %08x %08x\n", o[0], o[1], o[2]); fails++; } else printf("  ok\n");
+		printf("pass %d: o[0] = 0x12345678 + 0x11111111\n", it); r = run(&code, &out, usc_add, sizeof(usc_add));
+		if (r || o[0] != 0x23456789) { printf("  FAIL %08x\n", o[0]); fails++; } else printf("  ok\n");
+	}
+	printf("%s: %d failures\n", fails ? "FAILED" : "PASSED", fails);
+	return fails != 0;
+}
