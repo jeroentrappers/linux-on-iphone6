@@ -1884,3 +1884,21 @@ operand order: rd = a − b), and `00c8`, or `00ce`, xor `00c6`; 16/8-bit int: `
 `2004`. Matches OrchardLinux/gpu's A10 table (a1/a5/a2/c8/ce/c6/44/48) except int sub (`a9` here).
 GPU check (M6 recipe, `g4pasm.alu_const`: two immediates, one ALU op, store): add, sub, and, or, xor, fadd, fsub,
 fmul all give the exact expected result (e.g. `0x12345678 + 0x11111111 = 0x23456789`, `3.0 × −1.25 = −3.75`).
+
+### 8.56 M7: KERNEL8 max_instances, padding records, and what still loses groups (2026-11-22) [C]
+Same Linux boot, Apple's grid kernels as in 8.53 (`g4pjob.py` `mi-*`, `pad-*`, `gc-*`).
+- **KERNEL8 max_instances (bits 27–31) = threads per group mod 32** (OrchardLinux a10/COMPUTE.md, their word 6):
+  4 × 16 goes from 1/4 groups (max_instances 0) to 4/4 with any value ≥ 2; 64 × 32 with max_instances 1–16 hangs
+  (no fault), with 0 (= 32 mod 32) it runs. `g4pjob.max_instances()`.
+- **Padding records** (copies of the loader record) between kernel and terminate: 64 × 32 from 29/64 (scattered)
+  to the first 32/64 groups with ≥ 2 pads; no change where everything already passed.
+- With max_instances + 2 pads: all groups correct for 1 × 64, 4 × 64, 16 × 64, 32 × 16, 33 × 16, 48 × 16,
+  16 × 8, 32 × 8, 16 × 4; **lost groups** for 64 × 16 (52/64, last 12), 33 × 32 (31/33), 64 × 32 (32/64);
+  128 × 8 hangs. As on the A10 (losses depend on the grid and per-group run time; only iPadOS's tail fixed fast
+  kernels there), so dispatch completion needs the per-dispatch tail.
+- Block 3 of that tail (8.54) decoded far enough to see what it needs: its USC (`0x1300`, 142 instructions) loads
+  constants (0, 1.0) into the `0x01xx` bank, issues 8 `791a/791b … 01ac` instructions (texture samples [M]),
+  ~40 f32 adds, two stores through an address taken from common store dword 9 (`0x01a5`), then 16
+  `0110 8100 00xx` + `004d` pairs. So its 12 DMA'd dwords include image/sampler descriptors and that pointer; a
+  zero descriptor faults at VA 0. Next: the texture descriptor format (R7) from the iOS tex captures, or iOS's
+  12 words read from SpringBoard (the internal pipeline's binding buffer).

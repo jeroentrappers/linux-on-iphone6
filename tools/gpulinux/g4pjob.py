@@ -140,7 +140,7 @@ def ios_tail(heap, flush=True, fence=True, k8=IOS_K8, fence_k1=0x54, block3=Fals
         return w
     return tail
 
-def apple_kernel(name, out_off=0x2000, entry_tail=(), k0=0x2106, k8=0x40000000, groups=(0, 0, 0),
+def apple_kernel(name, out_off=0x2000, entry_tail=(), k0=0x2106, k8=0x40000000, groups=(0, 0, 0), pad=0, pad_rec=None,
                  cap=os.path.join(repo, 'var', 'gpu-cap', 'session-20261122-002509', 'kernels.jsonl')):
     """8.53: a captured Apple kernel (USC + its own kick program) with the iOS loader; the entry is
     {VA, entry_tail...} DMA'd as 2 + len(entry_tail) dwords (second DOUTD covers the tail)"""
@@ -155,9 +155,14 @@ def apple_kernel(name, out_off=0x2000, entry_tail=(), k0=0x2106, k8=0x40000000, 
     j.heap(0x380, u32s([0xa00, 0x3, 0xa08, 0x3, 0x10000002, 0x90004000 | n, 0x90004000 | n, 0]))
     j.heap(0x400, kc[:0x40]).heap(0x500, bytes(kd)).heap(0x600, usc + struct.pack('<H', 0x8000))
     j.heap(out_off, bytes(0x100))
+    rec = pad_rec or [0x40008, 0x382, 0x300, 0, 0, 0, 0x40000000]	# default pad: the loader record again
     j.stream([0x40008, 0x382, 0x300, 0, 0, 0, 0x40000000,
-              k0, 0x500, 0x400, groups[0], groups[1], groups[2], k8, 0x80000000])
+              k0, 0x500, 0x400, groups[0], groups[1], groups[2], k8] + rec * pad + [0x80000000])
     return j
+
+def max_instances(tg):
+    """8.56 (and OrchardLinux a10/COMPUTE.md word 6): threads per group mod 32"""
+    return tg % 32
 
 def plan_ios(usc, heap):
     P = []
@@ -220,6 +225,18 @@ def plan_ios(usc, heap):
         # {VA, count | count << 16, 0x7fff0000 | (log2(count) - 1), count}
         P.append((nm, apple_kernel(ker, entry_tail=(tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg), k0=0x42106,
                                    k8=(tg - 1) << 18, groups=(ng - 1, 0, 0)), '%s, %d groups of %d' % (ker, ng, tg)))
+    # 8.56: KERNEL8 max_instances (bits 27-31) vs lost groups
+    for ker, tg, ng in (('grid64', 16, 4), ('bigdispatch', 32, 64)):
+        for mi in (1, 2, 4, 8, 16):
+            P.append(('mi-%s-%dx%d-%d' % (ker[:4], ng, tg, mi), apple_kernel(ker, entry_tail=(tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg),
+                      k0=0x42106, k8=mi << 27 | (tg - 1) << 18, groups=(ng - 1, 0, 0)), '%s %d x %d, max_instances %d' % (ker, ng, tg, mi)))
+    for ker, tg, ng in (('bigdispatch', 32, 64), ('bigdispatch', 64, 16), ('grid64', 16, 32), ('bigdispatch', 8, 128)):
+        for pad in (0, 1, 2, 4):
+            P.append(('pad-%s-%dx%d-%d' % (ker[:4], ng, tg, pad), apple_kernel(ker, entry_tail=(tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg),
+                      k0=0x42106, k8=max_instances(tg) << 27 | (tg - 1) << 18, groups=(ng - 1, 0, 0), pad=pad), '%s %d x %d, %d pad records' % (ker, ng, tg, pad)))
+    for ker, tg, ng in (('grid64', 16, 33), ('grid64', 16, 48), ('grid64', 16, 64), ('bigdispatch', 32, 33), ('bigdispatch', 8, 32), ('bigdispatch', 8, 16), ('bigdispatch', 4, 16)):
+        P.append(('gc-%s-%dx%d' % (ker[:4], ng, tg), apple_kernel(ker, entry_tail=(tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg),
+                  k0=0x42106, k8=max_instances(tg) << 27 | (tg - 1) << 18, groups=(ng - 1, 0, 0), pad=2), '%s %d x %d' % (ker, ng, tg)))
     P.append(('dmabind-unmapped', c7(usc, dma=True, table=0x20000), 'control: entry VA 0x300020000 (unmapped): fault there if the DMA path works'))
     P.append(('dmabind-tail', c7(usc, dma=True, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500,
                                  tail=ios_tail(heap, block3=True, fence=False, dma_words=[0x900, 0x3])),
