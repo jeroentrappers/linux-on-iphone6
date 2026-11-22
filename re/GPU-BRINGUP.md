@@ -2790,3 +2790,34 @@ nibble 4 (`0x60008864`), address word `(VA >> 2) << 16 | (pitch / 4 − 1) | 1 <
 (pitch / 2 − 4)` and size words without the log2 nibble (9.05, B-linear-rt / -750x1334). `tools/libg4p/g4pscan`:
 a dumb buffer of the panel's mode on the display driver (card0, ADP), exported, imported into apple-g4p, bound at
 `0x3_3800_0000`, a triangle rendered into it, SETCRTC. Not run yet (9.12: the phone's driver is stuck).
+
+### 9.16 The command bodies are Rogue register blocks: the bridge to Mesa's winsys (2026-11-22) [C]/[M]
+Mesa's pvr driver hands its winsys per-job register values (`fw_stream`, csbgen `kmd_stream.xml`) and allocates the
+tiling buffers itself (render-target dataset) and the parameter buffer as a free list. The TA / 3D words decoded in
+9.01–9.14 line up with Mesa's `rogue/cr.xml` registers field by field:
+
+| command word | Rogue register (cr.xml) | check |
+|---|---|---|
+| TA +0x0a0 | VDM_CTRL_STREAM_BASE | the VDM stream (8.96) |
+| TA +0x3b8 | TE_SCREEN {xmax 0..8, ymax 12..20} in tiles | `(tx − 1) \| (ty − 1) << 12` (9.03) |
+| TA +0x3bc / +0x3c0 | TE_MTILE1 / TE_MTILE2 {x1 18..26, x2 9..17, x3 0..8} | `m/4 << 18 \| m/2 << 9 \| 3m/4` = the 9.03 formula |
+| TA +0x3c4 | TE_PSG region_stride (0..10) [M] | `mx·my / 16` |
+| TA +0x030 / +0x038 / +0x050.. | TE TPC / PSG region / PM mtile / vheap bases [M] | the 9.00 scratch buffers |
+| TA +0x060..+0x090 | VDM context store / resume PDS state [M] | the TA's own PDS programs (9.10) |
+| 3D +0x0b0 (u64) | PDS_BGRND0_BASE {shader_addr 4..31, texunicode_addr 36..63} | task block / code (9.10) |
+| 3D +0x0b8 / +0x0c0 | PDS_BGRND1_BASE / PDS_BGRND2_BASE (uniform data) | 0 / the T30 table |
+| 3D +0x0c8 (u64) | PDS_BGRND3_SIZEINFO {pds_uniformsize 23..31, usc_sharedsize 55..63} | `0x00800000_00800000` = 1 / 1 (load: uniform size 3) |
+| 3D +0x5c0..+0x5dc | the same four for the partial-render background (`pds_pr_bgnd`) | equal values |
+| 3D +0x5f0..+0x60c | the end-of-tile set (EVENT_PIXEL_PDS_*: task, code, data, sizes) | 9.10 |
+| 3D +0x3a8 | ISP_MTILE_SIZE {x 16..25, y 0..9} | `(mx/4) << 16 \| my/4` |
+| 3D +0x3ac / +0x3b0 | ISP_BGOBJDEPTH / ISP_BGOBJVALS {enablebgtag 9, mask 8, stencil 0..7} | 1.0 / `0x300 \| stencil` (9.04) |
+| 3D +0x080 (u64) | ISP_ZLSCTL {storetwiddled 17, zstoreen 19, extents …} | `0x22000`, store `+0x80004` (9.04) |
+| 3D +0x088 / +0x098 | ISP_ZLOAD_STORE_BASE / ISP_STENCIL_LOAD_STORE_BASE | depth / stencil VAs |
+| 3D +0x078 | ISP_OCLQRY_BASE | occlusion buffer |
+| 3D +0x118.. (8 × 16 bytes) | PBE words per render target (`pbe_word`) | 9.05 |
+| 3D +0x6a0 | USC_PIXEL_OUTPUT_CTRL width | 2 / 4 / 8 |
+
+So a `g4p` winsys for Mesa (design §3.1) is a placement job: the fragment / geometry `fw_stream` values and the
+render-target dataset addresses go to these offsets, the free list becomes the kernel's PB (SUBMIT_RENDER), and the
+PDS / USC programs Mesa generates run unchanged except for the USC encoding (pco → Apple USC, design §6). Mesa
+source: `src/imagination/vulkan/winsys/pvr_winsys.h` (`pvr_winsys_render_submit_info`), `csbgen/rogue/cr.xml`.
