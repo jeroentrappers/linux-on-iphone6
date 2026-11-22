@@ -230,3 +230,193 @@ def corpus():
         out.append(('imm.fmul.%r' % v, spec_for(kernel('float', 'float', 'o[i] = x * %r;' % v if 'e' not in repr(v) else 'o[i] = x * %sf;' % repr(v)), 'float'),
                     {'type': 'float', 'op': 'imm_fmul', 'imm': v}))
     return out
+
+# ---------------- graphics capture (gpugfx.py, re/GPU-BRINGUP.md 8.85): gpusession.js gfx() specs ----------------
+GSRC = RSRC + '''
+struct VA { float4 pos [[attribute(0)]]; float4 col [[attribute(1)]]; };
+vertex VO vs_attr(VA a [[stage_in]]) { VO o; o.pos = a.pos; o.col = a.col; o.uv = a.pos.xy * 0.5 + 0.5; return o; }
+struct VP { float4 pos [[position]]; float4 col; float ps [[point_size]]; };
+vertex VP vs_pt(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]]) {
+    VP o; o.pos = v[vid]; o.col = float4(1, vid & 1, (vid >> 1) & 1, 1); o.ps = 8.0; return o; }
+fragment float4 fs_pt(VP in [[stage_in]], float2 pc [[point_coord]]) { return float4(pc, in.col.z, 1); }
+vertex VO vs_many(uint vid [[vertex_id]], uint iid [[instance_id]], constant float4 *v [[buffer(0)]]) {
+    VO o; float2 off = float2(iid % 128, (iid / 128) % 128) / 64.0 - 1.0 + 1.0 / 128.0;
+    o.pos = float4(v[vid].xy * (1.5 / 128.0) + off, (iid % 7) / 8.0, 1);
+    o.col = float4((iid & 1), (iid >> 1) & 1, (iid >> 2) & 1, 1); o.uv = 0; return o; }
+fragment float4 fs_discard(VO in [[stage_in]]) { if (in.pos.x < 32.0) discard_fragment(); return in.col; }
+struct FD { float4 c [[color(0)]]; float d [[depth(any)]]; };
+fragment FD fs_depthout(VO in [[stage_in]]) { FD f; f.c = in.col; f.d = in.pos.x / 64.0; return f; }
+fragment float4 fs_face(VO in [[stage_in]], bool ff [[front_facing]]) { return ff ? float4(1, 0, 0, 1) : float4(0, 0, 1, 1); }
+fragment float4 fs_fbfetch(VO in [[stage_in]], float4 dst [[color(0)]]) { return dst.zyxw * 0.5 + in.col * 0.5; }
+fragment half4 fs_half(VO in [[stage_in]]) { return half4(in.col); }
+fragment uint4 fs_uint4(VO in [[stage_in]]) { return uint4(uint(in.pos.x), uint(in.pos.y), 0x5a, 0xa5); }
+fragment float4 fs_tex2(VO in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {
+    return t.sample(s, in.uv * 3.0 - 1.0); }
+fragment float4 fs_texlod(VO in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {
+    return t.sample(s, in.uv, level(1.0)); }
+fragment float4 fs_tarr(VO in [[stage_in]], texture2d_array<float> t [[texture(0)]], sampler s [[sampler(0)]]) { return t.sample(s, in.uv, 1); }
+fragment float4 fs_tcube(VO in [[stage_in]], texturecube<float> t [[texture(0)]], sampler s [[sampler(0)]]) { return t.sample(s, float3(in.uv * 2 - 1, 1)); }
+fragment float4 fs_t3d(VO in [[stage_in]], texture3d<float> t [[texture(0)]], sampler s [[sampler(0)]]) { return t.sample(s, float3(in.uv, 0.5)); }
+struct MRT4 { float4 a [[color(0)]]; float4 b [[color(1)]]; float4 c [[color(2)]]; float4 d [[color(3)]]; };
+fragment MRT4 fs_mrt4(VO in [[stage_in]]) { MRT4 m; m.a = in.col; m.b = 1 - in.col; m.c = in.col.yzxw; m.d = float4(in.uv, 0, 1); return m; }
+'''
+# MTLPixelFormat: value, bytes per pixel
+FMTS = {'r8': (10, 1), 'rg8': (30, 2), 'b5g6r5': (40, 2), 'r16f': (25, 2), 'r32u': (53, 4), 'r32f': (55, 4),
+        'rgba8': (70, 4), 'rgba8srgb': (71, 4), 'rgba8u': (73, 4), 'bgra8': (80, 4), 'bgra8srgb': (81, 4),
+        'rgb10a2': (90, 4), 'rgba16f': (115, 8), 'rgba32f': (125, 16)}
+STRIP = f4(-0.8, -0.8, 0, 1, -0.8, 0.8, 0, 1, 0.8, -0.8, 0, 1, 0.8, 0.8, 0, 1)
+PTS = f4(-0.5, -0.5, 0, 1, 0.5, -0.5, 0, 1, 0, 0.5, 0, 1, 0.25, 0.25, 0, 1)
+IDX = struct.pack('<6H', 0, 1, 2, 2, 1, 3).hex()
+BACK = f4(-0.5, -0.5, 0, 1, 0, 0.5, 0, 1, 0.5, -0.5, 0, 1)	# clockwise in Metal's window space
+
+def gcol(fmt='bgra8', clear=(0.25, 0.5, 0.75, 1.0), **k):
+    v, b = FMTS[fmt]
+    return dict({'fmt': v, 'bpp': b, 'clear': list(clear)}, **k)
+def gdraw(vs='vs', fs='fs_solid', verts=TRI, count=3, col=(1, 0, 0, 1), **k):
+    d = {'vs': vs, 'fs': fs, 'verts': verts, 'count': count}
+    if fs == 'fs_solid':
+        d['fbytes'] = f4(*col)
+    d.update(k)
+    return d
+def gspec(passes, w=64, h=64, **k):
+    return dict({'src': GSRC, 'w': w, 'h': h, 'passes': passes}, **k)
+def gpass(colors=None, draws=(), **k):
+    return dict({'colors': colors or [gcol()], 'draws': list(draws)}, **k)
+def pattern(w, h, bpp=4, m=0xa5):
+    if bpp == 4:
+        return u32s([m << 24 | (y & 0xfff) << 12 | (x & 0xfff) for y in range(h) for x in range(w)])
+    return bytes((x * 7 + y * 13 + m) & 0xff for y in range(h) for x in range(w * bpp)).hex()
+
+def gfx_cases():
+    c = []
+    A = c.append
+    # 1. clears: sizes (tiling, macrotiles, partial tiles) and formats (PBE state, clear colour packing)
+    for w, h in [(1, 1), (16, 16), (32, 32), (33, 17), (64, 64), (100, 50), (256, 256), (1024, 1024), (750, 1334), (2048, 2048)]:
+        A(('clear-%dx%d' % (w, h), gspec([gpass()], w, h, readback='hash')))
+    for f in FMTS:
+        A(('clearfmt-' + f, gspec([gpass([gcol(f, (0.25, 0.5, 0.75, 1.0) if f not in ('r32u', 'rgba8u') else (0x12, 0x34, 0x56, 0x78))])])))
+    A(('clear-mrt4', gspec([gpass([gcol('bgra8'), gcol('rgba8', (1, 0, 0, 1)), gcol('rgba16f', (0, 1, 0, 1)), gcol('r32f', (0.5, 0, 0, 0))])])))
+    # 2. one triangle, then primitive types and draw forms (VDM/PPP, index fetch, point/line set-up)
+    A(('tri', gspec([gpass(draws=[gdraw()])])))
+    A(('tri-1x1', gspec([gpass(draws=[gdraw()])], 1, 1)))
+    A(('tri-big-offset', gspec([gpass(draws=[gdraw(verts=TRI2, col=(0, 1, 0, 1))])], 256, 256)))
+    A(('tri-two-draws', gspec([gpass(draws=[gdraw(), gdraw(verts=TRI2, col=(0, 0, 1, 1))])])))
+    A(('tri-start3', gspec([gpass(draws=[gdraw(verts=TRI + TRI2, count=3, start=3)])])))
+    A(('points', gspec([gpass(draws=[gdraw('vs_pt', 'fs_pt', PTS, 4, prim=0)])])))
+    A(('lines', gspec([gpass(draws=[gdraw(verts=PTS, count=4, prim=1)])])))
+    A(('linestrip', gspec([gpass(draws=[gdraw(verts=PTS, count=4, prim=2)])])))
+    A(('tristrip', gspec([gpass(draws=[gdraw(verts=STRIP, count=4, prim=4)])])))
+    A(('indexed', gspec([gpass(draws=[gdraw(verts=STRIP, count=6, indices=IDX)])])))
+    A(('instanced', gspec([gpass(draws=[gdraw('vs_inst', 'fs_col', instances=100)])], 256, 256)))
+    A(('varying', gspec([gpass(draws=[gdraw(fs='fs_col')])])))
+    A(('stagein', gspec([gpass(draws=[{'vs': 'vs_attr', 'fs': 'fs_col', 'count': 3,
+                                       'vdesc': [{'fmt': 31, 'offset': 0}, {'fmt': 31, 'offset': 16}], 'stride': 32,
+                                       'vbytes': f4(-0.5, -0.5, 0, 1, 1, 0, 0, 1, 0.5, -0.5, 0, 1, 0, 1, 0, 1, 0, 0.5, 0, 1, 0, 0, 1, 1)}])])))
+    # 3. raster state
+    A(('scissor', gspec([gpass(draws=[gdraw(scissor=[8, 16, 24, 20])])])))
+    A(('viewport', gspec([gpass(draws=[gdraw(viewport=[16, 8, 32, 40, 0.0, 1.0])])])))
+    A(('cull-back', gspec([gpass(draws=[gdraw(verts=BACK, cull=2), gdraw(col=(0, 1, 0, 1), cull=2)])])))
+    A(('cull-front-ccw', gspec([gpass(draws=[gdraw(verts=BACK, cull=1, ccw=True)])])))
+    A(('fill-lines', gspec([gpass(draws=[gdraw(lines=True)])])))
+    A(('frontfacing', gspec([gpass(draws=[gdraw(fs='fs_face'), gdraw(verts=BACK, fs='fs_face')])])))
+    # 4. depth / stencil (ISP, ZLS load/store)
+    A(('depth-less', gspec([gpass(depth={'fmt': 252}, draws=[gdraw(verts=FAR, col=(0, 0, 1, 1), depth={'func': 1, 'write': 1}),
+                                                             gdraw(verts=NEAR, col=(1, 1, 0, 1), depth={'func': 1, 'write': 1})])])))
+    A(('depth-greater-clear0', gspec([gpass(depth={'fmt': 252, 'clear': 0.0}, draws=[gdraw(verts=NEAR, depth={'func': 4, 'write': 1})])])))
+    A(('depth-store', gspec([gpass(depth={'fmt': 252, 'store': 1}, draws=[gdraw(verts=NEAR, depth={'func': 1, 'write': 1})])])))
+    A(('depthout', gspec([gpass(depth={'fmt': 252}, draws=[gdraw(fs='fs_depthout', depth={'func': 1, 'write': 1})])])))
+    A(('stencil-d32s8', gspec([gpass(depth={'fmt': 260, 'stencil': 0}, draws=[
+        gdraw(verts=TRI2, col=(0, 1, 0, 1), stencil={'func': 7, 'pass': 2, 'ref': 1}),
+        gdraw(col=(1, 0, 0, 1), stencil={'func': 2, 'ref': 1})])])))
+    A(('stencil-s8', gspec([gpass(depth={'fmt': 253, 'stencil': 3}, draws=[gdraw(stencil={'func': 2, 'ref': 3})])])))
+    # 5. load / store actions, MSAA
+    A(('load', gspec([gpass([gcol('bgra8', load=1, init=pattern(64, 64))], draws=[gdraw()])])))
+    A(('load-nodraw', gspec([gpass([gcol('bgra8', load=1, init=pattern(64, 64))])])))
+    A(('dontcare-draw', gspec([gpass([gcol('bgra8', load=0)], draws=[gdraw(verts=QUAD, count=6)])])))
+    A(('msaa4', gspec([gpass(samples=4, draws=[gdraw()])])))
+    A(('msaa4-depth', gspec([gpass(samples=4, depth={'fmt': 252}, draws=[gdraw(depth={'func': 1, 'write': 1})])])))
+    # 6. blending and write masks (fragment epilogue)
+    A(('blend-alpha', gspec([gpass(draws=[gdraw(col=(1, 0, 0, 0.5), blend={'src': 4, 'dst': 5})])])))
+    A(('blend-add', gspec([gpass(draws=[gdraw(col=(0.5, 0.25, 0, 1), blend={'src': 1, 'dst': 1})])])))
+    A(('blend-min', gspec([gpass(draws=[gdraw(col=(0.5, 0.25, 0, 1), blend={'src': 1, 'dst': 1, 'op': 3})])])))
+    A(('mask-r', gspec([gpass(draws=[gdraw(col=(1, 1, 1, 1), mask=8)])])))
+    A(('fbfetch', gspec([gpass(draws=[gdraw(fs='fs_fbfetch')])])))
+    A(('discard', gspec([gpass(draws=[gdraw(fs='fs_discard', verts=QUAD, count=6)])])))
+    A(('mrt2', gspec([gpass([gcol('bgra8'), gcol('rgba8')], draws=[gdraw(fs='fs_mrt')])])))
+    A(('mrt4', gspec([gpass([gcol('bgra8'), gcol('rgba8'), gcol('rgba16f'), gcol('rgba8')], draws=[gdraw(fs='fs_mrt4')])])))
+    A(('half-rgba16f', gspec([gpass([gcol('rgba16f')], draws=[gdraw(fs='fs_half')])])))
+    A(('uint-rgba8u', gspec([gpass([gcol('rgba8u', (0, 0, 0, 0))], draws=[gdraw(fs='fs_uint4')])])))
+    # 7. textures (TPU state words, sampler words, layouts)
+    tex = lambda fmt='rgba8', w=16, h=16, **k: dict({'fmt': FMTS[fmt][0], 'bpp': FMTS[fmt][1], 'w': w, 'h': h, 'usage': 1,
+                                                     'init': pattern(w, h, FMTS[fmt][1])}, **k)
+    A(('tex-nearest', gspec([gpass(draws=[gdraw(fs='fs_tex', verts=QUAD, count=6, textures=[tex()])])])))
+    A(('tex-linear', gspec([gpass(draws=[gdraw(fs='fs_tex', verts=QUAD, count=6, textures=[tex()], sampler={'linear': 1})])])))
+    A(('tex-repeat', gspec([gpass(draws=[gdraw(fs='fs_tex2', verts=QUAD, count=6, textures=[tex()], sampler={'repeat': 1})])])))
+    A(('tex-r8', gspec([gpass(draws=[gdraw(fs='fs_tex', verts=QUAD, count=6, textures=[tex('r8')])])])))
+    A(('tex-rgba16f', gspec([gpass(draws=[gdraw(fs='fs_tex', verts=QUAD, count=6, textures=[tex('rgba16f')])])])))
+    A(('tex-npot-17x5', gspec([gpass(draws=[gdraw(fs='fs_tex', verts=QUAD, count=6, textures=[tex(w=17, h=5)])])])))
+    A(('tex-mip-lod1', gspec([gpass(draws=[gdraw(fs='fs_texlod', verts=QUAD, count=6, textures=[{'from': 'mip'}], sampler={'mip': 2})])],
+                             blits_before=[{'op': 'buf2tex', 'name': 'mip', 'fmt': 70, 'w': 32, 'h': 32, 'mips': True,
+                                            'init': pattern(32, 32)}, {'op': 'mipmaps', 'from': 'mip'}])))
+    A(('tex-2darray', gspec([gpass(draws=[gdraw(fs='fs_tarr', verts=QUAD, count=6, textures=[{'fmt': 70, 'w': 16, 'h': 16, 'usage': 1, 'type': 3, 'arr': 4}])])])))
+    A(('tex-cube', gspec([gpass(draws=[gdraw(fs='fs_tcube', verts=QUAD, count=6, textures=[{'fmt': 70, 'w': 16, 'h': 16, 'usage': 1, 'type': 5}])])])))
+    A(('tex-3d', gspec([gpass(draws=[gdraw(fs='fs_t3d', verts=QUAD, count=6, textures=[{'fmt': 70, 'w': 16, 'h': 16, 'usage': 1, 'type': 7, 'depth3d': 8}])])])))
+    for cn, cf in (('etc2', 180), ('astc4x4', 204), ('pvrtc4', 166), ('eac-r11', 170)):	# MTLPixelFormat ETC2_RGB8, ASTC_4x4_LDR, PVRTC_RGBA_4BPP, EAC_R11Unorm
+        A(('tex-' + cn, gspec([gpass(draws=[gdraw(fs='fs_tex', verts=QUAD, count=6, textures=[{'fmt': cf, 'w': 16, 'h': 16, 'usage': 1}])])])))
+    # linear (buffer-backed) colour targets: what a scanout buffer is
+    A(('linear-rt', gspec([gpass([gcol('bgra8', linear=True)], draws=[gdraw(fs='fs_col')])])))
+    A(('linear-rt-750x1334', gspec([gpass([gcol('bgra8', linear=True)], draws=[gdraw(fs='fs_col')])], 750, 1334, readback='hash')))
+    # occlusion queries, depth bias, alpha to coverage
+    A(('occlusion', gspec([gpass(depth={'fmt': 252}, visibility=2, draws=[
+        gdraw(verts=NEAR, depth={'func': 1, 'write': 1}, occlusion=[2, 0]),
+        gdraw(verts=FAR, depth={'func': 1, 'write': 1}, occlusion=[1, 8])])])))
+    A(('depthbias', gspec([gpass(depth={'fmt': 252}, draws=[gdraw(verts=NEAR, depth={'func': 1, 'write': 1}, depthbias=[100.0, 2.0, 0.0])])])))
+    A(('a2c', gspec([gpass(samples=4, draws=[gdraw(col=(1, 0, 0, 0.5), a2c=1)])])))
+    # several command buffers in flight
+    A(('cbs-4', gspec([gpass(draws=[gdraw()])], cbs=4)))
+    # 8. several passes in one command buffer: render to texture, then sample it; same target twice (load)
+    A(('rtt-2pass', gspec([gpass([gcol('rgba8')], draws=[gdraw(fs='fs_col')]),
+                           gpass(draws=[gdraw(fs='fs_tex', verts=QUAD, count=6, textures=[{'from': 'p0c0'}])])])))
+    A(('8-passes', gspec([gpass([gcol('bgra8', (i / 8.0, 0, 1 - i / 8.0, 1))], draws=[gdraw(col=(0, i / 8.0, 0, 1))]) for i in range(8)], 32, 32)))
+    # 9. geometry load: parameter buffer use, macrotiles, partial renders / freelist growth
+    A(('many-1k-256', gspec([gpass(depth={'fmt': 252}, draws=[gdraw('vs_many', 'fs_col', instances=1000, depth={'func': 1, 'write': 1})])], 256, 256, readback='hash')))
+    A(('many-16k-1024', gspec([gpass(depth={'fmt': 252}, draws=[gdraw('vs_many', 'fs_col', instances=16384, depth={'func': 1, 'write': 1})])], 1024, 1024, readback='hash')))
+    A(('many-200k-2048', gspec([gpass(depth={'fmt': 252}, draws=[gdraw('vs_many', 'fs_col', instances=200000, depth={'func': 1, 'write': 1})])], 2048, 2048, readback='hash')))
+    # 10. blits (PDM blit / transfer path)
+    A(('blit-fill', gspec([], blits_after=[{'op': 'fill', 'name': 'b', 'len': 4096, 'value': 0x5a}])))
+    A(('blit-copybuf', gspec([], blits_after=[{'op': 'copybuf', 'name': 'b', 'len': 8192, 'init': pattern(64, 32)}])))
+    A(('blit-buf2tex', gspec([], blits_after=[{'op': 'buf2tex', 'name': 't', 'fmt': 70, 'w': 64, 'h': 64, 'init': pattern(64, 64)}])))
+    A(('blit-tex2tex', gspec([], blits_after=[{'op': 'buf2tex', 'name': 't', 'fmt': 70, 'w': 64, 'h': 64, 'init': pattern(64, 64)},
+                                             {'op': 'tex2tex', 'name': 't2', 'from': 't', 'fmt': 70}])))
+    A(('blit-tex2buf', gspec([gpass([gcol('rgba8')], draws=[gdraw(fs='fs_col')])], blits_after=[{'op': 'tex2buf', 'name': 'b', 'from': 'p0c0'}])))
+    A(('blit-mipmaps', gspec([], blits_after=[{'op': 'buf2tex', 'name': 't', 'fmt': 70, 'w': 64, 'h': 64, 'mips': True, 'init': pattern(64, 64)},
+                                             {'op': 'mipmaps', 'from': 't'}])))
+    return c
+
+def epilogue_corpus():
+    """fragment output programs: every format x blend x write mask (programs compiled per pipeline on PowerVR)"""
+    c = []
+    blends = {'none': None, 'alpha': {'src': 4, 'dst': 5}, 'add': {'src': 1, 'dst': 1}, 'mul': {'src': 6, 'dst': 0},
+              'sub': {'src': 1, 'dst': 1, 'op': 1}}
+    for f in FMTS:
+        if f in ('r32u', 'rgba8u'):
+            c.append(('epi-%s' % f, gspec([gpass([gcol(f, (0, 0, 0, 0))], draws=[gdraw(fs='fs_uint4')])], 16, 16)))
+            continue
+        for bn, b in blends.items():
+            for m in (15, 8, 6):
+                if m != 15 and bn not in ('none', 'alpha'):
+                    continue
+                d = gdraw(col=(0.75, 0.5, 0.25, 0.5), mask=m, **({'blend': b} if b else {}))
+                c.append(('epi-%s-%s-m%d' % (f, bn, m), gspec([gpass([gcol(f)], draws=[d])], 16, 16)))
+        c.append(('epi-%s-msaa4' % f, gspec([gpass([gcol(f)], samples=4, draws=[gdraw()])], 16, 16)))
+    for n in (2, 3, 4):
+        cols = [gcol('bgra8'), gcol('rgba8'), gcol('rgba16f'), gcol('r32f')][:n]
+        c.append(('epi-mrt%d' % n, gspec([gpass(cols, draws=[gdraw(fs='fs_mrt4' if n > 2 else 'fs_mrt')])], 16, 16)))
+    for fs in ('fs_col', 'fs_tex', 'fs_discard', 'fs_depthout', 'fs_face', 'fs_fbfetch', 'fs_half', 'fs_upos'):
+        d = gdraw(fs=fs, **({'textures': [{'fmt': 70, 'w': 4, 'h': 4, 'usage': 1, 'init': pattern(4, 4)}]} if fs == 'fs_tex' else {}))
+        fmt = 'r32u' if fs == 'fs_upos' else 'bgra8'
+        c.append(('frag-' + fs, gspec([gpass([gcol(fmt, (0, 0, 0, 0))], depth={'fmt': 252} if fs == 'fs_depthout' else None,
+                                             draws=[d])], 16, 16)))
+    for vs in ('vs', 'vs_inst', 'vs_attr', 'vs_pt', 'vs_many'):
+        pass	# vertex programs come with the gfx cases above
+    return c

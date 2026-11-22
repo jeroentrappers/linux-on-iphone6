@@ -242,6 +242,8 @@ function newtex(t) {
 	const d = msg(cls('MTLTextureDescriptor'), 'texture2DDescriptorWithPixelFormat:width:height:mipmapped:', 'pointer',
 		      ['uint64', 'uint64', 'uint64', 'bool'], U(t.fmt), U(t.w), U(t.h), t.mips ? 1 : 0);
 	if (t.type !== undefined) msg(d, 'setTextureType:', 'void', ['uint64'], U(t.type));
+	if (t.arr) msg(d, 'setArrayLength:', 'void', ['uint64'], U(t.arr));
+	if (t.depth3d) msg(d, 'setDepth:', 'void', ['uint64'], U(t.depth3d));
 	if (t.samples) msg(d, 'setSampleCount:', 'void', ['uint64'], U(t.samples));
 	msg(d, 'setUsage:', 'void', ['uint64'], U(t.usage === undefined ? 7 : t.usage));
 	msg(d, 'setStorageMode:', 'void', ['uint64'], U(t.storage === undefined ? 0 : t.storage));
@@ -435,7 +437,278 @@ function pipeinfo(src, name) {
 	return r;
 }
 
+/* ---------- general render / blit command buffers for the graphics capture (re/GPU-BRINGUP.md 8.85) ----------
+ * spec = { src, w, h, readback: 'full' | 'hash', blits_before: [...], blits_after: [...],
+ *   passes: [{ samples?, colors: [{fmt, bpp?, clear?, load?, store?}], depth?: {fmt, clear?, load?, store?, stencil?},
+ *              draws: [{vs, fs, prim?, verts, count, start?, instances?, indices? (hex u16), vbytes?, fbytes?,
+ *                       vdesc? [{fmt, offset}], stride?, blend? {src, dst, op?, srcA?, dstA?}, mask?, cull?, ccw?, lines?,
+ *                       depth? {func, write}, stencil? {func, fail, zfail, pass, ref, rmask?, wmask?},
+ *                       scissor? [x, y, w, h], viewport? [x, y, w, h, zn, zf],
+ *                       textures? [{from: 'p0c0'} | {fmt, w, h, init, mips?}], sampler? {linear?, repeat?, mip?}}] }] }
+ * Targets of pass i are named 'p<i>c<j>' (colors) and 'p<i>d' (depth) and stay alive for later passes. */
+function fnv32(ab) {
+	const w = new Uint8Array(ab);
+	let h = 0x811c9dc5 >>> 0;
+	for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w[i], 16777619) >>> 0;
+	return h;
+}
+function readTarget(tx, w, h, bpp, mode) {
+	const n = w * h * bpp, data = Memory.alloc(n);
+	msg(tx, 'getBytes:bytesPerRow:fromRegion:mipmapLevel:', 'void', ['pointer', 'uint64'].concat(REGION, ['uint64']),
+	    data, U(w * bpp), [U(0), U(0), U(0), U(w), U(h), U(1)], U(0));
+	const ab = data.readByteArray(n);
+	if (mode === 'full' || n <= 0x10000) return { w, h, bpp, fnv: fnv32(ab), data: hex(ab) };
+	const rows = [0, h >> 2, h >> 1, (3 * h) >> 2, h - 1].map((y) => [y, hex(data.add(y * w * bpp).readByteArray(w * bpp))]);
+	return { w, h, bpp, fnv: fnv32(ab), rows };
+}
+const gpipes = {};
+function gpipe(spec, pass, d) {
+	const key = JSON.stringify([spec.src, d.vs, d.fs, pass.colors.map((c) => c.fmt), pass.depth ? pass.depth.fmt : 0,
+				    pass.samples || 1, d.blend || null, d.mask === undefined ? 15 : d.mask, d.vdesc || null, d.stride || 0]);
+	if (gpipes[key]) return gpipes[key];
+	const lib = library(spec.src);
+	const pd = msg(msg(cls('MTLRenderPipelineDescriptor'), 'alloc'), 'init');
+	msg(pd, 'setVertexFunction:', 'void', ['pointer'], func(lib, d.vs));
+	msg(pd, 'setFragmentFunction:', 'void', ['pointer'], func(lib, d.fs));
+	const ca = msg(pd, 'colorAttachments');
+	pass.colors.forEach((c, i) => {
+		const a = msg(ca, 'objectAtIndexedSubscript:', 'pointer', ['uint64'], U(i));
+		msg(a, 'setPixelFormat:', 'void', ['uint64'], U(c.fmt));
+		if (d.mask !== undefined) msg(a, 'setWriteMask:', 'void', ['uint64'], U(d.mask));
+		if (d.blend) {
+			const b = d.blend;
+			msg(a, 'setBlendingEnabled:', 'void', ['bool'], 1);
+			msg(a, 'setSourceRGBBlendFactor:', 'void', ['uint64'], U(b.src));
+			msg(a, 'setDestinationRGBBlendFactor:', 'void', ['uint64'], U(b.dst));
+			msg(a, 'setRgbBlendOperation:', 'void', ['uint64'], U(b.op || 0));
+			msg(a, 'setSourceAlphaBlendFactor:', 'void', ['uint64'], U(b.srcA === undefined ? b.src : b.srcA));
+			msg(a, 'setDestinationAlphaBlendFactor:', 'void', ['uint64'], U(b.dstA === undefined ? b.dst : b.dstA));
+			msg(a, 'setAlphaBlendOperation:', 'void', ['uint64'], U(b.opA === undefined ? (b.op || 0) : b.opA));
+		}
+	});
+	if (pass.depth) {
+		const f = pass.depth.fmt;
+		if (f !== 253) msg(pd, 'setDepthAttachmentPixelFormat:', 'void', ['uint64'], U(f));
+		if (f === 253 || f === 260 || f === 255) msg(pd, 'setStencilAttachmentPixelFormat:', 'void', ['uint64'], U(f));
+	}
+	if (pass.samples) msg(pd, 'setSampleCount:', 'void', ['uint64'], U(pass.samples));
+	if (d.a2c) msg(pd, 'setAlphaToCoverageEnabled:', 'void', ['bool'], 1);
+	if (d.vdesc) {
+		const vd = msg(cls('MTLVertexDescriptor'), 'vertexDescriptor');
+		const at = msg(vd, 'attributes');
+		d.vdesc.forEach((v, i) => {
+			const x = msg(at, 'objectAtIndexedSubscript:', 'pointer', ['uint64'], U(i));
+			msg(x, 'setFormat:', 'void', ['uint64'], U(v.fmt));
+			msg(x, 'setOffset:', 'void', ['uint64'], U(v.offset));
+			msg(x, 'setBufferIndex:', 'void', ['uint64'], U(1));
+		});
+		const l = msg(msg(vd, 'layouts'), 'objectAtIndexedSubscript:', 'pointer', ['uint64'], U(1));
+		msg(l, 'setStride:', 'void', ['uint64'], U(d.stride));
+		msg(pd, 'setVertexDescriptor:', 'void', ['pointer'], vd);
+	}
+	const errp = Memory.alloc(8); errp.writePointer(NULL);
+	const p = msg(dev, 'newRenderPipelineStateWithDescriptor:error:', 'pointer', ['pointer', 'pointer'], pd, errp);
+	if (p.isNull()) throw new Error('render pipeline: ' + errtext(errp));
+	gpipes[key] = p;
+	return p;
+}
+function dsstate(d) {
+	const dd = msg(msg(cls('MTLDepthStencilDescriptor'), 'alloc'), 'init');
+	if (d.depth) {
+		msg(dd, 'setDepthCompareFunction:', 'void', ['uint64'], U(d.depth.func));
+		msg(dd, 'setDepthWriteEnabled:', 'void', ['bool'], d.depth.write ? 1 : 0);
+	}
+	if (d.stencil) {
+		const st = msg(msg(cls('MTLStencilDescriptor'), 'alloc'), 'init');
+		msg(st, 'setStencilCompareFunction:', 'void', ['uint64'], U(d.stencil.func));
+		msg(st, 'setStencilFailureOperation:', 'void', ['uint64'], U(d.stencil.fail || 0));
+		msg(st, 'setDepthFailureOperation:', 'void', ['uint64'], U(d.stencil.zfail || 0));
+		msg(st, 'setDepthStencilPassOperation:', 'void', ['uint64'], U(d.stencil.pass || 0));
+		msg(st, 'setReadMask:', 'void', ['uint32'], d.stencil.rmask === undefined ? 0xff : d.stencil.rmask);
+		msg(st, 'setWriteMask:', 'void', ['uint32'], d.stencil.wmask === undefined ? 0xff : d.stencil.wmask);
+		msg(dd, 'setFrontFaceStencil:', 'void', ['pointer'], st);
+		msg(dd, 'setBackFaceStencil:', 'void', ['pointer'], st);
+	}
+	return msg(dev, 'newDepthStencilStateWithDescriptor:', 'pointer', ['pointer'], dd);
+}
+function gsampler(s) {
+	const d = msg(msg(cls('MTLSamplerDescriptor'), 'alloc'), 'init');
+	if (s.linear) { msg(d, 'setMinFilter:', 'void', ['uint64'], U(1)); msg(d, 'setMagFilter:', 'void', ['uint64'], U(1)); }
+	if (s.mip) msg(d, 'setMipFilter:', 'void', ['uint64'], U(s.mip));
+	if (s.repeat) { msg(d, 'setSAddressMode:', 'void', ['uint64'], U(2)); msg(d, 'setTAddressMode:', 'void', ['uint64'], U(2)); }
+	return must(msg(dev, 'newSamplerStateWithDescriptor:', 'pointer', ['pointer'], d), 'sampler');
+}
+function blits(cb, list, named, out) {
+	if (!list || !list.length) return;
+	const enc = must(msg(cb, 'blitCommandEncoder'), 'blitEncoder');
+	for (const b of list) {
+		if (b.op === 'fill') {
+			const buf = newbuf(b.len);
+			msg(enc, 'fillBuffer:range:value:', 'void', ['pointer', ['uint64', 'uint64'], 'uint8'], buf, [U(0), U(b.len)], b.value);
+			named[b.name] = { buf, len: b.len };
+		} else if (b.op === 'copybuf') {
+			const src = newbuf(b.len, b.init), dst = newbuf(b.len);
+			msg(enc, 'copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:', 'void',
+			    ['pointer', 'uint64', 'pointer', 'uint64', 'uint64'], src, U(0), dst, U(0), U(b.len));
+			named[b.name] = { buf: dst, len: b.len };
+		} else if (b.op === 'buf2tex') {
+			const src = newbuf(b.w * b.h * (b.bpp || 4), b.init);
+			const tx = newtex({ fmt: b.fmt, w: b.w, h: b.h, usage: 1, mips: b.mips });
+			msg(enc, 'copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:', 'void',
+			    ['pointer', 'uint64', 'uint64', 'uint64', SZ, 'pointer', 'uint64', 'uint64', SZ],
+			    src, U(0), U(b.w * (b.bpp || 4)), U(b.w * b.h * (b.bpp || 4)), [U(b.w), U(b.h), U(1)], tx, U(0), U(0), [U(0), U(0), U(0)]);
+			named[b.name] = { tex: tx, w: b.w, h: b.h, bpp: b.bpp || 4 };
+		} else if (b.op === 'tex2tex') {
+			const s = named[b.from];
+			const tx = newtex({ fmt: b.fmt, w: s.w, h: s.h, usage: 1 });
+			msg(enc, 'copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:', 'void',
+			    ['pointer', 'uint64', 'uint64', SZ, SZ, 'pointer', 'uint64', 'uint64', SZ],
+			    s.tex, U(0), U(0), [U(0), U(0), U(0)], [U(s.w), U(s.h), U(1)], tx, U(0), U(0), [U(0), U(0), U(0)]);
+			named[b.name] = { tex: tx, w: s.w, h: s.h, bpp: s.bpp };
+		} else if (b.op === 'mipmaps') {
+			msg(enc, 'generateMipmapsForTexture:', 'void', ['pointer'], named[b.from].tex);
+		} else if (b.op === 'tex2buf') {
+			const s = named[b.from], len = s.w * s.h * s.bpp, dst = newbuf(len);
+			msg(enc, 'copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:', 'void',
+			    ['pointer', 'uint64', 'uint64', SZ, SZ, 'pointer', 'uint64', 'uint64', 'uint64'],
+			    s.tex, U(0), U(0), [U(0), U(0), U(0)], [U(s.w), U(s.h), U(1)], dst, U(0), U(s.w * s.bpp), U(len));
+			named[b.name] = { buf: dst, len };
+		} else throw new Error('blit op ' + b.op);
+	}
+	msg(enc, 'endEncoding', 'void');
+}
+function gfx(spec) {
+	if (spec.cbs > 1) {	/* n command buffers committed back to back, then waited for (TA/3D queueing) */
+		const outs = [];
+		const one = Object.assign({}, spec, { cbs: 1, nowait: true });
+		const cbs = [];
+		for (let i = 0; i < spec.cbs; i++) cbs.push(gfx(one));
+		for (const o of cbs) { msg(o.cb, 'waitUntilCompleted', 'void'); outs.push(msg(o.cb, 'status', 'uint64').toNumber()); msg(o.cb, 'release', 'void'); }
+		return { status: outs.every((x) => x === 4) ? 4 : -1, statuses: outs };
+	}
+	return pool(() => {
+		const named = {}, out = { passes: [] };
+		const cb = must(msg(q, 'commandBuffer'), 'commandBuffer');
+		blits(cb, spec.blits_before, named, out);
+		(spec.passes || []).forEach((pass, pi) => {
+			const w = pass.w || spec.w, h = pass.h || spec.h;
+			const rp = msg(cls('MTLRenderPassDescriptor'), 'renderPassDescriptor');
+			const ca = msg(rp, 'colorAttachments');
+			pass.colors.forEach((c, i) => {
+				let t;
+				if (c.linear) {	/* a buffer-backed (linear) texture: the layout a display controller scans out */
+					const pitch = Math.ceil(w * (c.bpp || 4) / 64) * 64, buf = newbuf(pitch * h);
+					const td = msg(cls('MTLTextureDescriptor'), 'texture2DDescriptorWithPixelFormat:width:height:mipmapped:', 'pointer',
+						       ['uint64', 'uint64', 'uint64', 'bool'], U(c.fmt), U(w), U(h), 0);
+					msg(td, 'setUsage:', 'void', ['uint64'], U(5));
+					t = must(msg(buf, 'newTextureWithDescriptor:offset:bytesPerRow:', 'pointer', ['pointer', 'uint64', 'uint64'], td, U(0), U(pitch)), 'linear texture');
+					named['p' + pi + 'c' + i + 'buf'] = { buf, len: pitch * h };
+				} else t = newtex({ fmt: c.fmt, w, h, usage: 5, storage: 0 });
+				named['p' + pi + 'c' + i] = { tex: t, w, h, bpp: c.bpp || 4 };
+				const ms = pass.samples ? newtex({ fmt: c.fmt, w, h, usage: 4, storage: 2, type: 4, samples: pass.samples }) : null;
+				const a = msg(ca, 'objectAtIndexedSubscript:', 'pointer', ['uint64'], U(i));
+				msg(a, 'setTexture:', 'void', ['pointer'], ms || t);
+				if (ms) msg(a, 'setResolveTexture:', 'void', ['pointer'], t);
+				msg(a, 'setLoadAction:', 'void', ['uint64'], U(c.load === undefined ? 2 : c.load));
+				msg(a, 'setStoreAction:', 'void', ['uint64'], U(ms ? 2 : (c.store === undefined ? 1 : c.store)));
+				msg(a, 'setClearColor:', 'void', [['double', 'double', 'double', 'double']], c.clear || [0, 0, 0, 1]);
+				if (c.init) {	/* initial contents for a load action of 1 */
+					const data = Memory.alloc(w * h * (c.bpp || 4)); data.writeByteArray(unhex(c.init));
+					msg(t, 'replaceRegion:mipmapLevel:withBytes:bytesPerRow:', 'void', REGION.concat(['uint64', 'pointer', 'uint64']),
+					    [U(0), U(0), U(0), U(w), U(h), U(1)], U(0), data, U(w * (c.bpp || 4)));
+				}
+			});
+			if (pass.depth) {
+				const f = pass.depth.fmt;
+				const dt = newtex({ fmt: f, w, h, usage: 4, storage: 2, type: pass.samples ? 4 : undefined, samples: pass.samples });
+				named['p' + pi + 'd'] = { tex: dt };
+				if (f !== 253) {
+					const da = msg(rp, 'depthAttachment');
+					msg(da, 'setTexture:', 'void', ['pointer'], dt);
+					msg(da, 'setLoadAction:', 'void', ['uint64'], U(pass.depth.load === undefined ? 2 : pass.depth.load));
+					msg(da, 'setStoreAction:', 'void', ['uint64'], U(pass.depth.store === undefined ? 0 : pass.depth.store));
+					msg(da, 'setClearDepth:', 'void', ['double'], pass.depth.clear === undefined ? 1.0 : pass.depth.clear);
+				}
+				if (f === 253 || f === 260 || f === 255) {
+					const sa = msg(rp, 'stencilAttachment');
+					msg(sa, 'setTexture:', 'void', ['pointer'], dt);
+					msg(sa, 'setLoadAction:', 'void', ['uint64'], U(2));
+					msg(sa, 'setStoreAction:', 'void', ['uint64'], U(0));
+					msg(sa, 'setClearStencil:', 'void', ['uint32'], pass.depth.stencil || 0);
+				}
+			}
+			if (pass.visibility) {
+				const vb = newbuf(8 * pass.visibility);
+				msg(rp, 'setVisibilityResultBuffer:', 'void', ['pointer'], vb);
+				named['p' + pi + 'vis'] = { buf: vb, len: 8 * pass.visibility };
+			}
+			const enc = must(msg(cb, 'renderCommandEncoderWithDescriptor:', 'pointer', ['pointer'], rp), 'renderEncoder');
+			for (const d of pass.draws || []) {
+				if (d.occlusion !== undefined)
+					msg(enc, 'setVisibilityResultMode:offset:', 'void', ['uint64', 'uint64'], U(d.occlusion[0]), U(d.occlusion[1]));
+				if (d.depthbias) msg(enc, 'setDepthBias:slopeScale:clamp:', 'void', ['float', 'float', 'float'], ...d.depthbias);
+				msg(enc, 'setRenderPipelineState:', 'void', ['pointer'], gpipe(spec, pass, d));
+				if (d.depth || d.stencil) msg(enc, 'setDepthStencilState:', 'void', ['pointer'], dsstate(d));
+				if (d.stencil) msg(enc, 'setStencilReferenceValue:', 'void', ['uint32'], d.stencil.ref || 0);
+				if (d.cull !== undefined) msg(enc, 'setCullMode:', 'void', ['uint64'], U(d.cull));
+				if (d.ccw) msg(enc, 'setFrontFacingWinding:', 'void', ['uint64'], U(1));
+				if (d.lines) msg(enc, 'setTriangleFillMode:', 'void', ['uint64'], U(1));
+				if (d.scissor) msg(enc, 'setScissorRect:', 'void', [['uint64', 'uint64', 'uint64', 'uint64']], d.scissor.map(U));
+				if (d.viewport) msg(enc, 'setViewport:', 'void', [['double', 'double', 'double', 'double', 'double', 'double']], d.viewport);
+				(d.textures || []).forEach((t, i) => {
+					const tx = t.from ? named[t.from].tex : newtex(t);
+					msg(enc, 'setFragmentTexture:atIndex:', 'void', ['pointer', 'uint64'], tx, U(i));
+				});
+				if (d.textures) msg(enc, 'setFragmentSamplerState:atIndex:', 'void', ['pointer', 'uint64'], gsampler(d.sampler || {}), U(0));
+				if (d.vdesc) {
+					const vb = newbuf(d.vbytes.length / 2, d.vbytes);
+					msg(enc, 'setVertexBuffer:offset:atIndex:', 'void', ['pointer', 'uint64', 'uint64'], vb, U(0), U(1));
+				}
+				if (d.verts) {
+					const v = Memory.alloc(d.verts.length / 2); v.writeByteArray(unhex(d.verts));
+					msg(enc, 'setVertexBytes:length:atIndex:', 'void', ['pointer', 'uint64', 'uint64'], v, U(d.verts.length / 2), U(0));
+				}
+				if (d.fbytes) {
+					const f = Memory.alloc(d.fbytes.length / 2); f.writeByteArray(unhex(d.fbytes));
+					msg(enc, 'setFragmentBytes:length:atIndex:', 'void', ['pointer', 'uint64', 'uint64'], f, U(d.fbytes.length / 2), U(0));
+				}
+				const prim = U(d.prim === undefined ? 3 : d.prim);
+				if (d.indices) {
+					const ib = newbuf(d.indices.length / 2, d.indices);
+					msg(enc, 'drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:', 'void',
+					    ['uint64', 'uint64', 'uint64', 'pointer', 'uint64', 'uint64'], prim, U(d.count), U(0), ib, U(0), U(d.instances || 1));
+				} else {
+					msg(enc, 'drawPrimitives:vertexStart:vertexCount:instanceCount:', 'void', ['uint64', 'uint64', 'uint64', 'uint64'],
+					    prim, U(d.start || 0), U(d.count), U(d.instances || 1));
+				}
+			}
+			msg(enc, 'endEncoding', 'void');
+		});
+		blits(cb, spec.blits_after, named, out);
+		msg(cb, 'commit', 'void');
+		if (spec.nowait) { retain(cb); for (const v of Object.values(named)) keep.push(retain(v.tex || v.buf)); return { cb }; }
+		msg(cb, 'waitUntilCompleted', 'void');
+		out.status = msg(cb, 'status', 'uint64').toNumber();
+		if (out.status !== 4) out.error = cstr(msg(msg(cb, 'error'), 'description'));
+		for (const [k, v] of Object.entries(named)) {
+			if (v.tex && v.w) out[k] = readTarget(v.tex, v.w, v.h, v.bpp, spec.readback);
+			else if (v.buf) { const ab = msg(v.buf, 'contents').readByteArray(v.len); out[k] = { fnv: fnv32(ab), data: v.len <= 0x10000 ? hex(ab) : null }; }
+			keep.push(retain(v.tex || v.buf));
+		}
+		/* pipelines used, with their ObjC object and the first 0x1000 bytes of the object at +0x30 (programs) */
+		out.pipes = [];
+		for (const pass of spec.passes || [])
+			for (const d of pass.draws || []) {
+				const p = gpipe(spec, pass, d), r = { vs: d.vs, fs: d.fs, obj: p.toString() };
+				try { r.objc = hex(p.readByteArray(0x100)); const c = p.add(0x30).readPointer(); r.cpp = c.toString(); r.cppdump = hex(c.readByteArray(0x1000)); } catch (e) { r.err = String(e); }
+				out.pipes.push(r);
+			}
+		return out;
+	});
+}
+
 rpc.exports = {
+	gfx(spec) { return gfx(spec); },
 	pipeinfo(src, name) { return pipeinfo(src, name); },
 	setup() {
 		Module.load('/System/Library/Frameworks/Metal.framework/Metal');

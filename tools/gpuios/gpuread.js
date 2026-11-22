@@ -516,7 +516,178 @@ function gartread(portname, ctx, list) {	// list: [[gpuva, len], ...], each insi
 	return { init: g, data: out };
 }
 
+/* ---------- GPU memory snapshots through the kernel's own phys -> virt map (re/GPU-BRINGUP.md 8.85) ----------
+ * 16H88 phystokv_range (0x...7826878..a74) and ml_static_vtop (0x...7826a78): ptov_table = 8 x {pa, va, len} at
+ * 0x...7496430; outside it pa - gPhysBase (0x...74962d8) + gVirtBase (0x...74962e0); gPhysSize 0x...74962f0.
+ * A route (a table entry, or the fallback) is used only after it is validated: a real pmap (allproc -> task +0x20
+ * map -> +0x48 pmap, get_task_pmap 0x...7734e74; pmap +0 tte, +8 ttep, pmap_switch 0x...78182c8) whose ttep lies in
+ * it must give phystokv(ttep) == tte. PAs outside a validated route (MMIO, unknown) are never read. */
+const PV = { ptov: '0xfffffff007496430', physBase: '0xfffffff0074962d8', virtBase: '0xfffffff0074962e0', physSize: '0xfffffff0074962f0' };
+const PO = { t_map: 0x20, map_pmap: 0x48, pm_tte: 0x0, pm_ttep: 0x8 };
+let PHYS = null;	// {routes: [{pa, va, len, ok}], fallback: {pa, va, len, ok}}
+function route(pa) {
+	for (const r of PHYS.routes) if (pa.compare(r.pa) >= 0 && pa.compare(r.pa.add(r.len)) < 0) return r;
+	const f = PHYS.fallback;
+	if (pa.compare(f.pa) >= 0 && pa.compare(f.pa.add(f.len)) < 0) return f;
+	return null;
+}
+function p2k(pa) {	// validated kernel VA of physical address pa, or null
+	const r = route(pa);
+	return r && r.ok ? r.va.add(pa.sub(r.pa)) : null;
+}
+function physinit() {
+	if (K === null) throw new Error('kinit() first');
+	const rd = (a) => Kernel.readU64(sl(a));	// static __DATA_CONST words inside the kernelcache image
+	const pb = rd(PV.physBase), vb = rd(PV.virtBase), ps = rd(PV.physSize);
+	const r = { physBase: pb.toString(16), virtBase: vb.toString(16), physSize: ps.toString(16), routes: [], checks: [] };
+	if (!kptr(vb) || ps.equals(0) || !pb.and(0xfff).equals(0)) { r.err = 'implausible gPhysBase/gVirtBase/gPhysSize'; return r; }
+	const routes = [];
+	for (let i = 0; i < 8; i++) {
+		const e = sl(PV.ptov).add(24 * i);
+		const pa = Kernel.readU64(e), va = Kernel.readU64(e.add(8)), len = Kernel.readU64(e.add(16));
+		if (len.equals(0)) break;
+		const sane = pa.and(0xfff).equals(0) && len.and(0xfff).equals(0) && kptr(va) &&
+			pa.compare(pb) >= 0 && pa.add(len).compare(pb.add(ps)) <= 0;
+		routes.push({ pa, va, len, ok: false, sane, n: 0 });
+		r.routes.push({ pa: pa.toString(16), va: va.toString(16), len: len.toString(16), sane });
+	}
+	PHYS = { routes, fallback: { pa: pb, va: vb, len: ps, ok: false, sane: true, n: 0 } };
+	// validate: every process's pmap gives one (tte, ttep) pair; count matches per route, refuse on any mismatch
+	let p = rdq(sl(G.allproc)), bad = 0, procs = 0;
+	for (let i = 0; i < 1024 && kptr(p); i++, p = rdq(p.add(O.p_next))) {
+		procs++;
+		const task = rdq(p.add(O.p_task));
+		if (!kptr(task)) continue;
+		const map = rdq(task.add(PO.t_map));
+		if (!kptr(map) || !mapped(map, 0x100)) continue;
+		const pm = rdq(map.add(PO.map_pmap));
+		if (!kptr(pm) || !mapped(pm, 0x10)) continue;
+		const tte = rdq(pm.add(PO.pm_tte)), ttep = rdq(pm.add(PO.pm_ttep));
+		const rt = route(ttep);
+		if (!rt || !kptr(tte)) continue;
+		const want = rt.va.add(ttep.sub(rt.pa));
+		if (want.equals(tte)) rt.n++; else { bad++; if (r.checks.length < 8) r.checks.push({ pid: rdw(p.add(O.p_pid)), tte: tte.toString(16), ttep: ttep.toString(16), got: want.toString(16) }); }
+	}
+	/*
+	 * only ptov_table entries are read: arm_vm_physmap_init maps each one in full. The fallback (gVirtBase) covers
+	 * the static region of early boot only, not all of gPhysSize, so a pair there proves nothing for other PAs.
+	 */
+	for (const rt of routes) rt.ok = bad === 0 && rt.sane && rt.n > 0;
+	PHYS.fallback.ok = false;
+	r.procs = procs; r.mismatches = bad;
+	r.validated = routes.map((x) => x.n).concat([PHYS.fallback.n]);
+	r.ok = bad === 0 && routes.some((x) => x.ok);
+	if (!r.ok) PHYS = null;
+	return r;
+}
+function preadPage(pa) {	// one 4 KiB DRAM page through a validated route (two 2 KiB reads, never across 2 KiB)
+	const kv = p2k(pa);
+	if (kv === null) return null;
+	const b = new Uint8Array(4096);
+	b.set(new Uint8Array(Kernel.readByteArray(kv, 2048)), 0);
+	b.set(new Uint8Array(Kernel.readByteArray(kv.add(2048), 2048)), 2048);
+	return b.buffer;
+}
+function agxfw(portname) {
+	if (TASK === null) throw new Error('resolve() first');
+	const ac = portobj(TASK, portname).kobject;
+	if (!rdq(ac).equals(sl(G.vtAccelG4P))) throw new Error('AGXAcceleratorG4P_B0 vtable mismatch');
+	return { ac, fw: rdq(ac.add(0xd58)) };
+}
+function gpcs(portname) {	// list B #19: per-context page-catalogue physical addresses (u64 x 8), fw +0x3d0
+	const { fw } = agxfw(portname);
+	const b19 = rdq(fw.add(0x3d0));
+	const pcs = [];
+	for (let i = 0; i < 8; i++) pcs.push(rdq(b19.add(8 * i)).toString(16));
+	return pcs;
+}
+/*
+ * Walk one context's GPU page tables (Rogue BIF MMU, as written by our Linux driver g4p_mmu.c: PC u32 x 1024,
+ * entry = PD PA >> 12 << 4 | valid; PD/PT u64 x 512, PA [39:12], bit 0 valid; 4 KiB pages only). Sends the mapped
+ * pages as a binary message {type: 'walk', ctx}: u32 triples (gpuva >> 12, pa >> 12, pte low 32 bits | bit 62 -> bit 31).
+ * Tables outside a validated route are counted, not read.
+ */
+function gpuwalk(ctx, pcpa, opts) {
+	opts = opts || {};
+	if (PHYS === null) throw new Error('physinit() first');
+	const out = [], r = { ctx, pc: pcpa, pds: 0, pts: 0, pages: 0, unread_tables: 0, big: 0, unreadable_pages: 0 };
+	const pcb = preadPage(uint64(pcpa));
+	if (pcb === null) { r.err = 'PC not in a validated route'; return r; }
+	const pc = new Uint32Array(pcb);
+	for (let i = 0; i < 1024; i++) {
+		const e = pc[i] >>> 0;
+		if (!(e & 1)) continue;
+		const pdpa = uint64((e >>> 4) >>> 0).shl(12);
+		const pdb = preadPage(pdpa);
+		if (pdb === null) { r.unread_tables++; continue; }
+		r.pds++;
+		const pd = new Uint32Array(pdb);
+		for (let j = 0; j < 512; j++) {
+			const lo = pd[2 * j] >>> 0, hi = pd[2 * j + 1] >>> 0;
+			if (!(lo & 1)) continue;
+			if (lo & 0xe) { r.big++; continue; }	// not a 4 KiB page table
+			const ptpa = uint64(hi & 0xff).shl(32).add(uint64((lo & 0xfffff000) >>> 0));
+			const ptb = preadPage(ptpa);
+			if (ptb === null) { r.unread_tables++; continue; }
+			r.pts++;
+			const pt = new Uint32Array(ptb);
+			for (let k = 0; k < 512; k++) {
+				const plo = pt[2 * k] >>> 0, phi = pt[2 * k + 1] >>> 0;
+				if (!(plo & 1)) continue;
+				const ppn = ((phi & 0xff) * 0x100000 + (plo >>> 12)) >>> 0;	// pa >> 12, 28 bits
+				out.push(i * 0x40000 + j * 0x200 + k, ppn, (plo & 0xfff | (phi & 0x40000000 ? 0x80000000 : 0)) >>> 0);
+				r.pages++;
+				if (p2k(uint64(ppn).shl(12)) === null) r.unreadable_pages++;
+			}
+		}
+	}
+	send({ type: 'walk', ctx }, new Uint32Array(out).buffer);
+	return r;
+}
+/*
+ * Read pages (pa >> 12 list), hash each (FNV-1a over u32s); send only those whose hash differs from the last one
+ * seen for that PA in this session (or all with opts.all). Binary message {type: 'pages', tag, n}: n u32 page
+ * numbers, then n x 4096 bytes. Zero pages are reported in the 'zero' list instead of being sent.
+ */
+const HASH = new Map();
+function fnv(b) {
+	const w = new Uint32Array(b);
+	let h = 0x811c9dc5 >>> 0;
+	for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w[i], 16777619) >>> 0;
+	return h;
+}
+function gpupages(tag, ppns, opts) {
+	opts = opts || {};
+	if (PHYS === null) throw new Error('physinit() first');
+	const t0 = Date.now(), r = { tag, asked: ppns.length, read: 0, sent: 0, same: 0, zero: [], unreadable: 0 };
+	let batch = [], idx = [];
+	const flush = () => {
+		if (!idx.length) return;
+		const buf = new Uint8Array(4 * idx.length + 4096 * batch.length);
+		new Uint32Array(buf.buffer, 0, idx.length).set(idx);
+		batch.forEach((b, i) => buf.set(new Uint8Array(b), 4 * idx.length + 4096 * i));
+		send({ type: 'pages', tag, n: idx.length }, buf.buffer);
+		r.sent += idx.length; batch = []; idx = [];
+	};
+	for (const ppn of ppns) {
+		const b = preadPage(uint64(ppn >>> 0).shl(12));
+		if (b === null) { r.unreadable++; continue; }
+		r.read++;
+		const h = fnv(b);
+		if (!opts.all && HASH.get(ppn) === h) { r.same++; continue; }
+		HASH.set(ppn, h);
+		if (new Uint32Array(b).every((x) => x === 0)) { r.zero.push(ppn); continue; }
+		batch.push(b); idx.push(ppn);
+		if (batch.length >= 64) flush();
+		if (opts.budget_ms && Date.now() - t0 > opts.budget_ms) { r.truncated = true; break; }
+	}
+	flush();
+	r.ms = Date.now() - t0;
+	return r;
+}
+
 rpc.exports = {
+	physinit, gpcs, gpuwalk, gpupages,
 	gartread,
 	agxcap,
 	rgxpeek,
