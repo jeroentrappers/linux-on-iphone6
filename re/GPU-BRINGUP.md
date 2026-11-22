@@ -1936,3 +1936,21 @@ address from half 18 = dword 9, 8.56), 0, 0. Image word 2 = `0x00000003`: with `
 `0x1_0000_0000` itself (the same scratch buffer) and stores into `+0x30`.
 For Linux: put these 12 words in a scratch page P of the window with the image address and the pointer relocated
 to P / P + 0x30 (address encoding to confirm by fault address), then retry blocks 3 + 4 + 5.
+
+### 8.59 Linux: block 3 runs with iOS's words; the CDM fence still never completes (2026-11-22) [C]
+Fresh Linux boot (palera1n → pongo, `m1n1-linux.bin`), C8 jobs, 8-page window.
+- **Image address encoding** (block 3 with iOS's 12 words, fault addresses): iOS verbatim → read fault at
+  `0x1_0000_0000`; word 3 `0x1000c000` with word 2 `0x3003` → `0x3_0003_0040`; word 3 `0x10004003` → `0x1_000c0000`.
+  So address = `(word2 & ~3) << 4` | word 3 bit 14 → VA bit 32, bit 15 → bit 33 (low word-3 bits add more address
+  bits); word 2 bits 0–1 are flags. With word 2 = `0x303`, word 3 = `0x1000c000` (image at `0x3_0000_3000`) and the
+  pointer at dwords 8/9 = `0x3_0000_3030`, **block 3 runs: job completes, no fault, the shader's store intact**
+  (`b3-fixed`).
+- **Blocks 3 + 4** after lossy grids: 64 × 16 → 51/64, 33 × 32 → 32/33, 64 × 32 → 32/64 groups — not a fix.
+- **Any job with block 5 (CDM fence) hangs**, with or without block 3 / 4, with `mcu_fence_va` (the firmware programs
+  `MCU_FENCE = 0x3_0000_7c00`, the page stays 0), with the CDM context PDS fields set (`cmd+0x224/+0x22c` → a halt
+  program; `0x28000003` or iOS's `0x28800005`). While the fence waits, even groups that normally complete leave no
+  data (the finish-time flush never runs). iOS's CDM terminate program (`0xde0`) = Mesa's fence-terminate = ours.
+Open: what acknowledges a CDM fence on this core. Candidates for offline reading: the firmware's CDM kick/finish
+path for fence-related registers (`0x0400`–`0x04ff` CDM block, `MCU_FENCE` consumers), and the USC side
+(Apple's driver shader for `agc.flush.fw_interrupt` = `nop.dbg 2`: a firmware interrupt that the firmware may
+answer by acknowledging the fence).

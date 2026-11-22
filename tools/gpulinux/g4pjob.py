@@ -140,7 +140,7 @@ def ios_tail(heap, flush=True, fence=True, k8=IOS_K8, fence_k1=0x54, block3=Fals
         return w
     return tail
 
-def apple_kernel(name, out_off=0x2000, entry_tail=(), k0=0x2106, k8=0x40000000, groups=(0, 0, 0), pad=0, pad_rec=None,
+def apple_kernel(name, out_off=0x2000, entry_tail=(), k0=0x2106, k8=0x40000000, groups=(0, 0, 0), pad=0, pad_rec=None, tail=None,
                  cap=os.path.join(repo, 'var', 'gpu-cap', 'session-20261122-002509', 'kernels.jsonl')):
     """8.53: a captured Apple kernel (USC + its own kick program) with the iOS loader; the entry is
     {VA, entry_tail...} DMA'd as 2 + len(entry_tail) dwords (second DOUTD covers the tail)"""
@@ -157,8 +157,13 @@ def apple_kernel(name, out_off=0x2000, entry_tail=(), k0=0x2106, k8=0x40000000, 
     j.heap(out_off, bytes(0x100))
     rec = pad_rec or [0x40008, 0x382, 0x300, 0, 0, 0, 0x40000000]	# default pad: the loader record again
     j.stream([0x40008, 0x382, 0x300, 0, 0, 0, 0x40000000,
-              k0, 0x500, 0x400, groups[0], groups[1], groups[2], k8] + rec * pad + [0x80000000])
+              k0, 0x500, 0x400, groups[0], groups[1], groups[2], k8] + rec * pad + (tail(j) if tail else []) + [0x80000000])
     return j
+
+# 8.58: iOS's block-3 data (GPU 0x1_0000_0000 on iOS), relocated to the scratch page P = 0x300003000
+def b3_words(img_lo=0x00000303, img_w3=0x1000c000, ptr=0x300003030):
+    # 8.59: image address = (word2 & ~3) << 4 | (word3 bits 14/15 -> VA bits 32/33); 0x303 -> 0x3_0000_3000
+    return [0xe8000a64, 0x0001000d, img_lo, img_w3, 0x00000fff, 0x02022400, 0, 0, ptr & 0xffffffff, ptr >> 32, 0, 0]
 
 def max_instances(tg):
     """8.56 (and OrchardLinux a10/COMPUTE.md word 6): threads per group mod 32"""
@@ -237,6 +242,27 @@ def plan_ios(usc, heap):
     for ker, tg, ng in (('grid64', 16, 33), ('grid64', 16, 48), ('grid64', 16, 64), ('bigdispatch', 32, 33), ('bigdispatch', 8, 32), ('bigdispatch', 8, 16), ('bigdispatch', 4, 16)):
         P.append(('gc-%s-%dx%d' % (ker[:4], ng, tg), apple_kernel(ker, entry_tail=(tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg),
                   k0=0x42106, k8=max_instances(tg) << 27 | (tg - 1) << 18, groups=(ng - 1, 0, 0), pad=2), '%s %d x %d' % (ker, ng, tg)))
+    # 8.59: block 3 with iOS's descriptor words: address encoding by fault, then the full tail on lossy grids
+    T3 = lambda w, **k: ios_tail(heap, block3=True, dma_words=w, **k)
+    for nm, w in (('b3-ios-verbatim', b3_words(0x3, 0x10004000, 0x100000030)),	# expect a fault at iOS's 0x1_0000_0000
+                  ('b3-lo3000-hi1', b3_words(0x3003, 0x10004000)),
+                  ('b3-lo3000-hi3a', b3_words(0x3003, 0x1000c000)),
+                  ('b3-lo3000-w3-3', b3_words(0x3003, 0x10004003))):
+        P.append((nm, c7(usc, tail=T3(w, flush=False, fence=False), **B), 'M6 store + block 3 only, ' + nm))
+    def ctx(j, word=0x28000003):
+        # 8.59: CDM context PDS (cmd+0x224 code | data << 32, +0x22c), as iOS sets them; here a halt program
+        j.heap(0xf80, u32s([0xd3000000])).heap(0xfa0, bytes(16))
+        j.cmd(0x224, struct.pack('<Q', 0xfa0 << 32 | 0xf80)).cmd(0x22c, struct.pack('<I', word))
+        return j
+    P.append(('ctx-b3-45', ctx(c7(usc, tail=T3(b3_words()), **B)), 'context PDS = halt, M6 store + blocks 3, 4, 5'))
+    P.append(('ctx-b3-45-ios', ctx(c7(usc, tail=T3(b3_words()), **B), 0x28800005), 'as ctx-b3-45 with iOS +0x22c 0x28800005'))
+    P.append(('ctx-5', ctx(c7(usc, tail=ios_tail(heap, flush=False), **B)), 'context PDS = halt, M6 store + block 5'))
+    P.append(('b3-fixed', c7(usc, tail=T3(b3_words(), flush=False, fence=False), **B), 'M6 store + block 3, image at the scratch page'))
+    P.append(('b3-fixed-45', c7(usc, tail=T3(b3_words()), **B), 'M6 store + blocks 3, 4, 5'))
+    for ker, tg, ng in (('grid64', 16, 64), ('bigdispatch', 32, 33), ('bigdispatch', 32, 64)):
+        for nm, tl in (('t345', T3(b3_words())), ('t34', T3(b3_words(), fence=False)), ('t45', ios_tail(heap))):
+            P.append(('tail-%s-%s-%dx%d' % (nm, ker[:4], ng, tg), apple_kernel(ker, entry_tail=(tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg),
+                      k0=0x42106, k8=max_instances(tg) << 27 | (tg - 1) << 18, groups=(ng - 1, 0, 0), tail=tl, out_off=0x4000), '%s %d x %d + tail %s' % (ker, ng, tg, nm)))
     P.append(('dmabind-unmapped', c7(usc, dma=True, table=0x20000), 'control: entry VA 0x300020000 (unmapped): fault there if the DMA path works'))
     P.append(('dmabind-tail', c7(usc, dma=True, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500,
                                  tail=ios_tail(heap, block3=True, fence=False, dma_words=[0x900, 0x3])),
