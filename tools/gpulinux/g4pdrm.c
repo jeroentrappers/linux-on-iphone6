@@ -14,6 +14,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <time.h>
 #include "apple_g4p_drm.h"
 #include "g4pdrm-usc.h"
 
@@ -72,6 +73,23 @@ static int run(struct bo *code, struct bo *out, const unsigned char *usc, size_t
 	return run_va(code, out->va, usc, usc_len);
 }
 
+static uint32_t submit_flags, submit_sync;
+
+static uint64_t now_us(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
+
+static int sync_wait(uint32_t h, int64_t timeout_us)
+{
+	struct drm_syncobj_wait w = { .handles = (uintptr_t)&h, .count_handles = 1,
+				      .timeout_nsec = (int64_t)(now_us() + timeout_us) * 1000 };
+	/* the timeout is absolute CLOCK_MONOTONIC */
+	return ioctl(fd, DRM_IOCTL_SYNCOBJ_WAIT, &w) ? -errno : 0;
+}
+
 static int run_va(struct bo *code, uint64_t out_va, const unsigned char *usc, size_t usc_len)
 {
 	uint64_t pool = APPLE_G4P_POOL_VA, c = code->va, o = code->va - pool;
@@ -95,10 +113,13 @@ static int run_va(struct bo *code, uint64_t out_va, const unsigned char *usc, si
 				0x2106, o + 0x180, o + 0x100, 0, 0, 0, 0x40000000, 0x80000000 };
 	uint32_t img[4 + 3 + 15] = { 0x4a503447, 1, 0, 1000, 2, 0, sizeof(stream) };
 	memcpy(img + 7, stream, sizeof(stream));
-	struct drm_apple_g4p_submit s = { .job = (uintptr_t)img, .job_size = sizeof(img) };
+	struct drm_apple_g4p_submit s = { .job = (uintptr_t)img, .job_size = sizeof(img), .flags = submit_flags,
+					  .out_sync = submit_sync };
 	if (ioctl(fd, DRM_IOCTL_APPLE_G4P_SUBMIT, &s))
 		return -errno;
 	last = s;
+	if (submit_flags)
+		return 0;
 	printf("  submit: status %u stamp 0x%08x %u us fault 0x%llx/0x%llx\n", s.status, s.stamp, s.elapsed_us,
 	       (unsigned long long)s.fault[0], (unsigned long long)s.fault[1]);
 	return s.status ? -ETIMEDOUT : 0;
@@ -126,6 +147,46 @@ int main(int argc, char **argv)
 		if (r || o[0] != 0x11110000 || o[1] != 0x22220000 || o[2] != 0x33330000) { printf("  FAIL %08x %08x %08x\n", o[0], o[1], o[2]); fails++; } else printf("  ok\n");
 		printf("pass %d: o[0] = 0x12345678 + 0x11111111\n", it); r = run(&code, &out, usc_add, sizeof(usc_add));
 		if (r || o[0] != 0x23456789) { printf("  FAIL %08x\n", o[0]); fails++; } else printf("  ok\n");
+	}
+	if (argc > 2 && !strcmp(argv[2], "async")) {
+		/* 8.68: asynchronous submits with a syncobj */
+		struct drm_syncobj_create sc = { 0 };
+		if (ioctl(fd, DRM_IOCTL_SYNCOBJ_CREATE, &sc)) { printf("syncobj: %s\n", strerror(errno)); return 1; }
+		submit_flags = APPLE_G4P_SUBMIT_ASYNC; submit_sync = sc.handle;
+		uint32_t *o = (uint32_t *)out.cpu;
+		memset(out.cpu, 0, out.size);
+		uint64_t t0 = now_us();
+		r = run(&code, &out, usc_store0, sizeof(usc_store0));
+		uint64_t t1 = now_us();
+		int w = sync_wait(sc.handle, 2000000);
+		uint64_t t2 = now_us();
+		printf("async: submit %d (%llu us), wait %d (%llu us), o[0] 0x%08x: %s\n", r, (unsigned long long)(t1 - t0),
+		       w, (unsigned long long)(t2 - t1), o[0], !r && !w && o[0] == 0xd0d0cafe ? "ok" : "FAIL");
+		fails += r || w || o[0] != 0xd0d0cafe;
+		/* back to back: each submit waits in the kernel for the previous job */
+		t0 = now_us();
+		for (int k = 0; k < 50; k++) {
+			r = run(&code, &out, k & 1 ? usc_add : usc_many, k & 1 ? sizeof(usc_add) : sizeof(usc_many));
+			if (r) { printf("async submit %d: %s\n", k, strerror(-r)); fails++; break; }
+		}
+		w = sync_wait(sc.handle, 2000000);
+		t1 = now_us();
+		printf("async: 50 submits + wait: %d, %llu us total, o[0] 0x%08x (last job = add): %s\n", w,
+		       (unsigned long long)(t1 - t0), o[0], !w && o[0] == 0x23456789 ? "ok" : "FAIL");
+		fails += w || o[0] != 0x23456789;
+		/* a faulting async job: the fence must signal (with an error) after the timeout, then recover */
+		r = run_va(&code, 0x33f000000ULL, usc_store0, sizeof(usc_store0));
+		t0 = now_us();
+		w = sync_wait(sc.handle, 3000000);
+		t1 = now_us();
+		printf("async faulting job: submit %d, wait %d after %llu us (signalled with an error: expected)\n", r, w,
+		       (unsigned long long)(t1 - t0));
+		memset(out.cpu, 0, out.size);
+		r = run(&code, &out, usc_store0, sizeof(usc_store0));
+		w = sync_wait(sc.handle, 2000000);
+		printf("async after the fault: %s (o[0] 0x%08x)\n", !r && !w && o[0] == 0xd0d0cafe ? "recovered" : "FAIL", o[0]);
+		fails += r || w || o[0] != 0xd0d0cafe;
+		submit_flags = 0; submit_sync = 0;
 	}
 	if (argc > 2 && !strcmp(argv[2], "sep")) {
 		/* 8.65: buffers created after the firmware boot (post-boot GPU mappings) */

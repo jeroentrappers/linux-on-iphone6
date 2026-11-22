@@ -2060,3 +2060,12 @@ Patch 0180: each `SUBMIT` re-arms a delayed work item (`idle_ms`, default 1000 m
 boot the DRM path started is powered off (debugfs boots are left alone), which also releases parked separate-BO
 memory (8.66). The next submit boots the firmware again. Test: `g4pdrm` run → power 1 right after, 0 two seconds
 later; a second run boots again and passes; two firmware boots in the log; unload clean.
+
+### 8.68 Asynchronous submit, completion by IRQ, syncobj fences (2026-11-22) [C]
+Patch 0181: `SUBMIT` flag `APPLE_G4P_SUBMIT_ASYNC` returns after the kick; the job's `dma_fence` goes into the
+syncobj `out_sync` (`DRIVER_SYNCOBJ`) and is signalled from the firmware IRQ (`g4p_drm_irq`: stamp in memory = the
+job is done); a timeout work signals `-ETIMEDOUT` after 1 s and powers the GPU off (recovery, 8.66). One job in
+flight: a submit waits for the previous fence first. `g4pdrm 1 async`: submit returns in 17 µs, the fence
+signals 219 µs later, result correct; 50 back-to-back async submits + one wait: 12.3 ms (~250 µs per job), last
+result correct; a faulting async job's fence signals after 1.06 s, the next job reboots and is correct; idle
+power-off afterwards; unload clean.
