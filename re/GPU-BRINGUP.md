@@ -3180,6 +3180,13 @@ mid-frame switches buffers at the scan line [M]. Fix candidates, both needing a 
 parameter is 0444 and adp-t7000 is never reloaded in a running boot): write the layer address from the VBI
 interrupt, or boot with `fifo_sync=1` (the packet-synchronised latch).
 
+### 9.38 Tearing fixed: the scanout base switches in vertical blank (2026-11-22) [C]
+adp-t7000 (direct-write mode) now keeps a flip's PIPE_BASE pending and writes it from the VBI interrupt, completing
+the flip in that interrupt; without vblank interrupts it writes directly as before. Test image `var/m1n1-gpu-vbl.bin`
+(separate blob, two DFU boots): completing one VBI later gave tear-free motion at 30 fps (Mesa's display WSI waits
+for each flip, so the extra frame halves any swapchain, 3 images too); completing at the writing VBI: **the cube at
+60.0 fps** (2700 frames in 45 s), tearing check by eye pending.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

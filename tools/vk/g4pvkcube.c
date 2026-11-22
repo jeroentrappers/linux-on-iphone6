@@ -95,7 +95,7 @@ int main(int argc, char **argv)
 	CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pd, surf, &caps));
 	printf("surface format %d, %u..%u images\n", fmt.format, caps.minImageCount, caps.maxImageCount);
 	VkSwapchainCreateInfoKHR sci = { .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = surf,
-					 .minImageCount = caps.minImageCount < 2 ? 2 : caps.minImageCount,
+					 .minImageCount = getenv("IMAGES") ? (uint32_t)atoi(getenv("IMAGES")) : caps.minImageCount < 2 ? 2 : caps.minImageCount,
 					 .imageFormat = fmt.format, .imageColorSpace = fmt.colorSpace, .imageExtent = ext,
 					 .imageArrayLayers = 1, .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
 					 .preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
