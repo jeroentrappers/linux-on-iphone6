@@ -108,6 +108,16 @@ def alu_const(op, a, b):
         body = mov_uniform(1, 2) + mov_imm(3, a) + mov_imm(2, b) + alu2(op, 2, 3, 2) + mov_uniform(0, 0)
     return frame(body, STORE_U32, 4)
 
+# 8.61: the closing run of iOS's per-dispatch tail block 3 (agc.fence): 004d, then 16 x `0110 8100 00rr`
+# (rr = 0x3a .. 0x04, step 4) each followed by 004d, then `0110 8000`, 004d. Same shape as the 16 x
+# `0130 8500 0004` that threadgroup_barrier(mem_device) compiles to [M: a USC memory flush / fence].
+B3_FLUSH = [0x004d] + sum(([0x0110, 0x8100, r, 0x004d] for r in range(0x3a, 0x07, -4)), []) + \
+           [0x0110, 0x8100, 0x0004, 0x004d, 0x0110, 0x8000, 0x004d]
+
+def store_const_flush(c, flush=B3_FLUSH):
+    body = mov_uniform(1, 2) + mov_imm(2, c) + mov_uniform(0, 0)
+    return frame(body, STORE_U32 + flush, 3)
+
 def store_const(c):
     """o[0] = c, the shape of Apple's `out[0] = C` kernel"""
     body = mov_uniform(1, 2) + mov_imm(2, c) + mov_uniform(0, 0)

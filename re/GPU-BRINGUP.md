@@ -1970,3 +1970,15 @@ answer by acknowledging the fence).
   `MCU_FENCE` programmed the fence page stays 0 (8.59): the USC never issues the fence it waits for [M]. Open:
   which USC instruction issues it (block 3's `0110 8100 00xx` run and the `idf`/`memfence` of `agc.fence` are the
   candidates), and whether block 3's store into `ptr` (`+0x30`, still 0 on Linux) actually executes.
+
+### 8.61 The flush-looking runs are memory accesses, not fences (2026-11-22) [C]
+Corpus: `threadgroup_barrier(mem_flags::mem_device)` (`mem.barrier_dev`) compiles to 16 × `0130 8500 0004`
+alternating with `11a9 0304 0921 0120 0fa1 0070` (an address register stepped by an immediate), plus
+`0d16 810a 000e` / `0d16 010a 0005` and `1516 0108 4004/c004` around it; its following store is `2511 0504 0100
+0020` (W0 bit 0 set, vs the usual `2510`). Tail block 3 ends with 16 × `0110 8100 00rr` (rr `0x3a..0x04`) each
+followed by `004d`.
+Linux test (`g4pasm.store_const_flush`: our store + block 3's run appended): **BIF fault at a garbage address
+(`0xd5defdf9e0`)** with or without block 4/5 — so `0110 8100 00rr` accesses memory through the address in its
+operand register (block 3 has computed values there), it is not a stand-alone flush. Same conclusion for the
+barrier loop (Orchard: barriers are atomic loops on threadgroup memory). The CDM fence's acknowledgement source
+is still open; next candidates: the `0d16 …` pair and the `2511` store form (both specific to the barrier kernel).

@@ -216,6 +216,10 @@ def plan_ios(usc, heap):
     P.append(('own-many', c7(g4pasm.store_many([(0, 0x11111111), (4, 0x22222222), (20, 0x55555555)]), **B),
               'own composition: o[0], o[1], o[5]'))
     P.append(('apple-ref', c7(usc, **B), 'control: Apple program, M6 recipe'))
+    fl = g4pasm.store_const_flush(0xf1f1f1f1)
+    P.append(('fl-nofence', c7(fl, **B), 'own store + block-3 flush run, no tail'))
+    P.append(('fl-fence', c7(fl, tail=ios_tail(heap, flush=False), **B), 'own store + flush run, then block 5 (CDM fence)'))
+    P.append(('fl-45', c7(fl, tail=ios_tail(heap), **B), 'own store + flush run, then blocks 4, 5'))
     import struct as _s
     f = lambda x: _s.unpack('<I', _s.pack('<f', x))[0]
     for op, a, b in (('add', 0x12345678, 0x11111111), ('sub', 0x50000000, 0x12345678), ('and', 0xff00ff00, 0x0ff00ff0),
