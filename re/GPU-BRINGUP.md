@@ -3352,6 +3352,22 @@ r, po0` before any output: not known on the A8): EXT_color_write_enable is no lo
 Vulkan 1.2 (PowerVR Rogue GX6250)`, `OpenGL ES 3.1`, 512 pixels drawn, corners `ff140ae1` / `ff14e902` /
 `fff30a02`: correct.** The Vulkan tests are unchanged.
 
+### 9.53 Toward Zink on the screen: what its shaders need (2026-11-22) [C]/[M]
+`tools/gl/g4pglkms` (GBM on renderD128 + EGL window surface, each frame's dma-buf imported into adp-t7000 and
+page-flipped): blocked, and its first run cost a GPU recovery and left Orchard without its display (CMA nearly
+full; Orchard restarted). Found on the way, with `g4pgl` variants (`G4PGL_VS=0..3`, off screen):
+- Zink allocates exportable memory; the winsys can only export display-driver buffers, so on the A8 every
+  VkExportMemoryAllocateInfo allocation is display memory now (not yet tested on the screen).
+- Zink's vertex shaders read uniforms from memory (UBO address: `add64_32` + `ld`, under an if on the shared
+  address): with the compute forms in a vertex program nothing is drawn (`G4PGL_VS=1`): **vertex uniform loads
+  open**, kept unencoded.
+- bit logic (`bbyp0s1` + `logical`) now in every stage; scratch registers per group in every stage.
+- `sin` / `cos`: Rogue's `fred` range reduction; on the A8 lowered to NIR's polynomial (iOS uses transcendental
+  ops `219c … 0086` / `31b9 … 0048`, not decoded).
+- float source modifiers: negate / abs = the f32 move `1199 t (0x01 | (0x01 | s << 2) << 8) 01a0 0944 0070` with
+  word 4 / word 5 bit 15 (iOS float.neg / float.abs; abs checked by `G4PGL_VS=2`). **Floor**: the corpus form
+  `2198 d (0x0180 | s << 2) 0040` acted as a plain move here (x 1.5 kept) [M]: left unencoded.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

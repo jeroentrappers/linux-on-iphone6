@@ -58,14 +58,27 @@ int main(void)
 	glClear(GL_COLOR_BUFFER_BIT);
 
 	GLuint p = glCreateProgram();
-	glAttachShader(p, shader(GL_VERTEX_SHADER, "attribute vec4 pos; attribute vec4 col; varying vec4 v;\n"
-							 "void main() { gl_Position = pos; v = col; }\n"));
+	/* G4PGL_VS: 0 a uniform rotation by a = 0 (sin / cos), 1 a uniform scale 1, 2 floor / abs only, 3 pass-through */
+	static const char *vss[] = {
+		"attribute vec4 pos; attribute vec4 col; uniform float a; varying vec4 v;\n"
+		"void main() { float c = cos(a), s = sin(a);\n"
+		" gl_Position = vec4(pos.x * c - pos.y * s, pos.x * s + pos.y * c, 0, 1); v = col; }\n",
+		"attribute vec4 pos; attribute vec4 col; uniform float a; varying vec4 v;\n"
+		"void main() { gl_Position = vec4(pos.xy * (a + 1.0), 0, 1); v = col; }\n",
+		"attribute vec4 pos; attribute vec4 col; uniform float a; varying vec4 v;\n"
+		"void main() { gl_Position = vec4(pos.x * abs(floor(col.a + 0.5)), pos.y, 0, 1); v = col; }\n",
+		"attribute vec4 pos; attribute vec4 col; uniform float a; varying vec4 v;\n"
+		"void main() { gl_Position = pos; v = col; }\n",
+	};
+	const int vsel = getenv("G4PGL_VS") ? atoi(getenv("G4PGL_VS")) & 3 : 0;
+	glAttachShader(p, shader(GL_VERTEX_SHADER, vss[vsel]));
 	glAttachShader(p, shader(GL_FRAGMENT_SHADER, "precision mediump float; varying vec4 v;\n"
 							   "void main() { gl_FragColor = v; }\n"));
 	glBindAttribLocation(p, 0, "pos");
 	glBindAttribLocation(p, 1, "col");
 	glLinkProgram(p);
 	glUseProgram(p);
+	glUniform1f(glGetUniformLocation(p, "a"), getenv("G4PGL_A") ? atof(getenv("G4PGL_A")) : 0.0f);	/* a uniform, sin / cos: the identity */
 	static const float pos[] = { -0.5f, -0.5f, 0, 1, 0.5f, -0.5f, 0, 1, 0, 0.5f, 0, 1 };
 	static const float col[] = { 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1 };
 	glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, pos);
