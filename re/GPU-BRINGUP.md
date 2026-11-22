@@ -1919,3 +1919,20 @@ The argument entries in `session-20261122-002509` page `0x106026000 +0x58` hold 
   `0x108100000`) that was not dumped; a short iOS session can read it; (2) decode the image address field (one
   Linux run of `texread` with iOS's descriptor verbatim: the sample's fault address gives the encoding), which
   first needs the 6 DOUTD placements.
+
+### 8.58 iOS: the 12 words behind tail block 3 (2026-11-22) [C]
+iOS session (checkra1n, `tools/gpuios/gputail.py`, SpringBoard user space; `var/gpu-cap/tail-20261122-014228/`).
+Fresh SpringBoard: code heap chunk 0 at CPU `0x101cd4000` (block 3's PDS data `{0, 1, 0x9000000c, 0, 0x1300,
+0x50}` at `+0x1900`, fence program at `+0x40`); user buffers in CPU `0x101cb4000…` with **GPU = CPU − 0x1cb4000**
+(the `three-dispatches` buffer: GPU `0x1_00000d00`, CPU `0x101cb4d00`; store1234/grid64/texread outputs at
+`+0x100/+0x200/+0x300`). So block 3's DMA source **GPU `0x1_0000_0000` is the first 48 bytes of the process's GPU
+buffer heap**:
+
+`e8000a64 0001000d 00000003 10004000 | 00000fff 02022400 | 0 0 | 00000030 00000001 | 0 0`
+
+= image descriptor (4 words), sampler (2), 0, 0, **pointer `0x1_0000_0030`** (dwords 8/9: block 3 reads its store
+address from half 18 = dword 9, 8.56), 0, 0. Image word 2 = `0x00000003`: with `texread`'s texture word 2
+`0x01400001` in the same session, word 2 = address low bits | flags [M], so block 3 samples a small image at
+`0x1_0000_0000` itself (the same scratch buffer) and stores into `+0x30`.
+For Linux: put these 12 words in a scratch page P of the window with the image address and the pointer relocated
+to P / P + 0x30 (address encoding to confirm by fault address), then retry blocks 3 + 4 + 5.
