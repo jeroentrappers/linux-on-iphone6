@@ -33,6 +33,8 @@ ap.add_argument('--verts', default='', help='VA:x,y,z,w,...: our own vertex floa
 ap.add_argument('--poke', default='', help='VA=u32,...: user-memory words to set (8.96: VDM control stream fields)')
 ap.add_argument('--restream', type=lambda x: int(x, 0), default=0, help='8.97: re-emit the pass VDM stream (our encoder) at this VA, its PPP chunks copied next to it, TA +0x0a0 pointed at it')
 ap.add_argument('--viewport', default='', help='x,y,w,h: with --restream, encode the viewport PPP words ourselves (8.98)')
+ap.add_argument('--keep', default='', help='VA:LEN,...: map only these captured context-2 ranges (plus our own pages): what a pass needs (9.00)')
+ap.add_argument('--zero', default='', help='VA:LEN,...: replace these captured ranges by zero pages of ours (9.00)')
 ap.add_argument('--rootb', type=lambda x: int(x, 0), default=0, help="our root B FW address: relink the channel states' group word (+8) into it")
 a = ap.parse_args()
 S = gfxsnap.Session(a.dir)
@@ -231,6 +233,16 @@ if a.pmhdr:
     for va in FSTACK + PMBUF:
         assert va not in user, 'PM buffer collides with a captured page'
         user[va] = bytearray(4096)
+if a.keep:
+    keep = [tuple(int(v, 0) for v in r.split(':')) for r in a.keep.split(',')]
+    cap = set(vpn << 12 for vpn in w2)
+    for r in (x for x in a.zero.split(',') if x):
+        zb, zn = (int(v, 0) for v in r.split(':'))
+        for va in range(zb, zb + zn, 0x1000):
+            user[va] = bytearray(4096); cap.discard(va)
+    n0 = len(user)
+    user = {va: d for va, d in user.items() if va not in cap or any(b <= va < b + n for b, n in keep)}
+    print('--keep: %d of %d user pages' % (len(user), n0))
 for va, data in runs(user):
     rec(2, struct.pack('<Q', va) + bytes(data))
 for s in (int(x) for x in a.slots.split(',')):

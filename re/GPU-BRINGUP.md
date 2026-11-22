@@ -2584,3 +2584,18 @@ Generated with `g4pasm.vertex_program()` over `B-tri`'s program (code `0x22c0`):
 Together with 8.97 (control stream) and 8.98 (fragment program, `g4pasm.fragment_const()`): stream, PPP state,
 vertex and fragment programs of a draw are all ours; the remaining iOS-made pieces of a pass are the TA/3D
 command bodies, the PDS programs and the PBE/epilogue state.
+
+### 9.00 What a pass needs of the context-2 memory (2026-11-22) [C]
+`g4pgfx.py --keep VA:LEN,…` (map only these captured user ranges) and `--zero VA:LEN,…` (map fresh zero pages
+instead). `B-tri` replays of 1814 captured context-2 pages:
+- iOS's **PM header holds 36 per-pass entries** (n·0x80 = 0x1200; the pass used entry 20 at header + 0x80 + 0xc0·20);
+  rebuilding only 8 left entry 20 pointing into iOS's 2.3 MiB PM buffer at `0x1_057b_0000`. `--pm-entries 36` →
+  that buffer is ours (`0x8_0010_0000`).
+- Needed with their contents: the code heap (`0x3_0000_0000`, 32 pages: PDS/USC programs, PDS data) and
+  `0x1_002a_0000`..`0x1_002b_ffff` (vertex data, the PBE shared data page `0x1_002a_c000`, the stream; the PPP
+  chunks are already ours with `--restream`).
+- **Scratch, fine as zero pages of ours**: TA +0x38/+0x44c `0x1_059f_4000` (32 KiB), TA +0x50/+0x58/+0x470/+0x490
+  `0x1_02e4_c000`..(16 KiB), 3D +0x68/+0x4a8 `0x1_0038_8000` (64 KiB), 3D +0x70/+0x498 `0x1_002c_4000`, and the
+  TA +0x30 / 3D +0x20 buffer at `0x1_076d_4000` (in the zero-mapped `0x1_0760_0000` window: must be mapped, content
+  irrelevant).
+So the pass runs from 64 KiB of captured user data plus the code heap; everything else is allocations of ours.
