@@ -27,6 +27,23 @@ run() {	# name, cl value
 	dmesg > $out/$1.dmesg
 	echo "$1: $(cat $out/$1.ret), $(grep -o 'word at GPU VA.*' $out/$1.dmesg | head -1)"
 }
+if [ -f $dir/multi ]; then	# 8.63: one firmware boot, every job on the same channel, power off at the end
+	dmesg -c > /dev/null
+	echo 1 > $D/boot || { echo "boot failed"; dmesg > $out/boot.dmesg; off; exit 1; }
+	while IFS='	' read name why; do
+		[ -n "$name" ] || continue
+		cp $dir/$name.bin /lib/firmware/agx-g4p-job.bin
+		echo 8 > $D/cl; echo "cl 8 ret $?" > $out/$name.ret
+		cat $D/c8mem > $out/$name.mem 2>/dev/null
+		cat $D/status > $out/$name.status
+		echo "$name: $(cat $out/$name.ret)"
+	done < $dir/list
+	off
+	dmesg > $out/multi.dmesg
+	rm -f /lib/firmware/agx-g4p-job.bin
+	echo "done: $out"
+	exit 0
+fi
 # baseline: the built-in C7 (needs agx-g4p-c7-usc.bin), then every job image
 [ -f /lib/firmware/agx-g4p-c7-usc.bin ] && run builtin-c7 7
 while IFS='	' read name why; do

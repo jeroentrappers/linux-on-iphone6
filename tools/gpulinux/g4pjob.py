@@ -291,6 +291,12 @@ def plan_ios(usc, heap):
             P.append(('e-%s-%s-%dx%d' % (nm, ker[:4], ng, tg), apple_kernel(ker, entry_tail=(tg << 16 | tg, 0x7fff0000 | (tg.bit_length() - 2), tg),
                       k0=0x42106, k8=max_instances(tg) << 27 | (tg - 1) << 18, groups=(ng - 1, 0, 0), tail=tl, out_off=0x4000),
                       '%s %d x %d, end word fixed, tail %s' % (ker, ng, tg, nm)))
+    # 8.63: several jobs in one firmware boot (g4prun.sh multi mode): distinct values / offsets / kernels
+    for k, (off, c) in enumerate(((0, 0xa0000001), (4, 0xa0000002), (8, 0xa0000003), (0, 0xa0000004))):
+        P.append(('mj-%d' % k, c7(g4pasm.store_const_at(off, c), **B), 'multi-job %d: o[%d] = 0x%x' % (k, off // 4, c)))
+    P.append(('mj-grid', apple_kernel('grid64', entry_tail=(16 << 16 | 16, 0x7fff0003, 16), k0=0x42106,
+              k8=16 << 27 | 15 << 18, groups=(7, 0, 0), out_off=0x2000), 'multi-job: grid64 8 x 16'))
+    P.append(('mj-5', c7(g4pasm.store_const(0xa0000005), tail=ios_tail(heap, flush=False), **B), 'multi-job: store + CDM fence'))
     P.append(('dmabind-unmapped', c7(usc, dma=True, table=0x20000), 'control: entry VA 0x300020000 (unmapped): fault there if the DMA path works'))
     P.append(('dmabind-tail', c7(usc, dma=True, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500,
                                  tail=ios_tail(heap, block3=True, fence=False, dma_words=[0x900, 0x3])),

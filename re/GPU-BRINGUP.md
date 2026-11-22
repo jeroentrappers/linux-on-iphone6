@@ -1998,3 +1998,12 @@ With the end word in place (`g4pjob.prog()`, padded `c000` + `0x8000` at the bou
 Corrections: 8.53/8.56's lost groups and 8.59–8.61's fence hang were this, not a missing tail or a missing USC
 fence instruction; padding records and the tail are not needed for correctness (max_instances = threads mod 32
 still is). The tail runs now, so dispatch ordering (iOS's barrier after each dispatch) is available too.
+
+### 8.63 Several jobs per firmware boot (2026-11-22) [C]
+Patch 0176: C8 jobs reuse the command/stream/misc buffers (cleared), get stamp `0x5a5a0001 + n`, and the channel's
+first-submission flag is set only on the first; a new job is refused while the previous one has not completed.
+`g4prun.sh` multi mode (a `multi` file in the job set): one firmware boot, `echo 8 > cl` per job, `c8mem` after each,
+power off at the end. Test: 6 jobs in one boot — four stores (`o[0] = a0000001`, `o[1] = a0000002`, `o[2] =
+a0000003`, `o[0] = a0000004`: the window accumulates as expected), `grid64` 8 × 16 (128/128), a store + CDM fence —
+all complete, stamps `0x5a5a0001..6`, ring 2 and channel read indices 1..6. So the channel/ring protocol carries
+on beyond the first job; the DRM submit path can use one boot for the device's lifetime.
