@@ -26,3 +26,5 @@ disc_frag.h
 loopf_frag.h
 vif_vert.h
 xfu_vert.h
+col3_vert.h
+col3_frag.h

@@ -23,6 +23,8 @@
 #include "loopf_frag.h"
 #include "vif_vert.h"
 #include "xfu_vert.h"
+#include "col3_vert.h"
+#include "col3_frag.h"
 
 #define CHECK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { printf("%s -> %d\n", #x, _r); return 1; } } while (0)
 
@@ -261,7 +263,9 @@ int main(void)
 		const int floop = getenv("G4PVK_TRI")[0] == 'L';
 		/* G4PVK_TRI=V: the TRI=2 check with the colours from vertex-shader ifs and a loop */
 		const int vif = getenv("G4PVK_TRI")[0] == 'V';
-		const int colour = getenv("G4PVK_TRI")[0] == '2' || vif || depth || fsif || disc || floop;
+		/* G4PVK_TRI=C: the TRI=2 check through a vec3 varying (3-component iterate, 9.59) */
+		const int col3 = getenv("G4PVK_TRI")[0] == 'C';
+		const int colour = getenv("G4PVK_TRI")[0] == '2' || vif || col3 || depth || fsif || disc || floop;
 		/* G4PVK_TRI=3: position scaled and moved by push constants (scale 0.5, offset +0.25 in x) */
 		/* G4PVK_TRI=U: the TRI=3 transform from a uniform buffer (vertex-shader UBO loads) */
 		const int xubo = getenv("G4PVK_TRI")[0] == 'U';
@@ -326,11 +330,11 @@ int main(void)
 		vkUnmapMemory(dev, vmem);
 		VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 		VkShaderModule vsm, fsm;
-		smi.codeSize = vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
-		smi.pCode = vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
+		smi.codeSize = col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
+		smi.pCode = col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
-		smi.codeSize = floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
-		smi.pCode = floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
+		smi.codeSize = col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
+		smi.pCode = col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,

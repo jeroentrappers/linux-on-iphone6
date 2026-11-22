@@ -27,6 +27,77 @@ static GLuint shader(GLenum type, const char *src)
 	return s;
 }
 
+/* G4PGL_TEX=WxH[:FMT]: a WxH texture (texel = x, y, 0x80, 0xff) uploaded with glTexImage2D (FMT rgba or rgb),
+ * drawn as a quad over the 64 x 64 target with nearest sampling, every pixel compared */
+static int tex_test(const char *spec)
+{
+	unsigned tw = 64, th = 64;
+	char fmt[8] = "rgba";
+	sscanf(spec, "%ux%u:%7s", &tw, &th, fmt);
+	const int rgb = !strcmp(fmt, "rgb");
+	uint8_t *t = calloc(tw * th, 4);
+	for (unsigned y = 0; y < th; y++)
+		for (unsigned x = 0; x < tw; x++) {
+			uint8_t *p = t + (y * tw + x) * (rgb ? 3 : 4);
+			p[0] = x * 255 / (tw - 1); p[1] = y * 255 / (th - 1); p[2] = 0x80;
+			if (!rgb)
+				p[3] = 0xff;
+		}
+	GLuint tex;
+	glGenTextures(1, &tex);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glTexImage2D(GL_TEXTURE_2D, 0, rgb ? GL_RGB : GL_RGBA, tw, th, 0, rgb ? GL_RGB : GL_RGBA, GL_UNSIGNED_BYTE, t);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	if (getenv("G4PGL_MIPMAP")) {
+		glGenerateMipmap(GL_TEXTURE_2D);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
+	}
+	GLuint p = glCreateProgram();
+	/* G4PGL_TEXL: a float varying (1.0) iterated with the uv (glmark2 texture's 3-component iterate) */
+	const int tl = getenv("G4PGL_TEXL") != NULL;
+	glAttachShader(p, shader(GL_VERTEX_SHADER, tl ? "attribute vec2 pos; varying vec2 uv; varying float l;\n"
+							   "void main() { gl_Position = vec4(pos, 0, 1); uv = pos * 0.5 + 0.5; l = 1.0 + step(2.0, pos.x); }\n"
+							 : "attribute vec2 pos; varying vec2 uv;\n"
+							   "void main() { gl_Position = vec4(pos, 0, 1); uv = pos * 0.5 + 0.5; }\n"));
+	glAttachShader(p, shader(GL_FRAGMENT_SHADER, tl ? (atoi(getenv("G4PGL_TEXL")) == 2 ?
+							     "precision mediump float; uniform sampler2D t; varying vec2 uv; varying float l;\n"
+							     "void main() { gl_FragColor = vec4(l * 0.5, uv, 1.0); }\n" :
+							     "precision mediump float; uniform sampler2D t; varying vec2 uv; varying float l;\n"
+							     "void main() { gl_FragColor = texture2D(t, uv) * l; }\n")
+							   : "precision mediump float; uniform sampler2D t; varying vec2 uv;\n"
+							     "void main() { gl_FragColor = texture2D(t, uv); }\n"));
+	glBindAttribLocation(p, 0, "pos");
+	glLinkProgram(p);
+	glUseProgram(p);
+	glUniform1i(glGetUniformLocation(p, "t"), 0);
+	static const float q[] = { -1, -1, 1, -1, -1, 1, 1, -1, 1, 1, -1, 1 };
+	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, q);
+	glEnableVertexAttribArray(0);
+	glClearColor(0, 0, 0, 1);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	static uint32_t px[64 * 64];
+	glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, px);
+	unsigned ok = 0, shown = 0;
+	for (unsigned y = 0; y < 64; y++)
+		for (unsigned x = 0; x < 64; x++) {
+			const unsigned tx = (unsigned)((x + 0.5f) / 64 * tw), ty = (unsigned)((y + 0.5f) / 64 * th);
+			const uint32_t e = 0xff800000 | (ty * 255 / (th - 1)) << 8 | (tx * 255 / (tw - 1));
+			const uint32_t v = px[y * 64 + x];
+			if (v == e)
+				ok++;
+			else if (shown++ < 4)
+				printf("  (%u,%u) = %08x want %08x\n", x, y, v, e);
+		}
+	printf("texture %ux%u %s: %u/4096 exact, GL error %#x\n", tw, th, fmt, ok, glGetError());
+	return ok != 4096;
+}
+
 int main(void)
 {
 	PFNEGLGETPLATFORMDISPLAYEXTPROC gpd = (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
@@ -67,6 +138,8 @@ int main(void)
 	}
 	printf("FBO status %#x\n", glCheckFramebufferStatus(GL_FRAMEBUFFER));
 	glViewport(0, 0, W, Hh);
+	if (getenv("G4PGL_TEX"))
+		return tex_test(getenv("G4PGL_TEX"));
 	glClearColor(0, 0, 0, 1);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -97,7 +170,11 @@ int main(void)
 		" gl_Position = ModelViewProjectionMatrix * vec4(position, 1.0); }\n";
 	const int gm = getenv("G4PGL_GLMARK") != NULL;
 	glAttachShader(p, shader(GL_VERTEX_SHADER, gm ? gm_vs : vss[vsel]));
-	glAttachShader(p, shader(GL_FRAGMENT_SHADER, gm ? "precision mediump float; varying vec4 Color; varying vec2 TextureCoord;\n"
+	/* G4PGL_FSU: a fragment uniform (1, 1, 1, 1) multiplied in (Zink: a UBO load in the fragment shader) */
+	const int fsu = getenv("G4PGL_FSU") != NULL;
+	glAttachShader(p, shader(GL_FRAGMENT_SHADER, fsu ? "precision mediump float; varying vec4 v; uniform vec4 fc;\n"
+							      "void main() { gl_FragColor = v * fc; }\n" :
+							 gm ? "precision mediump float; varying vec4 Color; varying vec2 TextureCoord;\n"
 							       "void main() { gl_FragColor = Color; }\n"
 							     : "precision mediump float; varying vec4 v;\n"
 							       "void main() { gl_FragColor = v; }\n"));
@@ -108,6 +185,8 @@ int main(void)
 	glLinkProgram(p);
 	glUseProgram(p);
 	glUniform1f(glGetUniformLocation(p, "a"), getenv("G4PGL_A") ? atof(getenv("G4PGL_A")) : 0.0f);
+	if (fsu)
+		glUniform4f(glGetUniformLocation(p, "fc"), 1, 1, 1, 1);
 	if (gm) {
 		static const float id[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 		static const float tc[6] = { 0 };
@@ -156,7 +235,12 @@ int main(void)
 		glFinish();
 		printf("drew %d triangles\n", n);
 	} else
-		glDrawArrays(GL_TRIANGLES, 0, 3);
+		if (getenv("G4PGL_BLEND")) {	/* alpha blending over the black clear: the colours at half strength */
+		glEnable(GL_BLEND);
+		glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+		glBlendColor(0, 0, 0, 0.5f);
+	}
+	glDrawArrays(GL_TRIANGLES, 0, 3);
 	if (getenv("G4PGL_FRAMES") && getenv("G4PGL_FLUSH"))
 		glFinish();	/* frames as glmark2: each one its own render (the swap) */
 	for (int f = 1; getenv("G4PGL_FRAMES") && f < atoi(getenv("G4PGL_FRAMES")); f++) {	/* more frames, as glmark2 */
