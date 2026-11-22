@@ -2829,3 +2829,28 @@ libg4p render passes gain per-vertex colours (`vcol`, the 9.13 forms: 8-dword ve
 `g4pr_set_verts()` to re-use a built pass. `tools/libg4p/g4pcube`: two scanout buffers imported and bound, one pass
 each; per frame the cube's 36 vertices are transformed on the CPU (no vertex-shader arithmetic yet), the GPU
 rasterises them with interpolated colours and depth into the back buffer, a page flip shows it. Not run yet (9.12).
+
+### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
+Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
+USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
+chunk → task block; background / end of tile: 3D +0x0b0 / +0x5f0 task blocks), cut at the end word (`8000`) or an
+end-flagged vertex write (`155e`): **37 distinct programs** (5 vertex, 12 fragment, 10 background, 10 end of tile;
+the output stays in `var/`, Apple-compiled code). `tools/g4pisa/census.py` splits them with the length rule and
+groups the instructions by first halfword and length: **42 classes**. Identified so far:
+
+| class | meaning | from |
+|---|---|---|
+| `004d` | wait (for a load / sample / iteration) | 8.61, 9.13 |
+| `8000` | end of program | 8.52 |
+| `0100 01pp 0000` | jump +pp bytes | 8.52, 8.99 |
+| `N11c 0900 8200` (N = 1, 2, 4) + `8000` | emit the pixel output registers (N = 32-bit registers) | 9.08 |
+| `141e`, `151e 01(2r) 00ii`, `155e c1(2r) 00ii` | vertex output write (r0 → 0; r → i; with end) | 8.99 |
+| `111e 01(2r) 00ii` | vertex output write, 16-bit form [M] | vertex `vs_attr` |
+| `0198 dd ss …` | move: immediate (`0101 …`) or shared / common register (`01ss 4100`) | 8.52, 9.08 |
+| `018a 01cc 0101 01a0 01ss 4140 0104 00b0` | f32 → f16 move into output half cc | 9.08 |
+| `0188 … 0128 0039` | pack (one-channel formats) [M] | 9.02 |
+| `0118 a100 0104 0004`, `1118 8100 0004` | iterate a varying (4 / 2 components) | 9.13, 9.14 |
+| `591a / 791a / 191a 4100 0100 01xx 0100 80x0` | texture sample (also the end-of-tile pixel fetch) | 9.14 |
+| `3199 03dd b:a op` | two-source ALU (int add/sub/and/or/xor, float add/sub/mul) | 8.55 |
+| `211c 6800` | start of the end-of-tile pixel fetch [M] | 9.02 |
+| `0199 …`, `019a …`, `419e …`, `418d …`, `519e …`, `119a …`, `519d …`, `1199 …`, `0189 …`, `219a …`, `019d …` | ALU forms with more sources / conversions / compare-select (the vertex-id colour selects of B-varying are `519e/119a … 61b9 0070`) | open |
