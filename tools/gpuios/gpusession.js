@@ -536,6 +536,11 @@ function gsampler(s) {
 	if (s.linear) { msg(d, 'setMinFilter:', 'void', ['uint64'], U(1)); msg(d, 'setMagFilter:', 'void', ['uint64'], U(1)); }
 	if (s.mip) msg(d, 'setMipFilter:', 'void', ['uint64'], U(s.mip));
 	if (s.repeat) { msg(d, 'setSAddressMode:', 'void', ['uint64'], U(2)); msg(d, 'setTAddressMode:', 'void', ['uint64'], U(2)); }
+	/* explicit per-axis address modes (MTLSamplerAddressMode) and separate filters */
+	if (s.sa !== undefined) msg(d, 'setSAddressMode:', 'void', ['uint64'], U(s.sa));
+	if (s.ta !== undefined) msg(d, 'setTAddressMode:', 'void', ['uint64'], U(s.ta));
+	if (s.minf !== undefined) msg(d, 'setMinFilter:', 'void', ['uint64'], U(s.minf));
+	if (s.magf !== undefined) msg(d, 'setMagFilter:', 'void', ['uint64'], U(s.magf));
 	return must(msg(dev, 'newSamplerStateWithDescriptor:', 'pointer', ['pointer'], d), 'sampler');
 }
 function blits(cb, list, named, out) {

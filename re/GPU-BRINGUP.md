@@ -3271,6 +3271,19 @@ source byte = 2 × half `0x16`); no frame: the first push takes an immediate sou
 0120 66d1`), then `86d0` / `a6d7` / `0101 ffcf feff` / `86d2` as in compute, the last pop `01c8 010b 0196 46d2`.
 The 9.45 probes used `21c8` and a 32-bit register: to be redone with these forms.
 
+### 9.46 Sampler words from iOS; format words not captured (2026-11-22) [C]/[M]
+Same iOS boot (`gfx-20261122-200626`, extractor `texcap.py` now finds each pass's VDM stream in the changed pages
+and falls back to the latest earlier stream, since identical streams are not re-sent):
+- **sampler word 1** = `0x02000000 | v-wrap << 12 | u-wrap << 9 | filters`: wrap codes repeat 0, mirror repeat 1,
+  clamp to edge 2, clamp to zero 4 (smp-mirror `0x02001200`, smp-clampzero `0x02004800`, smp-urepeat-vclamp
+  `0x02002000`, clamp both `0x2400`); filters `0x40` min linear, `0x10` mag linear (smp-minlin-magnear `…2440`, linear
+  `…2450`); mirror-clamp-to-edge is not supported on the A8 (Metal aborts).
+- texture **format words**: the texfmt-* passes (BGRA8, sRGB, RGB10A2, RG8, R16F, R32F, RGBA32F, B5G6R5) read back
+  RGBA8's state at one address in two captures, including `tex-nearest` with a linear-min sampler, so their state
+  pages were not the ones read [M]; to be found on Linux by variants (as 9.33) instead.
+- Also captured, not yet decoded: `fs-discard2` (discard), `vs-if` (vertex shader with an if / else chain and a
+  loop).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

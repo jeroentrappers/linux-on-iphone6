@@ -266,6 +266,11 @@ fragment float4 fs_tex_two_s2(VO in [[stage_in]], texture2d<float> a [[texture(0
                               sampler s0 [[sampler(0)]], sampler s1 [[sampler(1)]]) { return a.sample(s0, in.uv) + b.sample(s1, in.uv); }
 fragment float4 fs_tex_mul(VO in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) { return t.sample(s, in.uv) * float4(0.5, 0.25, 1, 1); }
 fragment float4 fs_tex_read(VO in [[stage_in]], texture2d<float> t [[texture(0)]]) { return t.read(uint2(in.pos.xy) / 4); }
+fragment float4 fs_discard2(VO in [[stage_in]]) { if (in.col.x < 0.3) discard_fragment(); return in.col; }
+vertex VO vs_if(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]]) {
+    VO o; o.pos = v[vid]; o.uv = 0; float4 c = float4(0, 0, 0, 1);
+    if (vid == 0) c.x = 1; else if (vid == 1) c.y = 1; else { for (uint k = 0; k < vid; k++) c.z += 0.4; }
+    o.col = c; return o; }
 fragment float4 fs_if(VO in [[stage_in]]) { float4 c = in.col; if (c.x < 0.25) c.x = 1.0; else c.y = 0.0; return c; }
 fragment float4 fs_loop(VO in [[stage_in]]) { float s = 0; for (int k = 0; k < int(in.pos.x) % 7; k++) s += 0.1; return float4(s, in.col.yzw); }
 fragment float4 fs_sel(VO in [[stage_in]]) { return in.col.x < 0.5 ? in.col : in.col.zyxw; }
@@ -382,6 +387,14 @@ def gfx_cases():
     A(('tex-two-s2', gspec([gpass(draws=[gdraw(fs='fs_tex_two_s2', verts=QUAD, count=6, textures=[tex(), tex('rgba8', 8, 8, idx=1)],
                                                 samplers=[{'idx': 0}, {'idx': 1, 'linear': 1}])])])))
     A(('tex-mul', gspec([gpass(draws=[gdraw(fs='fs_tex_mul', verts=QUAD, count=6, textures=[tex()])])])))
+    # texture format words, sampler bits, discard, vertex control flow (one iOS boot)
+    for fn in ('bgra8', 'rgba8srgb', 'bgra8srgb', 'rgb10a2', 'rg8', 'r16f', 'r32f', 'rgba32f', 'b5g6r5'):
+        A(('texfmt-' + fn, gspec([gpass(draws=[gdraw(fs='fs_tex', verts=QUAD, count=6, textures=[tex(fn)])])])))
+    for sn, sm in (('mirror', {'sa': 3, 'ta': 3}), ('clampzero', {'sa': 4, 'ta': 4}), ('urepeat-vclamp', {'sa': 2, 'ta': 0}),
+                   ('minlin-magnear', {'minf': 1, 'magf': 0}), ('mirrorclamp', {'sa': 1, 'ta': 1})):
+        A(('smp-' + sn, gspec([gpass(draws=[gdraw(fs='fs_tex2', verts=QUAD, count=6, textures=[tex()], sampler=sm)])])))
+    A(('fs-discard2', gspec([gpass(draws=[gdraw(fs='fs_discard2')])])))
+    A(('vs-if', gspec([gpass(draws=[gdraw(vs='vs_if', fs='fs_col')])])))
     A(('fs-if', gspec([gpass(draws=[gdraw(fs='fs_if')])])))
     A(('fs-loop', gspec([gpass(draws=[gdraw(fs='fs_loop')])])))
     A(('fs-sel', gspec([gpass(draws=[gdraw(fs='fs_sel')])])))

@@ -1,18 +1,47 @@
 #!/usr/bin/env python3
 # Output is Apple-made data: print to the terminal or write under var/ only.
 # texcap.py DIR CASE... - per texture case: fragment PDS pointers, the pointer-3 DMA table and what it DMAs, the USC
-import struct, sys
+import os, struct, sys
 G = '/home/jeroentrappers/Developer/iphone6-linux/linux-on-iphone6/tools'
 sys.path.insert(0, G + '/gpuios'); sys.path.insert(0, G + '/g4pisa')
 import gfxsnap, vdmdec, seg
 CODE = 0x300000000
 S = gfxsnap.Session(sys.argv[1])
+def find_stream(case, ctx=2):
+    """the VDM control stream of a case: a page that changed in this case's snapshot (context 2, the app's) starting
+    a VDM_STATE (0x44002f80) record; the firmware ring addresses differ between boots"""
+    p = os.path.join(S.d, case, 'pages.bin')
+    b = open(p, 'rb').read()
+    changed, o = set(), 0
+    while o < len(b):
+        cnt = struct.unpack_from('<I', b, o)[0]; o += 4
+        changed.update(struct.unpack_from('<%dI' % cnt, b, o)); o += 4 * cnt + 4096 * cnt
+    w = S.walk(case, ctx)
+    for vpn, (ppn, fl) in sorted(w.items()):
+        if ppn not in changed:
+            continue
+        pg = S.read(case, ctx, vpn << 12, 4096)
+        for off in range(0, 4096, 4):
+            if struct.unpack_from('<I', pg, off)[0] == 0x44002f80:
+                return (vpn << 12) + off
+    raise RuntimeError('no VDM stream found')
+
 for c in sys.argv[2:]:
     c = 'B-' + c
     print('=====', c)
     R = lambda va, n: struct.unpack('<%dI' % n, S.read(c, 2, va, 4 * n))
     try:
-        words = R(0x1002b8000, 128)
+        # the pass's VDM control stream: the last TA command's VDM_CTRL_STREAM_BASE (+0x0a0), not a fixed address
+        vdm = None
+        for back in reversed(S.order[:S.order.index(c) + 1]):	# identical streams are not re-sent: the latest one
+            try:
+                vdm = find_stream(back)
+                break
+            except (RuntimeError, FileNotFoundError):
+                continue
+        if vdm is None:
+            raise RuntimeError('no VDM stream found')
+        words = R(vdm, 128)
     except Exception as e:
         print('  no stream', e); continue
     for at, txt in vdmdec.decode(words):
