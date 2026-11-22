@@ -2859,6 +2859,29 @@ GPU firmware in `var/extra-rd/lib/firmware/apple/`). Patch 0199: VM_BIND into a 
   a display-side (ADP panel handling / panel) issue to follow up in the display notes [open]. Next check: simpledrm
   only (`/data/orchard/no-adp`) to tell the ADP driver from the panel.
 
+### 9.21 Mesa: a `g4p` winsys for the pvr Vulkan driver (local fork) (2026-11-22) [M]
+Mesa's `src/imagination` declines LLM-generated contributions (its README, Mesa's AGENTS.md). This work stays in a
+local fork (`../mesa`, branch `g4p`, never submitted upstream; commits carry `Generated-by: LLM` as Mesa asks).
+`src/imagination/vulkan/winsys/g4p/pvr_g4p.c`, selected for the DRM driver name `apple-g4p`:
+- buffers: separate NOMAP GEM objects placed with VM_BIND (whole buffer, once); display buffers created on the
+  display driver and imported (9.15);
+- heaps: PDS, USC and transfer-fragment heaps all with base `0x3_0000_0000` (Mesa takes PDS / USC addresses
+  relative to the heap base, the hardware relative to the code base) and allocations in the VM_BIND code window
+  (patch 0199); general (also region header) and visibility test in the user range;
+- device info: BVNC 4.40.2.51 (GX6250, the nearest 6XT entry) [M: the A8's own values]; runtime info computed as
+  the services winsys does;
+- render submit: the TA / 3D bodies of 9.03 with Mesa's stream values at the 9.16 offsets (VDM stream base, ZLS
+  control / bases, occlusion base, PBE REG_WORD0 / 1 per target, background words, background-object depth /
+  values, pixel output control, end-of-tile data), sizes from the dataset's width / height, the winsys's own
+  scratch buffers and TA PDS programs (static buffer, with Mesa's pixel-event code segment); synchronous, waits
+  and signals done on the CPU;
+- free lists and contexts are bookkeeping only (the kernel owns the PB); compute and transfer not yet.
+It builds for the host and cross-builds for the phone: Alpine aarch64 sysroot in `var/mesa-sysroot`
+(`apk.static`), cross file `../mesa-aarch64-musl.ini` (clang `--target=aarch64-alpine-linux-musl`, lld), the
+build-time tools (`mesa_clc`, `vtn_bindgen2`, `pco_clc`, `pdsc_precomp`) from the host build. `tools/vk/g4pvk`:
+a small Vulkan check (instance, device, memory). Not run yet. Open before any drawing: Mesa's USC programs are
+Rogue-encoded (pco), the A8 needs Apple's encoding (design §6).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
