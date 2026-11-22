@@ -4,6 +4,7 @@
  * logical device, a buffer with memory. Built against the phone's Alpine sysroot, run with
  *   VK_DRIVER_FILES=/tmp/vk/powervr_icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 LD_LIBRARY_PATH=/tmp/vk ./g4pvk
  */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -23,6 +24,67 @@
 #include "vif_vert.h"
 
 #define CHECK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { printf("%s -> %d\n", #x, _r); return 1; } } while (0)
+
+
+/* G4PVK_FMT: the TRI=4 texture in another format; texel (x, y) = (16x, 16y, 0x80, 0xff) / 255 */
+struct tfmt { const char *name; VkFormat vk; unsigned bpp, chans, srgb; };
+static const struct tfmt tfmts[] = {
+	{ "rgba8", VK_FORMAT_R8G8B8A8_UNORM, 4, 4, 0 }, { "bgra8", VK_FORMAT_B8G8R8A8_UNORM, 4, 4, 0 },
+	{ "rgba8srgb", VK_FORMAT_R8G8B8A8_SRGB, 4, 4, 1 }, { "bgra8srgb", VK_FORMAT_B8G8R8A8_SRGB, 4, 4, 1 },
+	{ "rgb10a2", VK_FORMAT_A2B10G10R10_UNORM_PACK32, 4, 4, 0 }, { "rg8", VK_FORMAT_R8G8_UNORM, 2, 2, 0 },
+	{ "r8", VK_FORMAT_R8_UNORM, 1, 1, 0 }, { "565", VK_FORMAT_R5G6B5_UNORM_PACK16, 2, 3, 0 },
+	{ "r16f", VK_FORMAT_R16_SFLOAT, 2, 1, 0 }, { "r32f", VK_FORMAT_R32_SFLOAT, 4, 1, 0 },
+	{ "rgba16f", VK_FORMAT_R16G16B16A16_SFLOAT, 8, 4, 0 }, { "rgba32f", VK_FORMAT_R32G32B32A32_SFLOAT, 16, 4, 0 },
+};
+static uint16_t f2h(float f)
+{
+	union { float f; uint32_t u; } v = { f };
+	const uint32_t e = (v.u >> 23) & 0xff, m = v.u & 0x7fffff;
+	if (!f)
+		return 0;
+	return (uint16_t)((v.u >> 16) & 0x8000) | (uint16_t)((e - 112) << 10) | (uint16_t)(m >> 13);
+}
+static float srgb2lin(float c) { return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f); }
+static void tfmt_texel(const struct tfmt *f, uint8_t *d, unsigned x, unsigned y, float exp[4])
+{
+	const unsigned R = 16 * x, G = 16 * y, B = 0x80;
+	const float r = R / 255.0f, g = G / 255.0f, b = B / 255.0f;
+	float e[4] = { r, g, b, 1 };
+	if (f->vk == VK_FORMAT_R8G8B8A8_UNORM || f->vk == VK_FORMAT_R8G8B8A8_SRGB) {
+		d[0] = R; d[1] = G; d[2] = B; d[3] = 255;
+	} else if (f->vk == VK_FORMAT_B8G8R8A8_UNORM || f->vk == VK_FORMAT_B8G8R8A8_SRGB) {
+		d[0] = B; d[1] = G; d[2] = R; d[3] = 255;
+	} else if (f->vk == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
+		const uint32_t v = (uint32_t)(r * 1023 + 0.5f) | (uint32_t)(g * 1023 + 0.5f) << 10 | (uint32_t)(b * 1023 + 0.5f) << 20 | 3u << 30;
+		memcpy(d, &v, 4);
+	} else if (f->vk == VK_FORMAT_R8G8_UNORM) {
+		d[0] = R; d[1] = G;
+	} else if (f->vk == VK_FORMAT_R8_UNORM) {
+		d[0] = R;
+	} else if (f->vk == VK_FORMAT_R5G6B5_UNORM_PACK16) {
+		const unsigned r5 = (unsigned)(r * 31 + 0.5f), g6 = (unsigned)(g * 63 + 0.5f), b5 = (unsigned)(b * 31 + 0.5f);
+		const uint16_t v = (uint16_t)(r5 << 11 | g6 << 5 | b5);
+		memcpy(d, &v, 2);
+		e[0] = r5 / 31.0f; e[1] = g6 / 63.0f; e[2] = b5 / 31.0f;
+	} else if (f->vk == VK_FORMAT_R16_SFLOAT) {
+		const uint16_t h = f2h(r);
+		memcpy(d, &h, 2);
+	} else if (f->vk == VK_FORMAT_R32_SFLOAT) {
+		memcpy(d, &r, 4);
+	} else if (f->vk == VK_FORMAT_R16G16B16A16_SFLOAT) {
+		const uint16_t h[4] = { f2h(r), f2h(g), f2h(b), f2h(1) };
+		memcpy(d, h, 8);
+	} else {
+		const float v[4] = { r, g, b, 1 };
+		memcpy(d, v, 16);
+	}
+	if (f->srgb)
+		for (int k = 0; k < 3; k++)
+			e[k] = srgb2lin(e[k]);
+	for (unsigned k = f->chans; k < 3; k++)
+		e[k] = 0;
+	memcpy(exp, e, sizeof(e));
+}
 
 int main(void)
 {
@@ -208,6 +270,11 @@ int main(void)
 		/* G4PVK_TRI=5: the same with an optimal-tiling texture uploaded from a staging buffer (rows padded to 24
 		 * texels: a strided copy), and read back with vkCmdCopyImageToBuffer */
 		const int upload = getenv("G4PVK_TRI")[0] == '5';
+		const struct tfmt *tf = &tfmts[0];
+		for (unsigned k = 0; getenv("G4PVK_FMT") && k < sizeof(tfmts) / sizeof(tfmts[0]); k++)
+			if (!strcmp(getenv("G4PVK_FMT"), tfmts[k].name))
+				tf = &tfmts[k];
+		static float texp[16][16][4];
 		VkBuffer stage = VK_NULL_HANDLE, rb = VK_NULL_HANDLE;
 		uint32_t *stm = NULL, *rbm = NULL;
 		static const float tverts[6][8] = { { -1, -1, 0, 1, 0, 0, 0, 0 }, { 1, -1, 0, 1, 1, 0, 0, 0 }, { -1, 1, 0, 1, 0, 1, 0, 0 },
@@ -224,7 +291,20 @@ int main(void)
 			{ -0.9f, -0.9f, 0.5f, 1, 0, 1, 0, 1 }, { 0.9f, -0.9f, 0.5f, 1, 0, 1, 0, 1 }, { 0, 0.9f, 0.5f, 1, 0, 1, 0, 1 },
 			{ -0.2f, -0.2f, 0.2f, 1, 1, 0, 0, 1 }, { 0.2f, -0.2f, 0.2f, 1, 1, 0, 0, 1 }, { 0, 0.2f, 0.2f, 1, 1, 0, 0, 1 },
 			{ -0.4f, -0.4f, 0.8f, 1, 0, 0, 1, 1 }, { 0.4f, -0.4f, 0.8f, 1, 0, 0, 1, 1 }, { 0, 0.4f, 0.8f, 1, 0, 0, 1, 1 } };
-		const float (*verts)[8] = depth ? dverts : texcol ? (const float (*)[8])cverts : textured ? tverts : tri;
+		/* G4PVK_WRAP=repeat|mirror|clamp|border (TRI=4): uv scaled to [-0.5, 1.5], both axes in that mode */
+		const char *wrap = getenv("G4PVK_WRAP");
+		static float wverts[6][8];
+		for (unsigned i = 0; i < 6; i++) {
+			memcpy(wverts[i], tverts[i], sizeof(wverts[i]));
+			wverts[i][4] = 2 * tverts[i][4] - 0.5f;
+			wverts[i][5] = 2 * tverts[i][5] - 0.5f;
+		}
+		const VkSamplerAddressMode wmode = !wrap ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE :
+			!strcmp(wrap, "repeat") ? VK_SAMPLER_ADDRESS_MODE_REPEAT :
+			!strcmp(wrap, "mirror") ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT :
+			!strcmp(wrap, "border") ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		const float (*verts)[8] = depth ? dverts : texcol ? (const float (*)[8])cverts : wrap ? (const float (*)[8])wverts :
+					 textured ? tverts : tri;
 		const size_t vsize = depth ? sizeof(dverts) : textured ? sizeof(tverts) : sizeof(tri);
 		VkBufferCreateInfo vbi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = vsize,
 					   .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT };
@@ -283,7 +363,7 @@ int main(void)
 		VkImage timg = VK_NULL_HANDLE;
 		if (textured) {
 			VkImageCreateInfo ti = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
-						 .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { 16, 16, 1 }, .mipLevels = 1,
+						 .format = upload ? VK_FORMAT_R8G8B8A8_UNORM : tf->vk, .extent = { 16, 16, 1 }, .mipLevels = 1,
 						 .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
 						 .tiling = upload ? VK_IMAGE_TILING_OPTIMAL : VK_IMAGE_TILING_LINEAR,
 						 .usage = VK_IMAGE_USAGE_SAMPLED_BIT | (upload ? VK_IMAGE_USAGE_TRANSFER_DST_BIT |
@@ -304,8 +384,8 @@ int main(void)
 				CHECK(vkMapMemory(dev, tmem, 0, VK_WHOLE_SIZE, 0, (void **)&tm));
 				for (unsigned y = 0; y < 16; y++)
 					for (unsigned x = 0; x < 16; x++)
-						((uint32_t *)(tm + tl.offset + y * tl.rowPitch))[x] = 0xff800000 | (16 * y) << 8 | 16 * x;
-				printf("texture: row pitch %llu\n", (unsigned long long)tl.rowPitch);
+						tfmt_texel(tf, tm + tl.offset + y * tl.rowPitch + x * tf->bpp, x, y, texp[y][x]);
+				printf("texture %s: row pitch %llu\n", tf->name, (unsigned long long)tl.rowPitch);
 			} else {
 				VkBufferCreateInfo sbi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 24 * 16 * 4,
 							   .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT };
@@ -334,8 +414,8 @@ int main(void)
 			VkImageView tview;
 			CHECK(vkCreateImageView(dev, &tvi, NULL, &tview));
 			VkSamplerCreateInfo sci = { .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_NEAREST,
-						    .minFilter = VK_FILTER_NEAREST, .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-						    .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+						    .minFilter = VK_FILTER_NEAREST, .addressModeU = wmode, .addressModeV = wmode,
+						    .borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK,
 						    .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .maxLod = 0 };
 			VkSampler smp;
 			CHECK(vkCreateSampler(dev, &sci, NULL, &smp));
@@ -430,12 +510,34 @@ int main(void)
 			unsigned ok = 0, shown = 0;
 			for (unsigned y = 0; y < 64; y++)
 				for (unsigned x = 0; x < 64; x++) {
-					const uint32_t v = px[y * lay.rowPitch / 4 + x],
-						       e = 0xff800000 | (texcol ? 8 : 16) * (y / 4) << 8 | 16 * (x / 4);
+					const uint32_t v = px[y * lay.rowPitch / 4 + x];
+					uint32_t e = 0xff800000 | (texcol ? 8 : 16) * (y / 4) << 8 | 16 * (x / 4);
+					int tol = texcol ? 1 : 0;
+					if (wrap) {	/* texel coordinate (x + 0.5) / 2 - 8 per axis, wrapped */
+						int c[2] = { (int)floorf((x + 0.5f) / 2 - 8), (int)floorf((y + 0.5f) / 2 - 8) }, out = 0;
+						for (int k = 0; k < 2; k++) {
+							if (wmode == VK_SAMPLER_ADDRESS_MODE_REPEAT)
+								c[k] = (c[k] % 16 + 16) % 16;
+							else if (wmode == VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT) {
+								const int m = (c[k] % 32 + 32) % 32;
+								c[k] = m < 16 ? m : 31 - m;
+							} else if (c[k] < 0 || c[k] > 15) {
+								out |= wmode == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+								c[k] = c[k] < 0 ? 0 : 15;
+							}
+						}
+						e = out ? 0 : 0xff800000 | (16 * c[1]) << 8 | 16 * c[0];
+					} else if (!upload && !texcol && tf != &tfmts[0]) {
+						const float *t = texp[y / 4][x / 4];
+						e = 0;
+						for (int k = 0; k < 4; k++)
+							e |= (uint32_t)(t[k] * 255 + 0.5f) << (8 * k);
+						tol = 2;
+					}
 					int good = 1;
 					for (int b = 0; b < 32; b += 8) {
 						const int dd = (int)((v >> b) & 0xff) - (int)((e >> b) & 0xff);
-						good &= texcol ? dd >= -1 && dd <= 1 : dd == 0;
+						good &= dd >= -tol && dd <= tol;
 					}
 					ok += good;
 					if (v != e && shown++ < 4)

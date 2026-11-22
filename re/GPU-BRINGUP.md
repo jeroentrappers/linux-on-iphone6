@@ -3326,6 +3326,20 @@ value (open since 9.41): `(a ^ b)` against zero. `G4PVK_TRI=V` (colours from `if
 … else for (k < vid) b += 0.45`): corners `ff0b0ee5` / `ff0bed06` / `ffd40e06` (R, G, 0.9 × B as interpolated);
 all other tests unchanged.
 
+### 9.51 Texture formats and sampler modes (2026-11-22) [C]
+The format words were in the earlier `gfx-20261122` session all along: the end-of-tile PBE page of each
+`clearfmt-*` pass (3D +0x600 → T0 → page; the image state uses the same words, 9.10). Word 0 (twiddled `…1`,
+linear `…4`): RGBA8 `0x60000a61` (RGBA8 uint the same), BGRA8 `0x60008861`, sRGB `| 8` **and page word 3 bit 27
+(= address word bit 59)**, RGB10A2 `0x70000a61`, RG8 `0x38000d81`, R8 `0x00002d81`, B5G6R5 `0x28008881`, R16F
+`0x58002d81`, R32F `0x90002d81`, R32U `0xc0002d81`, RGBA16F `0xe0000a61`, RGBA32F `0xe8000a61` with word 1 `| 1`.
+Bits 31:27 = the storage format, 15:4 = the channel map (`0x0a6` RGBA, `0x886` BGRA / BGR, `0xd8` RG, `0x2d8` R).
+(The 3D PBE slot word only carries the channel order and count: RGBA8 = RGBA16F = `0x68800000`.)
+Mesa: `G4PVK_TRI=4 G4PVK_FMT=<fmt>` (a CPU-written linear 16 × 16 texture per format, expected values decoded on the
+CPU): **all 12 formats exact** (8-bit tolerance 2; sRGB needed bit 59, bit 3 alone samples raw). Samplers (9.46
+bits): `G4PVK_WRAP=repeat|mirror|clamp` with uv in [-0.5, 1.5]: **4096/4096 each**. Clamp to border (wrap code
+4, iOS "clamp to zero") **takes an MMU fault in the app's context and the job is lost** (the GPU recovers): it
+reads a border-colour table whose address we never set; mapped to clamp to edge until that state is found.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
