@@ -1706,3 +1706,36 @@ seeded by the kernel) is still 0; whether the A8 USC needs it for stores/fences 
   C7 USC program (and iOS's block-4 instruction) decode as we think — needs instruction boundaries of Apple's USC
   encoding, i.e. R2 on the 470-kernel corpus (8.45) — and the per-dispatch shared-register data iOS DMAs from PDS
   `0x14040` (not captured: not in the code-heap chunks).
+
+### 8.48 The tail kernels identified; the store executes, MCU writes never land (2026-11-22) [C]/[M]
+Offline:
+- **Apple's compiler names the tail kernels.** `AGXCompilerCore` (iOS 12 dyld cache) embeds the LLVM IR of its driver
+  builtins: `@agc.flush.fw_interrupt` = `llvm.agx1.nop.dbg(2)` (one instruction: block 4's USC program at `0xe80`,
+  8.45) and `@agc.fence` = a pointer from the `buffer_bindings` shared memory, `idf(ptr)`, `memfence(ptr)` (one
+  variant also `flushimg()`, another a texture sample): block 3, whose 12 DMA'd dwords are that pointer and the
+  image/sampler words.
+- **Prior work: OrchardLinux/gpu** (GPL-2.0-or-later, read only; https://github.com/OrchardLinux/gpu). Its A10
+  notes (`a10/ISA.md`) give Apple's USC length rule (bit 8 of each halfword = another word follows), the
+  program frame, moves, stores, ALU; its A8 (J96, iPad mini 4, blocked at M1) capture notes show the same A8
+  binding layout as ours: common store dwords 0/1 = buffer VA, dword 2 = `0x00010001` (thread count, checked by
+  the prologue `1181 8189`), loaded by a `{src0, src1, 0x10000002, 0x90004001}` DOUTD record. On the A10 a native
+  store became visible only after the firmware's FinalizeCompute flush `0x1720 = 0x13`. The length rule splits
+  the C7 program exactly: prologue; `r1 = u(0x85)`; `r2 = 0x1234`; `r0 = u(0x81)`; skip-if-none-active; store
+  `2510 0504 8100 4020`; epilogue; jump to the end word.
+- **A8 firmware flush:** `0x10021924(dm, …)` writes `MCU_FENCE` (8.46) and `0x1720 = 0x13` (DM 2; `| 0x20` with a
+  fence address), then polls `0x1728` bit 0; the compute finish handler `0x1001b31c` calls it (via `0x10021468`,
+  `dm = 2`) and then flushes the SLC (`0x3818 = 8`, poll `0x3820`). The skip flag `[[A1GbP+100]+372]` bit 0
+  (`0x60000008+372`) reads 0 on Linux, so the flush runs for our jobs.
+
+Linux (same boot as 8.46, module reloads only):
+- `ios-b3-ptr*`: block 3 with a valid fence pointer (scratch page or the output buffer) completes alone, hangs
+  with the CDM fence; no store.
+- **Binding layout on our C7 program:** shared registers = iOS's binding only in dwords 0–2 → **fault at VA 0**
+  (`REQ 0x50e…`); VA in dwords 14/15 → completes, no fault (as 8.42); `0x10001` in dword 14 → fault at exactly
+  `0x10000`, `REQ 0x52e0000010000` = RNW 1 (read), tag 0xE (MCU). So this program takes its buffer from dwords
+  14/15 (not 0/1 as on the A10 numbering: its uniform base differs in our setup [G]), and **the store executes**:
+  it issues an MCU line fill at the target address.
+- So both MCU writes we can observe — the shader's store data and the firmware's fence write to `MCU_FENCE`
+  (8.46, page stays 0 while `MCU_FENCE = 0x203_0000_3c00`) — never reach our memory, with no BIF fault in either
+  bank, while MCU reads work. Next: compare the BIF/MCU/SLC write-path registers (`BIF_CAT_BASE_INDEX`, `BIF_CTRL`,
+  SLC/MCU control) between the iOS register diff (`var/gpu-diff/`) and our boot — not more job variants.

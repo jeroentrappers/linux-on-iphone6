@@ -20,7 +20,8 @@ MAGIC = 0x4a503447
 T = {'heap': 1, 'stream': 2, 'cmd': 3, 'reg': 4}
 TN = {v: k for k, v in T.items()}
 PDS_VA = 0x300000000
-HEAP_MEM = 0x10000	# c8mem layout: cmd 0x0, misc 0x1000, stream 0x2000, cdm 0x3000, heap window 0x10000
+HEAP_MEM = 0x10000	# c8mem layout: cmd 0x0, misc 0x1000, stream 0x2000, cdm 0x3000, heap window 0x10000 (<= 128 KiB)
+IMAGE_MEM = 0x40000	# since patch 0175: firmware image 0x40000, list A 0x80000, list B 0xc0000
 STAMP = 0x5a5a0001
 here = os.path.dirname(os.path.abspath(__file__)); repo = os.path.dirname(os.path.dirname(here))
 DEF_USC = os.path.join(repo, 'var', 'agxfw', 'usc-store-c7.bin')
@@ -74,7 +75,7 @@ def from_spec(spec, base):
 
 # ---------- C7 as a C8 job (g4p_c7_stream, c7_mode 2) ----------
 def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, k1_hi=0x10, set25d=None,
-       mcu_fence=False, timeout_ms=1000, k8=1 << 27, k1_kernel1=0x500 | 2 << 2, tail=None):
+       mcu_fence=False, timeout_ms=1000, k8=1 << 27, k1_kernel1=0x500 | 2 << 2, tail=None, sh=None):
     """heap: K0 loader 0x300/0x380, K1 kick 0x400/0x500, USC 0x600, table word pair; stream: K0, K1, terminate.
     table = the PDS-page offset loaded into every shared-register pair; 8.42: the shader uses sh14/sh15 as the
     buffer address itself, so this is where the store should land (C7 c7_mode 2 puts {0x800, 3} there)."""
@@ -82,7 +83,7 @@ def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, 
     k0c = [0xf0100001 + i * 0x10101 for i in range(8)] + [0xd3000000]
     k0d = [0] * 24
     for i in range(8):
-        k0d[2 * i], k0d[2 * i + 1] = table, 0x3	# sh14/15 (and every pair) = the buffer address
+        k0d[2 * i], k0d[2 * i + 1] = (sh[2 * i], sh[2 * i + 1]) if sh else (table, 0x3)
         k0d[16 + i] = 0x10000000 | (2 * i) << 13 | 2 | (0x80000000 if i == 7 else 0)
     j.heap(0x300, u32s(k0c)).heap(0x380, u32s(k0d))
     j.heap(0x400, u32s([0xf0024001, 0xf4000002, 0xd3000000]))
@@ -107,7 +108,7 @@ def c7(usc, table=0x900, k1_target_all=False, k0_kernel0=None, k1_kernel0=None, 
 # whose PDS program is "c2c00002; halt; doutc; halt" (0x40, data 0x50). Offsets as iOS's (they don't collide with C7).
 IOS_K8 = 0x40000000
 
-def ios_tail(heap, flush=True, fence=True, k8=IOS_K8, fence_k1=0x54, block3=False, dma_src=0x300003000):
+def ios_tail(heap, flush=True, fence=True, k8=IOS_K8, fence_k1=0x54, block3=False, dma_src=0x300003000, dma_words=None):
     """heap = iOS code heap bytes (PDS offset 0 = heap offset 0); returns a tail(j) for c7().
     block3: iOS's first tail kernel too (8.45): PDS 0x1880 = doutd 12 dwords -> common store, doutu USC 0x1300
     (1234 bytes); its DMA source is a GPU-only iOS buffer at 0x1_0000_0000, replaced by dma_src (a zero page)."""
@@ -117,7 +118,7 @@ def ios_tail(heap, flush=True, fence=True, k8=IOS_K8, fence_k1=0x54, block3=Fals
             d = bytearray(heap[0x1900:0x1920])
             d[0:8] = struct.pack('<Q', dma_src)
             j.heap(0x1300, heap[0x1300:0x17d2]).heap(0x1880, heap[0x1880:0x1890]).heap(0x1900, bytes(d))
-            j.heap(dma_src - PDS_VA, bytes(0x40))
+            j.heap(dma_src - PDS_VA, u32s(dma_words) + bytes(0x40 - 4 * len(dma_words)) if dma_words else bytes(0x40))
             w += [0x40008, 0x1900 | 0xa, 0x1880, 0, 0, 0, k8]
         if flush:
             j.heap(0xe80, heap[0xe80:0xec0]).heap(0xf40, heap[0xf40:0xf50]).heap(0xfc0, heap[0xfc0:0xfd0])
@@ -130,7 +131,31 @@ def ios_tail(heap, flush=True, fence=True, k8=IOS_K8, fence_k1=0x54, block3=Fals
 
 def plan_ios(usc, heap):
     P = []
+    # 8.48: iOS's binding (OrchardLinux a8/M2-IOS-CAPTURE.md, a10/ISA.md): common store dwords 0/1 = buffer VA,
+    # dword 2 = 0x00010001 (thread count, low half, checked by the prologue 1181 8189)
+    bind = [0x900, 0x3, 0x10001, 0] + [0] * 12
+    P.append(('bind', c7(usc, sh=bind), 'exact iOS binding {VA, 0x10001}, rest of the common store 0'))
+    P.append(('bind-ioswords', c7(usc, sh=bind, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500),
+              'exact binding + iOS KERNEL0/1/8 for the kick'))
+    P.append(('bind-tail3', c7(usc, sh=bind, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500,
+                                tail=ios_tail(heap, block3=True, fence=False, dma_words=[0x3800, 0x3])),
+              'exact binding + iOS words + tail blocks 3, 4 (no CDM fence)'))
+    P.append(('bind-p2', c7(usc, sh=[0x2000, 0x3, 0x10001, 0] + [0] * 12), 'exact binding, buffer at 0x300002000'))
+    # 8.42: the address came from dwords 14/15 in our setup; 8.48: with only dwords 0-2 set, a fault at VA 0
+    P.append(('bind14', c7(usc, sh=[0x900, 0x3, 0x10001, 0] + [0] * 10 + [0x900, 0x3]), 'binding at 0-2 and the VA at 14/15'))
+    P.append(('bind14-only', c7(usc, sh=[0, 0, 0x10001, 0] + [0] * 10 + [0x900, 0x3]), 'VA only at 14/15, count at dword 2'))
+    P.append(('bind14-p2', c7(usc, sh=[0, 0, 0x10001, 0] + [0] * 10 + [0x2000, 0x3]), 'as bind14-only, buffer at 0x300002000'))
+    P.append(('bind-all-cnt', c7(usc, sh=[0x900, 0x3, 0x10001, 0] * 4), 'binding repeated in every 4-dword group'))
     P.append(('ios-tail3', c7(usc, tail=ios_tail(heap, block3=True)), 'C7 + iOS\'s whole per-dispatch tail (blocks 3, 4, 5; block 3 DMA from a zero page)'))
+    # 8.48: block 3 = @agc.fence: idf + memfence on the pointer in the first two shared registers (DMA'd words 0/1)
+    P.append(('ios-tail3-ptr', c7(usc, tail=ios_tail(heap, block3=True, dma_words=[0x3800, 0x3])),
+              'block 3 fence pointer = scratch 0x300003800'))
+    P.append(('ios-tail3-ptrout', c7(usc, tail=ios_tail(heap, block3=True, dma_words=[0x900, 0x3])),
+              'block 3 fence pointer = the output buffer 0x300000900'))
+    P.append(('ios-b3-ptr', c7(usc, tail=ios_tail(heap, block3=True, flush=False, fence=False, dma_words=[0x3800, 0x3])),
+              'block 3 only (no fw-interrupt nop, no CDM fence), pointer = scratch'))
+    P.append(('ios-b3-ptrout', c7(usc, tail=ios_tail(heap, block3=True, flush=False, fence=False, dma_words=[0x900, 0x3])),
+              'block 3 only, pointer = the output buffer'))
     P.append(('ios-tail3-words', c7(usc, k8=IOS_K8, k1_kernel0=0x2106, k1_kernel1=0x500, tail=ios_tail(heap, block3=True)),
               'ios-tail3 with iOS\'s dispatch words (KERNEL8 0x40000000, kick KERNEL0 0x2106, sd_type none)'))
     P.append(('ios-tail', c7(usc, tail=ios_tail(heap)), 'C7 + iOS flush USC kernel + iOS fence kernel'))
@@ -164,7 +189,9 @@ def show(mem, job=None):
     q = lambda o: struct.unpack_from('<Q', mem, o)[0]
     print('stamps   misc+0 0x%08x misc+4 0x%08x (%s)' % (u(0x1000), u(0x1004), 'done' if u(0x1000) == STAMP else 'NOT done'))
     print('cmd ts   +0x280 %016x +0x288 %016x +0x28c %08x' % (q(0x280), q(0x288), u(0x28c)))
-    heap = mem[HEAP_MEM:]
+    heap = mem[HEAP_MEM:IMAGE_MEM] if len(mem) > IMAGE_MEM else mem[HEAP_MEM:]
+    while len(heap) > 0x1000 and not any(heap[-0x1000:]):
+        heap = heap[:-0x1000]	# trailing pages beyond heap_pages read back as zero
     print('heap     %d KiB; word at 0x300000800 = 0x%08x' % (len(heap) // 1024, u(HEAP_MEM + 0x800)))
     exp = bytearray(len(heap))
     # the default page content (g4p_boot_pds_page): halt at +0x300, fence terminate at +0x100
@@ -179,7 +206,7 @@ def show(mem, job=None):
     for o in diffs[:64]:
         print('  0x3%08x  0x%08x (was 0x%08x)' % (o, struct.unpack_from('<I', heap, o)[0], struct.unpack_from('<I', exp, o)[0]))
     for v in (0x1234,):
-        hits = [o for o in range(0, len(mem), 4) if u(o) == v]
+        hits = [o for o in range(0, min(len(mem), IMAGE_MEM), 4) if u(o) == v]
         print('0x%x at c8mem offsets: %s' % (v, ' '.join('0x%x' % h for h in hits[:16]) or 'none'))
 
 def main():
