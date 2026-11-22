@@ -37,6 +37,7 @@ void g4pasm_vertex(struct g4p_prog *p);
 void g4pasm_vertex_n(struct g4p_prog *p, unsigned n);
 /* 9.13: pixel output = the interpolated four-component varying */
 void g4pasm_pixel_varying4(struct g4p_prog *p);
+void g4pasm_pixel_tex2d(struct g4p_prog *p);
 void g4pasm_pixel_const(struct g4p_prog *p, const float rgba[4]);
 void g4pasm_eot_store(struct g4p_prog *p);
 

@@ -3088,6 +3088,29 @@ all correct**, three repeated runs at 100000.
 Not yet: byte-unaligned copies (they still take the transfer queue path), image transfers and clears outside
 render passes, queries.
 
+### 9.32 Textured pass on Linux; the sample instruction's fields (2026-11-22) [C]
+libg4p render passes take a texture (`g4pr_pass.tex`, 9.14 recipe: twiddled RGBA8 texels in their own buffer, the
+image state = PBE words, sampler `0x02002400`, both DMA'd by the fragment PDS from PDS pointer 3 into shared
+registers 0–3 / 4–7, a two-component iterator, `1118 8100 0004` + wait, `591a 4100 0100 0188 0100 8000` + wait,
+emit). `tools/libg4p/g4ptex`: a 64 × 64 quad with a 16 × 16 gradient texture, nearest: **4096/4096 pixels exact**
+(v grows upwards: clip y = −1 is the bottom row). Fields, from variants on the GPU and the corpus:
+- **W4 = coordinate register** `0x0100 | 2r`: iterating into r2 (`1118 8104`) and W4 `0x0104` is exact; the
+  iterate's destination word is `0x8100 | 2r`.
+- **W2 = destination** (corpus: the end-of-tile fetches `191a 41xx 03(2r) 0188 …` write r0/r4/r8/r12): outputs
+  `0x0100 | 2i` with `591a`; temporaries `0x0300 | 2r` need another W0 form (`191a`; with `591a` they write
+  nothing usable) [M].
+- **W3 = sample mode / dimension, not the state location** (corpus: `0188` 2D, `01a8` + W5 `8010` explicit LOD,
+  `01c8` 3D, `0998` cube); W3 `0x0180` / `0x0190` give black, `0x0108` hangs, bit 0 is ignored. W5 `0x8001` and
+  W2 low bits other than the register change nothing.
+- **Where the state is read from is still open.** Image state at shared 4 with the sampler at 0, or both at 8/12
+  (with SIZEINFO2 usc_sharedsize 2), hang the 3D job (status 2) for every W1 (`41xx`) / W3 change tried so far.
+- **Method:** the output and shared registers persist across passes (as the USC registers, 9.28), so early sweep
+  "hits" were stale outputs; sweeps now run a poison pass first (constant magenta outputs, zero state DMA'd into
+  shared 0–15). The poisoned sweep (W3 with state at 0, then W1 / W3 with state at 8, each with 256 values and many
+  3D hangs) ended with the phone gone from USB: the SoC or the kernel died during one of the hang recoveries.
+  **Hang-heavy sweeps need a DFU restart budget**; next session: one hang-free sweep at a time, or recovery
+  hardened first.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

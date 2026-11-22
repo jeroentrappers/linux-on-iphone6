@@ -21,8 +21,22 @@ struct g4pr_pass {
 	/* 9.15: render into an external linear buffer (a bound PRIME import: a scanout buffer) instead */
 	uint64_t ext_va;
 	uint32_t pitch;			/* bytes, multiple of 64 */
+	/*
+	 * 9.32: a texture sampled by the fragment program (instead of colour / vcol): tex_w x tex_h RGBA8 texels
+	 * (row-major, R in the low byte), uploaded twiddled; uvs per vertex; tex_sampler: the sampler word
+	 * (0 = nearest + clamp, 0x02002400). fs_prog / tex_state: experiment overrides (fragment program, the
+	 * 8 state words DMA'd into the shared registers)
+	 */
+	const uint32_t *tex;
+	unsigned tex_w, tex_h;
+	const float (*uvs)[2];
+	uint32_t tex_sampler;
+	const struct g4p_prog *fs_prog;
+	const uint32_t *tex_state;
+	unsigned tex_img_at, tex_smp_at;	/* shared registers the image / sampler state are DMA'd to (0, 4) */
+	uint32_t tex_sizeinfo2;		/* PPP fragment PDS SIZEINFO2 (0x00800000) */
 	/* filled by g4pr_build */
-	struct g4p_buf code, data, scratch, rt, zbuf;
+	struct g4p_buf code, data, scratch, rt, zbuf, texbuf;
 	uint32_t ta[0x580 / 4], td[0x8c0 / 4];
 };
 

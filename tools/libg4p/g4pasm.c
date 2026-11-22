@@ -207,3 +207,10 @@ void g4pasm_eot_store(struct g4p_prog *p)
 {
 	EMIT(p, 0x211c, 0x0900, 0x8200, 0x8000);
 }
+
+/* 9.14: iterate (u, v), sample the texture of shared registers 0..7 into the output registers, emit */
+void g4pasm_pixel_tex2d(struct g4p_prog *p)
+{
+	EMIT(p, 0x1118, 0x8100, 0x0004, 0x004d, 0x591a, 0x4100, 0x0100, 0x0188, 0x0100, 0x8000, 0x004d,
+	     0x211c, 0x0900, 0x8200, 0x8000);
+}

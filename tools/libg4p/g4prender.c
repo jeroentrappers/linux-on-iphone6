@@ -16,7 +16,8 @@ enum {
 	C_TAT = 0xc00, C_TAE = 0xc80, C_PBK = 0xd00, C_HLT = 0xd80, C_VSD2 = 0xe00, C_SIZE = 0x1000,
 };
 /* data BO: vertices, cover vertices, stream, PPP chunks, PBE page */
-enum { D_VB2 = 0x0100, D_VDM = 0x1000, D_PPP = 0x1400, D_PBE = 0x2000, D_VB = 0x3000, D_SIZE = 0x4000 };
+enum { D_VB2 = 0x0100, D_VDM = 0x1000, D_PPP = 0x1400, D_PBE = 0x2000, D_TEXST = 0x2800, D_VB = 0x3000,
+       D_SIZE = 0x8000 };
 /* scratch BO (9.00: zero buffers): tile/region buffer, TA +0x038, +0x050.., 3D +0x068, +0x070, stream-out */
 enum { S_TB = 0x000000, S_38 = 0x200000, S_50 = 0x208000, S_68 = 0x210000, S_70 = 0x220000, S_SO = 0x230000,
        S_SIZE = 0x231000 };
@@ -48,9 +49,15 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 	int r;
 
 	int var = p->vcol != NULL;
+	int tex = p->tex != NULL;
+	unsigned side = 1;
 
-	if (p->nverts > G4PR_MAX_VERTS)
+	if (p->nverts > G4PR_MAX_VERTS || (tex && (var || !p->uvs)))
 		return -EINVAL;
+	while (tex && (side < p->tex_w || side < p->tex_h))
+		side <<= 1;
+	if (tex && (r = g4p_buf_new(d, side * side * 4 > 4096 ? side * side * 4 : 4096, &p->texbuf)))
+		return r;
 	memset(&p->code, 0, sizeof(p->code) * 5);
 	if (p->depth && (r = g4p_buf_new(d, (w * h * 4 + 4095) & ~4095u, &p->zbuf)))
 		return r;
@@ -69,8 +76,18 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 		memset(p->rt.cpu, 0x5a, p->rt.size);
 #define OFF(x) ((uint32_t)(cva + (x) - CODE_BASE))
 	/* USC programs (8.99, 9.08) */
-	g.n = 0; if (var) g4pasm_vertex_n(&g, 8); else g4pasm_vertex(&g); hws(c, C_VS, &g);
-	g.n = 0; if (var) g4pasm_pixel_varying4(&g); else g4pasm_pixel_const(&g, p->colour); hws(c, C_FS, &g);
+	g.n = 0; if (var) g4pasm_vertex_n(&g, 8); else if (tex) g4pasm_vertex_n(&g, 6); else g4pasm_vertex(&g);
+	hws(c, C_VS, &g);
+	g.n = 0;
+	if (p->fs_prog)
+		g = *p->fs_prog;
+	else if (var)
+		g4pasm_pixel_varying4(&g);
+	else if (tex)
+		g4pasm_pixel_tex2d(&g);
+	else
+		g4pasm_pixel_const(&g, p->colour);
+	hws(c, C_FS, &g);
 	g.n = 0; g4pasm_pixel_const(&g, p->clear); hws(c, C_BG, &g);
 	g.n = 0; g4pasm_eot_store(&g); hws(c, C_EOT, &g);
 	{	/* T40's one-instruction program, the TA's empty one: jump to the end at +0x40 */
@@ -86,7 +103,8 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 	{
 		uint64_t vb = dva + D_VB, vb2 = dva + D_VB2, pbe = dva + D_PBE, so = sva + S_SO;
 		uint32_t vsc[] = { 0xe0180002, 0xfc000102, 0xd3000000 };
-		uint32_t vsd[] = { (uint32_t)vb, vb >> 32, OFF(C_VS), 0x10, var ? 0x80000008 : 0x80000004, 0, var ? 0x20 : 0x10, 0 };
+		const int wide = var || tex;	/* 8 dwords per vertex, stride 32 */
+		uint32_t vsd[] = { (uint32_t)vb, vb >> 32, OFF(C_VS), 0x10, wide ? 0x80000008 : 0x80000004, 0, wide ? 0x20 : 0x10, 0 };
 		uint32_t vsd2[] = { (uint32_t)vb2, vb2 >> 32, OFF(C_VS), 0x10, 0x80000004, 0, 0x10, 0 };
 		uint32_t dout1[] = { 0xf4020000, 0xd3000000 }, halt = 0xd3000000;
 		uint32_t eoc[] = { 0xf0060000, 0xf0080100, 0xf40a0200, 0xd3000000 };
@@ -108,7 +126,11 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 		const float cover[3][4] = { { -1, -1, 0, 1 }, { 3, -1, 0, 1 }, { -1, 3, 0, 1 } };
 
 		words(c, C_VSC, vsc, 3); words(c, C_VSD, vsd, 8); words(c, C_VSD2, vsd2, 8);
-		if (var) {	/* 9.13: varying PDS program, no texture code */
+		if (tex) {	/* 9.14: two-component iterator; texture / sampler state DMA (PDS pointer 3) */
+			uint32_t vrc[] = { 3, 0, 0x03050202, 0x80400000, 0xf0000004, 0xf4000104 };
+			uint32_t fsc[] = { 0xf0040000, 0xf4060100, 0xd3000000 };
+			task(c, C_FSD, OFF(C_FS), 0x80); words(c, C_FSC, fsc, 3); words(c, C_VRC, vrc, 6);
+		} else if (var) {	/* 9.13: varying PDS program, no texture code */
 			uint32_t vrc[] = { 3, 0, 0x030d0202, 0x80400000, 0xf0000004, 0xf4000104 };
 			task(c, C_FSD, OFF(C_FS), 0x100); words(c, C_FSC, &halt, 1); words(c, C_VRC, vrc, 6);
 		} else {
@@ -122,6 +144,26 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 		pbk[16] = 0xc0; words(c, C_PBK, pbk, 17);
 		hlt[16] = 0xd3000000; words(c, C_HLT, hlt, 17);
 		words(dt, D_PBE, pbew, 22);
+		if (tex) {	/* texels twiddled (Morton, y in the low bit); image state = the PBE words (9.14) */
+			uint64_t tva = p->texbuf.va, a64 = (tva >> 2) << 16 | 1, st = dva + D_TEXST;
+			uint32_t *tx32 = p->texbuf.cpu;
+			for (unsigned y = 0; y < p->tex_h; y++)
+				for (unsigned x = 0; x < p->tex_w; x++) {
+					unsigned i = 0;
+					for (unsigned b = 0; (1u << b) < side; b++)
+						i |= ((y >> b) & 1) << (2 * b) | ((x >> b) & 1) << (2 * b + 1);
+					tx32[i] = p->tex[y * p->tex_w + x];
+				}
+			uint32_t ts[8] = { 0x60000a61, (p->tex_h - 1) << 16 | (p->tex_w - 1) * 4, (uint32_t)a64, a64 >> 32,
+					   0xfff, p->tex_sampler ? p->tex_sampler : 0x02002400, 0, 0 };
+			if (p->tex_state)
+				memcpy(ts, p->tex_state, sizeof(ts));
+			words(dt, D_TEXST, ts, 8);
+			uint32_t t60x[] = { (uint32_t)st, st >> 32, (uint32_t)(st + 0x10), (st + 0x10) >> 32,
+					    0x10000004 | p->tex_img_at << 13, 0,
+					    0x90000004 | (p->tex_img_at || p->tex_smp_at ? p->tex_smp_at : 4) << 13, 0 };
+			words(c, C_T60, t60x, 8);
+		}
 		g4pr_set_verts(p, p->verts, p->vcol, p->nverts);
 		memcpy(dt + D_VB2, cover, sizeof(cover));
 	}
@@ -129,10 +171,15 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 	{
 #define PPP(...) do { uint32_t _w[] = { __VA_ARGS__ }; unsigned _n = sizeof(_w) / 4; uint64_t _va = dva + D_PPP + 0x40 * nchunk++; \
 		words(dt, D_PPP + 0x40 * (nchunk - 1), _w, _n); s[n++] = _n << 8 | (uint32_t)(_va >> 32); s[n++] = (uint32_t)_va; } while (0)
-		s[n++] = 0x44002f80; s[n++] = OFF(C_VSC); s[n++] = var ? 8 : 4; s[n++] = 0x842;	/* VDM_STATE: VS */
-		PPP(0x001c0000, var ? 4 : 0, 0, 0);					/* varyings (f32 components) */
+		s[n++] = 0x44002f80; s[n++] = OFF(C_VSC); s[n++] = var ? 8 : tex ? 6 : 4; s[n++] = 0x842;	/* VDM_STATE: VS */
+		PPP(0x001c0000, var ? 4 : tex ? 2 : 0, 0, 0);				/* varyings (f32 components) */
 		s[n++] = 0x48002f80; s[n++] = OFF(C_VSD);				/* VDM_STATE: vertex data */
-		if (var) {
+		if (tex) {
+			PPP(0x000000c0, OFF(C_FSD), OFF(C_FSC), 0x01000410, p->tex_sizeinfo2 ? p->tex_sizeinfo2 : 0x00800000,
+			    OFF(C_VRC));
+			PPP(0x00000200, OFF(C_T60));					/* PDS pointer 3: texture DMA */
+			PPP(0x00020000, 0x06010000);
+		} else if (var) {
 			PPP(0x000000c0, OFF(C_FSD), OFF(C_FSC), 0x00800420, 0, OFF(C_VRC));	/* fragment PDS */
 			PPP(0x00020000, 0x08010000);					/* output selects */
 		} else {
@@ -236,6 +283,11 @@ void g4pr_set_verts(struct g4pr_pass *p, const float (*verts)[4], const float (*
 		if (vcol) {
 			memcpy(v, vcol[i], 16);
 			v += 4;
+		} else if (p->tex) {
+			v[0] = p->uvs[i][0];
+			v[1] = p->uvs[i][1];
+			v[2] = v[3] = 0;
+			v += 4;
 		}
 	}
 }
@@ -266,6 +318,8 @@ void g4pr_free(struct g4p_dev *d, struct g4pr_pass *p)
 		g4p_buf_free(d, &p->rt);
 	if (p->depth)
 		g4p_buf_free(d, &p->zbuf);
+	if (p->tex)
+		g4p_buf_free(d, &p->texbuf);
 	g4p_buf_free(d, &p->scratch);
 	g4p_buf_free(d, &p->data);
 	g4p_buf_free(d, &p->code);
