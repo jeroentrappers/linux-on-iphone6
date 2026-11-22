@@ -3,4 +3,5 @@
 set -e
 cd "$(dirname "$(readlink -f "$0")")"
 aarch64-linux-gnu-gcc -static -O2 -Wall -D__user= -I ../../hoolock-linux/include/uapi/drm -I . -o g4pvec g4pvec.c libg4p.c g4pasm.c
-echo built $(pwd)/g4pvec
+aarch64-linux-gnu-gcc -static -O2 -Wall -D__user= -I ../../hoolock-linux/include/uapi/drm -I . -o g4piso g4piso.c libg4p.c g4pasm.c
+echo built $(pwd)/g4pvec $(pwd)/g4piso

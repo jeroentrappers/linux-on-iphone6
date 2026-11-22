@@ -2156,3 +2156,45 @@ ping-pong between two buffers, against a CPU reference: **65536 × 10 → 65536/
 wait), 262144 × 20 → 262144/262144 (11.9 + 6.7 ms, ~280 M element-ops/s), 1024 × 3 → 1024/1024.**
 Also (8.76): `g4prun.sh` keeps 256 KiB of each job's readback (command, stamps, window), the result transfer has
 two 20 s attempts, and `tools/gpulinux/g4pread JOB OFFSET N` reads words straight from the phone.
+
+### 8.77 R5: one GPU memory context per open DRM file (2026-11-22) [C]
+Offline (firmware listing):
+- **Device-control ring command type 3** (dispatcher `fw:0x1000328c`, case 3 → `0x10003940`): `{3, n}` loads
+  `CAT_BASE[n]` from the context table (`0x10021dfc` = `set_cat_base(n, v)`, writes `0x1200 + 8n`), copies
+  context word `n` (root B +0xd0e table) into the firmware's own copy and runs the MMU/SLC flush `0x100227d4`.
+- At init (`0x10000aec` → `0x100072cc`) the firmware loads **all eight** `CAT_BASE[0..7]` from the table.
+- **The CDM kick record's payload word 4 is the memory context** (`0x1001b130` → `0x10021648(+16)`: index bytes
+  `0x1242`, `0x131e`, `0x131f`); `0x1002640c` copies it to the shared requester byte `0x1241` when no other data
+  master is active, after `0x10007f04(0, 0x7f, 1)` [M: wait idle]. TA/3D use `0x1001f9f4` (bytes `0x1240`,
+  `0x131c`, `0x131d`).
+- At each kick (`0x1001eac4`) the firmware compares all eight context words with its copies: bumping word `n`
+  invalidates for context `n`.
+
+Driver (`drm/apple-g4p: one GPU memory context per open file`, patch 0185): file open takes a free context 1..7
+(EBUSY when all are taken; 0 stays the kernel's). Per boot and context: a PC copied from the kernel's, with its own
+PD for the GiB at 0x300000000 — PD entries 0..255 (the pool) point at the kernel's page tables, 256..511 (the user
+range 0x320000000..) at the context's own. The PC goes into the context table before the boot or with
+device-control type 3 afterwards; the CDM kick names the file's context; separate BOs and VM_BIND live in the
+owning context, auto-placed VAs come from a per-file allocator. `GET_PARAM` 5 = the file's context.
+Test `tools/libg4p/g4piso`: two files, **both buffers at GPU VA 0x320000000, contexts 1 and 2, each 4096/4096
+with its own pattern**, interleaved A, B, A, B jobs correct; **A writing B's VA (0x320010000, mapped only in
+context 2) faults in A's context** (`BIF fault 0x1001 / 0x3e0320013200`), B's buffer untouched, recovery, both
+work again. The pool (code, PDS/USC data) is still shared by all files.
+
+### 8.78 Two completion bugs found by the second context (2026-11-22) [C]
+1. **Stores reach memory at the next kick, in the next kick's context.** With two files, B's last job sometimes
+   left its last 1..10 % of words unwritten after its fence (also rarely with one file: 1/20 runs); 20 ms later
+   still missing; **an empty job in B's context wrote them, an empty job in A's context wrote B's values into A's
+   buffer at the same VA** (A 4096 → 4078 correct). The fault seen at file close (`0x320003940`, after A's unmap)
+   is the same thing. Fix: every DRM job is followed by an empty job in its own context; the fence waits for it.
+   Two files × 20 runs, one file × 10: all correct (before: 2/5 and 1/20 failed).
+2. **The firmware skips a job's stamp when the next command is already queued** (the real job's slot showed
+   stamp 0, its write-back job's stamp was there): the second stamp now completes both slots (else every 4th
+   submit waited for the 1 s timeout). Four submits (eight jobs) in flight.
+3. **The firmware event ring was never read after the boot**: 256 entries, one event per job, so the firmware
+   stopped after job 256 of a boot (stall: channel read 112, write 113; no BIF fault). The IRQ handler drains it
+   once the firmware is alive. One boot with `idle_ms=0`: `g4pvec 65536 400` (800 jobs) correct, 40 × `g4piso`
+   correct, no timeouts.
+Timeouts now log the BIF fault registers and each stuck job's slot (expect / seen / memory stamp).
+Performance unchanged by the extra job: `g4pvec 262144 20` 17.5 ms submit + 2 ms wait (8.76: 11.9 + 6.7).
+Regression: `g4pdrm` default, sep, async, multi, evict, bind: all PASSED.
