@@ -3404,6 +3404,22 @@ page flips on card1, 750 × 1334): **a spinning vertex-coloured triangle (unifor
 persistence. Open: implicit fencing between the GPU and KMS (the flip does not wait for the render; glFinish or
 the Vulkan WSI's waits cover it today).
 
+### 9.57 glmark2 / vkmark / kmscube on the phone: first gaps (2026-11-22) [C]
+Benchmarks from Alpine edge (glmark2 from testing, vkmark, kmscube) in `var/bench-root` (apk.static), shipped as a
+trimmed bundle (the binaries, glmark2's data and their own libraries; Alpine's GL / Vulkan / gbm left out) run with
+the bundle's musl loader: `ld-musl-aarch64.so.1 --library-path /tmp/vk:/tmp/bench/usr/lib:/tmp/bench/lib
+glmark2-es2-drm --data-path …`, `MESA_LOADER_DRIVER_OVERRIDE=zink GBM_BACKENDS_PATH=/tmp/vk`.
+Fixed on the way: Zink on a display-only device (glmark2 opens GBM on the adp card: no render node, now the
+default Vulkan device); adp-t7000 accepts ARGB8888 (glmark2's configs have alpha); **GPU buffers are contiguous
+`dma_alloc_coherent` from CMA, which was 16 MB**: boot arg `cma=256M` (image `var/m1n1-gpu-cma.bin`); 64 registers
+(was 32); rcp / rsqrt / log2 / exp2 (`219c d (0x0100 | s << 2) 0080 / 0081 / 0084 / 0085`, exact in g4psel).
+Open, per scene: `build` and `shading` lose the device on their second frame (BIF fault at an address made of
+float data, 0x3_3b4dfbc0 / 0x3_3e780e40: a PDS / vertex fetch or descriptor path; dynamic UBOs are fine:
+`G4PVK_TRI=U G4PVK_DYN=1`); `texture`: an unencoded fitrp form; `effect2d`: an smp form; `jellyfish`:
+fragment UBO loads (add64_32 in fragment programs); `clear`: AddFB ENOENT (the KMS handle of a re-allocated
+buffer); depth textures (D32F views) sampled as RGBA8. **Display memory is iBoot's 12 MB carve-out**: 2 full
+screen buffers (Orchard holds them while it runs).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

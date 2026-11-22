@@ -442,7 +442,7 @@ int main(void)
 		}
 		if (xubo) {	/* the uniform buffer: { scale 0.5 0.5, offset 0.25 0 } */
 			static const float uv4[4] = { 0.5f, 0.5f, 0.25f, 0 };
-			VkBufferCreateInfo ubi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 256,
+			VkBufferCreateInfo ubi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 512,
 						   .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT };
 			VkBuffer ub;
 			CHECK(vkCreateBuffer(dev, &ubi, NULL, &ub));
@@ -455,12 +455,15 @@ int main(void)
 			CHECK(vkBindBufferMemory(dev, ub, um, 0));
 			void *up;
 			CHECK(vkMapMemory(dev, um, 0, VK_WHOLE_SIZE, 0, &up));
-			memcpy(up, uv4, sizeof(uv4));
-			VkDescriptorSetLayoutBinding lb = { 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT };
+			/* G4PVK_DYN: a dynamic uniform buffer, the data at a dynamic offset of 256 (Zink's uniform path) */
+			const int dyn = getenv("G4PVK_DYN") != NULL;
+			const VkDescriptorType ut = dyn ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+			memcpy((char *)up + (dyn ? 256 : 0), uv4, sizeof(uv4));
+			VkDescriptorSetLayoutBinding lb = { 0, ut, 1, VK_SHADER_STAGE_VERTEX_BIT };
 			VkDescriptorSetLayoutCreateInfo dli = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
 								.bindingCount = 1, .pBindings = &lb };
 			CHECK(vkCreateDescriptorSetLayout(dev, &dli, NULL, &dsl));
-			VkDescriptorPoolSize dps = { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1 };
+			VkDescriptorPoolSize dps = { ut, 1 };
 			VkDescriptorPoolCreateInfo dpi = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1,
 							   .poolSizeCount = 1, .pPoolSizes = &dps };
 			VkDescriptorPool dp;
@@ -470,7 +473,7 @@ int main(void)
 			CHECK(vkAllocateDescriptorSets(dev, &dai, &ds));
 			VkDescriptorBufferInfo dbi = { ub, 0, 16 };
 			VkWriteDescriptorSet w = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0,
-						   .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+						   .descriptorCount = 1, .descriptorType = ut,
 						   .pBufferInfo = &dbi };
 			vkUpdateDescriptorSets(dev, 1, &w, 0, NULL);
 		}
@@ -509,8 +512,11 @@ int main(void)
 			static const float pcv[4] = { 0.5f, 0.5f, 0.25f, 0 };
 			vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pcv), pcv);
 		}
-		if (textured || xubo)
-			vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &ds, 0, NULL);
+		if (textured || xubo) {
+			const uint32_t doff = 256;
+			const int dynb = xubo && getenv("G4PVK_DYN");
+			vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &ds, dynb, dynb ? &doff : NULL);
+		}
 		vkCmdDraw(cb, depth ? 9 : textured ? 6 : 3, 1, 0, 0);
 		vkCmdEndRenderPass(cb);
 		CHECK(vkEndCommandBuffer(cb));
