@@ -31,7 +31,7 @@ class Mem:
 
 def build(w=64, h=64, verts=((-0.5, -0.5, 0, 1), (0.5, -0.5, 0, 1), (0, 0.5, 0, 1)), colour=(1, 0, 0, 1),
           clear=(0.25, 0.5, 0.75, 1), rt=0x109000000, code=0x300004000, data=0x10a000000, scratch=0x10b000000,
-          vs_body=(), viewport=None, ios=()):
+          vs_body=(), viewport=None, ios=(), cover=True):
     """ios: names of stream pieces that point at iOS's captured objects instead (bisecting in a replay):
     vs (vertex PDS code / data), var, pds, p3, out, isp, vp, ctl, dbs, so (the PPP chunks)"""
     IOS = {'var': (0x1000246a0, 4), 'pds': (0x1000240a0, 6), 'p3': (0x1002a0030, 2), 'out': (0x1002a0038, 2),
@@ -125,6 +125,16 @@ def build(w=64, h=64, verts=((-0.5, -0.5, 0, 1), (0.5, -0.5, 0, 1), (0, 0.5, 0, 
     for c in (c_pds, c_p3, c_out, c_isp, c_vp, c_ctl, c_dbs, c_so):
         s += pw(c)
     s += [0x6e000600 | 0, len(verts), 0, 0]		# INDEX_LIST TRI_LIST, count, instances 0, offset 0
+    if cover:
+        # 9.11: a cover draw over the whole target with depth and stencil compare NEVER (ISP A 0x00100000, B
+        # 0x0000ff00: no fragment passes), as iOS's second draw: every tile then gets geometry, so the background
+        # (clear) and end-of-tile programs run on all of them
+        VB2, VSD2 = data + 0x100, code + 0xe00
+        m.put(VB2, b''.join(struct.pack('<4f', *v) for v in ((-1, -1, 0, 1), (3, -1, 0, 1), (-1, 3, 0, 1))))
+        m.words(VSD2, [VB2 & 0xffffffff, VB2 >> 32, off(VS), 0x10, 0x80000004, 0, 0x10, 0])
+        s += [0x48002f80, off(VSD2)]
+        s += pw(ppp([0x0000001f, 0x03c40000, 0x00100000, 0x0000ff00, 0x00100000, 0x0000ff00]))
+        s += [0x6e000600, 3, 0, 0]
     # 9.10: the stream must end with PPP terminate state (ppp.xml STATE_TERMINATE0/1: clip rectangle in tiles,
     # right / top / bottom, left / render target), then STREAM_TERMINATE
     tx, ty = (w + 31) // 32, (h + 31) // 32

@@ -2737,3 +2737,10 @@ on 3584 clear) into our own target. What a pass consists of, all now generated:
 - PDS / USC offsets well above iOS's (0x80000, 0x100000 from the code base) worked once the blocks were right.
 Bisected with `--gen-parts` (generated objects next to the captured ones, command fields switched group by group)
 and `--gen-ios` (stream pieces back at iOS's objects).
+
+### 9.11 Tiles without geometry; the cover draw (2026-11-22) [C]
+With only our triangle, a tile it does not touch got neither the clear nor the store (1024 px untouched). iOS's
+second draw is the cure: a draw over the whole target whose fragments never pass (ISP A `0x00100000` = depth test
+on, compare NEVER; ISP B `0x0000ff00` = stencil compare NEVER; Mesa ppp.xml STATE_ISPA / ISPB), so that every tile
+has geometry. g4ppass's cover draw: the same vertex program on (−1, −1), (3, −1), (−1, 3) with that ISP state.
+Our triangle (−1, −1), (1, −1), (−1, 1) green on a blue clear: **2016 green + 2080 blue = all 4096 pixels**.
