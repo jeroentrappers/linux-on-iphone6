@@ -15,6 +15,8 @@ ap.add_argument('--no-3d', action='store_true', help='only the TA command')
 ap.add_argument('--first', type=int, default=1, help='"first submission" word of the device ring entries')
 ap.add_argument('--rt', type=lambda x: int(x, 0), default=0, help='render target GPU VA (poisoned, read back)')
 ap.add_argument('--rt-len', type=lambda x: int(x, 0), default=0x4000)
+ap.add_argument('--relocate', default='0x4330c000:0x5000:0x43a00000,0xc0208000:0x50000:0xc0a00000',
+                help="FROM:LEN:TO,...: rebase words pointing into iOS's list A / list B onto the driver's (FW addresses)")
 ap.add_argument('--rootb', type=lambda x: int(x, 0), default=0, help="our root B FW address: relink the channel states' group word (+8) into it")
 a = ap.parse_args()
 S = gfxsnap.Session(a.dir)
@@ -50,6 +52,21 @@ def patch(f, off, val):
     struct.pack_into('<I', fw[va & ~0xfff], va & 0xfff, val)
 for f in (ta_stamp, td_stamp):
     patch(f, 0, 0)
+# words in the copied pages that point into iOS's firmware roots (list A / list B) point at the driver's instead
+rel = [tuple(int(x, 0) for x in r.split(':')) for r in a.relocate.split(',') if r]
+nrel = 0
+for va, pg in fw.items():
+    in_root = any(gfxsnap.fw2gpu(f) <= va < gfxsnap.fw2gpu(f) + n for f, n, t in rel)
+    if in_root:
+        continue	# iOS's own root pages: copied as plain memory, not relocated
+    for o in range(0, 4096, 4):
+        x = struct.unpack_from('<I', pg, o)[0]
+        for f, n, t in rel:
+            for form in (0x40000000, 0xc0000000):
+                ff = (f & 0x3fffffff) | form
+                if ff <= x < ff + n:
+                    struct.pack_into('<I', pg, o, (t & 0x3fffffff) | form | (x - ff)); nrel += 1
+print('relocated', nrel, 'words into the driver\'s list A / B')
 if a.rootb:	# channel state +8 names a group list head in root B (+0x00/+0x0c/+0x18/+0x24, 8.88)
     for k in range(9):
         st = 0x43200000 + 0x80 * k

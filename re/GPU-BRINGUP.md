@@ -2387,3 +2387,22 @@ Results (one firmware boot each, clean power-off):
   20000001 00001340 …`: control-stream-like state words [M]; +0x038, +0x050, +0x058, +0x470 are zero on iOS too.
 Next: what the TA waits for: the register blocks of the node against Rogue's geometry registers, the PDS programs
 they name (code heap offsets in context 2), and the PM / parameter-buffer set-up (event type 7 never came).
+
+### 8.89 The TA needs the parameter manager's physical page catalogues (2026-11-22) [C]/[M]
+- iOS's firmware roots (from the snapshot): **list A at `0xe1c330c000`** (its root A holds FW `0xc02522c0`, ring 0
+  control), **list B at `0xe1c0208000`** (device ring 0 at `0xe1c02523c0`, = our LB_RING layout). The TA / 3D
+  commands' scheduler nodes point into iOS's list A (#1 + 0x724 = `0x4330d864`, #2 + 0x724 = `0x4330e224`);
+  `g4pgfx.py --relocate` (default) rebases 1047 such words onto the driver's list A / B (`0x43a00000` / `0xc0a00000`).
+  Same result (type-4 event, TA fetched, not completed).
+- **Firmware TA start** (`fw:0x1001fa48`, MiniM; minimdis needs img-meta/qemu `target-meta/minim.h`, file offset =
+  (PC − 0x10000000) / 2): from a 0xa8-byte structure it writes RGX `0x268` (+0x0), `0x2b8` (+0x8), **`0x1248`
+  BIF_PM_CAT_BASE_VCE0** (+0x10), **`0x1250` TE0** (+0x30), **`0x1260` ALIST0** (+0x90), `0x1400` (+0x50), `0x1408`
+  (+0x70), `0x1410` (+0x98), `0x2d8` (+0xa0 & ~0xf), then `0x190 = 1` (start) [C]. The parameter manager has its own
+  **physically addressed page catalogues** for the parameter buffer, and their bases come from that structure: the
+  per-pass 0xc0-byte objects of the parameter-buffer manager (8.88: `0x80 + n × 0xc0` in heap 7), which are in the
+  one uncaptured page (`0xe1c3324000`). They are filled after allocation by `AGXParameterManagementPhysical` (class
+  size 0x228, `0x851b79c`) / `AGXParameterBufferBlockPhysical` (0x38) [C names, M role].
+- So the replays ran the TA with PM catalogue bases 0 = physical address 0. **Safety: no more TA/3D replays until
+  the PM catalogues are real tables in our memory** (the PM could otherwise write through tables at PA 0).
+Next: the PM page catalogue / page table formats and what `AGXParameterManagementPhysical` writes into the per-pass
+objects (kext), then build them in C9 (VCE / TE / ALIST catalogues over a parameter buffer we allocate).
