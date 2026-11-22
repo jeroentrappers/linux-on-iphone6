@@ -131,10 +131,27 @@ int main(void)
 			want += v == 0xff4080ff;
 			poison += v == 0x5a5a5a5a;
 		}
+	for (unsigned y = 0; y < 64; y += 8) {
+		for (unsigned x = 0; x < 64; x += 4) {
+			uint32_t v = px[y * lay.rowPitch / 4 + x];
+			putchar(v == 0xff4080ff ? '#' : v == 0x5a5a5a5a ? '.' : '?');
+		}
+		printf("   %08x\n", px[y * lay.rowPitch / 4]);
+	}
+	printf("tile (32..63, 32..63): %08x %08x %08x %08x\n", px[32 * lay.rowPitch / 4 + 32], px[33 * lay.rowPitch / 4 + 32],
+	       px[40 * lay.rowPitch / 4 + 50], px[63 * lay.rowPitch / 4 + 63]);
 	printf("clear: row pitch %llu, %u of 4096 pixels = ff4080ff, %u untouched, first %08x\n",
 	       (unsigned long long)lay.rowPitch, want, poison, px[0]);
+	vkUnmapMemory(dev, imem);
+	vkFreeCommandBuffers(dev, pool, 1, &cb);
+	vkDestroyCommandPool(dev, pool, NULL);
+	vkDestroyFramebuffer(dev, fb, NULL);
+	vkDestroyRenderPass(dev, rp, NULL);
+	vkDestroyImageView(dev, view, NULL);
+	vkDestroyImage(dev, img, NULL);
+	vkFreeMemory(dev, imem, NULL);
 	vkDestroyDevice(dev, NULL);
 	vkDestroyInstance(inst, NULL);
 	printf("ok\n");
-	return 0;
+	return want == 4096 ? 0 : 1;
 }

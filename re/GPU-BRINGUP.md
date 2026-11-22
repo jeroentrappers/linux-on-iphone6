@@ -2923,6 +2923,25 @@ colour into a shared register) for a Rogue USC program. So the 3D's per-tile wor
 winsys translation can get it through. **The Apple USC encoder in pco (design §6) is the critical path** for the
 Mesa driver; first targets: the end-of-tile (immediate moves + emit) and background programs Mesa generates.
 
+### 9.24 A Vulkan render-pass clear renders correctly through Mesa (2026-11-22) [C]
+`tools/vk/g4pvk` (64×64 linear RGBA8, LOAD_OP_CLEAR (1, 0.5, 0.25, 1), STORE, mapped read-back): **4096 of 4096
+pixels `0xff4080ff`, TA + 3D in 600 µs, clean teardown**, through Mesa's pvr driver, the g4p winsys and
+SUBMIT_RENDER. Since Mesa's per-tile programs are pco's Rogue encoding (9.23), the winsys supplies them,
+Apple-encoded, in iOS's form, fed with Mesa's data:
+- **background**: task block whose USC program moves the clear colour as two immediate f16 pairs into the outputs
+  (`mov_imm` + emit of 9.08; the colour read on the CPU from Mesa's clear-colour buffer, whose address is Mesa's
+  background DMA data without its flag bits 62..63);
+- **end of tile**: Apple's PBE state block (9.09: format word RGBA8 `0x60000a64` linear, size, address word with
+  pitch and the linear bit, constants, target VA) built from **Mesa's PBE state words** (STATE_WORD0/1: address in
+  32-bit units) and REG_WORD0/1 (linear stride `= pitch / 8 − 1`, sizes); Mesa appends the state words to the
+  fragment stream when the winsys sets `features.frag_stream_pbe_state_tail` (Mesa's quirk extension words follow,
+  the winsys searches for the `0x47345002` marker); three DOUTDs from T0 + the emit task; the slot word `0x68800000`
+  (Mesa's RGBA8 value equals iOS's);
+- the **target program and halt block** (3D +0x3bc / +0x3c0 / +0x3d4 / +0x670..+0x688): left at 0 the 3D hung;
+- a **cover draw** stream in front of Mesa's VDM stream, ending in a VDM STREAM_LINK (`4 << 29 | addr[39:32]`,
+  `addr & ~3`) to it: without it only one tile was processed (9.11).
+An r32 pass-through background (one 32-bit move from a shared register) gave `0xff000000`: not used.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
