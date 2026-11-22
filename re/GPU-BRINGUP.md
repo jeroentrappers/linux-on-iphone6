@@ -1902,3 +1902,20 @@ Same Linux boot, Apple's grid kernels as in 8.53 (`g4pjob.py` `mi-*`, `pad-*`, `
   `0110 8100 00xx` + `004d` pairs. So its 12 DMA'd dwords include image/sampler descriptors and that pointer; a
   zero descriptor faults at VA 0. Next: the texture descriptor format (R7) from the iOS tex captures, or iOS's
   12 words read from SpringBoard (the internal pipeline's binding buffer).
+
+### 8.57 Offline: texture descriptors in the iOS argument entries (R7 start) (2026-11-22) [C]/[M]
+The argument entries in `session-20261122-002509` page `0x106026000 +0x58` hold the resource words in order:
+- `texread` (16 × 16 RGBA8, `fmt 70`, 1 sampler, 1 buffer, 4 × 4 threads): image `60000a61 000f003c 38000001
+  00004092`, sampler `00000fff 02002400`, buffer VA `0x1_0248de00`, then `00100010 7fff0003 7fff0001 4 4`
+  (count both halves, `0x7fff0000 | (log2 − 1)` per axis, threads per group x/y).
+- `texwrite` (same texture shape, write access): image `60000a61 000f003c 36800001 00004092`, then `00000002`
+  and the counts. Only image word 2 differs between the two textures → it carries the texture address [M].
+- `texread`'s loader is 6 DOUTDs (`f00c0000 … f4160500`, KERNEL0 `0x80018`: pds data 6, usc_common 2 = 32
+  dwords) and its prologue reads the thread count from common store dword 14 (`1181 01b9`), so the pieces land
+  at kernel-specific offsets (per-dispatch DOUTD controls not captured). Samples: `7d1a 4108 0100 05a8 0104 8026`,
+  `bd1a 4100 0100 05ac 0100 8026`.
+- For block 3 of the per-dispatch tail (8.56) two routes: (1) iOS's 12 words at GPU VA `0x1_0000_0000` — with the
+  buffer CPU→GPU delta of this session (`0x817c000`) that is CPU `0x10817c000`, a tag-7 region (1 MB at
+  `0x108100000`) that was not dumped; a short iOS session can read it; (2) decode the image address field (one
+  Linux run of `texread` with iOS's descriptor verbatim: the sample's fault address gives the encoding), which
+  first needs the 6 DOUTD placements.
