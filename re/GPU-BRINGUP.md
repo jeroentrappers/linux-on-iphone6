@@ -3263,6 +3263,13 @@ a mask push (`01c8` after an always-true compare) + `46d1` / `46d2` runs the bod
 forms do not carry over to fragment programs as they are (other predicate / bank forms, or a fragment-specific
 setup). The phase-B capture has no fragment program with a branch (discard / front-facing replays failed, 8.94):
 next iOS capture: fragment shaders with `if`, a loop and `discard_fragment`, then the same probes.
+**iOS capture `gfx-20261122-200626`** (fs-if, fs-loop, fs-sel): the if and the select compile to wide select forms
+without branches (`418e … 3359 0070`, 9 words; `619e … 4058`, 7 words). The loop uses the mask stack, in fragment
+form: compares `0181 (imm | (0x01 | s << 2) << 8) 0120 a1be 0070` / `0181 [a b] a0bd`; mask ops **`01c8`** (not
+`21c8`: W0 bit 13 = bank 3, the compute form) on a **16-bit half register** (destination byte = half index `0x0b`,
+source byte = 2 × half `0x16`); no frame: the first push takes an immediate source after a compare (`01c8 010b 0101
+0120 66d1`), then `86d0` / `a6d7` / `0101 ffcf feff` / `86d2` as in compute, the last pop `01c8 010b 0196 46d2`.
+The 9.45 probes used `21c8` and a 32-bit register: to be redone with these forms.
 
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
