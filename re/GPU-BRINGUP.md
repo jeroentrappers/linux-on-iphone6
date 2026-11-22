@@ -3072,6 +3072,22 @@ Not yet: compare / select / branch, integer multiply of two variables, real shif
 shared memory, barriers, multi-dimensional workgroup IDs (y/z are loaded into r3/r4 but not checked),
 `vkCmdDispatchBase` offsets, indirect dispatch, transfer jobs.
 
+### 9.31 Buffer transfers as compute jobs (2026-11-22) [C]
+pvr runs every transfer (buffer copy / fill / update, image copies, clears, blits) as transfer-queue jobs: 3D-style
+jobs with internal fragment programs (texture sample + PBE), which the Apple encoder cannot produce yet; Mesa's
+internal compute programs (queries) are prebuilt Rogue binaries (usclib), so they do not run on the A8 either.
+For buffers the Mesa fork now takes a short route: word-aligned `vkCmdCopyBuffer2` / `vkCmdFillBuffer` /
+`vkCmdUpdateBuffer` regions become a compute sub-command with two kernels per dispatch, built from proven pieces
+only: iOS's loader (8.51; data: entry address, `0x10000002`, `0x90004004` twice) DMAs a 6-word entry {source,
+destination, first word, fill value} into shared registers 0–5, iOS's kick (8.53) starts a hand-encoded program
+(r6 = local index, r2 = workgroup ID × 32 + local index + first word, r5 = 4 × r2, load from source + r5 or the
+fill value, store to destination + r5; g4pasm encodings). Workgroups of 32, the remainder as one exact group.
+`tools/vk/g4pvkxfer N`: fill, copy at word offsets (source +3 words, destination +8), update (16 words), then
+after a transfer barrier a copy of the filled buffer, guard words checked: **N = 1, 31, 32, 33, 1000, 100000
+all correct**, three repeated runs at 100000.
+Not yet: byte-unaligned copies (they still take the transfer queue path), image transfers and clears outside
+render passes, queries.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
