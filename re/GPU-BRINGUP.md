@@ -2522,3 +2522,12 @@ Failed (TA and/or 3D stamp missing, type-4 event, target untouched) (15): points
 stencil cases, depthbias, occlusion, discard, fbfetch, mask-r, blend-min: they use buffers (depth/stencil
 attachments, vertex buffers, visibility buffers, programs) in the uncaptured region [M].
 Every replay ends with a clean power-off; no hang, no DFU.
+
+### 8.95 Our own colour, target and vertices (2026-11-22) [C]
+First steps from replay to generated work (`g4pgfx.py --colour r,g,b,a --new-rt VA --verts VA:floats`):
+- The PBE shared data of a pass (`0x1_002a_c000`) holds the **clear colour as four floats at +0x38** and the **render
+  target VA at +0x48**: `B-clear-64x64` with colour (1, 0, 0.5, 1) and a fresh target at `0x1_0900_0000` → 4096/4096
+  pixels `0xffff0080`.
+- **The vertex data of `setVertexBytes` is at `0x1_002a_0000`** (12 floats for the triangle): `B-tri` with our
+  vertices (−1,−1), (1,−1), (−1,1) and the fresh target → the lower-left half red (2016 px), the rest clear (2080):
+  geometry, rasterisation and the fragment shader all follow our inputs.
