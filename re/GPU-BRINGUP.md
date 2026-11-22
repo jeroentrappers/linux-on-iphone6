@@ -3214,7 +3214,7 @@ testing a value against zero); the encoder maps them with f32 lt / le / eq (`615
 s32 >= 0, nested in arithmetic): **256/256 and 4096/4096 correct**; all other tests unchanged.
 Not yet: integer == / != against non-zero values, branches (if / loops with divergent control flow).
 
-### 9.42 Control flow forms, from the corpus (2026-11-22) [C]/[M]
+### 9.42 Control flow: the execution-mask stack (2026-11-22) [C]
 Offline, `mem.branch` / `mem.nested` / `mem.early_ret` (if / else, nested ifs, early return): divergence is an
 execution-mask stack, the same mechanism as the frame (9.30):
 - predicate-setting compares: `3185 [a b] a0bf` (two registers, 3 words) and `1181 (imm | (0x01 | s << 2) << 8) 0120
@@ -3223,8 +3223,12 @@ execution-mask stack, the same mechanism as the frame (9.30):
   `mem.branch` the block that follows computes the else value), `21c8 … 46d1` the same without the predicate's
   inversion [M], `46d4` switch to the other side (else), `46d2` restore from m (pop), `86d2` pop + return;
 - `0900 01oo 0000`: skip oo bytes when no lane is active (around each block).
-Polarity, the role of m (saved mask register, updated in place) and the predicate / push pairing still need GPU
-experiments (g4psel), as 9.41 did for the predicated move; then pco's cndst / cndef / cndend / br map onto them.
+**Confirmed on the GPU** (`g4psel`, workgroups of 4 so the ops fit the frame's 255-byte skip; m = the frame's
+mask register r7): after `3185 [a b] a0bf` (p = a > b), `21c8 03(2m) 01(4m) 46d1` leaves the p lanes active,
+`… 66d1` the !p lanes, `… 46d4` switches to the other lanes of the saved mask (else), `… 46d2` restores (end if):
+if / else gives exactly k on the then lanes and a[i] on the else lanes, for both polarities. Next: nesting (a
+second mask register as the push's destination), the other compare conditions / types of the `3185` / `1181 …
+a1bx` forms, and pco's cndst / cndef / cndend / br mapped onto them.
 
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics

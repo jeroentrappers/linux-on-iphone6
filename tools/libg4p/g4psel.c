@@ -12,7 +12,7 @@
 
 int main(int argc, char **argv)
 {
-	const unsigned n = 64, tg = 64;
+	const unsigned n = 64, tg = getenv("TG") ? atoi(getenv("TG")) : 64;
 	struct g4p_dev d;
 	struct g4p_buf a, o;
 	uint8_t prog[4096];
