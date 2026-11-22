@@ -7,6 +7,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <time.h>
+#include <linux/sync_file.h>
 #include <unistd.h>
 #include "apple_g4p_drm.h"
 #include "libg4p.h"
@@ -75,23 +76,51 @@ static uint64_t now_ns(void)
 	return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
+/*
+ * A DRM syncobj wait succeeds for a fence signalled with an error too (8.80): the error is read from the fence
+ * through a sync file. -EFAULT: the job faulted (GPU MMU); -ECANCELED: queued behind one that did; -ETIMEDOUT.
+ */
+static int fence_error(struct g4p_dev *d, unsigned s)
+{
+	struct drm_syncobj_handle h = { .handle = d->sync[s], .flags = DRM_SYNCOBJ_HANDLE_TO_FD_FLAGS_EXPORT_SYNC_FILE,
+					.fd = -1 };
+	struct sync_file_info info = { 0 };
+	int r;
+	if (ioctl(d->fd, DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD, &h))
+		return -errno;
+	r = ioctl(h.fd, SYNC_IOC_FILE_INFO, &info) ? -errno : info.status < 0 ? info.status : 0;
+	close(h.fd);
+	return r;
+}
+
 static int wait_slot(struct g4p_dev *d, unsigned s, int64_t timeout_us)
 {
 	struct drm_syncobj_wait w = { .handles = (uintptr_t)&d->sync[s], .count_handles = 1,
 				      .timeout_nsec = (int64_t)(now_ns() + (uint64_t)timeout_us * 1000) };
+	int r;
 	if (!d->used[s])
 		return 0;
 	if (ioctl(d->fd, DRM_IOCTL_SYNCOBJ_WAIT, &w))
-		return -errno;
+		return -errno;	/* not signalled in time (-ETIME) */
+	d->used[s] = 0;
+	r = fence_error(d, s);
+	if (r && !d->err)
+		d->err = r;	/* reported by the next g4p_wait */
 	return 0;
 }
 
-/* jobs complete in submission order: waiting for the newest waits for all */
+/* jobs complete in submission order: waiting for the newest waits for all. Returns the first job error since
+ * the last g4p_wait (and clears it), or -ETIME. */
 int g4p_wait(struct g4p_dev *d, int64_t timeout_us)
 {
-	if (!d->next)
-		return 0;
-	return wait_slot(d, (d->next - 1) % G4P_SLOTS, timeout_us);
+	int r = 0;
+	for (unsigned i = 0; i < G4P_SLOTS && !r; i++)
+		r = wait_slot(d, (d->next + i) % G4P_SLOTS, timeout_us);	/* oldest first */
+	if (r)
+		return r;
+	r = d->err;
+	d->err = 0;
+	return r;
 }
 
 static void w32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }

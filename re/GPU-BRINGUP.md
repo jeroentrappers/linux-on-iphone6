@@ -2215,3 +2215,12 @@ context [M]. Whether `PM_META_PROTECT` (bit 62, set on those PTEs) keeps a USC s
 a user kernel into the firmware heaps could crash the firmware and (g4p_fwinit.c, root B +0x028) leave a later RGX read hanging the
 SoC (a DFU restart), so it waits for a session where that is acceptable. The fix if it is not enforced: control
 stream and CDM state per context, outside the firmware heaps, and no firmware-heap PC entry in user contexts.
+
+### 8.80 Job errors reach user space (2026-11-22) [C]
+Patch 0187. A job that faults never writes its stamp; at the 1 s timeout the driver now reads the BIF fault
+status (bank 0/1 MMU, bit 0 valid; only with the GPU on and running) and fails the oldest fence with **-EFAULT**
+(else -ETIMEDOUT), the fences queued behind it with **-ECANCELED** (the recovery drops them). A DRM syncobj wait
+returns 0 for an errored fence too, so libg4p reads the error from the fence through a sync file
+(`SYNCOBJ_HANDLE_TO_FD` with `EXPORT_SYNC_FILE`, `SYNC_IOC_FILE_INFO.status`): `g4p_wait` returns the first job
+error since its last call. `g4piso fault`: both fault cases return -14 (EFAULT), the clients work after the
+recovery; 5 × `g4piso`, `g4pvec 262144 20` (21.3 + 1.8 ms) and `g4pdrm async` PASSED.

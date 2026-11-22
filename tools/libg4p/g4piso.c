@@ -4,6 +4,7 @@
  * memory context; each writes its own pattern there; then (with "fault") client A writes to a VA that only B
  * has mapped: the job must fault in A's context (timeout, recovery) and B's buffer stay untouched.
  */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -102,18 +103,18 @@ int main(int argc, char **argv)
 		unsigned dirty = 0;
 		for (unsigned i = 0; i < n; i++)
 			dirty += ((uint32_t *)bb2.cpu)[i] != 0;
-		printf("A writes B's VA 0x%llx: wait r %d, B's buffer words changed: %u (expect 0)\n",
-		       (unsigned long long)fake.va, r, dirty);
-		fails += dirty != 0;	/* a syncobj wait returns 0 for a fence signalled with an error too */
+		printf("A writes B's VA 0x%llx: wait r %d, B's buffer words changed: %u (expect 0), want r %d\n",
+		       (unsigned long long)fake.va, r, dirty, -EFAULT);
+		fails += dirty != 0 || r != -EFAULT;	/* 8.80: the fault is reported by g4p_wait */
 		/* 8.79: A writes into B's pool BO (B's code slots): must fault, B's code must stay */
 		uint8_t before[4 * 4096];
 		memcpy(before, b.code.cpu, sizeof(before));
 		struct g4p_buf pool_fake = b.code;
 		r = run(&a, &pool_fake, n, 0, 0x5a5a5a5a);
 		unsigned pdirty = memcmp(before, b.code.cpu, sizeof(before)) != 0;
-		printf("A writes B's pool BO 0x%llx: wait r %d, B's code changed: %s (expect no)\n",
-		       (unsigned long long)pool_fake.va, r, pdirty ? "YES" : "no");
-		fails += pdirty;
+		printf("A writes B's pool BO 0x%llx: wait r %d, B's code changed: %s (expect no), want r %d\n",
+		       (unsigned long long)pool_fake.va, r, pdirty ? "YES" : "no", -EFAULT);
+		fails += pdirty || r != -EFAULT;
 		/* both clients work again after the recovery */
 		memset(ba.cpu, 0, 4 * n); memset(bb.cpu, 0, 4 * n);
 		ra = run(&a, &ba, n, 7, 0x11110000); rb = run(&b, &bb, n, 9, 0x00002222);

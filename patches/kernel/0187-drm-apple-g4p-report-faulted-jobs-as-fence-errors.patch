@@ -1,0 +1,112 @@
+From 0e3af9ef08c73d398e15ed900695ef0cf8899c6d Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Sun, 22 Nov 2026 07:01:35 +0100
+Subject: [PATCH] drm/apple-g4p: report faulted jobs as fence errors
+
+A job that faults on the GPU MMU never writes its completion stamp. At
+the timeout, read the BIF fault status and fail the stuck job's fence
+with -EFAULT (else -ETIMEDOUT) and the jobs queued behind it with
+-ECANCELED, so user space can tell a fault from a hang and from a job
+that never ran.
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p.h      |  1 +
+ drivers/gpu/drm/apple-g4p/g4p_boot.c |  8 ++++++++
+ drivers/gpu/drm/apple-g4p/g4p_drm.c  | 13 +++++++++----
+ include/uapi/drm/apple_g4p_drm.h     |  3 ++-
+ 4 files changed, 20 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index b75309fdad19..126e40f8fee4 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -203,6 +203,7 @@ u32 g4p_boot_next_job(struct g4p *g);
+ void g4p_boot_job_dbg(struct g4p *g, u32 n);
+ void g4p_boot_job_retire(struct g4p *g, u32 n);
+ void g4p_boot_stall_dbg(struct g4p *g);
++bool g4p_boot_mmu_fault(struct g4p *g);
+ 
+ /* g4p_drv.c */
+ int g4p_ensure_booted_locked(struct g4p *g);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_boot.c b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+index 32595f657efb..a9295f662502 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_boot.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+@@ -1411,6 +1411,14 @@ void g4p_boot_stall_dbg(struct g4p *g)
+ 		 READ_ONCE(*(u32 *)(b->cl_ring.cpu + 0x10)), READ_ONCE(*(u32 *)(b->cl_ring.cpu + 0x40)));
+ }
+ 
++/* 8.80: an MMU fault is latched in bank 0 or 1 (valid bit 0 of the MMU status); GPU on and running only */
++bool g4p_boot_mmu_fault(struct g4p *g)
++{
++	if (!g->boot || !g->powered || !g4p_gpu_running(g))
++		return false;
++	return (readq(g->rgx + RGX_CR_BIF_FAULT_BANK0_MMU) | readq(g->rgx + RGX_CR_BIF_FAULT_BANK1_MMU)) & 1;
++}
++
+ /* diagnostics for a stuck fence entry: slot state of job n */
+ void g4p_boot_job_dbg(struct g4p *g, u32 n)
+ {
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drm.c b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+index 6806eee090f3..fae007038f47 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drm.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+@@ -484,8 +484,8 @@ void g4p_drm_irq(struct g4p *g)
+ 		mod_delayed_work(system_wq, &g->timeout_work, msecs_to_jiffies(1000));
+ }
+ 
+-/* fail every job in flight (timeout, or a job that was never kicked) */
+-static void g4p_fail_inflight(struct g4p *g, int err)
++/* fail every job in flight (timeout, or a job that was never kicked): the oldest with err, the rest with rest */
++static void g4p_fail_inflight(struct g4p *g, int err, int rest)
+ {
+ 	struct dma_fence *f;
+ 	unsigned long flags;
+@@ -504,6 +504,7 @@ static void g4p_fail_inflight(struct g4p *g, int err)
+ 		dma_fence_set_error(f, err);
+ 		dma_fence_signal(f);
+ 		dma_fence_put(f);
++		err = rest;
+ 	}
+ }
+ 
+@@ -519,7 +520,11 @@ static void g4p_timeout_work(struct work_struct *w)
+ 			g4p_boot_job_dbg(g, g->fq_job[i % G4P_FQ]);
+ 			g4p_boot_job_dbg(g, g->fq_job[i % G4P_FQ] + 1);
+ 		}
+-		g4p_fail_inflight(g, -ETIMEDOUT);
++		/*
++		 * 8.80: a job that faulted never completes; the BIF fault registers tell it from a hang. The oldest
++		 * job is the stuck one, the jobs behind it never ran (the recovery drops them).
++		 */
++		g4p_fail_inflight(g, g4p_boot_mmu_fault(g) ? -EFAULT : -ETIMEDOUT, -ECANCELED);
+ 		g4p_recover_locked(g);
+ 	}
+ 	mutex_unlock(&g->lock);
+@@ -646,7 +651,7 @@ static int g4p_ioctl_submit(struct drm_device *drm, void *data, struct drm_file
+ 				dma_fence_set_error(f, ret);	/* not queued: signal it here */
+ 				dma_fence_signal(f);
+ 			} else if (ret) {
+-				g4p_fail_inflight(g, ret);	/* queued but never kicked */
++				g4p_fail_inflight(g, ret, ret);	/* queued but never kicked */
+ 			} else {
+ 				g4p_drm_irq(g);	/* very short jobs: already done */
+ 				if (!delayed_work_pending(&g->timeout_work))
+diff --git a/include/uapi/drm/apple_g4p_drm.h b/include/uapi/drm/apple_g4p_drm.h
+index 3b346faa690e..b8e4a6b84ae5 100644
+--- a/include/uapi/drm/apple_g4p_drm.h
++++ b/include/uapi/drm/apple_g4p_drm.h
+@@ -62,7 +62,8 @@ struct drm_apple_g4p_bo_create {
+  * the syncobj out_sync (DRM_IOCTL_SYNCOBJ_* to wait), signalled from the firmware's completion interrupt, or with
+  * an error after timeout_ms (the GPU is then powered off for recovery). Up to four submits are in flight; a
+  * further async submit waits for the oldest, a synchronous one for all. A job's fence signals only once all of
+- * its stores are in memory (8.78). status/stamp/elapsed_us/fault are only filled in for synchronous submits.
++ * its stores are in memory (8.78). status/stamp/elapsed_us/fault are only filled in for synchronous submits. Fence errors (8.80): -EFAULT the job faulted
++ * (GPU MMU), -ECANCELED queued behind a failed job, -ETIMEDOUT; read them through a sync file (SYNC_IOC_FILE_INFO).
+  */
+ #define APPLE_G4P_SUBMIT_ASYNC		(1 << 0)
+ 
+-- 
+2.47.3
+

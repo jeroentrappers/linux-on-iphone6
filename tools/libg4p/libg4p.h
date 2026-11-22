@@ -22,6 +22,7 @@ struct g4p_dev {
 	int fd;
 	uint32_t sync[G4P_SLOTS];	/* per slot: the fence of the last job that used it */
 	int used[G4P_SLOTS];
+	int err;			/* first job error not yet returned by g4p_wait */
 	struct g4p_buf code;		/* G4P_SLOTS x 4 KiB job slots (pool memory: code offsets) */
 	unsigned next;
 };
@@ -37,5 +38,7 @@ void g4p_buf_free(struct g4p_dev *d, struct g4p_buf *b);
  */
 int g4p_dispatch(struct g4p_dev *d, const uint8_t *prog, size_t len, const struct g4p_buf *a,
 		 const struct g4p_buf *o, unsigned groups, unsigned tg);
+/* 0, the first job error since the last call (-EFAULT: GPU MMU fault, -ECANCELED: queued behind a failed job,
+ * -ETIMEDOUT: hang), or -ETIME (not done in time) */
 int g4p_wait(struct g4p_dev *d, int64_t timeout_us);
 #endif
