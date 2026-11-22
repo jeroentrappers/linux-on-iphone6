@@ -2212,6 +2212,6 @@ a HEAP record is refused; `g4pvec 262144 20` 20.5 + 2.5 ms, `65536 100` 28.9 + 0
 **Still open (isolation):** user contexts copy the kernel's PC entry for the firmware heaps
 (0xe1c0000000..0xe1c4600000), because the CDM reads the job's control stream and state there through the job's
 context [M]. Whether `PM_META_PROTECT` (bit 62, set on those PTEs) keeps a USC store out is untested: a store from
-a user kernel into the firmware heaps could crash the firmware and, per 8.27, leave a later RGX read hanging the
+a user kernel into the firmware heaps could crash the firmware and (g4p_fwinit.c, root B +0x028) leave a later RGX read hanging the
 SoC (a DFU restart), so it waits for a session where that is acceptable. The fix if it is not enforced: control
 stream and CDM state per context, outside the firmware heaps, and no firmware-heap PC entry in user contexts.
