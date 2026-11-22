@@ -2261,3 +2261,12 @@ the previous one [M]. Batching stays opt-in.
 Not done, on purpose: a kernel-built control stream (a "structured" compute submit). Since 8.81 a user stream
 runs in its own context only and can reach nothing but its own memory, so a kernel-built stream would change
 the interface, not what user space can do; it waits for a real user-space driver to say what it needs.
+
+### 8.83 Faults reported in ~20 ms, by context (2026-11-22) [C]
+Patch 0189. While jobs are in flight the timeout work runs every 20 ms (GPU on and running only) and reads the BIF
+fault status. A fault fails the jobs at once instead of after 1 s. Bits 15:12 of the MMU status are the memory
+context (`0x1001` = context 1): **that context's jobs get -EFAULT, the other files' jobs -ECANCELED** (the recovery
+drops them). Without a fault the oldest job still times out after 1 s (-ETIMEDOUT). `g4piso fault` and `fwread`: the
+faults are failed 20–35 ms after the kick (was 1 s each), both PASSED. Regressions unchanged: 10 × `g4piso`, 10 ×
+`BATCH=1 g4pvec 4096 64`, `g4pvec 65536 400` (118 + 0.9 ms), `g4pvec 262144 20` (17.3 + 2.2 ms), `g4pdrm` all modes
+PASSED, no stalls.
