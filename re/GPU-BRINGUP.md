@@ -2854,8 +2854,10 @@ GPU firmware in `var/extra-rd/lib/firmware/apple/`). Patch 0199: VM_BIND into a 
   GPU frame 5.5 ms**, double-buffered with page flips; confirmed on the panel, and `tools/disp/shot` (GETCRTC →
   GETFB → MAP_DUMB, as PPM) read back a clean frame.
 - The panel **flickers in this boot regardless of the GPU**: a CPU-drawn still (`tools/disp/still`) flickers the
-  same, Orchard flickers with apple-g4p unloaded. To check: the normal boot blob, and ADP with the export patch
-  (the only ADP change since that blob) [open].
+  same, Orchard flickers with apple-g4p unloaded. **It also flickers with the unchanged normal blob (Nov 20) after a
+  full power-off and cold boot**, at any backlight level (2047 tried): not the GPU work, not the export patch;
+  a display-side (ADP panel handling / panel) issue to follow up in the display notes [open]. Next check: simpledrm
+  only (`/data/orchard/no-adp`) to tell the ADP driver from the panel.
 
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
