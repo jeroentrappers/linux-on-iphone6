@@ -30,6 +30,7 @@ ap.add_argument('--pbe', type=lambda x: int(x, 0), default=0x1002ac000, help='PB
 ap.add_argument('--colour', default='', help='r,g,b,a: our own clear colour (8.95)')
 ap.add_argument('--new-rt', type=lambda x: int(x, 0), default=0, help='render into this VA instead (mapped, poisoned)')
 ap.add_argument('--verts', default='', help='VA:x,y,z,w,...: our own vertex floats (8.95)')
+ap.add_argument('--poke', default='', help='VA=u32,...: user-memory words to set (8.96: VDM control stream fields)')
 ap.add_argument('--rootb', type=lambda x: int(x, 0), default=0, help="our root B FW address: relink the channel states' group word (+8) into it")
 a = ap.parse_args()
 S = gfxsnap.Session(a.dir)
@@ -122,6 +123,9 @@ if a.verts:
     vva, vs = a.verts.split(':')
     vva = int(vva, 0); fl = [float(v) for v in vs.split(',')]
     struct.pack_into('<%df' % len(fl), user[vva & ~0xfff], vva & 0xfff, *fl)
+for kv in (x for x in a.poke.split(',') if x):
+    pva, pv = (int(v, 0) for v in kv.split('='))
+    struct.pack_into('<I', user[pva & ~0xfff], pva & 0xfff, pv)
 if a.colour or a.new_rt:
     pbe = user[a.pbe]
     if a.colour:

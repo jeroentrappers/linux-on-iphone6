@@ -2531,3 +2531,15 @@ First steps from replay to generated work (`g4pgfx.py --colour r,g,b,a --new-rt 
 - **The vertex data of `setVertexBytes` is at `0x1_002a_0000`** (12 floats for the triangle): `B-tri` with our
   vertices (−1,−1), (1,−1), (−1,1) and the fresh target → the lower-left half red (2016 px), the rest clear (2080):
   geometry, rasterisation and the fragment shader all follow our inputs.
+
+### 8.96 The VDM control stream is Rogue's, as Mesa describes it (2026-11-22) [C]
+The pass's VDM control stream is in context 2 at `0x1_002b_8000` (TA +0x0a0; a per-pass ring of streams). Decoded
+with Mesa's `csbgen/rogue/vdm.xml` (block type bits 29..31): VDM state updates (`0x44002f80`, `0x48002f80`, …),
+PDS state updates as {header, address} pairs (`0x401, 0x246a0`, `0x201, 0x2a0030`, …), **INDEX_LIST0 `0x6e000600`
+= TRI_LIST (topology 6), index count + instance count + index offset present, followed by count 3**, the tristrip
+case's `0x6e000900` = TRI_STRIP, `0xc0000000` = STREAM_TERMINATE. Experiments (`g4pgfx.py --poke VA=u32`):
+- full-screen triangle (−1,−1), (3,−1), (−1,3) with count 3 → **4096/4096 pixels red**;
+- count 3 → 6 with six vertices (a quad): only one of the four tiles is processed (1024 clear, the rest
+  untouched): changing the count alone leaves other per-draw state (the VDM state / vertex output sizes) behind.
+So Mesa's control-stream definitions apply to the A8 as they are; generating streams is a matter of the per-draw
+state words.
