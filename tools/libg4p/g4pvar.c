@@ -14,7 +14,8 @@ static int run(struct g4p_dev *d, const struct g4p_prog *fs, uint32_t *px)
 {
 	static const float v[3][4] = { { -0.8f, -0.8f, 0, 1 }, { 0.8f, -0.8f, 0, 1 }, { 0, 0.8f, 0, 1 } };
 	static const float c[3][4] = { { 1, 0, 0, 1 }, { 0, 1, 0, 1 }, { 0, 0, 1, 0.5f } };
-	struct g4pr_pass p = { .w = 64, .h = 64, .verts = v, .nverts = 3, .clear = { 0, 0, 0, 1 }, .vcol = c, .fs_prog = fs };
+	struct g4pr_pass p = { .w = 64, .h = 64, .verts = v, .nverts = 3, .clear = { 0, 0, 0, 1 }, .vcol = c, .fs_prog = fs,
+				  .discard = getenv("G4P_DISCARD") != NULL };
 	uint32_t status, us;
 	if (g4pr_build(d, &p) || g4pr_submit(d, &p, &status, &us))
 		return -1;
@@ -62,6 +63,14 @@ int main(int argc, char **argv)
 		printf("variant %d: status %d, %u/4096 identical, %u within 2, centre %08x; red corner %08x/%08x green %08x/%08x "
 		       "blue %08x/%08x\n", a, st, same, near, got[32 * 64 + 32], got[57 * 64 + 12], ref[57 * 64 + 12],
 		       got[57 * 64 + 51], ref[57 * 64 + 51], got[9 * 64 + 32], ref[9 * 64 + 32]);
+		if (getenv("G4P_MAP"))	/* every 4th pixel: . background, # drawn, o reference-only (killed) */
+			for (unsigned y = 0; y < 64; y += 4) {
+				for (unsigned x = 0; x < 64; x += 2) {
+					const unsigned i = y * 64 + x;
+					putchar(got[i] != 0xff000000 ? '#' : ref[i] != 0xff000000 ? 'o' : '.');
+				}
+				putchar('\n');
+			}
 	}
 	g4p_close(&d);
 	return 0;

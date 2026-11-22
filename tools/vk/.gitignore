@@ -22,3 +22,4 @@ branch_comp.h
 loop_comp.h
 nest_comp.h
 iff_frag.h
+disc_frag.h

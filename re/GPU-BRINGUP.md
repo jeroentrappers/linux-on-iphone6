@@ -3295,6 +3295,19 @@ push; t = X; pop. Ifs: p = 0 < cond, push / else (`46d4`) / pop on the mask half
 `G4PVK_TRI=8` (vertex colours, `if (r < 0.25) r = 1; else g = 0`, which NIR flattens to selects): corners exact;
 all other tests unchanged. Not yet: fragment loops, discard, vertex control flow (captured: `fs-discard2`, `vs-if`).
 
+### 9.48 Fragment discard (2026-11-22) [C]
+iOS `fs-discard2` (`if (col.x < 0.3) discard_fragment()`): a 7-word compare into r0, then **`6004`**; the state
+differs from a plain draw in two bits: ISP words A and B `| 0x04000000` (pass type 4, *fast* punch-through; Mesa's
+Rogue default is 2) and PDS SIZEINFO2 `| 0x4000` (`pds_tri_merge_disable`). libg4p `discard` flag + g4pvar
+(`G4P_DISCARD=1`, `G4P_MAP=1` prints the surviving pixels): without the state `6004` faults the job (status 2);
+with it, iOS's program verbatim discards exactly the R < 0.3 pixels. `6004` ignores the predicate: it **keeps the
+pixel when bit 0 of r0 is set** (r0 = 0, 2, 0x10000, 1.0f drop it; 1, 3, 0xffff, 0x10001, ~0 keep it).
+Mesa: pco's ISP feedback (`tst.u32.z p0 = cond == 0; if (p0) alphaf`) becomes r0 = cond ^ 1 (NIR booleans 0 / ~0;
+the fragment `0199 … 00c6` XOR checked), `6004`, r0 restored; the feedback is lowered only for shaders that
+demote, with `sample_mask_in` = 1 so the helper state starts false; pass type fast punch-through on the A8.
+`G4PVK_TRI=9` (`if (v_colour.r < 0.3) discard;`): 253 pixels drawn, none with R < 0.3, 259 discarded; all
+graphics, compute (TG/MINMAX/SEL/BRANCH/LOOP/NEST, 3 × 40) and transfer tests unchanged.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

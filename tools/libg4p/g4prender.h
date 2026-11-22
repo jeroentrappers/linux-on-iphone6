@@ -17,6 +17,7 @@ struct g4pr_pass {
 	unsigned nverts;
 	float colour[4], clear[4];	/* RGBA, 0..1 */
 	const float (*vcol)[4];		/* 9.13: per-vertex RGBA (interpolated) instead of colour; NULL = constant */
+	int discard;			/* 9.48: the fragment program may discard (punch-through ISP pass, PDS flag) */
 	int depth;			/* 9.17: a depth buffer (D32F, cleared to 1.0, LESS, not stored) */
 	/* 9.15: render into an external linear buffer (a bound PRIME import: a scanout buffer) instead */
 	uint64_t ext_va;

@@ -209,7 +209,7 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 			PPP(0x00000200, OFF(C_T60));					/* PDS pointer 3: texture DMA */
 			PPP(0x00020000, 0x06010000);
 		} else if (var) {
-			PPP(0x000000c0, OFF(C_FSD), OFF(C_FSC), 0x00800420, 0, OFF(C_VRC));	/* fragment PDS */
+			PPP(0x000000c0, OFF(C_FSD), OFF(C_FSC), 0x00800420, p->discard ? 0x4000 : 0, OFF(C_VRC));	/* fragment PDS */
 			PPP(0x00020000, 0x08010000);					/* output selects */
 		} else {
 			PPP(0x000000c0, OFF(C_FSD), OFF(C_FSC), 0x00800000, 0x00800000, OFF(C_VRC));
@@ -219,7 +219,8 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 		if (p->depth)	/* 9.17: depth LESS with writes (B-depth-less) */
 			PPP(0x0000001f, 0x03c00000, 0x00120f00, 0x0e000000, 0x00120f00, 0x0e000000);
 		else		/* ISP: always, no depth */
-			PPP(0x0000001f, 0x03c40000, 0x003e0f00, 0x0e000000, 0x00100f00, 0);
+			PPP(0x0000001f, 0x03c40000, 0x003e0f00 | (p->discard ? 0x04000000 : 0), 0x0e000000,
+			    0x00100f00 | (p->discard ? 0x04000000 : 0), 0);
 		PPP(0x00000c00, 0x80000000 | (tx - 1), ty - 1,	/* region clip in tiles (ppp.xml REGION_CLIP0/1, 9.20) */
 		    f32(w / 2.0f), f32(w / 2.0f), f32(h / 2.0f), f32(-(h / 2.0f)),
 		    f32(0), f32(1));							/* region clip, viewport */
