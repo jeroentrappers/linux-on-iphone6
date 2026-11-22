@@ -257,6 +257,15 @@ fragment float4 fs_texlod(VO in [[stage_in]], texture2d<float> t [[texture(0)]],
 fragment float4 fs_tarr(VO in [[stage_in]], texture2d_array<float> t [[texture(0)]], sampler s [[sampler(0)]]) { return t.sample(s, in.uv, 1); }
 fragment float4 fs_tcube(VO in [[stage_in]], texturecube<float> t [[texture(0)]], sampler s [[sampler(0)]]) { return t.sample(s, float3(in.uv * 2 - 1, 1)); }
 fragment float4 fs_t3d(VO in [[stage_in]], texture3d<float> t [[texture(0)]], sampler s [[sampler(0)]]) { return t.sample(s, float3(in.uv, 0.5)); }
+fragment float4 fs_tex_t1(VO in [[stage_in]], texture2d<float> t [[texture(1)]], sampler s [[sampler(0)]]) { return t.sample(s, in.uv); }
+fragment float4 fs_tex_t3s2(VO in [[stage_in]], texture2d<float> t [[texture(3)]], sampler s [[sampler(2)]]) { return t.sample(s, in.uv); }
+fragment float4 fs_tex_s1(VO in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(1)]]) { return t.sample(s, in.uv); }
+fragment float4 fs_tex_two(VO in [[stage_in]], texture2d<float> a [[texture(0)]], texture2d<float> b [[texture(1)]],
+                           sampler s [[sampler(0)]]) { return a.sample(s, in.uv) * 0.5 + b.sample(s, in.uv.yx) * 0.5; }
+fragment float4 fs_tex_two_s2(VO in [[stage_in]], texture2d<float> a [[texture(0)]], texture2d<float> b [[texture(1)]],
+                              sampler s0 [[sampler(0)]], sampler s1 [[sampler(1)]]) { return a.sample(s0, in.uv) + b.sample(s1, in.uv); }
+fragment float4 fs_tex_mul(VO in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) { return t.sample(s, in.uv) * float4(0.5, 0.25, 1, 1); }
+fragment float4 fs_tex_read(VO in [[stage_in]], texture2d<float> t [[texture(0)]]) { return t.read(uint2(in.pos.xy) / 4); }
 struct MRT4 { float4 a [[color(0)]]; float4 b [[color(1)]]; float4 c [[color(2)]]; float4 d [[color(3)]]; };
 fragment MRT4 fs_mrt4(VO in [[stage_in]]) { MRT4 m; m.a = in.col; m.b = 1 - in.col; m.c = in.col.yzxw; m.d = float4(in.uv, 0, 1); return m; }
 '''
@@ -361,6 +370,16 @@ def gfx_cases():
     A(('tex-2darray', gspec([gpass(draws=[gdraw(fs='fs_tarr', verts=QUAD, count=6, textures=[{'fmt': 70, 'w': 16, 'h': 16, 'usage': 1, 'type': 3, 'arr': 4}])])])))
     A(('tex-cube', gspec([gpass(draws=[gdraw(fs='fs_tcube', verts=QUAD, count=6, textures=[{'fmt': 70, 'w': 16, 'h': 16, 'usage': 1, 'type': 5}])])])))
     A(('tex-3d', gspec([gpass(draws=[gdraw(fs='fs_t3d', verts=QUAD, count=6, textures=[{'fmt': 70, 'w': 16, 'h': 16, 'usage': 1, 'type': 7, 'depth3d': 8}])])])))
+    # 9.32: where the sample instruction finds its state: texture / sampler indices, two textures, sample + ALU
+    A(('tex-t1', gspec([gpass(draws=[gdraw(fs='fs_tex_t1', verts=QUAD, count=6, textures=[tex(idx=1)])])])))
+    A(('tex-t3s2', gspec([gpass(draws=[gdraw(fs='fs_tex_t3s2', verts=QUAD, count=6, textures=[tex(idx=3)],
+                                              samplers=[{'idx': 2}])])])))
+    A(('tex-s1', gspec([gpass(draws=[gdraw(fs='fs_tex_s1', verts=QUAD, count=6, textures=[tex()], samplers=[{'idx': 1}])])])))
+    A(('tex-two', gspec([gpass(draws=[gdraw(fs='fs_tex_two', verts=QUAD, count=6, textures=[tex(), tex('rgba8', 8, 8, idx=1)])])])))
+    A(('tex-two-s2', gspec([gpass(draws=[gdraw(fs='fs_tex_two_s2', verts=QUAD, count=6, textures=[tex(), tex('rgba8', 8, 8, idx=1)],
+                                                samplers=[{'idx': 0}, {'idx': 1, 'linear': 1}])])])))
+    A(('tex-mul', gspec([gpass(draws=[gdraw(fs='fs_tex_mul', verts=QUAD, count=6, textures=[tex()])])])))
+    A(('tex-read', gspec([gpass(draws=[gdraw(fs='fs_tex_read', verts=QUAD, count=6, textures=[tex()])])])))
     for cn, cf in (('etc2', 180), ('astc4x4', 204), ('pvrtc4', 166), ('eac-r11', 170)):	# MTLPixelFormat ETC2_RGB8, ASTC_4x4_LDR, PVRTC_RGBA_4BPP, EAC_R11Unorm
         A(('tex-' + cn, gspec([gpass(draws=[gdraw(fs='fs_tex', verts=QUAD, count=6, textures=[{'fmt': cf, 'w': 16, 'h': 16, 'usage': 1}])])])))
     # linear (buffer-backed) colour targets: what a scanout buffer is

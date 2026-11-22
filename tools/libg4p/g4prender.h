@@ -35,6 +35,8 @@ struct g4pr_pass {
 	const uint32_t *tex_state;
 	unsigned tex_img_at, tex_smp_at;	/* shared registers the image / sampler state are DMA'd to (0, 4) */
 	uint32_t tex_sizeinfo2;		/* PPP fragment PDS SIZEINFO2 (0x00800000) */
+	/* 9.32: a second texture (same size), its image + sampler state DMA'd to shared 8..15 (needs SIZEINFO2 2) */
+	const uint32_t *tex2;
 	/* filled by g4pr_build */
 	struct g4p_buf code, data, scratch, rt, zbuf, texbuf;
 	uint32_t ta[0x580 / 4], td[0x8c0 / 4];

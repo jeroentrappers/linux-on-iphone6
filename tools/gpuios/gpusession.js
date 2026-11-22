@@ -657,9 +657,12 @@ function gfx(spec) {
 				if (d.viewport) msg(enc, 'setViewport:', 'void', [['double', 'double', 'double', 'double', 'double', 'double']], d.viewport);
 				(d.textures || []).forEach((t, i) => {
 					const tx = t.from ? named[t.from].tex : newtex(t);
-					msg(enc, 'setFragmentTexture:atIndex:', 'void', ['pointer', 'uint64'], tx, U(i));
+					msg(enc, 'setFragmentTexture:atIndex:', 'void', ['pointer', 'uint64'], tx, U(t.idx !== undefined ? t.idx : i));
 				});
-				if (d.textures) msg(enc, 'setFragmentSamplerState:atIndex:', 'void', ['pointer', 'uint64'], gsampler(d.sampler || {}), U(0));
+				/* 9.32: samplers at explicit indices (default: one, index 0, from d.sampler) */
+				if (d.samplers) d.samplers.forEach(sm => msg(enc, 'setFragmentSamplerState:atIndex:', 'void', ['pointer', 'uint64'],
+									      gsampler(sm), U(sm.idx)));
+				else if (d.textures) msg(enc, 'setFragmentSamplerState:atIndex:', 'void', ['pointer', 'uint64'], gsampler(d.sampler || {}), U(0));
 				if (d.vdesc) {
 					const vb = newbuf(d.vbytes.length / 2, d.vbytes);
 					msg(enc, 'setVertexBuffer:offset:atIndex:', 'void', ['pointer', 'uint64', 'uint64'], vb, U(0), U(1));

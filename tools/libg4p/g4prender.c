@@ -56,7 +56,7 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 		return -EINVAL;
 	while (tex && (side < p->tex_w || side < p->tex_h))
 		side <<= 1;
-	if (tex && (r = g4p_buf_new(d, side * side * 4 > 4096 ? side * side * 4 : 4096, &p->texbuf)))
+	if (tex && (r = g4p_buf_new(d, 2 * side * side * 4 > 4096 ? 2 * side * side * 4 : 4096, &p->texbuf)))
 		return r;
 	memset(&p->code, 0, sizeof(p->code) * 5);
 	if (p->depth && (r = g4p_buf_new(d, (w * h * 4 + 4095) & ~4095u, &p->zbuf)))
@@ -153,15 +153,30 @@ int g4pr_build(struct g4p_dev *d, struct g4pr_pass *p)
 					for (unsigned b = 0; (1u << b) < side; b++)
 						i |= ((y >> b) & 1) << (2 * b) | ((x >> b) & 1) << (2 * b + 1);
 					tx32[i] = p->tex[y * p->tex_w + x];
+					if (p->tex2)
+						tx32[side * side + i] = p->tex2[y * p->tex_w + x];
 				}
 			uint32_t ts[8] = { 0x60000a61, (p->tex_h - 1) << 16 | (p->tex_w - 1) * 4, (uint32_t)a64, a64 >> 32,
 					   0xfff, p->tex_sampler ? p->tex_sampler : 0x02002400, 0, 0 };
 			if (p->tex_state)
 				memcpy(ts, p->tex_state, sizeof(ts));
 			words(dt, D_TEXST, ts, 8);
+			if (p->tex2) {	/* state block 2 at +0x20: the second texture */
+				const uint64_t b64 = ((tva + 4ULL * side * side) >> 2) << 16 | 1;
+				uint32_t t2[8];
+				memcpy(t2, ts, sizeof(t2));
+				t2[2] = (uint32_t)b64;
+				t2[3] = b64 >> 32;
+				words(dt, D_TEXST + 0x20, t2, 8);
+			}
 			uint32_t t60x[] = { (uint32_t)st, st >> 32, (uint32_t)(st + 0x10), (st + 0x10) >> 32,
 					    0x10000004 | p->tex_img_at << 13, 0,
 					    0x90000004 | (p->tex_img_at || p->tex_smp_at ? p->tex_smp_at : 4) << 13, 0 };
+			if (p->tex2) {	/* two DMAs of 8 words: block 1 -> shared 0..7, block 2 -> shared 8..15 */
+				const uint32_t t2x[] = { (uint32_t)st, st >> 32, (uint32_t)(st + 0x20), (st + 0x20) >> 32,
+							 0x10000008, 0, 0x90000008 | 8 << 13, 0 };
+				memcpy(t60x, t2x, sizeof(t2x));
+			}
 			words(c, C_T60, t60x, 8);
 		}
 		g4pr_set_verts(p, p->verts, p->vcol, p->nverts);

@@ -63,6 +63,107 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	setvbuf(stdout, NULL, _IONBF, 0);
+	if (argc > 1 && !strcmp(argv[1], "shared")) {
+		/* what landed in the shared registers: o0 = sh[k], o1 = sh[k + 1], read back as the pixel words */
+		static uint32_t tb[16 * 16];
+		for (unsigned k = 0; k < 16; k += 2) {
+			struct g4p_prog fs = { .n = 0 };
+			uint16_t w[] = { 0x0198, 0x0100, (uint16_t)(0x0181 | k << 2), 0x4100, 0x0154, 0x0038,
+					 0x0198, 0x0102, (uint16_t)(0x0181 | (k + 1) << 2), 0x4100, 0x0154, 0x0038,
+					 0x211c, 0x0900, 0x8200, 0x8000 };
+			memcpy(fs.w, w, sizeof(w));
+			fs.n = sizeof(w) / 2;
+			struct g4pr_pass p = { .w = 64, .h = 64, .verts = v, .nverts = 6, .clear = { 0, 0, 0, 1 },
+					       .tex = texels, .tex2 = argc > 2 ? tb : NULL, .tex_w = 16, .tex_h = 16, .uvs = uv,
+					       .fs_prog = &fs, .tex_sizeinfo2 = 0x01000000 };
+			uint32_t status = 0, us = 0;
+			if ((r = g4pr_build(&d, &p)) || (r = g4pr_submit(&d, &p, &status, &us)))
+				return 2;
+			printf("sh%u..%u: status %u, pixel %08x\n", k, k + 1, status, g4pr_pixel(&p, 32, 32));
+			g4pr_free(&d, &p);
+		}
+		return 0;
+	}
+	if (argc > 1 && !strcmp(argv[1], "shraw")) {
+		/* raw readout: the fragment program stores shared register k to o[k] (index field k << 2, k < 32) */
+		static uint32_t tb[16 * 16];
+		struct g4p_buf o;
+		if (g4p_buf_new(&d, 4096, &o))
+			return 2;
+		memset(o.cpu, 0x5a, 4096);
+		struct g4p_prog fs = { .n = 0 };
+		const unsigned nk = argc > 3 ? atoi(argv[3]) : 16;
+		for (unsigned k = 0; k < nk; k++) {
+			g4pasm_mov_imm(&fs, 0, (uint32_t)(o.va + 4 * k));
+			g4pasm_mov_imm(&fs, 1, (uint32_t)(o.va >> 32));
+			uint16_t mv[] = { 0x0198, 0x0304, (uint16_t)(0x0181 | k << 2), 0x4100, 0x0154, 0x0038 };
+			memcpy(fs.w + fs.n, mv, sizeof(mv));
+			fs.n += 6;
+			g4pasm_store_u32(&fs);
+		}
+		g4pasm_eot_store(&fs);
+		struct g4pr_pass p = { .w = 64, .h = 64, .verts = v, .nverts = 6, .clear = { 0, 0, 0, 1 },
+				       .tex = texels, .tex2 = atoi(argv[2]) ? tb : NULL, .tex_w = 16, .tex_h = 16, .uvs = uv,
+				       .fs_prog = &fs, .tex_sizeinfo2 = 0x01000000 };
+		uint32_t status = 0, us = 0;
+		if ((r = g4pr_build(&d, &p)) || (r = g4pr_submit(&d, &p, &status, &us)))
+			return 2;
+		printf("status %u, texture state block at data +0x2800; texbuf %#llx\n", status,
+		       (unsigned long long)p.texbuf.va);
+		for (unsigned k = 0; k < nk; k++)
+			printf("sh%-2u %08x%s", k, ((uint32_t *)o.cpu)[k], k % 4 == 3 ? "\n" : "  ");
+		g4pr_free(&d, &p);
+		return 0;
+	}
+	if (argc > 1 && !strcmp(argv[1], "two")) {
+		/*
+		 * hang-free sweep (9.32): texture A's state in shared 0..7, texture B's (another pattern) in 8..15; a
+		 * word value that moves the state lookup shows B. Stops at the first 3D hang.
+		 */
+		static uint32_t tb[16 * 16];
+		for (unsigned y = 0; y < 16; y++)
+			for (unsigned x = 0; x < 16; x++)
+				tb[y * 16 + x] = 0xff200000 | (255 - 16 * y) << 8 | (255 - 16 * x);
+		const unsigned wi = atoi(argv[2]), lo = argc > 3 ? strtol(argv[3], NULL, 0) : 0,
+			       hi = argc > 4 ? strtol(argv[4], NULL, 0) : 255, step = argc > 5 ? atoi(argv[5]) : 1;
+		for (unsigned b = lo; b <= hi; b += step) {
+			struct g4p_prog fs = { .n = 0 };
+			uint16_t sw[5] = { 0x4100, 0x0100, 0x0188, 0x0100, 0x8000 };
+			if (getenv("HIBYTE"))
+				sw[wi - 1] = (sw[wi - 1] & 0x00ff) | b << 8;
+			else
+				sw[wi - 1] = (sw[wi - 1] & 0xff00) | b;
+			uint16_t w[] = { 0x1118, 0x8100, 0x0004, 0x004d, 0x591a, sw[0], sw[1], sw[2], sw[3], sw[4], 0x004d,
+					 0x211c, 0x0900, 0x8200, 0x8000 };
+			memcpy(fs.w, w, sizeof(w));
+			fs.n = sizeof(w) / 2;
+			struct g4pr_pass p = { .w = 64, .h = 64, .verts = v, .nverts = 6, .clear = { 0, 0, 0, 1 },
+					       .tex = texels, .tex2 = tb, .tex_w = 16, .tex_h = 16, .uvs = uv,
+					       .fs_prog = &fs, .tex_sizeinfo2 = 0x01000000 };
+			uint32_t status = 0, us = 0;
+			if ((r = g4pr_build(&d, &p)) || (r = g4pr_submit(&d, &p, &status, &us))) {
+				printf("W%u %04x: build/submit %d\n", wi, sw[wi - 1], r);
+				return 2;
+			}
+			unsigned na = 0, nb = 0;
+			for (unsigned y = 0; y < 64; y++)
+				for (unsigned xx = 0; xx < 64; xx++) {
+					const uint32_t got = g4pr_pixel(&p, xx, y);
+					const unsigned tx = xx / 4, ty = 15 - y / 4;
+					na += got == (0xff000000 | (16 * tx) << 16 | (16 * ty) << 8 | 0x80);
+					nb += got == (0xff000000 | (255 - 16 * tx) << 16 | (255 - 16 * ty) << 8 | 0x20);
+				}
+			printf("W%u %04x: status %u, A %4u, B %4u, (32,32) %08x\n", wi, sw[wi - 1], status, na, nb,
+			       g4pr_pixel(&p, 32, 32));
+			g4pr_free(&d, &p);
+			if (status) {
+				printf("hang: stopping\n");
+				break;
+			}
+		}
+		g4p_close(&d);
+		return 0;
+	}
 	if (argc > 1 && !strcmp(argv[1], "sweep")) {
 		/* sweep: word index W (1..5) of the sample, low byte 0..255, state at 8 / 12 (SIZEINFO2 2 units) */
 		const unsigned wi = atoi(argv[2]), a8 = argc > 3 ? atoi(argv[3]) : 8;
