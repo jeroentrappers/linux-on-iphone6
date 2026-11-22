@@ -2025,3 +2025,18 @@ binding, iOS kick program) and our own programs, submits — 3 passes × {`o[0] 
 `0x12345678 + 0x11111111`}: **9/9 correct**, ~200 µs per submit, stamps `0x5a5a0001..9`, no faults.
 Not yet: VM_BIND (all BOs in one pool), sync objects / async completion (IRQ), scheduler, runtime PM (the GPU stays
 on until debugfs power 0), a Mesa winsys.
+
+### 8.65 Post-boot GPU mappings work; unmapping does not drop cached translations (2026-11-22) [C]
+Patch 0178. `BO_CREATE` flag `APPLE_G4P_BO_SEPARATE`: own coherent allocation at GPU VA `0x3_2000_0000` and up
+(64 KiB gaps), mapped into the running boot immediately and into every later boot before the firmware runs.
+`g4pdrm 2 sep` (after the first submit has booted the firmware): five separate BOs created one after another,
+each used by a job right after creation → all correct; a 1 MiB separate BO, job writing its last page → correct.
+So **post-boot mappings are seen by the next job** (the per-job `gart_inval` request, 8.30, suffices for new
+entries); 8.34's failure belonged to the dead-firmware period. **Unmapping is not seen:** a job targeting a freed
+BO's old VA completes without a fault and writes the old page — the GPU keeps the cached translation. Until a real
+TLB flush is understood (the firmware writes `BIF_CTRL_INVAL` = `0x8` or `0xc` only), freed separate BOs are
+unmapped and their memory parked until the next power-off (`g4p_drm_reap`).
+GEM fixes found on the way: free the mmap offset in `free`, and `vm_ops` = `drm_gem_vm_open/close` so mappings drop
+their reference (`drm_mm_takedown` warned at every unload before). Load/test/unload/reload: no warnings.
+Next for the DRM path: the TLB flush (then VM_BIND-style mapping and freeing at any time), IRQ completion and
+sync objects instead of the synchronous wait, runtime PM.

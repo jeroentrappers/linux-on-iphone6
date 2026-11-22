@@ -1,0 +1,389 @@
+From ef11729925376ffcb242dfaaf0b692dd39d82422 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Sun, 22 Nov 2026 02:14:14 +0100
+Subject: [PATCH] drm/apple-g4p: separate BOs mapped after the firmware boot;
+ GEM fixes
+
+BO_CREATE flag APPLE_G4P_BO_SEPARATE allocates a buffer outside the pool
+at GPU VA 0x320000000 and up. It is mapped into the running firmware
+boot right away and into every later boot before the firmware runs.
+Post-boot mappings are visible to the next job: the per-job GPU MMU
+invalidate request makes the firmware pick them up.
+
+Removing a mapping is not: a job still wrote through a freed buffer's
+old GPU VA. So a separate BO freed while the GPU is on is unmapped and
+its memory parked until the next power-off.
+
+Also release the mmap offset on free and give the objects GEM vm_ops,
+so mappings drop their references (drm_mm_takedown warned at unload).
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p.h      |   9 ++
+ drivers/gpu/drm/apple-g4p/g4p_boot.c |  35 ++++++-
+ drivers/gpu/drm/apple-g4p/g4p_drm.c  | 131 ++++++++++++++++++++++++++-
+ drivers/gpu/drm/apple-g4p/g4p_mmu.c  |   9 ++
+ include/uapi/drm/apple_g4p_drm.h     |   9 +-
+ 5 files changed, 187 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index 64ff8752669e..477d9d2dc48a 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -10,6 +10,7 @@
+ #include <linux/mutex.h>
+ #include <linux/wait.h>
+ #include <linux/types.h>
++#include <linux/list.h>
+ 
+ #include <drm/drm_device.h>
+ 
+@@ -73,6 +74,9 @@ struct g4p {
+ 	struct g4p_bo pool;
+ 	unsigned long *pool_map;		/* bitmap of used pages */
+ 	unsigned int pool_pages;
++	struct list_head sep_bos;		/* separate BOs (8.65), mapped into every boot */
++	struct list_head zombies;		/* their memory, freed while the GPU was on */
++	u64 sep_next;				/* next free GPU VA for them */
+ 	const void *job_img;			/* set during a DRM submit: C8 job image from memory */
+ 	size_t job_img_size;
+ };
+@@ -113,6 +117,7 @@ int g4p_mmu_init(struct device *dev, struct g4p_mmu *mmu);
+ void g4p_mmu_fini(struct device *dev, struct g4p_mmu *mmu);
+ int g4p_mmu_map(struct device *dev, struct g4p_mmu *mmu, u64 va, phys_addr_t pa, size_t size, u64 flags);
+ int g4p_mmu_map_page(struct device *dev, struct g4p_mmu *mmu, u64 va, phys_addr_t pa, u64 flags);
++void g4p_mmu_unmap_page(struct g4p_mmu *mmu, u64 va);
+ int g4p_mmu_map_pio(struct device *dev, struct g4p_mmu *mmu, phys_addr_t pa, size_t size, u64 *gpuva);
+ int g4p_bo_alloc(struct device *dev, struct g4p_mmu *mmu, enum g4p_heap heap, size_t size, struct g4p_bo *bo);
+ void g4p_bo_free(struct device *dev, struct g4p_bo *bo);
+@@ -150,6 +155,9 @@ ssize_t g4p_boot_c8mem(struct g4p *g, void **bufp);
+ void g4p_boot_irq_off(struct g4p *g);
+ void g4p_boot_irq_rings(struct g4p *g);
+ bool g4p_boot_uses_pool(struct g4p *g);
++int g4p_boot_map_range(struct g4p *g, u64 va, dma_addr_t dma, size_t size);
++void g4p_boot_unmap_range(struct g4p *g, u64 va, size_t size);
++int g4p_drm_map_separate(struct g4p *g);	/* g4p_drm.c: map all separate BOs into a new boot */
+ void g4p_boot_job_result(struct g4p *g, u32 *stamp, u32 *us, u64 *fault);
+ 
+ /* g4p_drv.c */
+@@ -160,6 +168,7 @@ struct g4p *g4p_drm_alloc(struct device *dev);
+ int g4p_drm_register(struct g4p *g);
+ void g4p_drm_unregister(struct g4p *g);
+ void g4p_drm_pool_free(struct g4p *g);
++void g4p_drm_reap(struct g4p *g);
+ 
+ 
+ #endif
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_boot.c b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+index e68ecec1c603..b6bd22ab8970 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_boot.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+@@ -263,6 +263,12 @@ static int g4p_boot_pds_page(struct g4p *g, struct g4p_boot *b)
+ 	return ret;
+ }
+ 
++/* called from g4p_boot_start once g->boot is set, before the firmware runs */
++static int g4p_boot_map_separate(struct g4p *g)
++{
++	return g->pool.cpu ? g4p_drm_map_separate(g) : 0;
++}
++
+ static void g4p_boot_free_mem(struct device *dev, struct g4p_boot *b)
+ {
+ 	g4p_bo_free(dev, &b->arena[0]);
+@@ -321,6 +327,7 @@ void g4p_boot_free(struct g4p *g)
+ 	WARN_ON(g->powered);
+ 	g4p_boot_free_mem(g->dev, g->boot);
+ 	g->boot = NULL;
++	g4p_drm_reap(g);
+ }
+ 
+ static unsigned int g4p_count_nonzero(const void *p, size_t len)
+@@ -365,8 +372,11 @@ int g4p_boot_start(struct g4p *g)
+ 		return ret;
+ 	}
+ 
+-	wmb();	/* tables and image in memory before the GPU can fetch them */
+ 	g->boot = b;
++	ret = g4p_boot_map_separate(g);	/* 8.65: separate DRM BOs, before the firmware runs */
++	if (ret)
++		dev_warn(g->dev, "separate BOs not mapped: %d\n", ret);
++	wmb();	/* tables and image in memory before the GPU can fetch them */
+ 	if (g->irq >= 0 && !g->irq_on) {
+ 		atomic_set(&g->irq_count, 0);
+ 		enable_irq(g->irq);
+@@ -1220,6 +1230,29 @@ int g4p_boot_cl_job(struct g4p *g, unsigned int which)
+ 	return j->stamp0 == stamp || (which == 2 && j->chan_rd == (u32)cwr) ? 0 : -ETIMEDOUT;
+ }
+ 
++/* 8.65: map / unmap a DRM separate BO in the running boot's GPU MMU (window PTE flags) */
++int g4p_boot_map_range(struct g4p *g, u64 va, dma_addr_t dma, size_t size)
++{
++	int ret = 0;
++
++	if (!g->boot)
++		return 0;
++	for (size_t off = 0; off < size && !ret; off += SZ_4K)
++		ret = g4p_mmu_map_page(g->dev, &g->boot->mmu, va + off, dma + off,
++				       heap_pte & (G4P_PTE_CC | G4P_PTE_SLC_BYPASS | G4P_PTE_READ_ONLY));
++	wmb();	/* page tables before the next kick (the firmware invalidates the GPU MMU caches then) */
++	return ret;
++}
++
++void g4p_boot_unmap_range(struct g4p *g, u64 va, size_t size)
++{
++	if (!g->boot)
++		return;
++	for (size_t off = 0; off < size; off += SZ_4K)
++		g4p_mmu_unmap_page(&g->boot->mmu, va + off);
++	wmb();
++}
++
+ /* 8.64: did the running boot map the DRM pool? */
+ bool g4p_boot_uses_pool(struct g4p *g)
+ {
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drm.c b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+index 961307b20812..11f511855bc2 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drm.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+@@ -34,8 +34,32 @@ MODULE_PARM_DESC(pool_mb, "size of the DRM pool in MiB (contiguous, from CMA; ma
+ struct g4p_gem {
+ 	struct drm_gem_object base;
+ 	unsigned int first, npages;	/* pool pages */
++	/* APPLE_G4P_BO_SEPARATE (8.65) */
++	bool separate;
++	struct g4p_bo mem;		/* own allocation, mapped at mem.gpuva */
++	struct list_head node;		/* g->sep_bos */
+ };
+ 
++#define G4P_SEP_VA	0x320000000ULL
++
++struct g4p_zombie {
++	struct g4p_bo mem;
++	struct list_head node;
++};
++
++/* after power-off (g4p_boot_free): release memory of separate BOs freed while the GPU was on */
++void g4p_drm_reap(struct g4p *g)
++{
++	struct g4p_zombie *z, *t;
++
++	WARN_ON(g->powered);
++	list_for_each_entry_safe(z, t, &g->zombies, node) {
++		dma_free_coherent(g->dev, z->mem.size, z->mem.cpu, z->mem.dma);
++		list_del(&z->node);
++		kfree(z);
++	}
++}	/* separate BOs: from here, never reused (bring-up) */
++
+ #define to_g4p(d)	container_of(d, struct g4p, drm)
+ #define to_g4p_gem(o)	container_of(o, struct g4p_gem, base)
+ 
+@@ -67,8 +91,32 @@ static void g4p_gem_free(struct drm_gem_object *obj)
+ 	struct g4p_gem *bo = to_g4p_gem(obj);
+ 
+ 	mutex_lock(&g->lock);
+-	bitmap_clear(g->pool_map, bo->first, bo->npages);
++	if (bo->separate) {
++		/*
++		 * Unmap, then free. The GPU only runs jobs inside SUBMIT (synchronous, under g->lock), so no job can
++		 * reach these pages; the next job's MMU invalidate drops stale translations.
++		 */
++		list_del(&bo->node);
++		g4p_boot_unmap_range(g, bo->mem.gpuva, bo->mem.size);
++		/*
++		 * 8.65: the per-job MMU invalidate does not drop cached translations (a job wrote through a freed
++		 * BO's old VA), so the memory is only released once the GPU is off: park it until then.
++		 */
++		if (g->powered) {
++			struct g4p_zombie *z = kmalloc(sizeof(*z), GFP_KERNEL);
++
++			if (z) {
++				z->mem = bo->mem;
++				list_add_tail(&z->node, &g->zombies);
++			} /* else: leak rather than let the GPU write freed memory */
++		} else {
++			dma_free_coherent(g->dev, bo->mem.size, bo->mem.cpu, bo->mem.dma);
++		}
++	} else {
++		bitmap_clear(g->pool_map, bo->first, bo->npages);
++	}
+ 	mutex_unlock(&g->lock);
++	drm_gem_free_mmap_offset(obj);	/* else drm_mm_takedown warns at unload */
+ 	drm_gem_object_release(obj);
+ 	kfree(bo);
+ }
+@@ -80,15 +128,26 @@ static int g4p_gem_mmap(struct drm_gem_object *obj, struct vm_area_struct *vma)
+ 
+ 	if (vma->vm_end - vma->vm_start > (unsigned long)bo->npages * SZ_4K)
+ 		return -EINVAL;
++	vm_flags_set(vma, VM_IO | VM_DONTEXPAND | VM_DONTDUMP);
++	if (bo->separate) {
++		vma->vm_pgoff = 0;
++		return dma_mmap_coherent(g->dev, vma, bo->mem.cpu, bo->mem.dma, bo->mem.size);
++	}
+ 	/* dma_mmap_coherent() maps the pool from page vm_pgoff: point it at this buffer's pages */
+ 	vma->vm_pgoff = bo->first;
+-	vm_flags_set(vma, VM_IO | VM_DONTEXPAND | VM_DONTDUMP);
+ 	return dma_mmap_coherent(g->dev, vma, g->pool.cpu, g->pool.dma, g->pool.size);
+ }
+ 
++/* drm_gem_mmap_obj() takes a reference per mapping; these drop it when the mapping goes */
++static const struct vm_operations_struct g4p_gem_vm_ops = {
++	.open = drm_gem_vm_open,
++	.close = drm_gem_vm_close,
++};
++
+ static const struct drm_gem_object_funcs g4p_gem_funcs = {
+ 	.free = g4p_gem_free,
+ 	.mmap = g4p_gem_mmap,
++	.vm_ops = &g4p_gem_vm_ops,
+ };
+ 
+ static int g4p_ioctl_get_param(struct drm_device *drm, void *data, struct drm_file *file)
+@@ -113,6 +172,61 @@ static int g4p_ioctl_get_param(struct drm_device *drm, void *data, struct drm_fi
+ 	return -EINVAL;
+ }
+ 
++/* map every separate BO into a new boot (g4p_boot_start, before the firmware runs) */
++int g4p_drm_map_separate(struct g4p *g)
++{
++	struct g4p_gem *bo;
++	int ret = 0;
++
++	list_for_each_entry(bo, &g->sep_bos, node)
++		if (!ret)
++			ret = g4p_boot_map_range(g, bo->mem.gpuva, bo->mem.dma, bo->mem.size);
++	return ret;
++}
++
++static int g4p_bo_create_separate(struct g4p *g, struct drm_file *file, struct g4p_gem *bo, unsigned int n,
++				  struct drm_apple_g4p_bo_create *a)
++{
++	size_t size = (size_t)n * SZ_4K;
++	int ret;
++
++	bo->separate = true;
++	bo->npages = n;	/* mmap size check */
++	bo->mem.cpu = dma_alloc_coherent(g->dev, size, &bo->mem.dma, GFP_KERNEL);
++	if (!bo->mem.cpu) {
++		kfree(bo);
++		return -ENOMEM;
++	}
++	bo->mem.size = size;
++	mutex_lock(&g->lock);
++	if (!g->sep_next)
++		g->sep_next = G4P_SEP_VA;
++	bo->mem.gpuva = g->sep_next;
++	g->sep_next += ALIGN(size, SZ_64K);	/* a gap between buffers: overruns fault */
++	ret = g4p_boot_map_range(g, bo->mem.gpuva, bo->mem.dma, size);	/* post-boot if running */
++	if (!ret)
++		list_add_tail(&bo->node, &g->sep_bos);
++	mutex_unlock(&g->lock);
++	if (ret) {
++		dma_free_coherent(g->dev, size, bo->mem.cpu, bo->mem.dma);
++		kfree(bo);
++		return ret;
++	}
++	bo->base.funcs = &g4p_gem_funcs;
++	drm_gem_private_object_init(&g->drm, &bo->base, size);
++	ret = drm_gem_create_mmap_offset(&bo->base);
++	if (!ret)
++		ret = drm_gem_handle_create(file, &bo->base, &a->handle);
++	if (ret) {
++		drm_gem_object_put(&bo->base);
++		return ret;
++	}
++	a->gpu_va = bo->mem.gpuva;
++	a->mmap_offset = drm_vma_node_offset_addr(&bo->base.vma_node);
++	drm_gem_object_put(&bo->base);
++	return 0;
++}
++
+ static int g4p_ioctl_bo_create(struct drm_device *drm, void *data, struct drm_file *file)
+ {
+ 	struct g4p *g = to_g4p(drm);
+@@ -122,12 +236,14 @@ static int g4p_ioctl_bo_create(struct drm_device *drm, void *data, struct drm_fi
+ 	unsigned int n;
+ 	int ret;
+ 
+-	if (a->flags || !a->size || a->size > SZ_64M)
++	if ((a->flags & ~APPLE_G4P_BO_SEPARATE) || !a->size || a->size > SZ_64M)
+ 		return -EINVAL;
+ 	n = DIV_ROUND_UP(a->size, SZ_4K);
+ 	bo = kzalloc(sizeof(*bo), GFP_KERNEL);
+ 	if (!bo)
+ 		return -ENOMEM;
++	if (a->flags & APPLE_G4P_BO_SEPARATE)
++		return g4p_bo_create_separate(g, file, bo, n, a);
+ 	mutex_lock(&g->lock);
+ 	ret = g4p_pool_get_locked(g);
+ 	if (!ret) {
+@@ -213,7 +329,13 @@ static const struct drm_driver g4p_drm_driver = {
+ 
+ struct g4p *g4p_drm_alloc(struct device *dev)
+ {
+-	return devm_drm_dev_alloc(dev, &g4p_drm_driver, struct g4p, drm);
++	struct g4p *g = devm_drm_dev_alloc(dev, &g4p_drm_driver, struct g4p, drm);
++
++	if (!IS_ERR(g)) {
++		INIT_LIST_HEAD(&g->sep_bos);
++		INIT_LIST_HEAD(&g->zombies);
++	}
++	return g;
+ }
+ 
+ int g4p_drm_register(struct g4p *g)
+@@ -230,6 +352,7 @@ void g4p_drm_unregister(struct g4p *g)
+ void g4p_drm_pool_free(struct g4p *g)
+ {
+ 	WARN_ON(g->powered);
++	g4p_drm_reap(g);
+ 	if (g->pool.cpu)
+ 		dma_free_coherent(g->dev, g->pool.size, g->pool.cpu, g->pool.dma);
+ 	g->pool.cpu = NULL;
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_mmu.c b/drivers/gpu/drm/apple-g4p/g4p_mmu.c
+index 2a5977213dbd..64761f2e2a4e 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_mmu.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_mmu.c
+@@ -140,6 +140,15 @@ int g4p_mmu_map_page(struct device *dev, struct g4p_mmu *mmu, u64 va, phys_addr_
+ 	return 0;
+ }
+ 
++/* clear one page of the extra entry (the next job's MMU invalidate makes it visible) */
++void g4p_mmu_unmap_page(struct g4p_mmu *mmu, u64 va)
++{
++	unsigned int d = MMU_PD_INDEX(va);
++
++	if (mmu->xpd && (va & ~(u64)(SZ_1G - 1)) == mmu->xva && mmu->xpt[d])
++		mmu->xpt[d][MMU_PT_INDEX(va)] = 0;
++}
++
+ /* a zeroed, non-cacheable buffer mapped into @heap with the heap's PTE flags (bump allocated) */
+ int g4p_bo_alloc(struct device *dev, struct g4p_mmu *mmu, enum g4p_heap heap, size_t size, struct g4p_bo *bo)
+ {
+diff --git a/include/uapi/drm/apple_g4p_drm.h b/include/uapi/drm/apple_g4p_drm.h
+index 430b4a27ed6d..6ffec26cb87c 100644
+--- a/include/uapi/drm/apple_g4p_drm.h
++++ b/include/uapi/drm/apple_g4p_drm.h
+@@ -36,9 +36,16 @@ struct drm_apple_g4p_get_param {
+ 	__u64 value;		/* out */
+ };
+ 
++/*
++ * BO_CREATE flags. APPLE_G4P_BO_SEPARATE: own allocation outside the pool, at GPU VA 0x320000000 and up, mapped
++ * into the running firmware boot immediately (8.65: post-boot mappings, made visible by the per-job MMU
++ * invalidate) and before every later boot. Its GPU VA is not a code offset (keep code in pool BOs).
++ */
++#define APPLE_G4P_BO_SEPARATE		(1 << 0)
++
+ struct drm_apple_g4p_bo_create {
+ 	__u64 size;		/* in: bytes, rounded up to 4 KiB */
+-	__u32 flags;		/* in: 0 */
++	__u32 flags;		/* in: APPLE_G4P_BO_* */
+ 	__u32 handle;		/* out: GEM handle */
+ 	__u64 gpu_va;		/* out: GPU VA (pool offset = gpu_va - APPLE_G4P_POOL_VA) */
+ 	__u64 mmap_offset;	/* out: offset for mmap() on the DRM fd */
+-- 
+2.47.3
+

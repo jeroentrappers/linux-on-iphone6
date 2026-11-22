@@ -40,9 +40,9 @@ static int open_node(void)
 
 struct bo { uint32_t handle; uint64_t va; uint8_t *cpu; size_t size; };
 
-static int bo_new(struct bo *b, size_t size)
+static int bo_new_flags(struct bo *b, size_t size, uint32_t flags)
 {
-	struct drm_apple_g4p_bo_create c = { .size = size };
+	struct drm_apple_g4p_bo_create c = { .size = size, .flags = flags };
 	if (ioctl(fd, DRM_IOCTL_APPLE_G4P_BO_CREATE, &c))
 		return -errno;
 	b->handle = c.handle; b->va = c.gpu_va; b->size = size;
@@ -52,10 +52,27 @@ static int bo_new(struct bo *b, size_t size)
 	return 0;
 }
 
+static int bo_new(struct bo *b, size_t size) { return bo_new_flags(b, size, 0); }
+
+static void bo_free(struct bo *b)
+{
+	struct drm_gem_close c = { .handle = b->handle };
+	munmap(b->cpu, b->size);
+	ioctl(fd, DRM_IOCTL_GEM_CLOSE, &c);
+}
+
 static void w32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 
-/* one dispatch of `usc` (1 thread) writing through the binding {out VA, 0x00010001} */
+static struct drm_apple_g4p_submit last;
+
+/* one dispatch of `usc` (1 thread) writing through the binding {out_va, 0x00010001} */
+static int run_va(struct bo *code, uint64_t out_va, const unsigned char *usc, size_t usc_len);
 static int run(struct bo *code, struct bo *out, const unsigned char *usc, size_t usc_len)
+{
+	return run_va(code, out->va, usc, usc_len);
+}
+
+static int run_va(struct bo *code, uint64_t out_va, const unsigned char *usc, size_t usc_len)
 {
 	uint64_t pool = APPLE_G4P_POOL_VA, c = code->va, o = code->va - pool;
 	uint8_t *p = code->cpu;
@@ -70,7 +87,7 @@ static int run(struct bo *code, struct bo *out, const unsigned char *usc, size_t
 	memcpy(p + 0x100, kick, sizeof(kick));
 	w32(p + 0x180, o + 0x400); w32(p + 0x184, 0x10); w32(p + 0x188, 0x80000000);
 	/* binding entry: buffer VA, thread count */
-	w32(p + 0x200, out->va); w32(p + 0x204, out->va >> 32); w32(p + 0x208, 0x00010001);
+	w32(p + 0x200, out_va); w32(p + 0x204, out_va >> 32); w32(p + 0x208, 0x00010001);
 	memcpy(p + 0x400, usc, usc_len);
 	__sync_synchronize();
 	/* job image: header + one STREAM record (loader block, kick block, terminate) */
@@ -81,6 +98,7 @@ static int run(struct bo *code, struct bo *out, const unsigned char *usc, size_t
 	struct drm_apple_g4p_submit s = { .job = (uintptr_t)img, .job_size = sizeof(img) };
 	if (ioctl(fd, DRM_IOCTL_APPLE_G4P_SUBMIT, &s))
 		return -errno;
+	last = s;
 	printf("  submit: status %u stamp 0x%08x %u us fault 0x%llx/0x%llx\n", s.status, s.stamp, s.elapsed_us,
 	       (unsigned long long)s.fault[0], (unsigned long long)s.fault[1]);
 	return s.status ? -ETIMEDOUT : 0;
@@ -108,6 +126,35 @@ int main(int argc, char **argv)
 		if (r || o[0] != 0x11110000 || o[1] != 0x22220000 || o[2] != 0x33330000) { printf("  FAIL %08x %08x %08x\n", o[0], o[1], o[2]); fails++; } else printf("  ok\n");
 		printf("pass %d: o[0] = 0x12345678 + 0x11111111\n", it); r = run(&code, &out, usc_add, sizeof(usc_add));
 		if (r || o[0] != 0x23456789) { printf("  FAIL %08x\n", o[0]); fails++; } else printf("  ok\n");
+	}
+	if (argc > 2 && !strcmp(argv[2], "sep")) {
+		/* 8.65: buffers created after the firmware boot (post-boot GPU mappings) */
+		struct bo sep[6];
+		for (int k = 0; k < 5; k++) {
+			int e = bo_new_flags(&sep[k], 0x1000, APPLE_G4P_BO_SEPARATE); if (e) { printf("sep bo %d failed: %s\n", k, strerror(-e)); return 1; }
+			r = run(&code, &sep[k], usc_store0, sizeof(usc_store0));
+			uint32_t v = *(uint32_t *)sep[k].cpu;
+			printf("sep %d at GPU VA 0x%llx: %s (0x%08x, r %d)\n", k, (unsigned long long)sep[k].va,
+			       !r && v == 0xd0d0cafe ? "ok" : "FAIL", v, r);
+			fails += r || v != 0xd0d0cafe;
+		}
+		/* a 1 MiB separate buffer, write its last page */
+		if (!bo_new_flags(&sep[5], 0x100000, APPLE_G4P_BO_SEPARATE)) {
+			r = run_va(&code, sep[5].va + 0xff000, usc_many, sizeof(usc_many));
+			uint32_t *o = (uint32_t *)(sep[5].cpu + 0xff000);
+			printf("sep 1 MiB, last page: %s (%08x %08x %08x)\n", !r && o[0] == 0x11110000 && o[2] == 0x33330000 ?
+			       "ok" : "FAIL", o[0], o[1], o[2]);
+			fails += r || o[0] != 0x11110000 || o[2] != 0x33330000;
+		}
+		/* free one and target its old VA: 8.65 found the GPU keeps the translation (the driver parks the
+		 * memory until power-off); report what happens, do not count it */
+		uint64_t gone = sep[2].va;
+		bo_free(&sep[2]);
+		r = run_va(&code, gone, usc_store0, sizeof(usc_store0));
+		int faulted = last.fault[0] != 0;
+		printf("freed BO's VA 0x%llx: %s (status %u fault 0x%llx/0x%llx)\n", (unsigned long long)gone,
+		       faulted ? "faults (translation dropped)" : "stale translation, wrote parked memory", last.status,
+		       (unsigned long long)last.fault[0], (unsigned long long)last.fault[1]);
 	}
 	printf("%s: %d failures\n", fails ? "FAILED" : "PASSED", fails);
 	return fails != 0;
