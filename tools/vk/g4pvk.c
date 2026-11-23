@@ -24,6 +24,7 @@
 #include "vif_vert.h"
 #include "xfu_vert.h"
 #include "fsu_frag.h"
+#include "vid_vert.h"
 #include "col3_vert.h"
 #include "col3_frag.h"
 
@@ -272,6 +273,8 @@ int main(void)
 		const int xubo = getenv("G4PVK_TRI")[0] == 'U';
 		/* G4PVK_TRI=F: the triangle's colour (0, 1, 0, 1) from a uniform buffer in the fragment shader */
 		const int fubo = getenv("G4PVK_TRI")[0] == 'F';
+		/* G4PVK_TRI=I: vertices placed from gl_VertexIndex alone: (-0.5,-0.5) (0,-0.5) (0.5,0.5), 256 px */
+		const int vidx = getenv("G4PVK_TRI")[0] == 'I';
 		const int xform = getenv("G4PVK_TRI")[0] == '3' || xubo;
 		/* G4PVK_TRI=4: a full-target quad sampling a 16 x 16 linear RGBA8 texture (nearest, clamp) */
 		/* G4PVK_TRI=6: uv from the position in the vertex shader, texture x a vertex colour (1, 0.5, 1, 1) */
@@ -333,8 +336,8 @@ int main(void)
 		vkUnmapMemory(dev, vmem);
 		VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 		VkShaderModule vsm, fsm;
-		smi.codeSize = col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
-		smi.pCode = col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
+		smi.codeSize = vidx ? sizeof(vid_vert_spv) : col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
+		smi.pCode = vidx ? vid_vert_spv : col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
 		smi.codeSize = fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
 		smi.pCode = fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
