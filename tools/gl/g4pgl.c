@@ -98,6 +98,87 @@ static int tex_test(const char *spec)
 	return ok != 4096;
 }
 
+/* G4PGL_RTT=clear|draw: render to texture A (a clear to / a quad of (0.2, 0.6, 1.0, 1.0)), then sample A over the
+ * main target: every pixel (51, 153, 255) */
+static int rtt_test(GLuint main_fbo, const char *mode)
+{
+	GLuint ta, fa;
+	glGenTextures(1, &ta);
+	glBindTexture(GL_TEXTURE_2D, ta);
+	/* "...rgb": an RGB render target (RGB565 on the A8) */
+	const int rgb = strstr(mode, "rgb") != NULL;
+	unsigned aw = 64, ah = 64; /* G4PGL_RTTSIZE=WxH: texture A's size */
+	if (getenv("G4PGL_RTTSIZE"))
+		sscanf(getenv("G4PGL_RTTSIZE"), "%ux%u", &aw, &ah);
+	glTexImage2D(GL_TEXTURE_2D, 0, rgb ? GL_RGB : GL_RGBA, aw, ah, 0, rgb ? GL_RGB : GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glGenFramebuffers(1, &fa);
+	glBindFramebuffer(GL_FRAMEBUFFER, fa);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ta, 0);
+	static const float q[] = { -1, -1, 1, -1, -1, 1, 1, -1, 1, 1, -1, 1 };
+	glViewport(0, 0, aw, ah);
+	if (!strncmp(mode, "clear", 5) || !strncmp(mode, "blur", 4)) {
+		glClearColor(0.2f, 0.6f, 1.0f, 1.0f);
+		glClear(GL_COLOR_BUFFER_BIT);
+	} else {
+		GLuint p = glCreateProgram();
+		glAttachShader(p, shader(GL_VERTEX_SHADER, "attribute vec2 pos; void main() { gl_Position = vec4(pos, 0, 1); }\n"));
+		glAttachShader(p, shader(GL_FRAGMENT_SHADER, "precision mediump float;\n"
+							       "void main() { gl_FragColor = vec4(0.2, 0.6, 1.0, 1.0); }\n"));
+		glBindAttribLocation(p, 0, "pos");
+		glLinkProgram(p);
+		glUseProgram(p);
+		glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, q);
+		glEnableVertexAttribArray(0);
+		glClearColor(0, 0, 0, 1);
+		glClear(GL_COLOR_BUFFER_BIT);
+		glDrawArrays(GL_TRIANGLES, 0, 6);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, main_fbo);
+	glViewport(0, 0, 64, 64);
+	GLuint p2 = glCreateProgram();
+	glAttachShader(p2, shader(GL_VERTEX_SHADER, "attribute vec2 pos; varying vec2 uv;\n"
+						    "void main() { uv = pos * 0.5 + 0.5; gl_Position = vec4(pos, 0, 1); }\n"));
+	/* blur: an 11-tap horizontal convolution, weights summing to 1 (glmark2 desktop blur's shape) */
+	static const char *blur_fs =
+		"precision mediump float; uniform sampler2D t; varying vec2 uv;\n"
+		"void main() { vec4 result;\n"
+		"result = texture2D(t, uv + vec2(-0.0067, 0.0)) * 0.0027;\n"
+		"result += texture2D(t, uv + vec2(-0.0053, 0.0)) * 0.0134;\n"
+		"result += texture2D(t, uv + vec2(-0.0040, 0.0)) * 0.0474;\n"
+		"result += texture2D(t, uv + vec2(-0.0027, 0.0)) * 0.1165;\n"
+		"result += texture2D(t, uv + vec2(-0.0013, 0.0)) * 0.1999;\n"
+		"result += texture2D(t, uv) * 0.2402;\n"
+		"result += texture2D(t, uv + vec2(0.0013, 0.0)) * 0.1999;\n"
+		"result += texture2D(t, uv + vec2(0.0027, 0.0)) * 0.1165;\n"
+		"result += texture2D(t, uv + vec2(0.0040, 0.0)) * 0.0474;\n"
+		"result += texture2D(t, uv + vec2(0.0053, 0.0)) * 0.0134;\n"
+		"result += texture2D(t, uv + vec2(0.0067, 0.0)) * 0.0027;\n"
+		"gl_FragColor = vec4(result.xyz, 1.0); }\n";
+	glAttachShader(p2, shader(GL_FRAGMENT_SHADER, !strncmp(mode, "blur", 4) ? blur_fs :
+						      "precision mediump float; uniform sampler2D t; varying vec2 uv;\n"
+						      "void main() { gl_FragColor = texture2D(t, uv); }\n"));
+	glBindAttribLocation(p2, 0, "pos");
+	glLinkProgram(p2);
+	glUseProgram(p2);
+	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, q);
+	glEnableVertexAttribArray(0);
+	glClearColor(0, 0, 0, 1);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glBindTexture(GL_TEXTURE_2D, ta);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	static uint32_t px[64 * 64];
+	glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, px);
+	unsigned ok = 0;
+	for (unsigned i = 0; i < 64 * 64; i++) {
+		const int r = px[i] & 0xff, g = (px[i] >> 8) & 0xff, b = (px[i] >> 16) & 0xff;
+		ok += abs(r - 51) <= 6 && abs(g - 153) <= 6 && abs(b - 255) <= 6;
+	}
+	printf("rtt %s: %u/4096 ok, (0,0) %08x (32,32) %08x\n", mode, ok, px[0], px[32 * 64 + 32]);
+	return ok != 4096;
+}
+
 /* G4PGL_FC: gl_FragCoord over a full quad: pixel (x, y) = ((x + 0.5) / 64, (y + 0.5) / 64) */
 static int fc_test(void)
 {
@@ -186,6 +267,8 @@ int main(void)
 		return tex_test(getenv("G4PGL_TEX"));
 	if (getenv("G4PGL_FC"))
 		return fc_test();
+	if (getenv("G4PGL_RTT"))
+		return rtt_test(fbo, getenv("G4PGL_RTT"));
 	glClearColor(0, 0, 0, 1);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
