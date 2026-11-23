@@ -147,8 +147,13 @@ int main(void)
 	vkFreeMemory(dev, mem, NULL);
 
 	/* a render pass that clears a 64x64 linear RGBA8 image (host visible), then read it back */
+	/* G4PVK_RTFMT=<tfmts name>: the cleared target in that format; its first raw bytes are printed (9.67) */
+	const struct tfmt *rtf = NULL;
+	for (unsigned k = 0; getenv("G4PVK_RTFMT") && k < sizeof(tfmts) / sizeof(tfmts[0]); k++)
+		if (!strcmp(getenv("G4PVK_RTFMT"), tfmts[k].name))
+			rtf = &tfmts[k];
 	VkImageCreateInfo ii = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
-				 .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { 64, 64, 1 }, .mipLevels = 1,
+				 .format = rtf ? rtf->vk : VK_FORMAT_R8G8B8A8_UNORM, .extent = { 64, 64, 1 }, .mipLevels = 1,
 				 .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_LINEAR,
 				 .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
 	VkImage img;
@@ -235,6 +240,19 @@ int main(void)
 	VkSubresourceLayout lay;
 	vkGetImageSubresourceLayout(dev, img, &isr, &lay);
 	const uint32_t *px = (const uint32_t *)((const char *)map + lay.offset);
+	if (rtf) {
+		const uint8_t *b = (const uint8_t *)px;
+		printf("rtfmt %s (clear 1.0 0.5 0.25 1.0): pitch %llu, row 0:", rtf->name, (unsigned long long)lay.rowPitch);
+		for (unsigned i = 0; i < 24; i++)
+			printf(" %02x", b[i]);
+		printf(" | row 1:");
+		for (unsigned i = 0; i < 8; i++)
+			printf(" %02x", b[lay.rowPitch + i]);
+		printf(" | row 63 px 60:");
+		for (unsigned i = 0; i < 8; i++)
+			printf(" %02x", b[63 * lay.rowPitch + 60 * rtf->bpp + i]);
+		printf("\n");
+	}
 	unsigned want = 0, poison = 0;
 	for (unsigned y = 0; y < 64; y++)
 		for (unsigned x = 0; x < 64; x++) {

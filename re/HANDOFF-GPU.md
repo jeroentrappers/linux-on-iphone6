@@ -55,7 +55,7 @@ Terrain (9.64): every shader encodes and the landscape draws (saturate, select m
 offset fixed); mipmapping now works (Rogue texture / sampler words on the A8, 9.64). **Terrain now renders correctly**
 (9.65: spill reloads dropped source modifiers such as floor; homes overlapped per-group scratch past r31). Compare
 against llvmpipe only with highp shaders (its mediump is fp16). A Python interpreter for the post-RA IR
-(`tools/gl/pcosim.py`, method in 9.65) separates compiler bugs from encoder / hardware ones. Colour formats: status table and a dead end in 9.67 (the page format word is not the pack format). Then colour formats (their EOT /
+(`tools/gl/pcosim.py`, method in 9.65) separates compiler bugs from encoder / hardware ones. Colour formats: 11 of 15 render-target formats exact (9.67: the end of tile format word = pack mode, from brkosebay). Then the remaining formats (their EOT /
 PBE words); `mbyp` phase 1; vkmark at 750x1334 (exporting GPU BOs); SPM barrier loads (format 101 reload states).
 
 ## Findings worth keeping

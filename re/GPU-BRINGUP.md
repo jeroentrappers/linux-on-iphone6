@@ -3675,26 +3675,32 @@ On-screen 750x1334 depth buffers had the same overflow (silently).
 - Regression pass after 9.65 / 9.66: build, texture, shading phong, bump normals, effect2d, pulsar, desktop blur,
   buffer map, ideas, jellyfish, refract, shadow, conditionals, function, loop: all render, no device loss.
 
-### 9.67 Render-target colour formats: status and a dead end (2026-11-24) [C]/[M]
-`G4PGL_RTT=clear|draw G4PGL_RTTFMT=<fmt>` (sized ES3 formats through Zink, sampled back): correct for rgba8, rgb8,
-rgba4 (Zink promotes it); FBO incomplete for rgb5a1 and rgb565 (not colour attachments on the A8: GLES2 wants both);
-clear right but draw wrong for rg16f and r32f; both wrong for r8, rg8, r16f, rgb10a2, rgba16f, r11g11b10f, rgba32f,
-srgb8a8. The winsys writes the RGBA8 end-of-tile words for every target.
+### 9.67 Render-target colour formats (2026-11-24) [C]
+`G4PGL_RTT=clear|draw G4PGL_RTTFMT=<fmt>` (sized ES3 formats through Zink, sampled back) and `G4PVK_RTFMT=<fmt>` (the
+raw bytes of a cleared linear target) showed every target stored as **32-bit RGBA8 pixels** with only the channel
+selectors applied (R8 `ff 00 00 ff` per pixel).
 - The 3D PBE slot word (+0x118 / +0x4c0 / +0x540) is four 3-bit channel selectors from bit 20 (R, G, B, A; 4 one, 5
-  zero): `0x68800000` RGBA, `0x60a00000` BGRA, `0x96800000` R001 (the same selector code as brkosebay's A9 table).
-  Mesa's own Rogue PBE register word 0 already has it in its low half (`0x020005dc_68800000`).
-- Tried: Mesa passes the first target's VkFormat in the stream tail and the winsys picks the iOS page word 0 per
-  format (9.51) plus derived slot selectors. **Every format's output was bit-identical to before**: the PBE page's
-  format word does not set the store's packing (it is the end-of-tile fetch's image state). The packing must come
-  from elsewhere (Rogue's PBE state words carry a pack mode; where the A8 takes it is open). Shelved as
-  `var/wip-a8-colour-formats.patch` (Mesa stash "wip: A8 per-format end-of-tile words").
-- Next: capture or probe the word that selects the pack format (candidates: the PBE state block words 1..5, the
-  slot's other words, Mesa's PBE state words); brkosebay's A9 notes say the PBE packs R8, RG8, R16F, RG16F,
-  RG11B10F, RGB10A2, RGBA16F and sRGB from the same two-word f16 program, so only the state is missing.
-- Also measured: terrain with bloom / tilt-shift is GPU-bound (zink's submit thread spends ~86 % in the kernel's
-  busy wait for the render), ~200 ms of render work per frame against ~70 ms without the post passes: three
-  full-screen 9-tap trilinear blur / overlay passes over linear textures (twiddled layout and sample latency hiding
-  are the likely wins). Console logging is not a factor (printk level 4: same FPS).
+  zero): `0x68800000` RGBA, `0x60a00000` BGRA, `0x96800000` R001, `0x94800000` RG01.
+- The PBE page's format word 0 (9.51) does **not** change the store (tried: bit-identical output).
+- The store's format is the end of tile's **format word** at PBE state +0x50 (after the target address, our
+  constant 2): Rogue's PBE pack mode << 16 | conversion (2 normalised, 0 float), from **brkosebay's A8 path**
+  (OrchardLinux/mesa#18 `pvr_arch_g5p.c`, MIT; Apple: R8 `0x002f0002`, RG8 `0x00230002`, RGBA16F `0x000a0000`, RGB10A2
+  `0x000e0002`, R32F `0x00360000`, all equal to Mesa's PBESTATE_PACKMODE values). A sweep before finding it: odd
+  values store nothing, 0 stores alpha unnormalised, bit 2 two bytes per pixel.
+- iOS's background programs (corpus) emit as many output registers as the format needs: `1c11` (one) for R8 / R16F /
+  RG8 / R32F, `1c21` for 4-channel 8 / 16-bit, `1c41` for RGBA32F. Ours now: one f16 pair for one / two channels, the
+  emit sized from the outputs written, +0x6a0 = the register count.
+- The clear colour Mesa packs is in the target format, or in f16 for RGB10A2 / B10G11R11 / sRGB (Rogue's accumulation
+  format); the winsys decoded it as RGBA8 for everything.
+- sRGB: the PBE does not encode (no conversion value found), so the shader and the clear encode. Sampling sRGB had red
+  left encoded: our A8 tweak cleared alpha_msb for 8-bit RGBA, and Rogue's gamma skips the channel it names as alpha.
+- Result (Mesa 3288a7c8d0a): rgba8, rgb8, rgba4, r8, rg8, r16f, rg16f, rgba16f, r32f, rgb10a2, srgb8a8 exact (were 3
+  of 15). Open: r11g11b10f (pack mode 28 stores garbage), rgba32f (64 of 128 bits per pixel: the four-dword tile-buffer
+  words of 9.05 are not set; removing it as a render target broke Zink's float formats), rgb5a1 / rgb565 not render
+  targets.
+- Terrain with bloom / tilt-shift is GPU-bound (Zink's submit thread ~86 % in the kernel's busy wait for the render):
+  ~200 ms of render work per frame against ~70 ms without the post passes (three full-screen 9-tap trilinear passes
+  over linear textures). Console logging is not a factor.
 
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
