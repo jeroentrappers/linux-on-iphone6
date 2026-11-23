@@ -3603,6 +3603,10 @@ Terrain's shaders failed in seven ways; fixed, mostly with forms and layouts fro
 - **pco_ra offset constant registers in vecs** by temp_alloc_offset (3 with our reload temporaries): sc75 (0.5)
   read as sc78 (0.0625); traced with `PCO_DEBUG_PRINT=fs,passes`. Fixed: terrain now draws its landscape (green
   slope, horizon), still streaky.
+- **Fragment RA cap 22 by default**: the full noise is exact at 22 / 24 (max error 1/255) and wrong at 18. Earlier
+  "terrain at 22 looks the same" runs were served stale shaders: glmark-scene.sh did not clear the Mesa shader cache
+  (keys ignore our debug env); it does now. The phone dropped off USB during the first full terrain run with cap
+  22 (cause unknown: unplugged, or a hang / crash): rerun the regression set and terrain first next boot.
 - Open noise error (one-octave stage `rf/so_mp.frag`, m*m*dot(p, x) as a vec4): exact with the fragment RA cap at
   22 (10 homes, 42 registers), wrong at 18 (19 homes, 48 registers); not the register count (padding the 22-temp
   build to 48 stays exact; 64 asserts), not the homes' location (shifted by 32: identical), not home reuse, not
