@@ -122,7 +122,7 @@ static int tex_test(const char *spec)
 	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, q);
 	glEnableVertexAttribArray(0);
 	clear_col();
-	glClear(GL_COLOR_BUFFER_BIT);
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); /* G4PGL_DEPTH: cleared as glmark2 does */
 	glDrawArrays(GL_TRIANGLES, 0, 6);
 	if (getenv("G4PGL_TEXLOAD")) {
 		/* a second render that loads the first and redraws half the quad: the other half must survive as loaded */
@@ -177,6 +177,15 @@ static int rtt_test(GLuint main_fbo, const char *mode)
 	glGenFramebuffers(1, &fa);
 	glBindFramebuffer(GL_FRAMEBUFFER, fa);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ta, 0);
+	if (getenv("G4PGL_RTTDEPTH")) { /* a DEPTH_COMPONENT16 renderbuffer on texture A's FBO, test on (glmark2 terrain) */
+		GLuint rb;
+		glGenRenderbuffers(1, &rb);
+		glBindRenderbuffer(GL_RENDERBUFFER, rb);
+		glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, aw, ah);
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rb);
+		if (atoi(getenv("G4PGL_RTTDEPTH")) != 2) /* 2: attached, test off */
+			glEnable(GL_DEPTH_TEST);
+	}
 	static const float q[] = { -1, -1, 1, -1, -1, 1, 1, -1, 1, 1, -1, 1 };
 	glViewport(0, 0, aw, ah);
 	if (!strncmp(mode, "clear", 5) || !strncmp(mode, "blur", 4)) {
@@ -193,10 +202,11 @@ static int rtt_test(GLuint main_fbo, const char *mode)
 		glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, q);
 		glEnableVertexAttribArray(0);
 		clear_col();
-		glClear(GL_COLOR_BUFFER_BIT);
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 		glDrawArrays(GL_TRIANGLES, 0, 6);
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, main_fbo);
+	glDisable(GL_DEPTH_TEST);
 	glViewport(0, 0, 64, 64);
 	GLuint p2 = glCreateProgram();
 	glAttachShader(p2, shader(GL_VERTEX_SHADER, "attribute vec2 pos; varying vec2 uv;\n"
@@ -228,9 +238,16 @@ static int rtt_test(GLuint main_fbo, const char *mode)
 	clear_col();
 	glClear(GL_COLOR_BUFFER_BIT);
 	glBindTexture(GL_TEXTURE_2D, ta);
+	if (strstr(mode, "mip")) { /* "...mip": glGenerateMipmap on the target, sampled minified (glmark2 terrain's bloom) */
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+		glGenerateMipmap(GL_TEXTURE_2D);
+	}
 	glDrawArrays(GL_TRIANGLES, 0, 6);
 	static uint32_t px[64 * 64];
 	glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, px);
+	if (getenv("G4PGL_DUMP"))
+		for (unsigned i = 0; i < 64 * 64; i++)
+			printf("dump %u %u %08x\n", i / 64, i % 64, px[i]);
 	unsigned ok = 0;
 	for (unsigned i = 0; i < 64 * 64; i++) {
 		const int r = px[i] & 0xff, g = (px[i] >> 8) & 0xff, b = (px[i] >> 16) & 0xff;

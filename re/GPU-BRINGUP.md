@@ -3660,6 +3660,21 @@ octaves live (glmark2's surface3 has four). Now `pco_ref_xfer_mods()` keeps them
 - Caps 14 and 26 / 30 fail to compile (more than 96 homes; no scratch below r32), they do not miscompile; the
   default 22 is unaffected.
 
+### 9.66 Depth images padded to 32-pixel tiles: terrain's edge bands (2026-11-24) [C]
+glmark2 terrain with bloom / tilt-shift had a dark red band at the top and blue blocks at the bottom (each section 256
+pixels wide). The terrain renders into a 750x1334 texture with a DEPTH_COMPONENT16 renderbuffer. On the A8 every image
+is linear and padded only in width (PBE stride), but the ISP's depth load / store covers whole 32x32 tiles (ZLSCTL's
+extent is in tiles: 24 x 42 for 750 x 1334), so the depth store ran past the depth buffer's allocation into the next
+image. Reproduced in g4pgl: `G4PGL_RTT=draw G4PGL_RTTDEPTH=1 G4PGL_RTTSIZE=WxH` lost its draw for every W or H not a
+multiple of 32 (750, 1334), even with the depth test off, and worked for 736, 768, 1024. A diff of the TA / 3D command
+words (new `G4P_TDDUMP=1`) between 750 and 768 showed only addresses and extents. Fix: depth / stencil images on the
+A8 are aligned to 32 in both dimensions (Mesa ee4fe83eedb). The full terrain scene now matches llvmpipe (highp).
+On-screen 750x1334 depth buffers had the same overflow (silently).
+- Other checks on the way: glGenerateMipmap on 750x1334 / 700x1300 render targets is right (`G4PGL_RTT=drawmip`);
+  depth draws at full size are right (`G4PGL_DEPTH=16|24` with `G4PGL_SIZE`; tex_test now clears depth).
+- Regression pass after 9.65 / 9.66: build, texture, shading phong, bump normals, effect2d, pulsar, desktop blur,
+  buffer map, ideas, jellyfish, refract, shadow, conditionals, function, loop: all render, no device loss.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
