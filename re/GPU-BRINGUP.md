@@ -3603,6 +3603,12 @@ Terrain's shaders failed in seven ways; fixed, mostly with forms and layouts fro
 - **pco_ra offset constant registers in vecs** by temp_alloc_offset (3 with our reload temporaries): sc75 (0.5)
   read as sc78 (0.0625); traced with `PCO_DEBUG_PRINT=fs,passes`. Fixed: terrain now draws its landscape (green
   slope, horizon), still streaky.
+- Open noise error (one-octave stage `rf/so_mp.frag`, m*m*dot(p, x) as a vec4): exact with the fragment RA cap at
+  22 (10 homes, 42 registers), wrong at 18 (19 homes, 48 registers); not the register count (padding the 22-temp
+  build to 48 stays exact; 64 asserts), not the homes' location (shifted by 32: identical), not home reuse, not
+  FMA / literals / selects / immediate moves (all switches byte-identical); the post-RA and final grouped IR pass a
+  store-before-load / reload-lifetime check. Terrain with G4P_FSTEMPS=22 looks the same: its streaks are probably
+  the grass texture without mipmapping (repeat 6) and the noise band at the horizon.
 - Still wrong: terrain's height map (the noise shader) — with uniforms for uvScale / time, one stage computing
   m*m*dot(p, x) as a vec4 is wrong in the x channel although every instruction decodes correctly against the IR
   (g4pgl `rf/so_mp.frag`); a hardware-level effect (operand timing / register reuse) is suspected [M].
