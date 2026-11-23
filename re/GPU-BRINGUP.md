@@ -3544,6 +3544,33 @@ desktop 1164, cube 1828, clear 595) against 840 for brkosebay's stack on this ph
   with the *fragment* header, `01f8 D (0100 | s << 2) 0154 0038` (9.47 tried `21f8`, the vertex / compute header).
   Replaces t = y; compare; push; t = x; pop (6 instructions and the mask) with 3; `G4P_NOFSSEL` for the old path.
 
+### 9.63 Refract and desktop blur: rect-op overflow, PB 61, render-pass loads (2026-11-23) [C]
+- **Texture uploads of 750 / 1000 / 1023 / 1500-wide rows hung the CDM**: rect op programs bake both pitches in as
+  add chains; with a column offset (rows over 512 words) the program ran past the fixed 256-word buffer and lost its
+  end. Buffers of 1024 words, an error instead of silent truncation.
+- **glmark2 refract's bunny stalled the TA** (no fault): the 30-block PB was full (no PB grow, no partial render).
+  The PB descriptors (0x84 bytes after a 0x80 header) now take 8 KiB: 61 blocks of 128 KiB, kernel `pb_blocks`
+  (2..61, default 61), as brkosebay's `a8_pm_blocks` maximum. Refract runs (15 FPS).
+- **The one-page BO cache only takes control-stream pages** (`PVR_BO_ALLOC_FLAG_APPLE_PAGE_CACHE`): caching every
+  one-page BO let a stale writer overwrite refract's CDM streams (`CDM kernel 3f800000`). vkmark clear keeps 869.
+- **Render-pass loads** (LOAD_OP_LOAD, e.g. the canvas after an offscreen pass, desktop blur's desktop target): the
+  winsys took the load constants' first dword (the texture state word) for a clear colour, hence flat backgrounds
+  (`0x60008864` = refract's green, desktop's dark red / blue). Now Mesa flags loads in the fragment-stream tail and
+  the winsys runs **Apple's A8 load program** (AGXMetalA8 bytes, from brkosebay's `g5p_mrt_load_usc_g4p()`, MIT): the
+  pixel position through an identity 2x3 matrix (common dwords 8..13), a 2D sample of the target's texture state
+  (dwords 0..3) with Apple's load sampler `00000fff 02022400` (**word 1 bit 17 = unnormalised coordinates**) in
+  dwords 4..7, emit of the f16 pair; one DMA of 14 dwords from the static buffer, shared size in 16-dword units at
+  td+0xc8 bit 55. Mesa's own load program (pco-encoded, 25 temporaries) runs too (`G4P_DEBUG=mesaload`) but its
+  temporaries need the task block's word 1, which is not a plain count: right with 1..7 / 0x17 / 0x47, wrong with
+  0x08 / 0x10 / 0x1c / 0x20 / 0x30 [M]. Instances past the allocation overwrite each other (r24 of one = r8 of the
+  next).
+- Tests: `g4pgl G4PGL_TEXLOAD=1` (a gradient quad, then half of it redrawn over the loaded target),
+  `G4PGL_CLEAR=r,g,b` with `FRAMES=2 FLUSH=1 NOCLEAR=1`; `G4PGL_FSFILE` / `VSFILE` (shaders from files).
+- The dark-red strips in glmark2 screenshots (refract, buffer map) are the grab catching a frame mid-update: not in a
+  second grab.
+- Also found: `mbyp` in phase 1 (a dependent-texture shader), and a vertex output from register class 8 at
+  `G4P_TEMPS=26`, not encodable yet.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

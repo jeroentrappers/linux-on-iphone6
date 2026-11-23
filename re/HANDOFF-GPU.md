@@ -43,13 +43,15 @@ absolute), shared registers up to 127 (`0198 d (0x0181|(n&31)<<2) (0x4100|n>>5<<
 moves, fitr, 4-byte-only blits (Zink draws the rest), no 565 render targets, CMA fixes (shared TA/3D scratch, page-
 sized SPM scratch, display-memory fallback), kernel PB 11 -> 30 blocks.
 
-## Latest (9.61 / 9.62)
+## Latest (9.61 to 9.63)
 
 Decision taken: keep our own driver, borrow forms from brkosebay (attributed). Since then: registers above r31
-(homes) and shareds to sh255 (30 of 32 glmark2 scenes), a one-page BO cache (vkmark clear 595 -> 866), fused FMA;
-vkmark 256x256 **1124** (theirs 840). Next, in order: literal ALU operands,
-refract hang, desktop blur's dark-red background; then terrain (> 96 homes), buffer
-map's red strip, colour formats (their EOT / PBE words), vkmark at 750x1334 (exporting GPU BOs).
+(homes), shareds to sh255, a page cache for control streams (vkmark clear 595 -> 869), fused FMA, fragment select
+pair, literal fadd / fmul operands (vkmark 256x256 **1127**, theirs 840), rect-op programs past 256 words, PB 61
+blocks (kernel `pb_blocks`), render-pass loads with Apple's A8 load program: **refract and desktop blur render
+correctly**; terrain is the one default glmark2 scene left (> 96 homes).
+Next: terrain; the first GL run after the Vulkan tests loses the device (reproducible); colour formats (their EOT /
+PBE words); `mbyp` phase 1; vkmark at 750x1334 (exporting GPU BOs); SPM barrier loads (format 101 reload states).
 
 ## Findings worth keeping
 
