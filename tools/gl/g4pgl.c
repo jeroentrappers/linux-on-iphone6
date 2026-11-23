@@ -131,6 +131,16 @@ static int tex_test(const char *spec)
 	}
 	static uint32_t px[64 * 64];
 	glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, px);
+	if (getenv("G4PGL_DUMP") && getenv("G4PGL_SIZE")) { /* the whole G4PGL_SIZE target */
+		unsigned dw = 64, dh = 64;
+		sscanf(getenv("G4PGL_SIZE"), "%ux%u", &dw, &dh);
+		uint32_t *all = malloc((size_t)dw * dh * 4);
+		glReadPixels(0, 0, dw, dh, GL_RGBA, GL_UNSIGNED_BYTE, all);
+		for (unsigned i = 0; i < dw * dh; i++)
+			printf("dump %u %u %08x\n", i / dw, i % dw, all[i]);
+		free(all);
+		return 0;
+	}
 	if (getenv("G4PGL_DUMP")) /* every pixel, GL rows bottom up: "dump y x rgba" lines */
 		for (unsigned i = 0; i < 64 * 64; i++)
 			printf("dump %u %u %08x\n", i / 64, i % 64, px[i]);

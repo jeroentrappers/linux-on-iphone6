@@ -3631,6 +3631,35 @@ Terrain's shaders failed in seven ways; fixed, mostly with forms and layouts fro
   texture samples for displacement / normal, six fragment textures, a point light). Next: bisect terrain.vert /
   terrain.frag the same way. Vertex texture sampling alone is right (g4pgl vt.vert).
 
+### 9.65 Terrain correct: spilled reloads dropped source modifiers; homes overlapped scratch (2026-11-23) [C]
+The "open noise error at the 18-temp fragment cap" (9.64) and terrain's smooth single-hill height map were one pco_ra
+bug: `spill_home()` (and upstream's memory `spill()`) rewrote each use of a spilled value to the reload register by
+replacing the whole reference, so a use's **source modifiers (flr / abs / neg) were dropped**. A floor() in snoise
+vanished whenever its operand had been spilled to a home: wrong at cap 18 for one octave, at cap 22 with three
+octaves live (glmark2's surface3 has four). Now `pco_ref_xfer_mods()` keeps them (Mesa dfeaa20c1c1).
+- Ruled out first, each with bit-identical wrong output: every G4P_NO* encoder switch, homes shifted to r64
+  (`G4P_HOMESKIP`), the USC allocation padded to 100 registers (`G4P_MINTEMPS`), operand / reload-register
+  collisions (now avoided anyway), mediump / highp, the varyings and uniforms (exact to 1/255 at offsets to 100).
+- Method that found it: a Python interpreter for the post-RA IR (`PCO_DEBUG_PRINT=fs`, the "after passes" listing;
+  constants from `pco_const_imms.c`, immediates recovered as small fractions because the printer rounds 1/289 to
+  0.003460). The cap-22 IR interprets exactly, the cap-18 IR does not; the first differing ALU result was an fadd
+  whose `s0.flr` had become a plain reload register. Note: NIR moves varying arithmetic into the vertex shader
+  (`uvScale.y - vUv.y`, `* 2.0`), so the fitrp inputs are not the GLSL varyings.
+- Also seen: g4pgl `G4PGL_SIZE` + `G4PGL_DUMP` now dumps the whole target; the noise at cap 14 is black (not
+  investigated; the default cap is 22).
+- Terrain after the fix: the height map, normal map, vNormal, final normal, diffuse and specular inputs match
+  llvmpipe, but the lighting had white streaks along the height contours.
+- **Second bug: homes overlapping per-group scratch.** terrain.vert fills r0..r31 (11 vertex inputs + 20 RA temps
+  + the mask), so its group scratch starts at r32, where the homes also started. With home reuse r32.. hold live
+  values, and scratch writes broke them (the streaks). `G4P_NOHOMEREUSE=1` or `G4P_HOMESKIP=24` hid it; padding the
+  vertex window did not; the post-RA lifetimes were consistent. Homes now start at grp_scratch + 10 when the scratch
+  passes r31 (Mesa 006076608a2). Terrain without bloom / tilt-shift now matches the reference.
+- **Reference caveat:** llvmpipe lowers glmark2's mediump to fp16: terrain's `normalize(vViewPosition)` (length
+  ~1500) overflows to zero there and the specular term vanishes, and the half vector differs. Compare against a
+  `precision highp float;` copy of the shader (hostview variant `hp`).
+- Caps 14 and 26 / 30 fail to compile (more than 96 homes; no scratch below r32), they do not miscompile; the
+  default 22 is unaffected.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
