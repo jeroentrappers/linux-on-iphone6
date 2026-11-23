@@ -47,8 +47,8 @@ sized SPM scratch, display-memory fallback), kernel PB 11 -> 30 blocks.
 
 Decision taken: keep our own driver, borrow forms from brkosebay (attributed). Since then: registers above r31
 (homes) and shareds to sh255 (30 of 32 glmark2 scenes), a one-page BO cache (vkmark clear 595 -> 866), fused FMA;
-vkmark 256x256 **1124** (theirs 840). Next, in order: test the fragment select pair (`G4P_FSSEL=1`, then make it the
-default), literal ALU operands, refract hang, desktop blur's dark-red background; then terrain (> 96 homes), buffer
+vkmark 256x256 **1124** (theirs 840). Next, in order: literal ALU operands,
+refract hang, desktop blur's dark-red background; then terrain (> 96 homes), buffer
 map's red strip, colour formats (their EOT / PBE words), vkmark at 750x1334 (exporting GPU BOs).
 
 ## Findings worth keeping

@@ -3539,11 +3539,10 @@ desktop 1164, cube 1828, clear 595) against 840 for brkosebay's stack on this ph
   << 8) (c << 2 | 0100) (4c | neg << 8)`, header 01 fragment / 39 vertex, negate flags 80 / 40 / 20 for a / b / c.
   Exact on g4pvk TRI=U, g4pgl VS=0 / RTT=blur, glmark2 ideas / jellyfish / bump; shading +3..7 %, vkmark **1124**
   (theirs 840 at the same size). `G4P_NOFMA` restores multiply + add.
-- **Fragment select pair** (written, not yet run: the phone dropped off USB): Apple's 3-source compare-write
+- **Fragment select pair** (on by default; g4pvk TRI=8 exact with float and unsigned codes 59 / b6, glmark2 conditionals / jellyfish / cel unchanged, vkmark cel 740 -> 763, score 1127): Apple's 3-source compare-write
   `019a D (a << 2 | (01 | b << 2) << 8) (0100 | c << 2) (60 | code)` (D = c where a <rel> b) then the predicated move
   with the *fragment* header, `01f8 D (0100 | s << 2) 0154 0038` (9.47 tried `21f8`, the vertex / compute header).
-  Replaces t = y; compare; push; t = x; pop (6 instructions and the mask) with 3. Opt-in `G4P_FSSEL=1` until
-  `G4PVK_TRI=8` / glmark2 conditionals check it.
+  Replaces t = y; compare; push; t = x; pop (6 instructions and the mask) with 3; `G4P_NOFSSEL` for the old path.
 
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
