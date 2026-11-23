@@ -3594,7 +3594,16 @@ Terrain's shaders failed in seven ways; fixed, mostly with forms and layouts fro
   `!(b > a)` (their relation-control form `61 59 00 10` came out wrong). Found by running terrain's noise shader in
   g4pgl (`G4PGL_FSFILE`, `G4PGL_DUMP`) stage by stage against a numpy port (`h`-sign stages are ill-conditioned: h
   is often exactly 0).
-- Still wrong: terrain shows a flat colour even with bloom / tilt-shift off (the terrain pass itself: two vertex
+- **saturate was dropped on every float ALU op** (fadd / fmul / fma bit 1: 44 -> 46 etc., their binop_code | 2): pco
+  folds clamp / max(x, 0) into fadd.sat; jellyfish's colours were unclamped before (now a translucent jellyfish);
+- **modifiers through select operands**: a `mbyp ft0, s0.abs` operand lost its abs (step(1 - |x| - |y|, 0));
+- method that worked: glmark2's own shader files edited on the phone (`var/batch/tdbg`: terrain.frag outputs vUv /
+  normal / diffuse / displacement) to see the real scene's intermediates; the terrain geometry, its texture
+  coordinates and diffuse textures are right (grass), the generated height map was saturated, now streaky.
+- Still wrong: terrain's height map (the noise shader) — with uniforms for uvScale / time, one stage computing
+  m*m*dot(p, x) as a vec4 is wrong in the x channel although every instruction decodes correctly against the IR
+  (g4pgl `rf/so_mp.frag`); a hardware-level effect (operand timing / register reuse) is suspected [M].
+- Earlier note: terrain showed a flat colour even with bloom / tilt-shift off (the terrain pass itself: two vertex
   texture samples for displacement / normal, six fragment textures, a point light). Next: bisect terrain.vert /
   terrain.frag the same way. Vertex texture sampling alone is right (g4pgl vt.vert).
 
