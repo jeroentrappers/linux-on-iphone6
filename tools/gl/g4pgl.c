@@ -49,6 +49,8 @@ static int tex_test(const char *spec)
 		for (unsigned x = 0; x < tw; x++) {
 			uint8_t *p = t + (y * tw + x) * (rgb ? 3 : 4);
 			p[0] = x * 255 / (tw - 1); p[1] = y * 255 / (th - 1); p[2] = 0x80;
+			if (getenv("G4PGL_CHECKER")) /* a one-texel checkerboard: mip selection makes it grey when minified */
+				p[0] = p[1] = p[2] = ((x ^ y) & 1) ? 255 : 0;
 			if (!rgb)
 				p[3] = 0xff;
 		}
