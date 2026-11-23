@@ -3600,6 +3600,9 @@ Terrain's shaders failed in seven ways; fixed, mostly with forms and layouts fro
 - method that worked: glmark2's own shader files edited on the phone (`var/batch/tdbg`: terrain.frag outputs vUv /
   normal / diffuse / displacement) to see the real scene's intermediates; the terrain geometry, its texture
   coordinates and diffuse textures are right (grass), the generated height map was saturated, now streaky.
+- **pco_ra offset constant registers in vecs** by temp_alloc_offset (3 with our reload temporaries): sc75 (0.5)
+  read as sc78 (0.0625); traced with `PCO_DEBUG_PRINT=fs,passes`. Fixed: terrain now draws its landscape (green
+  slope, horizon), still streaky.
 - Still wrong: terrain's height map (the noise shader) — with uniforms for uvScale / time, one stage computing
   m*m*dot(p, x) as a vec4 is wrong in the x channel although every instruction decodes correctly against the IR
   (g4pgl `rf/so_mp.frag`); a hardware-level effect (operand timing / register reuse) is suspected [M].
