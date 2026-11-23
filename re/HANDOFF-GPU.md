@@ -21,6 +21,9 @@ the iPhone 6 (DFU boot, read the payload first), reply on the issue (only with t
 developing our own stack or move to theirs. Their code most likely answers what we are stuck on (big shaders /
 spills, render-target formats, the desktop path): read it before any more register probing.
 
+Comparison with their code: `re/COMPARE-BRKOSEBAY-A8.md` (r31 is not the limit: registers above r31 take an
+extension word).
+
 ## Where our stack is
 
 Repos (all pushed to `mine`): Mesa `jeroentrappers/mesa` branch **g4p** (head `e5b1753`), WIP branch
