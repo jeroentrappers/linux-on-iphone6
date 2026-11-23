@@ -50,7 +50,8 @@ Decision taken: keep our own driver, borrow forms from brkosebay (attributed). S
 pair, literal fadd / fmul operands (vkmark 256x256 **1127**, theirs 840), rect-op programs past 256 words, PB 61
 blocks (kernel `pb_blocks`), render-pass loads with Apple's A8 load program: **refract and desktop blur render
 correctly**; terrain is the one default glmark2 scene left (> 96 homes).
-Next: terrain; the first GL run after the Vulkan tests loses the device (reproducible); colour formats (their EOT /
+The first-GL-run device loss is worked around (kernel `render_switch_reboot`, 9.63).
+Next: terrain; colour formats (their EOT /
 PBE words); `mbyp` phase 1; vkmark at 750x1334 (exporting GPU BOs); SPM barrier loads (format 101 reload states).
 
 ## Findings worth keeping

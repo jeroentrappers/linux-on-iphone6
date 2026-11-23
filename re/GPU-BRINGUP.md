@@ -3570,6 +3570,12 @@ desktop 1164, cube 1828, clear 595) against 840 for brkosebay's stack on this ph
   second grab.
 - Also found: `mbyp` in phase 1 (a dependent-texture shader), and a vertex output from register class 8 at
   `G4P_TEMPS=26`, not encodable yet.
+- **The "first GL run after the Vulkan tests loses the device"** was reproducible, not a flake: in a boot whose renders
+  began with a g4pvk process, a Zink process's first render on the same slot faults in the 3D stage (BIF request
+  status: read of address 0, MMU status `f001`). `gl vk gl`, `gl gl gl` and anything after an idle power-down are
+  fine; not depth-related (vk TRI=7 first fails the same way). Workaround (kernel `render_switch_reboot`, default 1):
+  a render of another address space than the boot's renders so far power-cycles the idle GPU first (~1 ms). The
+  firmware state behind it is open [M].
 
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
