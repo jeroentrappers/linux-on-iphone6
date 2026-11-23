@@ -3482,13 +3482,30 @@ glmark2: `texture` (nearest / linear), `shading` (gouraud, blinn-phong-inf, phon
   stayed live: effect2d 29 → 15 temps); no null-descriptor guards around textures and fragment UBOs (an if with
   copies each; Zink requires nullDescriptor, so a null image descriptor would fault: TODO dummy texture state).
 - Repeated moves (`rpt` mbyp) are expanded per word.
-- Sampler state past shared 12: the sample's word-0 bits 15:14 hold sampler offset / 4 relative to the image
-  state (`g4ptex`: image at 8 / 16 with the sampler 4 after it samples correctly; an absolute sampler at 16 does
-  not, nor do W5 bits 0..4 / 8, W3 bit 0 / 4, W0 bit 0). Open (bump normals, jellyfish, refract).
-glmark2 now: **22 of the 32 default scenes clean** (build ×2, texture ×2, shading ×4, effect2d ×2, pulsar, desktop
-shadow, shadow, conditionals ×3, function ×2, loop ×3), 60 FPS where vsync bound. Open: texture mipmap, bump (smp
-offset, pck), desktop blur (vk_command_buffer_end), buffer (map / subdata), ideas (mbyp form), jellyfish / refract
-(sampler offset, OOM in the BO VA allocator), terrain (spills, imadd64).
+- **The sample's sampler field is absolute** (2 bits of shared offset / 4: `g4pvk TRI=4` with the image at sh4 and
+  the sampler at sh12 is exact with field 3, wrong with the relative 2 or any other value; `g4ptex`'s 8 / 12 results
+  were not conclusive). Fragment sampler states (up to four, constant indices) are DMA'd by the PDS from their
+  descriptor set to shareds 0 / 4 / 8 / 12 (`PVR_BUFFER_TYPE_APPLE_SMP`).
+- **Shared registers past 31**: the move `0198 d (0x0181 | (n & 31) << 2) (0x4100 | n >> 5 << 1) 0154 0038`
+  (`G4PVK_TRI=F` with the UBO pushed to sh36 / 64 / 100: exact; other bit positions wrong or no store).
+- Vertex UBOs through the same PDS path (phong 39 → 60 FPS, cel 42 → 60). Vertex temps capped at 29 − vertex
+  input registers; fmad without scratch multiplies into its destination.
+- **Temporaries stop at r31**: a vertex prologue moving position.x (input r0) through rN and back keeps the triangle
+  for N ≤ 31 and loses it for N = 32 / 40 / 48 / 63, with the window (unified size) at 33 / 41 / 64 harmless; the
+  two-source form's 6-bit fields, op-word bits 8..15, other headers and the 6-word move do not reach r32+ (a write
+  to r40 is not r8 either). So big shaders need spills: vertex (LD works; ST, a per-vertex slot) and fragment
+  (no LD: open, needs an iOS capture of a fragment buffer read).
+- Kernel parameter buffer 11 → 30 128 KiB blocks (the descriptor page's limit): bump high-poly's dense mesh ran it
+  out and the TA never finished (now 61 FPS).
+- Blits: BLIT_SRC / DST only for 4-byte formats (rect ops on 32-bit words), so Zink draws RGB565 mipmaps; `fitr`
+  (no perspective) iterated as fitrp (equal for the blitter's w = 1).
+- CMA ran out with Zink's framebuffer cache (a dozen in desktop): one TA / 3D scratch for all render targets (renders
+  are synchronous), the SPM scratch a page on the A8 (8 MiB of 64-bit pixels each), exportable memory past the
+  display carve-out from GPU memory.
+glmark2 now: **25 of the 32 default scenes render correctly** (build ×2, texture ×3, shading ×4, bump normals /
+high-poly, effect2d ×2, pulsar, desktop shadow, shadow, conditionals ×3, function ×2, loop ×3); desktop blur runs
+but its background is flat dark red (wrong); spills block bump height, jellyfish, refract, terrain, buffer ×3
+(vertex) and ideas (fragment).
 
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
