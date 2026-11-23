@@ -12,6 +12,15 @@
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
 
+/* G4PGL_CLEAR=r,g,b: the clear colour (default black) */
+static void clear_col(void)
+{
+	float r = 0, g = 0, b = 0;
+	if (getenv("G4PGL_CLEAR"))
+		sscanf(getenv("G4PGL_CLEAR"), "%f,%f,%f", &r, &g, &b);
+	glClearColor(r, g, b, 1);
+}
+
 static GLuint shader(GLenum type, const char *src)
 {
 	GLuint s = glCreateShader(type);
@@ -106,9 +115,14 @@ static int tex_test(const char *spec)
 	static const float q[] = { -1, -1, 1, -1, -1, 1, 1, -1, 1, 1, -1, 1 };
 	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, q);
 	glEnableVertexAttribArray(0);
-	glClearColor(0, 0, 0, 1);
+	clear_col();
 	glClear(GL_COLOR_BUFFER_BIT);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
+	if (getenv("G4PGL_TEXLOAD")) {
+		/* a second render that loads the first and redraws half the quad: the other half must survive as loaded */
+		glFinish();
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+	}
 	static uint32_t px[64 * 64];
 	glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, px);
 	unsigned ok = 0, shown = 0;
@@ -159,7 +173,7 @@ static int rtt_test(GLuint main_fbo, const char *mode)
 		glUseProgram(p);
 		glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, q);
 		glEnableVertexAttribArray(0);
-		glClearColor(0, 0, 0, 1);
+		clear_col();
 		glClear(GL_COLOR_BUFFER_BIT);
 		glDrawArrays(GL_TRIANGLES, 0, 6);
 	}
@@ -192,7 +206,7 @@ static int rtt_test(GLuint main_fbo, const char *mode)
 	glUseProgram(p2);
 	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, q);
 	glEnableVertexAttribArray(0);
-	glClearColor(0, 0, 0, 1);
+	clear_col();
 	glClear(GL_COLOR_BUFFER_BIT);
 	glBindTexture(GL_TEXTURE_2D, ta);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -297,7 +311,7 @@ int main(void)
 		return fc_test();
 	if (getenv("G4PGL_RTT"))
 		return rtt_test(fbo, getenv("G4PGL_RTT"));
-	glClearColor(0, 0, 0, 1);
+	clear_col();
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
 	GLuint p = glCreateProgram();
@@ -423,6 +437,7 @@ int main(void)
 		printf("corner %u: %08x\n", k, v);
 		ok &= c[k] > 160 && c[(k + 1) % 3] < 100 && c[(k + 2) % 3] < 100;
 	}
+	printf("background samples: (0,0) %08x (63,0) %08x (0,63) %08x (63,63) %08x\n", px[0], px[63], px[63 * 64], px[64 * 64 - 1]);
 	printf("triangle: %u background, %u drawn: %s\n", bg, 64 * 64 - bg, ok ? "ok" : "WRONG");
 	return !ok;
 }
