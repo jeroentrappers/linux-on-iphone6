@@ -3507,6 +3507,28 @@ high-poly, effect2d ×2, pulsar, desktop shadow, shadow, conditionals ×3, funct
 but its background is flat dark red (wrong); spills block bump height, jellyfish, refract, terrain, buffer ×3
 (vertex) and ideas (fragment).
 
+### 9.61 Registers above r31 ("homes"), shareds to sh255; 30 glmark2 scenes; vkmark 1091 (2026-11-23) [C]
+After comparing with brkosebay's A8 stack (`re/COMPARE-BRKOSEBAY-A8.md`; their tester kit passed everything on this
+phone, `re/brkosebay-kit4-n61/`):
+- **r32..r127 are reachable**: the two-source form `0199 / 3199 d (srcs | 1) (0x0100 | (a >> 5) << 1 | (b >> 5) << 9)
+  op` (bit 0 of the source word, an extension word); the destination field reaches r127 directly. Works in fragment
+  (bank 1, `0199`) and vertex programs (bank 3, `3199`). 9.60's "r31 is the limit" probe lacked the extension word.
+- pco's register allocator spills into these homes on the A8 instead of memory: after the definition an OR into the
+  home, before each use an OR back into one of three reserved temps (one no other source of the instruction holds:
+  by spill number mod 3, jellyfish drew shards and bump height went dark). Homes are temp indices 128 + n (below
+  ROGUE_MAX_REG_OFFSET, else pco legalises them into index registers); caps: fragment 18, vertex 25 − inputs (select
+  scratch), two more registers when nothing is left to spill (vectors are not spilled). Checked: phong with
+  `G4P_TEMPS=14` (21 vertex, 4 fragment values in homes) renders as without.
+- Shared register moves reach sh255: word 3 bits 3:1 = index bits 7:5 (`G4PVK_TRI=F` with the UBO at sh128 / 164 /
+  204: exact). Selects take `pck.one`; fitrp past r31 goes through scratch; fmad without scratch through the register
+  above the homes and the wide add; blits of odd mip sizes (2n + 1 → n).
+glmark2 (750x1334, fifo): **30 of 32 default scenes run**: new ideas (35 FPS), jellyfish (59), bump height (60),
+buffer ×3 (map 60, subdata 14). Open: terrain (a fragment shader needs > 96 homes), refract (a 3D hang; not the
+1500 x 2668 target size, not the transfer path), desktop blur's dark-red background, a dark-red strip in buffer.
+**vkmark headless 256x256: 1091** (vertex 1032, texture 1517, shading 800 / 896 / 743 / 691, effect2d 1402 / 970,
+desktop 1164, cube 1828, clear 595) against 840 for brkosebay's stack on this phone (not pixel-checked; their clear
+924 is faster). 750x1334 headless fails: more exportable images than display memory and no export of GPU memory.
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

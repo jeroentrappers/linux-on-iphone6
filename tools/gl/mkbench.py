@@ -28,5 +28,5 @@ while todo:
             elif not p:
                 need.add(lib)
 print('missing', need, len(files), 'files')
-lst = sorted(files) + ['lib/ld-musl-aarch64.so.1', 'usr/share/glmark2']
+lst = sorted(files) + ['lib/ld-musl-aarch64.so.1', 'usr/share/glmark2', 'usr/share/vkmark']
 subprocess.run(['tar', '-C', R, '-czhf', out, '-T', '-'], input='\n'.join(lst) + '\n', text=True, check=True)
