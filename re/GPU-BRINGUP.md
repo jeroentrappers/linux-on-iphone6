@@ -3609,6 +3609,12 @@ Terrain's shaders failed in seven ways; fixed, mostly with forms and layouts fro
   FMA / literals / selects / immediate moves (all switches byte-identical); the post-RA and final grouped IR pass a
   store-before-load / reload-lifetime check. Terrain with G4P_FSTEMPS=22 looks the same: its streaks are probably
   the grass texture without mipmapping (repeat 6) and the noise band at the horizon.
+- **No mipmapping on the A8 path**: the image state is level 0 of a linear image (pvr_pack_tex_state_apple) and the
+  sampler words have no mip filter; `g4pgl G4PGL_CHECKER=1 G4PGL_TEX=512x512 G4PGL_MIPMAP=1` (a one-texel
+  checkerboard minified 8x) reads all black instead of grey. This is terrain's streaky grass (repeat 6, minified)
+  and affects every minified texture. brkosebay's A8 path has twiddled images with a mip chain (Zink's per-level
+  blits into it) and the mip-nearest / mip-linear sampler fields (their A9 layout: pvr_g5p_tex_encode.h; the A8's
+  sampler word differs: low dword 0xfff, high dword wrap 9 / 12, min 0x40, mag 0x10). Next big item.
 - Still wrong: terrain's height map (the noise shader) — with uniforms for uvScale / time, one stage computing
   m*m*dot(p, x) as a vec4 is wrong in the x channel although every instruction decodes correctly against the IR
   (g4pgl `rf/so_mp.frag`); a hardware-level effect (operand timing / register reuse) is suspected [M].

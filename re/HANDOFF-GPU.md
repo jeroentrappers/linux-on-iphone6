@@ -51,8 +51,9 @@ pair, literal fadd / fmul operands (vkmark 256x256 **1127**, theirs 840), rect-o
 blocks (kernel `pb_blocks`), render-pass loads with Apple's A8 load program: **refract and desktop blur render
 correctly**; terrain is the one default glmark2 scene left (> 96 homes).
 The first-GL-run device loss is worked around (kernel `render_switch_reboot`, 9.63).
-Terrain (9.64): every shader encodes (home reuse, Apple's sample forms, low image states, `>=` fixed), but the
-terrain pass draws a flat colour: bisect terrain.vert / .frag next. Then colour formats (their EOT /
+Terrain (9.64): every shader encodes and the landscape draws (saturate, select modifiers and the RA constant
+offset fixed); still streaky: no mipmapping on the A8 path (next big item: twiddled images with a mip chain, mip
+sampler bits) and one open noise-shader error at the 18-temp fragment cap (exact at 22). Then colour formats (their EOT /
 PBE words); `mbyp` phase 1; vkmark at 750x1334 (exporting GPU BOs); SPM barrier loads (format 101 reload states).
 
 ## Findings worth keeping
