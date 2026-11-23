@@ -60,11 +60,32 @@ static int tex_test(const char *spec)
 	GLuint p = glCreateProgram();
 	/* G4PGL_TEXL: a float varying (1.0) iterated with the uv (glmark2 texture's 3-component iterate) */
 	const int tl = getenv("G4PGL_TEXL") != NULL;
-	glAttachShader(p, shader(GL_VERTEX_SHADER, tl ? "attribute vec2 pos; varying vec2 uv; varying float l;\n"
+	/* G4PGL_VSFILE=path: the vertex shader from a file (attribute pos; uniforms mat4 M0..M3 set to identity) */
+	static char vsbuf[16384];
+	const char *vsfile = getenv("G4PGL_VSFILE");
+	if (vsfile) {
+		FILE *f = fopen(vsfile, "r");
+		size_t n = f ? fread(vsbuf, 1, sizeof(vsbuf) - 1, f) : 0;
+		vsbuf[n] = 0;
+		if (f)
+			fclose(f);
+	}
+	glAttachShader(p, shader(GL_VERTEX_SHADER, vsfile ? vsbuf : tl ? "attribute vec2 pos; varying vec2 uv; varying float l;\n"
 							   "void main() { gl_Position = vec4(pos, 0, 1); uv = pos * 0.5 + 0.5; l = 1.0 + step(2.0, pos.x); }\n"
 							 : "attribute vec2 pos; varying vec2 uv;\n"
 							   "void main() { gl_Position = vec4(pos, 0, 1); uv = pos * 0.5 + 0.5; }\n"));
-	glAttachShader(p, shader(GL_FRAGMENT_SHADER, tl ? (atoi(getenv("G4PGL_TEXL")) == 2 ?
+	/* G4PGL_FSFILE=path: the fragment shader from a file (varying vec2 uv, sampler t; the exactness check then means
+	 * little: the point is whether it runs) */
+	static char fsbuf[16384];
+	const char *fsfile = getenv("G4PGL_FSFILE");
+	if (fsfile) {
+		FILE *f = fopen(fsfile, "r");
+		size_t n = f ? fread(fsbuf, 1, sizeof(fsbuf) - 1, f) : 0;
+		fsbuf[n] = 0;
+		if (f)
+			fclose(f);
+	}
+	glAttachShader(p, shader(GL_FRAGMENT_SHADER, fsfile ? fsbuf : tl ? (atoi(getenv("G4PGL_TEXL")) == 2 ?
 							     "precision mediump float; uniform sampler2D t; varying vec2 uv; varying float l;\n"
 							     "void main() { gl_FragColor = vec4(l * 0.5, uv, 1.0); }\n" :
 							     "precision mediump float; uniform sampler2D t; varying vec2 uv; varying float l;\n"
@@ -75,6 +96,13 @@ static int tex_test(const char *spec)
 	glLinkProgram(p);
 	glUseProgram(p);
 	glUniform1i(glGetUniformLocation(p, "t"), 0);
+	for (int i = 0; i < 4; i++) {
+		static const float id[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+		char nm[4] = { 'M', (char)('0' + i), 0 };
+		const GLint loc = glGetUniformLocation(p, nm);
+		if (loc >= 0)
+			glUniformMatrix4fv(loc, 1, GL_FALSE, id);
+	}
 	static const float q[] = { -1, -1, 1, -1, -1, 1, 1, -1, 1, 1, -1, 1 };
 	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, q);
 	glEnableVertexAttribArray(0);
@@ -94,7 +122,7 @@ static int tex_test(const char *spec)
 			else if (shown++ < 4)
 				printf("  (%u,%u) = %08x want %08x\n", x, y, v, e);
 		}
-	printf("texture %ux%u %s: %u/4096 exact, GL error %#x\n", tw, th, fmt, ok, glGetError());
+	printf("texture %ux%u %s: %u/4096 exact, GL error %#x, (32,32) %08x\n", tw, th, fmt, ok, glGetError(), px[32 * 64 + 32]);
 	return ok != 4096;
 }
 
