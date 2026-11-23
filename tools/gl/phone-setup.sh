@@ -6,6 +6,6 @@ U=http://172.16.43.2:8642
 bin/ph "cd /tmp && wget -q -O apple-g4p.ko $U/apple-g4p.ko && (lsmod | grep -q apple_g4p || insmod /tmp/apple-g4p.ko experimental=1) \
  && echo 1 > /sys/module/apple_g4p/parameters/raw_jobs; mkdir -p /tmp/vk && cd /tmp/vk && \
  for f in libvulkan_powervr_mesa.so powervr_icd.json libEGL.so.1 libGLESv2.so.2 libgallium-27.0.0-devel.so libgbm.so.1 \
-   dri_gbm.so g4pgl g4pglkms g4pvk; do wget -q -O \$f $U/\$f || echo FAIL \$f; done; chmod +x g4pgl g4pglkms g4pvk; \
+   dri_gbm.so g4pgl g4pglkms g4pvk libvulkan.so.1 libdrm.so.2 libz.so.1 libexpat.so.1 libstdc++.so.6 libgcc_s.so.1; do wget -q -O \$f $U/\$f || echo FAIL \$f; done; chmod +x g4pgl g4pglkms g4pvk; \
  cd /tmp && wget -q -O fbgrab $U/fbgrab && chmod +x fbgrab && wget -q -O bench.tgz $U/bench.tgz && rm -rf bench && \
  mkdir bench && tar -C bench -xzf bench.tgz && echo SETUP_OK; ls /dev/dri" 240
