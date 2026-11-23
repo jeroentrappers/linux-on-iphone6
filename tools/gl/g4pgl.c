@@ -125,6 +125,9 @@ static int tex_test(const char *spec)
 	}
 	static uint32_t px[64 * 64];
 	glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, px);
+	if (getenv("G4PGL_DUMP")) /* every pixel, GL rows bottom up: "dump y x rgba" lines */
+		for (unsigned i = 0; i < 64 * 64; i++)
+			printf("dump %u %u %08x\n", i / 64, i % 64, px[i]);
 	unsigned ok = 0, shown = 0;
 	for (unsigned y = 0; y < 64; y++)
 		for (unsigned x = 0; x < 64; x++) {
