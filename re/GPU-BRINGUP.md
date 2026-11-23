@@ -3675,6 +3675,27 @@ On-screen 750x1334 depth buffers had the same overflow (silently).
 - Regression pass after 9.65 / 9.66: build, texture, shading phong, bump normals, effect2d, pulsar, desktop blur,
   buffer map, ideas, jellyfish, refract, shadow, conditionals, function, loop: all render, no device loss.
 
+### 9.67 Render-target colour formats: status and a dead end (2026-11-24) [C]/[M]
+`G4PGL_RTT=clear|draw G4PGL_RTTFMT=<fmt>` (sized ES3 formats through Zink, sampled back): correct for rgba8, rgb8,
+rgba4 (Zink promotes it); FBO incomplete for rgb5a1 and rgb565 (not colour attachments on the A8: GLES2 wants both);
+clear right but draw wrong for rg16f and r32f; both wrong for r8, rg8, r16f, rgb10a2, rgba16f, r11g11b10f, rgba32f,
+srgb8a8. The winsys writes the RGBA8 end-of-tile words for every target.
+- The 3D PBE slot word (+0x118 / +0x4c0 / +0x540) is four 3-bit channel selectors from bit 20 (R, G, B, A; 4 one, 5
+  zero): `0x68800000` RGBA, `0x60a00000` BGRA, `0x96800000` R001 (the same selector code as brkosebay's A9 table).
+  Mesa's own Rogue PBE register word 0 already has it in its low half (`0x020005dc_68800000`).
+- Tried: Mesa passes the first target's VkFormat in the stream tail and the winsys picks the iOS page word 0 per
+  format (9.51) plus derived slot selectors. **Every format's output was bit-identical to before**: the PBE page's
+  format word does not set the store's packing (it is the end-of-tile fetch's image state). The packing must come
+  from elsewhere (Rogue's PBE state words carry a pack mode; where the A8 takes it is open). Shelved as
+  `var/wip-a8-colour-formats.patch` (Mesa stash "wip: A8 per-format end-of-tile words").
+- Next: capture or probe the word that selects the pack format (candidates: the PBE state block words 1..5, the
+  slot's other words, Mesa's PBE state words); brkosebay's A9 notes say the PBE packs R8, RG8, R16F, RG16F,
+  RG11B10F, RGB10A2, RGBA16F and sRGB from the same two-word f16 program, so only the state is missing.
+- Also measured: terrain with bloom / tilt-shift is GPU-bound (zink's submit thread spends ~86 % in the kernel's
+  busy wait for the render), ~200 ms of render work per frame against ~70 ms without the post passes: three
+  full-screen 9-tap trilinear blur / overlay passes over linear textures (twiddled layout and sample latency hiding
+  are the likely wins). Console logging is not a factor (printk level 4: same FPS).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer

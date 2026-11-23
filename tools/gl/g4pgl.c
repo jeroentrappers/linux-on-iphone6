@@ -11,6 +11,7 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
+#define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
 /* G4PGL_CLEAR=r,g,b: the clear colour (default black) */
 static void clear_col(void)
@@ -171,12 +172,35 @@ static int rtt_test(GLuint main_fbo, const char *mode)
 	unsigned aw = 64, ah = 64; /* G4PGL_RTTSIZE=WxH: texture A's size */
 	if (getenv("G4PGL_RTTSIZE"))
 		sscanf(getenv("G4PGL_RTTSIZE"), "%ux%u", &aw, &ah);
-	glTexImage2D(GL_TEXTURE_2D, 0, rgb ? GL_RGB : GL_RGBA, aw, ah, 0, rgb ? GL_RGB : GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	/* G4PGL_RTTFMT=name: texture A in a sized ES3 format (zink exposes ES 3.1); want[] = expected R, G, B (A8 colour formats) */
+	static const struct { const char *name; GLenum ifmt, fmt, type; int chans; } fmts[] = {
+		{ "rgba8", 0x8058, GL_RGBA, GL_UNSIGNED_BYTE, 4 },     { "rgb8", 0x8051, GL_RGB, GL_UNSIGNED_BYTE, 3 },
+		{ "rgba4", 0x8056, GL_RGBA, GL_UNSIGNED_SHORT_4_4_4_4, 4 }, { "rgb5a1", 0x8057, GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, 4 },
+		{ "rgb565", 0x8D62, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, 3 },  { "r8", 0x8229, 0x1903, GL_UNSIGNED_BYTE, 1 },
+		{ "rg8", 0x822B, 0x8227, GL_UNSIGNED_BYTE, 2 },          { "rgb10a2", 0x8059, GL_RGBA, 0x8368, 4 },
+		{ "rgba16f", 0x881A, GL_RGBA, 0x140B, 4 },               { "r16f", 0x822D, 0x1903, 0x140B, 1 },
+		{ "rg16f", 0x822F, 0x8227, 0x140B, 2 },                  { "r11g11b10f", 0x8C3A, GL_RGB, 0x8C3B, 3 },
+		{ "rgba32f", 0x8814, GL_RGBA, GL_FLOAT, 4 },             { "r32f", 0x822E, 0x1903, GL_FLOAT, 1 },
+		{ "srgb8a8", 0x8C43, GL_RGBA, GL_UNSIGNED_BYTE, 4 },
+	};
+	int chans = rgb ? 3 : 4;
+	const char *fname = getenv("G4PGL_RTTFMT");
+	unsigned fi = ARRAY_LEN(fmts);
+	for (unsigned k = 0; fname && k < ARRAY_LEN(fmts); k++)
+		if (!strcmp(fname, fmts[k].name))
+			fi = k;
+	if (fi < ARRAY_LEN(fmts)) {
+		glTexImage2D(GL_TEXTURE_2D, 0, fmts[fi].ifmt, aw, ah, 0, fmts[fi].fmt, fmts[fi].type, NULL);
+		chans = fmts[fi].chans;
+	} else
+		glTexImage2D(GL_TEXTURE_2D, 0, rgb ? GL_RGB : GL_RGBA, aw, ah, 0, rgb ? GL_RGB : GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	printf("rtt texture: GL error %#x, FBO status follows\n", glGetError());
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	glGenFramebuffers(1, &fa);
 	glBindFramebuffer(GL_FRAMEBUFFER, fa);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ta, 0);
+	printf("rtt FBO status %#x\n", glCheckFramebufferStatus(GL_FRAMEBUFFER));
 	if (getenv("G4PGL_RTTDEPTH")) { /* a DEPTH_COMPONENT16 renderbuffer on texture A's FBO, test on (glmark2 terrain) */
 		GLuint rb;
 		glGenRenderbuffers(1, &rb);
@@ -251,9 +275,10 @@ static int rtt_test(GLuint main_fbo, const char *mode)
 	unsigned ok = 0;
 	for (unsigned i = 0; i < 64 * 64; i++) {
 		const int r = px[i] & 0xff, g = (px[i] >> 8) & 0xff, b = (px[i] >> 16) & 0xff;
-		ok += abs(r - 51) <= 6 && abs(g - 153) <= 6 && abs(b - 255) <= 6;
+		ok += abs(r - 51) <= 6 && abs(g - (chans > 1 ? 153 : 0)) <= 6 && abs(b - (chans > 2 ? 255 : 0)) <= 6;
 	}
-	printf("rtt %s: %u/4096 ok, (0,0) %08x (32,32) %08x\n", mode, ok, px[0], px[32 * 64 + 32]);
+	printf("rtt %s%s%s: %u/4096 ok, (0,0) %08x (32,32) %08x\n", mode, fname ? " " : "", fname ? fname : "", ok, px[0],
+	       px[32 * 64 + 32]);
 	return ok != 4096;
 }
 
