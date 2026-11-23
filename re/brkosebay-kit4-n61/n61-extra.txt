@@ -1,0 +1,12 @@
+for f in /proc/device-tree/chosen/framebuffer*/stride; do echo $f; od -An -t
+x1 $f; done; dmesg | grep -E "before-attach|after-verdict|after-rollback|boot fr
+/proc/device-tree/chosen/framebuffer@83e900000/stride
+ 00 00 0b c0
+[  320.820260] apple-adbe 206200000.display-controller: display DART before-attach: 0c=00000000 10=00000000 1c=00000000 20=00000100 24=0020ffff 2c=08080808 30=000e0303
+[  320.823504] apple-adbe 206200000.display-controller: display SMMU before-attach: 0c=00000000 10=00000000 14=00000000 1c=00000000 20=00000000 24=0020ffff 2c=00000800 1000=00000000
+[  321.104680] apple-adbe 206200000.display-controller: display DART after-verdict: 0c=80808080 10=01000000 1c=3e9c0000 20=00000100 24=0020ffff 2c=08080808 30=000e0303
+[  321.112346] apple-adbe 206200000.display-controller: display SMMU after-verdict: 0c=80808080 10=00000000 14=00000000 1c=00000000 20=00000000 24=0020ffff 2c=00000800 1000=00000000
+[  321.118122] apple-adbe 206200000.display-controller: display DART self-check passed: pattern crc 0950888c translated 0950888c permuted 29840663 faults +0 step=A errbits=0x0 step=B errbits=0x2 step=C errbits=0x0 step=R errbits=0x0 crcctl 00000000>00000001>00000001 restored 00000000 blendbypass 00000001
+[  321.129306] apple-adbe 206200000.display-controller: scanout through the display DART, boot framebuffer at 0x3e900000
+[  321.172553] apple-adbe 206200000.display-controller: [drm] fb0: adbedrmfb frame buffer device
+

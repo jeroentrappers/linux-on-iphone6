@@ -1,0 +1,9 @@
+cat /run/a8-gpu-drm/probe.out; cat /run/a8-gpu-drm/vk.txt 2>/dev/null | grep
+gpu id 0x3000a00040005 (BVNC 3.10.4.5)
+heap 0 base 0x100000000 size 0xf0000000 page 2^12
+heap 1 base 0x300000000 size 0x10000000 page 2^12
+heap 2 base 0x380000000 size 0x10000000 page 2^12
+heap 3 base 0x500000000 size 0x0 page 2^12
+heap 4 base 0x580000000 size 0x10000000 page 2^12
+heap 5 base 0x600000000 size 0x10000000 page 2^12
+RESULT info PASS

@@ -1,0 +1,94 @@
+[clear64] 20
+[clear64] RESULT clear64 PASS 64x64 4096/4096 pixels job 525.5 ms
+[tri64] RESULT tri64 PASS 64x64 3904/3904 pixels job 7.8 ms
+[clear256] 121
+[clear256] RESULT clear256 PASS 256x256 65536/65536 pixels job 9.5 ms
+[tri256] 2
+[tri256] RESULT tri256 PASS 256x256 64768/64768 pixels job 12.3 ms
+[frames100] 2122
+[frames100] RESULT frames100 PASS 64x64 3904/3904 pixels 100 frames, fence wait avg 1.73 ms max 9.33 ms
+[pc] RESULT pc PASS 64x64 4096/4096 pixels one push-constant rectangle
+[draws16] 23
+[draws16] RESULT draws16 PASS 64x64 4096/4096 pixels 16 draws, 16 colours
+[vbib] RESULT vbib PASS 64x64 4096/4096 pixels indexed draw, vertex colours
+[ubo] RESULT ubo PASS 64x64 4096/4096 pixels uniform-buffer colour
+[clear1024] 2124
+[clear1024] RESULT clear1024 PASS 1024x1024 1048576/1048576 pixels job 59.6 ms
+[clear750x1334] 95422125
+[clear750x1334] RESULT clear750x1334 PASS 750x1334 1000500/1000500 pixels job 53.6 ms
+[compute64k] 22125
+[compute64k] RESULT compute64k PASS 65536/65536 values (2048 workgroups of 32) job 2.2 ms
+[c2g] RESULT c2g PASS 64x64 3904/3904 pixels vertices written by a compute dispatch in the same command buffer
+[timing] 6
+[timing] RESULT timing PASS timestampValidBits 0 timestampPeriod 0.0 ns (queries not used: wall clock per job) clear64 avg 2.07 max 10.17 ms, tri64 avg 1.37 max 2.33 ms, compute32 avg 0.49 max 1.15 ms
+[tri1024] 27
+[tri1024] RESULT tri1024 PASS 1024x1024 1045504/1045504 pixels job 59.9 ms
+[tri750x1334] 422127
+[tri750x1334] RESULT tri750x1334 PASS 750x1334 998046/998046 pixels job 52.5 ms
+[blend] RESULT blend PASS 64x64 4096/4096 pixels SRC_ALPHA / ONE_MINUS_SRC_ALPHA over the left half
+[depth32] 28
+[depth32] RESULT depth32 PASS 64x64 4096/4096 pixels D32 LESS, 3 layers
+[depth16] 29
+[depth16] RESULT depth16 FAIL 64x64 4096/4096 pixels wrong, first (0,0) got 00000000 want 00ff00ff D16 LESS, 3 layers
+[texnearest] 22129
+[texnearest] RESULT texnearest PASS 64x64 4096/4096 pixels 64x64 texture, NEAREST
+[texlinear] 2129
+[texlinear] RESULT texlinear PASS 128x128 16384/16384 pixels 64x64 texture, LINEAR to 128x128
+[varyings] 130
+[varyings] RESULT varyings PASS 64x64 4096/4096 pixels four vertex colours interpolated over two triangles
+[texmap] 0
+[texmap] RESULT texmap PASS 4096/4096 pixels took their own texel (2 level(s))
+[texmaplin] 2131
+[texmaplin] RESULT texmaplin PASS 4096/4096 pixels took their own texel (1 level(s))
+[texmath] 31
+[texmath] RESULT texmath PASS 64x64 4096/4096 pixels 0.5 * texel + 0.5 * right neighbour (32-bit sample results into arithmetic)
+[texrgba] 32
+[texrgba] RESULT texrgba PASS 64x64 4096/4096 pixels an RGBA8 texture (R = 4x, G = 4y) into a BGRA8 target, NEAREST 1:1
+[texnpot] 32
+[texnpot] RESULT texnpot PASS 100x60 6000/6000 pixels 100x60 texture (twiddled), NEAREST 1:1
+[texnpotlin] 22132
+[texnpotlin] RESULT texnpotlin PASS 100x60 6000/6000 pixels 100x60 texture (one level, linear)
+[texrepeat] 2133
+[texrepeat] RESULT texrepeat PASS 64x64 4096/4096 pixels REPEAT, uv 0..1.5
+[texmirror] 2133
+[texmirror] RESULT texmirror PASS 64x64 4096/4096 pixels MIRRORED_REPEAT, uv 0..1.5
+[texmip] 4
+[texmip] RESULT texmip PASS LOD 0..4 each took its level (64..4 pixel targets, every pixel)
+[texhostlinear] 95422134
+[texhostlinear] RESULT texhostlinear PASS 64x64 4096/4096 pixels linear-tiling host image, row pitch 256, offset 0
+[tex2] RESULT tex2 PASS 64x64 4096/4096 pixels two textures in one fragment program
+[load2] RESULT load2 PASS 64x64 4096/4096 pixels 2 passes (clear, then LOAD), job 10.5 ms
+[load3] RESULT load3 PASS 64x64 4096/4096 pixels 3 passes (clear, then LOAD), job 14.4 ms
+[load750x1334] 5422136
+[load750x1334] RESULT load750x1334 PASS 750x1334 1000500/1000500 pixels 2 passes (clear, then LOAD), job 52.1 ms
+[texdiag] 36
+[texdiag] RESULT texdiag PASS 64x64 4096/4096 pixels 64x64 texture, NEAREST
+[rtt] RESULT rtt PASS 64x64 4096/4096 pixels grid rendered (8.3 ms) then sampled (4.5 ms)
+[clearimg] 137
+[clearimg] RESULT clearimg PASS 256x256 65536/65536 pixels level 0 = B; first job 13.32 ms (2 clears + copy), one clear 3.54 ms
+[clearimg750x1334] E1795422138
+[clearimg750x1334] RESULT clearimg750x1334 PASS 750x1334 1000500/1000500 pixels level 0 = B; first job 48.67 ms (2 clears + copy), one clear 4.61 ms
+[clearimglin] 422138
+[clearimglin] RESULT clearimglin PASS 256x256 65536/65536 pixels one-level target = B; first job 11.96 ms (2 clears + copy), one clear 1.66 ms
+[clearimglin750x1334] /opt/a8vk/a8-vk-ladder.sh clearimglin750x1334 2>&1 | grep -a RESULT; echo DO
+[clearimglin750x1334] ""NE1795422138
+[clearimglin750x1334] RESULT clearimglin750x1334 PASS 750x1334 1000500/1000500 pixels one-level target = B; first job 18.37 ms (2 clears + copy), one clear 2.87 ms
+[clearimgmip] 422139
+[clearimgmip] RESULT clearimgmip PASS 256x256 65536/65536 pixels level 0 = B, level 1 = A; first job 14.94 ms (2+1 clears + copy), one clear 2.07 ms
+[vkmtexture] 22139
+[vkmtexture] RESULT vkmtexture PASS 256x256 65536/65536 pixels vkmark's light-basic-tex.vert + light-basic-tex.frag, texel * lit colour (MVP and NormalMatrix rotate 90), job 9.95 ms
+[vkmeffect2d] 422140
+[vkmeffect2d] RESULT vkmeffect2d PASS 256x256 65536/65536 pixels vkmark's effect2d.vert + effect2d-blur.frag, 15-tap blur of a hashed texture, job 14.28 ms
+[vkmdesktop] 22140
+[vkmdesktop] RESULT vkmdesktop PASS 256x256 65028/65028 pixels vkmark's desktop.vert + desktop.frag, background + rotated half-size window, job 12.92 ms
+[texminperf] 22141
+[texminperf] RESULT texminperf PASS ms a job (maxLod 0 / trilinear / SRGB trilinear): twiddled-padded 2.16/2.15/2.03, linear 1.97/2.20/2.13, twiddled-pot 2.21/2.06/2.04; twiddled-padded with 32 MB more bound 2.41
+[texvkmark] 2142
+[texvkmark] RESULT texvkmark PASS ms a job (NEAREST UNORM / NEAREST SRGB / LINEAR UNORM): twiddled-padded 1.52/1.44/2.04, linear 1.46/1.60/2.16, twiddled-pot 1.80/1.85/2.04
+[mesh] RESULT mesh PASS 1k..64k triangles at 256x256, every pixel; curve 1k:10ms 2k:6ms 4k:4ms 8k:4ms 16k:4ms 32k:5ms 64k:6ms
+[meshvary] 144
+[meshvary] RESULT meshvary PASS 1k..64k triangles at 256x256, every pixel; curve 1k:13ms 2k:6ms 4k:4ms 8k:4ms 16k:4ms 32k:5ms 64k:6ms
+[litmesh] 45
+[litmesh] RESULT litmesh PASS 3072 triangles, lit 31628/31628 inside, clear 31328/31328 outside, frames identical, 5.9 ms
+[litmeshbig] 22145
+[litmeshbig] RESULT litmeshbig PASS 24576 triangles, lit 31628/31628 inside, clear 31328/31328 outside, frames identical, 6.8 ms
