@@ -51,6 +51,10 @@ static int tex_test(const char *spec)
 			p[0] = x * 255 / (tw - 1); p[1] = y * 255 / (th - 1); p[2] = 0x80;
 			if (getenv("G4PGL_CHECKER")) /* a one-texel checkerboard: mip selection makes it grey when minified */
 				p[0] = p[1] = p[2] = ((x ^ y) & 1) ? 255 : 0;
+			/* G4PGL_CHECKER=2: white only at x, y = 4 mod 8 (where an 8x minified draw samples level 0);
+			 * point-sampled mip levels are black there: white = level 0, black = a mip level */
+			if (getenv("G4PGL_CHECKER") && atoi(getenv("G4PGL_CHECKER")) == 2)
+				p[0] = p[1] = p[2] = ((x & 7) == 4 && (y & 7) == 4) ? 255 : 0;
 			if (!rgb)
 				p[3] = 0xff;
 		}
