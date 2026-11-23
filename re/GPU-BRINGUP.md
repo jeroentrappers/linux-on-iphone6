@@ -3577,6 +3577,27 @@ desktop 1164, cube 1828, clear 595) against 840 for brkosebay's stack on this ph
   a render of another address space than the boot's renders so far power-cycles the idle GPU first (~1 ms). The
   firmware state behind it is open [M].
 
+### 9.64 glmark2 terrain: every shader encodes (after brkosebay's A8 forms); its image still wrong (2026-11-23) [C]/[M]
+Terrain's shaders failed in seven ways; fixed, mostly with forms and layouts from brkosebay's A8 encoder:
+- **home reuse** (their `home_reuse`): pco_ra gives each spilled temporary its own home index; the encoder now remaps
+  home indices by lifetime (program order, a home named in a loop live over the whole outermost loop) onto
+  r32..r127: the noise shader's 113 spills share 20 registers;
+- **sample forms** (their `sample_g4p()`, AGXMetalA8): sampler slots 0..11 (W0 bits 15:14 + W2 bits 10:9), vertex
+  samples `3d1a … 05a8 … 801c` (Apple's constant level), fragment explicit level W3 `09a8` with the level in the
+  register after the coordinate, fewer than four channels (sample into scratch, move);
+- **layout**: up to twelve sampler states and the image states copied to the low shareds (the image field reaches
+  dword 124; terrain had one at sh160), for vertex shaders too;
+- scratch below r32 when none is left (RA grew to 26 temporaries): the reload temporaries that no source of the group
+  reads (hardware nvtx + 0..2); unpck from shareds / homes; vertex outputs from constants / homes; phase-1 and self
+  moves; the fragment select pair writes its destination directly;
+- **`>=` in the select pair was strict**: code `5d` in the 3-source compare-write is a > b (their FGT); `>=` is now
+  `!(b > a)` (their relation-control form `61 59 00 10` came out wrong). Found by running terrain's noise shader in
+  g4pgl (`G4PGL_FSFILE`, `G4PGL_DUMP`) stage by stage against a numpy port (`h`-sign stages are ill-conditioned: h
+  is often exactly 0).
+- Still wrong: terrain shows a flat colour even with bloom / tilt-shift off (the terrain pass itself: two vertex
+  texture samples for displacement / normal, six fragment textures, a point light). Next: bisect terrain.vert /
+  terrain.frag the same way. Vertex texture sampling alone is right (g4pgl vt.vert).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
