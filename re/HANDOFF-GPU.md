@@ -1,0 +1,68 @@
+# GPU handoff (A8 / G4P, 2026-11-23)
+
+Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
+open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
+
+## Open decision first: someone else is further along
+
+brkosebay works on the same GPU from the iPod touch 6 side, inside Orchard's `powervr` kernel driver and Mesa's pvr
+driver (`pvr/g5p` with an `apple_g4p` path), forms taken from Apple's A8 Metal driver output. Open PRs, iPod only,
+testers wanted on the iPhone 6 (comment to us: OrchardLinux/orchard#61, 2026-11-22):
+- kernel OrchardLinux/orchard#196 (firmware boot, compute / render, PM pool with growth, fault / hang recovery),
+  firmware recipe #203, display #204;
+- Mesa OrchardLinux/mesa#18 (~3100 lines): Vulkan 1.2, GL ES 3.1 via unmodified Zink, glmark2 311 / vkmark 332 at
+  750x1334, Qt Quick / labwc desktop, 514k-job soak; colour targets BGRA8 / RGBA8 / RGBA16F / RGB10A2 / R8 / RG8 /
+  R32F / RGBA8UI / 2 MRT; D32F / D32FS8; CPU blits;
+- a RAM-boot tester kit: https://github.com/brkosebay/hardware/releases/tag/a8-gpu-tester-kit-4
+They confirm our MiscACG finding (PMGR `0x20e032000` bit 0 before the first GPU register access).
+
+To decide (user): compare against / take from their Mesa forms (MIT; attribute what is taken), run their tester kit on
+the iPhone 6 (DFU boot, read the payload first), reply on the issue (only with the user's wording), and whether to keep
+developing our own stack or move to theirs. Their code most likely answers what we are stuck on (big shaders /
+spills, render-target formats, the desktop path): read it before any more register probing.
+
+## Where our stack is
+
+Repos (all pushed to `mine`): Mesa `jeroentrappers/mesa` branch **g4p** (head `e5b1753`), WIP branch
+**g4p-vs-spills**; kernel `hoolock-linux` **n61** (head `f824a5a8`, PB 30 blocks); this repo **main**.
+
+glmark2 at 750x1334 (fifo, vsync 60): **25 of 32 default scenes render correctly**: build x2, texture x3 (incl.
+mipmap), shading x4 (phong / cel 60 FPS after the vertex-UBO change), bump normals / high-poly, effect2d x2, pulsar,
+desktop shadow, shadow (35), conditionals x3, function x2, loop x3.
+- desktop blur runs (11 FPS) but its background is flat dark red (wrong; not formats, sizes or the blur shader:
+  `g4pgl G4PGL_RTT` round trips are exact);
+- spills: bump height, buffer x3, jellyfish, refract, terrain (vertex), ideas (fragment, 11 temps).
+
+Done this session (9.59 / 9.60): fragment UBOs (fragment LD returns nothing; PDS DMA of constant-offset UBO contents
+into shareds, vertex too), gl_FragCoord (`211c 6800`, 1/16 px), sampler states in shareds 0..12 (the field is
+absolute), shared registers up to 127 (`0198 d (0x0181|(n&31)<<2) (0x4100|n>>5<<1) 0154 0038`), 32-register fitting
+(RA caps, lazy select scratch, sample data vectors cut to their words, no null guards for textures / UBOs), negated
+moves, fitr, 4-byte-only blits (Zink draws the rest), no 565 render targets, CMA fixes (shared TA/3D scratch, page-
+sized SPM scratch, display-memory fallback), kernel PB 11 -> 30 blocks.
+
+## Findings worth keeping
+
+- Temporaries stop at r31 in every form tried (window up to 64 is harmless; the 6-bit fields, op-word bits, other
+  headers and the 6-word move do not reach r32+). The g4psel compute harness cannot probe past its 7-register window.
+- Fragment programs: LD returns nothing (any w3 / prefix tried); iOS DMAs constants via the PDS instead.
+- `gl_VertexIndex` works (`g4pvk G4PVK_TRI=I`: 272 px).
+- No ST-in-VS / spill-slot proof yet: branch g4p-vs-spills is right for light spilling (phong 11 temps), black under
+  heavy spilling (phong at `G4P_VSTEMPS=12`, buffer 49). Next suspects: load / store cache modes (w3 bits), the ST
+  encoding at registers other than r0..r2 (only r0 / r2 verified, 8.52), add64_32 without carry. Their Mesa PR
+  likely has the A8 store / address forms.
+
+## Running it
+
+Boot: DFU, `var/m1n1-gpu.bin` (cma=256M), then on the phone: `insmod apple-g4p.ko experimental=1`,
+`echo 1 > /sys/module/apple_g4p/parameters/raw_jobs`, fetch `/tmp/vk` libraries, the GL libraries, g4pgl / g4pglkms /
+fbgrab and `bench.tgz` -> `/tmp/bench` from the host file server (`python3 -m http.server 8642 --bind 172.16.43.2` in
+the batch directory; module with 30 PB blocks = the batch's `apple-g4p.ko`).
+- one scene with Orchard stopped / restarted, FPS, errors and an optional screenshot: `tools/gl/glmark-scene.sh
+  'shading:shading=phong' 3 [shot]` (needs `/tmp/fbgrab` on the phone);
+- regressions: `g4pvk` with `G4PVK_TRI=1 2 4 6 7 8 9 L V C U F I`, `g4pgl` with `G4PGL_VS=3`, `TEX=64x64`, `FC=1`,
+  `RTT=clear|draw|blur[-rgb]`. The first GL run after a GPU recovery sometimes loses the device: rerun.
+- Builds: Mesa `mesa-arm` (`ninja src/imagination/vulkan/libvulkan_powervr_mesa.so`, llvm-strip), Zink `mesa-arm-zink`,
+  module `make ARCH=arm64 LLVM=1 M=drivers/gpu/drm/apple-g4p modules`.
+- Debug: `G4P_WSIDBG=1` (pco/apple groups that do not encode, selects, BO / blit logs), `PCO_DEBUG_PRINT=vs|fs`.
+- Safety rules unchanged (never read 0x20e01c300 / fuses, no PMGR byte loads, no "prep", never reload adp-t7000,
+  power the GPU down after tests).
