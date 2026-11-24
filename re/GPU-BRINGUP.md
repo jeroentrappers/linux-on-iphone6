@@ -3697,7 +3697,8 @@ selectors applied (R8 `ff 00 00 ff` per pixel).
 - Result (Mesa 3288a7c8d0a): rgba8, rgb8, rgba4, r8, rg8, r16f, rg16f, rgba16f, r32f, rgb10a2, srgb8a8 exact (were 3
   of 15). **RGBA32F** too since: iOS's pass differs in +0x6a0 = 4, the target PDS program and **+0x3cc `0x1fd`**
   (`0x1fc` otherwise, `g4prender.py check`); bit 0 gives the 128-bit pixel (it stored 64 of 128 bits per pixel). 12 of
-  15. Open: r11g11b10f (pack mode 28 stores garbage), rgb5a1 / rgb565 not render targets (removing RGBA32F as a target
+  15. **R11G11B10F** with pack mode **29** (Mesa's F10F11F11 name; 28 encodes R / G as 10-bit floats in their 11-bit
+  fields, `G4PVK_RTFMT=r11g11b10f` raw bytes): 13 of 15. Open: rgb5a1 / rgb565 not render targets (removing RGBA32F as a target
   had broken Zink's float formats: keep every format Zink needs).
 - RGB565 (tried, not enabled): pack mode 20 with the RGB1 selectors stores 16-bit pixels, but the PBE does not convert
   the f16 values to 5 / 6-bit fields (clear 1.0 / 0.5 / 0.25 -> R 31, G 7, B 16 with red / blue swapped back). iOS's

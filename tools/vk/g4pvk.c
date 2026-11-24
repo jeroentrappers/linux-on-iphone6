@@ -40,6 +40,7 @@ static const struct tfmt tfmts[] = {
 	{ "r8", VK_FORMAT_R8_UNORM, 1, 1, 0 }, { "565", VK_FORMAT_R5G6B5_UNORM_PACK16, 2, 3, 0 },
 	{ "r16f", VK_FORMAT_R16_SFLOAT, 2, 1, 0 }, { "r32f", VK_FORMAT_R32_SFLOAT, 4, 1, 0 },
 	{ "rgba16f", VK_FORMAT_R16G16B16A16_SFLOAT, 8, 4, 0 }, { "rgba32f", VK_FORMAT_R32G32B32A32_SFLOAT, 16, 4, 0 },
+	{ "r11g11b10f", VK_FORMAT_B10G11R11_UFLOAT_PACK32, 4, 3, 0 }, /* G4PVK_RTFMT only */
 };
 static uint16_t f2h(float f)
 {
