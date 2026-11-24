@@ -3698,6 +3698,10 @@ selectors applied (R8 `ff 00 00 ff` per pixel).
   of 15). Open: r11g11b10f (pack mode 28 stores garbage), rgba32f (64 of 128 bits per pixel: the four-dword tile-buffer
   words of 9.05 are not set; removing it as a render target broke Zink's float formats), rgb5a1 / rgb565 not render
   targets.
+- RGB565 (tried, not enabled): pack mode 20 with the RGB1 selectors stores 16-bit pixels, but the PBE does not convert
+  the f16 values to 5 / 6-bit fields (clear 1.0 / 0.5 / 0.25 -> R 31, G 7, B 16 with red / blue swapped back). iOS's
+  565 background program packs in the shader (`0130 71 28 01 39` before the emit; brkosebay's A9 notes: "shader
+  packing"), so 565 / 5551 need the bits packed in the fragment program and a raw store.
 - Terrain with bloom / tilt-shift is GPU-bound (Zink's submit thread ~86 % in the kernel's busy wait for the render):
   ~200 ms of render work per frame against ~70 ms without the post passes (three full-screen 9-tap trilinear passes
   over linear textures). Console logging is not a factor.
