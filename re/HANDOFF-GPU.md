@@ -93,7 +93,7 @@ the batch directory; module with 30 PB blocks = the batch's `apple-g4p.ko`).
 - Mesa `g4p-smp-defer`: `G4P_SMPDEFER=1` defers each sample's wait (004d) to the first use of its result. Check blur
   exactness (g4pgl RTT=blur, g4pvk TRI=4), then terrain / desktop blur / refract FPS.
 
-## Render-pass barrier loads on the A8 (analysis, 2026-11-24, not implemented)
+## Render-pass barrier loads on the A8 (2026-11-24: implemented on branch g4p-barrier-load, untested)
 
 A pipeline barrier inside a render pass splits it: pvr marks the first part `barrier_store` (EOT with the SPM PBE
 register words, i.e. a store into the SPM scratch buffer) and the next `barrier_load` (background object = the SPM
