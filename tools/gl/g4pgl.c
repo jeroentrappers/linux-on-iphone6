@@ -218,16 +218,26 @@ static int rtt_test(GLuint main_fbo, const char *mode)
 	} else {
 		GLuint p = glCreateProgram();
 		glAttachShader(p, shader(GL_VERTEX_SHADER, "attribute vec2 pos; void main() { gl_Position = vec4(pos, 0, 1); }\n"));
-		glAttachShader(p, shader(GL_FRAGMENT_SHADER, "precision mediump float;\n"
-							       "void main() { gl_FragColor = vec4(0.2, 0.6, 1.0, 1.0); }\n"));
+		glAttachShader(p, shader(GL_FRAGMENT_SHADER, getenv("G4PGL_RTTBLEND")
+				? "precision mediump float;\nvoid main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 0.5); }\n"
+				: "precision mediump float;\nvoid main() { gl_FragColor = vec4(0.2, 0.6, 1.0, 1.0); }\n"));
 		glBindAttribLocation(p, 0, "pos");
 		glLinkProgram(p);
 		glUseProgram(p);
 		glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, q);
 		glEnableVertexAttribArray(0);
-		clear_col();
-		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-		glDrawArrays(GL_TRIANGLES, 0, 6);
+		if (getenv("G4PGL_RTTBLEND")) { /* (0.2, 0.6, 1.0) under (1, 0, 0) at alpha 0.5: (0.6, 0.3, 0.5) */
+			glClearColor(0.2f, 0.6f, 1.0f, 1.0f);
+			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+			glEnable(GL_BLEND);
+			glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+			glDrawArrays(GL_TRIANGLES, 0, 6);
+			glDisable(GL_BLEND);
+		} else {
+			clear_col();
+			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+			glDrawArrays(GL_TRIANGLES, 0, 6);
+		}
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, main_fbo);
 	glDisable(GL_DEPTH_TEST);
@@ -275,7 +285,10 @@ static int rtt_test(GLuint main_fbo, const char *mode)
 	unsigned ok = 0;
 	for (unsigned i = 0; i < 64 * 64; i++) {
 		const int r = px[i] & 0xff, g = (px[i] >> 8) & 0xff, b = (px[i] >> 16) & 0xff;
-		ok += abs(r - 51) <= 6 && abs(g - (chans > 1 ? 153 : 0)) <= 6 && abs(b - (chans > 2 ? 255 : 0)) <= 6;
+		if (getenv("G4PGL_RTTBLEND"))
+			ok += abs(r - 153) <= 10 && abs(g - (chans > 1 ? 77 : 0)) <= 10 && abs(b - (chans > 2 ? 128 : 0)) <= 10;
+		else
+			ok += abs(r - 51) <= 6 && abs(g - (chans > 1 ? 153 : 0)) <= 6 && abs(b - (chans > 2 ? 255 : 0)) <= 6;
 	}
 	printf("rtt %s%s%s: %u/4096 ok, (0,0) %08x (32,32) %08x\n", mode, fname ? " " : "", fname ? fname : "", ok, px[0],
 	       px[32 * 64 + 32]);
