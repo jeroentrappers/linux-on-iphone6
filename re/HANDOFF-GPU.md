@@ -56,7 +56,8 @@ offset fixed); mipmapping now works (Rogue texture / sampler words on the A8, 9.
 (9.65: spill reloads dropped source modifiers such as floor; homes overlapped per-group scratch past r31). Compare
 against llvmpipe only with highp shaders (its mediump is fp16). A Python interpreter for the post-RA IR
 (`tools/gl/pcosim.py`, method in 9.65) separates compiler bugs from encoder / hardware ones. Colour formats: 11 of 15 render-target formats exact (9.67: the end of tile format word = pack mode, from brkosebay). Then the remaining formats (their EOT /
-PBE words); `mbyp` phase 1; vkmark at 750x1334 (exporting GPU BOs); SPM barrier loads (format 101 reload states).
+PBE words); `mbyp` phase 1; SPM barrier loads (format 101 reload states). vkmark at 750x1334 done (9.68: headless 316,
+on screen 60 FPS vsync, apple-g4p exports its buffers).
 
 ## Findings worth keeping
 

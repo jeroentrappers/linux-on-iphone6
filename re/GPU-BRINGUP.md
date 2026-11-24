@@ -3702,6 +3702,18 @@ selectors applied (R8 `ff 00 00 ff` per pixel).
   ~200 ms of render work per frame against ~70 ms without the post passes (three full-screen 9-tap trilinear passes
   over linear textures). Console logging is not a factor.
 
+### 9.68 vkmark at 750x1334: exporting GPU buffers (2026-11-24) [C]
+vkmark's headless window at 750x1334 failed: its swapchain images (4 MB each) are display dumb buffers, and the
+display's 12 MB carve-out is full after two (`CREATE_DUMB`: out of memory); our own GPU buffers could not be exported
+("export of a non-imported buffer"). Fix: apple-g4p implements `get_sg_table` (coherent DMA memory: a separate
+allocation or a pool page range, via `dma_get_sgtable`), so the default PRIME export works (hoolock 7be57d17108c); the
+winsys exports its own buffers through it and falls back to GPU memory when the carve-out is full (Mesa 41677d4033a).
+- **vkmark headless 750x1334: 316** (vertex 420, texture 389 / 381, shading 346 / 295 / 234 / 216, effect2d 245 /
+  135, desktop 257, cube 513, clear 264), no faults.
+- **On screen**: `vkmark --winsys display --present-mode fifo` (VK_KHR_display; mailbox is not offered) runs at the
+  panel's 750x1334, 60 FPS (vsync) in cube / phong / desktop; the phong screenshot is right.
+- The batch directory's `apple-g4p.ko` is now this module (the previous one kept as `apple-g4p-prev.ko`).
+
 ### 9.18 Graphics USC corpus and instruction census (2026-11-22) [C]/[M]
 Groundwork for the disassembler / pco encoder (design §6, R2). `tools/g4pisa/gfxcorpus.py` collects every graphics
 USC program of the phase-B captures by following the PDS links (vertex: VDM state → PDS data; fragment: PPP pointer
