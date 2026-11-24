@@ -3747,3 +3747,28 @@ groups the instructions by first halfword and length: **42 classes**. Identified
 | `3199 03dd b:a op` | two-source ALU (int add/sub/and/or/xor, float add/sub/mul) | 8.55 |
 | `211c 6800` | start of the end-of-tile pixel fetch [M] | 9.02 |
 | `0199 …`, `019a …`, `419e …`, `418d …`, `519e …`, `119a …`, `519d …`, `1199 …`, `0189 …`, `219a …`, `019d …` | ALU forms with more sources / conversions / compare-select (the vertex-id colour selects of B-varying are `519e/119a … 61b9 0070`) | open |
+
+### 9.69 Conformance-test infrastructure and the first compute fixes (2026-11-25) [C]
+VK-GL-CTS 1.4.7.1 (dEQP-VK, `vulkan_headless`) and the GLES modules (`surfaceless`, through Zink) are cross-built
+with clang / lld against `var/mesa-sysroot` (`~/Developer/iphone6-linux/cts`, toolchain files there) and run on the
+phone by deqp-runner 0.24.0 (`/data/cts/run-vk.sh`, `run-gles.sh`; Orchard is stopped during a run). Sample list:
+every 200th must-pass test (8468). What the first runs showed and what was fixed:
+- **Copies / blits / conversions on the CPU** (synchronous winsys): every transfer the GPU path does not handle runs
+  at submit time through `apple_cpu_ptr` (fills, copies, format conversion, scaling, flips, 3D, depth).
+- **No Rogue code reaches the A8**: an unencodable shader gets a minimal A8 program (vertex: r0 to output 0 + end;
+  fragment: emit + end; compute: the jump to a 64-byte boundary + `8000`); before, each such test hung the GPU and
+  lost the device. `G4P_ROGUEFALLBACK=1` restores the old way.
+- **One sample only** is advertised (MSAA renders hung the GPU); `G4P_MSAA=1` restores Rogue's count.
+- **Integer multiply of two registers: ALU op `00a2`** (after iadd's `00a1`; brkosebay's g5p binop table has the
+  same pair). imadd32 / imadd64 (umad64_32, high word copied) use it. umul_high / imul_high as four 16 × 16 products,
+  uadd_sat as add + compare, bitfield extract / insert and copysign as shifts and logic (pco_nir.c apple_lower_alu,
+  run again after the late passes).
+- **Integer negate was a float negate**: the float modifier move flipped bit 31, so `a - b` gave `a | 0x80000000`
+  and every lowered division was wrong. Now `(x ^ ~0) + 1`. CTS binary_operator.sub: 120/120.
+- **gl_NumWorkGroups** comes from three dwords after the push constants (offset 128), written by the dispatch.
+- **`1516 0004` loads the group ID x only**: r3 / r4 are not y / z (8.74's [M] was wrong). User dispatches are now
+  linear (X·Y·Z groups in x) and the shader rebuilds y / z from the count. A 4 × 4 × 4 grid: every ID exact.
+- `g4pvkcomp` modes MUL / DIV / PROBE / LST / LST2, `SPV=file` (any SPIR-V, LST2's check), `DUMP=n`,
+  `DISPATCH[YZ]=`: the bisection harness for the CTS failures.
+CTS compute.pipeline.basic: 9 → **27/81** pass, without device loss. Open in compute: stores that are not one 32-bit
+word (vector stores staged), atomics, image load / store / sampling, shared memory.
