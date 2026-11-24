@@ -1,0 +1,11 @@
+#version 450
+layout(local_size_x_id = 0) in;
+layout(set = 0, binding = 0) readonly buffer A { uint a[]; };
+layout(set = 0, binding = 1) buffer O { uint o[]; };
+layout(push_constant) uniform PC { uint k; } pc;
+void main()
+{
+	uint i = gl_GlobalInvocationID.x;
+	uint size = gl_NumWorkGroups.x * gl_WorkGroupSize.x;
+	o[i] = (uint(a.length()) / size) * 0x10000u + a[i] / (i + 1u) + gl_NumWorkGroups.x * 0x1000000u;
+}

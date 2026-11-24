@@ -14,6 +14,10 @@
 #include "minmax_comp.h"
 #include "sel_comp.h"
 #include "mul_comp.h"
+#include "div_comp.h"
+#include "probe_comp.h"
+#include "lst_comp.h"
+#include "lst2_comp.h"
 #include "branch_comp.h"
 #include "loop_comp.h"
 #include "nest_comp.h"
@@ -86,10 +90,24 @@ int main(int argc, char **argv)
 	VkPipelineLayout pl;
 	CHECK(vkCreatePipelineLayout(dev, &pli, NULL, &pl));
 	VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-					 .codeSize = getenv("MUL") ? sizeof(mul_comp_spv) : getenv("NEST") ? sizeof(nest_comp_spv) : getenv("LOOP") ? sizeof(loop_comp_spv) : getenv("BRANCH") ? sizeof(branch_comp_spv) : getenv("SEL") ? sizeof(sel_comp_spv) : getenv("MINMAX") ? sizeof(minmax_comp_spv) :
+					 .codeSize = getenv("LST2") ? sizeof(lst2_comp_spv) : getenv("LST") ? sizeof(lst_comp_spv) : getenv("PROBE") ? sizeof(probe_comp_spv) : getenv("DIV") ? sizeof(div_comp_spv) : getenv("MUL") ? sizeof(mul_comp_spv) : getenv("NEST") ? sizeof(nest_comp_spv) : getenv("LOOP") ? sizeof(loop_comp_spv) : getenv("BRANCH") ? sizeof(branch_comp_spv) : getenv("SEL") ? sizeof(sel_comp_spv) : getenv("MINMAX") ? sizeof(minmax_comp_spv) :
 						     tg ? sizeof(map_comp_spv) : sizeof(comp_comp_spv),
-					 .pCode = getenv("MUL") ? mul_comp_spv : getenv("NEST") ? nest_comp_spv : getenv("LOOP") ? loop_comp_spv : getenv("BRANCH") ? branch_comp_spv : getenv("SEL") ? sel_comp_spv : getenv("MINMAX") ? minmax_comp_spv :
+					 .pCode = getenv("LST2") ? lst2_comp_spv : getenv("LST") ? lst_comp_spv : getenv("PROBE") ? probe_comp_spv : getenv("DIV") ? div_comp_spv : getenv("MUL") ? mul_comp_spv : getenv("NEST") ? nest_comp_spv : getenv("LOOP") ? loop_comp_spv : getenv("BRANCH") ? branch_comp_spv : getenv("SEL") ? sel_comp_spv : getenv("MINMAX") ? minmax_comp_spv :
 						  tg ? map_comp_spv : comp_comp_spv };
+	/* SPV=file: the shader from a SPIR-V file (bisecting variants without a rebuild); the check is then LST2's */
+	static uint32_t spv_file[65536];
+	size_t spv_size = 0;
+	if (getenv("SPV")) {
+		FILE *f = fopen(getenv("SPV"), "rb");
+		if (!f) {
+			perror(getenv("SPV"));
+			return 1;
+		}
+		spv_size = fread(spv_file, 1, sizeof(spv_file), f);
+		fclose(f);
+		smi.codeSize = spv_size;
+		smi.pCode = spv_file;
+	}
 	VkShaderModule sm;
 	CHECK(vkCreateShaderModule(dev, &smi, NULL, &sm));
 	VkSpecializationMapEntry sme = { 0, 0, 4 };
@@ -129,11 +147,45 @@ int main(int argc, char **argv)
 	vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &ds, 0, NULL);
 	if (tg)
 		vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 4, &k);
-	vkCmdDispatch(cb, groups, 1, 1);
+	vkCmdDispatch(cb, getenv("DISPATCH") ? atoi(getenv("DISPATCH")) : groups, getenv("DISPATCHY") ? atoi(getenv("DISPATCHY")) : 1,
+		      getenv("DISPATCHZ") ? atoi(getenv("DISPATCHZ")) : 1);
 	CHECK(vkEndCommandBuffer(cb));
 	VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb };
 	CHECK(vkQueueSubmit(q, 1, &si, VK_NULL_HANDLE));
 	CHECK(vkQueueWaitIdle(q));
+	if (getenv("PROBE")) { /* 9.69: the pieces of nir_lower_idiv's udiv, slot by slot, against the CPU */
+		unsigned bad[8] = { 0 };
+		for (uint32_t i = 0; i < n / 8; i++) {
+			const uint32_t d = i + 1, v = amap[i];
+			float fd = (float)d, r = 1.0f / fd;
+			uint32_t w[8];
+			memcpy(&w[0], &fd, 4);
+			memcpy(&w[1], &r, 4);
+			w[2] = (uint32_t)((float)v * 0.5f);
+			w[3] = (uint32_t)-(int32_t)d;
+			w[4] = v - d;
+			w[5] = v >= d * 0x10000u ? 1 : 2;
+			w[6] = v * d;
+			w[7] = (v + d) / 3u;
+			for (unsigned j = 0; j < 8; j++) {
+				const int near = j == 1 && (int32_t)(map[8 * i + j] - w[j]) >= -2 && (int32_t)(map[8 * i + j] - w[j]) <= 2;
+				if (map[8 * i + j] != w[j] && !near) {
+					if (!bad[j])
+						printf("slot %u: i %u got %#x want %#x\n", j, i, map[8 * i + j], w[j]);
+					bad[j]++;
+				}
+			}
+		}
+		for (unsigned j = 0; j < 8; j++)
+			printf("slot %u: %u/%u wrong\n", j, bad[j], n / 8);
+		return 0;
+	}
+	if (getenv("DUMP")) { /* the first DUMP words of the output */
+		for (int i = 0; i < atoi(getenv("DUMP")); i++)
+			printf("%08x%c", map[i], (i & 7) == 7 ? '\n' : ' ');
+		printf("\n");
+		return 0;
+	}
 	unsigned ok = 0, first_bad = n;
 	for (uint32_t i = 0; i < n; i++) {
 		uint32_t want = tg ? ((amap[i] + k) ^ 0x5555aaaau) : i * 3 + 1;
@@ -166,6 +218,12 @@ int main(int argc, char **argv)
 			uint32_t v = amap[i] + k;
 			want = v * (i + 3u) + v / 7u;
 		}
+		if (getenv("LST2") || getenv("SPV")) /* the CTS copy_ssbo_multiple_invocations shader: std140 (every 4th word), one group of 2 x 4 */
+			want = (i & 3) ? map[i] : ~amap[i];
+		if (getenv("LST")) /* 9.69: stores in a loop with a variable trip count (CTS copy_ssbo_*) */
+			want = ~amap[i];
+		if (getenv("DIV")) /* 9.69: division by variables, buffer length, gl_NumWorkGroups */
+			want = (n / (groups * tg)) * 0x10000u + amap[i] / (i + 1u) + groups * 0x1000000u;
 		if (map[i] == want)
 			ok++;
 		else if (first_bad == n)
