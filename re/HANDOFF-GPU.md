@@ -103,5 +103,8 @@ the real attachment**, which is fine. The **barrier load is broken**: `apple_loa
 winsys treats Mesa's SPM background data as a clear-colour DMA. Plan: for `barrier_load` jobs on the A8, build a
 load op for the colour attachment (as for `loadOp = LOAD`: `pvr_load_op_state` with `rt_load_mask`) and set
 `apple_load_usc` / shareds / temps from it, so the winsys runs Apple's A8 load program over the stored attachment.
-Test: a Vulkan render pass with a by-region self-dependency barrier between two draws (none of the glmark2 scenes
-hit it so far).
+When it happens: pvr splits a render pass only for a stencil write followed by an input-attachment read of that
+stencil (stencil self-dependency), for queries begun / ended inside a render pass (pvr_arch_cmd_query.c), and in
+transform-feedback paths (pvr_arch_xfb.c); a plain colour barrier does not. Test with an occlusion query inside a
+render pass between two draws covering different regions (both must remain), e.g. a g4pvk mode; none of the glmark2
+scenes hit it.
