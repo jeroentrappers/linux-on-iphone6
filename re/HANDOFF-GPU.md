@@ -92,3 +92,16 @@ the batch directory; module with 30 PB blocks = the batch's `apple-g4p.ko`).
   default. Check: glmark2 terrain unchanged (G4P_WSIDBG=1 shows no "target format 4"), g4pgl RTTFMT rgb565 / rgb5a1.
 - Mesa `g4p-smp-defer`: `G4P_SMPDEFER=1` defers each sample's wait (004d) to the first use of its result. Check blur
   exactness (g4pgl RTT=blur, g4pvk TRI=4), then terrain / desktop blur / refract FPS.
+
+## Render-pass barrier loads on the A8 (analysis, 2026-11-24, not implemented)
+
+A pipeline barrier inside a render pass splits it: pvr marks the first part `barrier_store` (EOT with the SPM PBE
+register words, i.e. a store into the SPM scratch buffer) and the next `barrier_load` (background object = the SPM
+load program, `force_pds_bgnd_reg_values_zero`). On the A8 the winsys takes the store address from the target's
+PBE state words (`pbe_cs_words0`, copied from `emit_state` for barrier stores too), so the **barrier store writes
+the real attachment**, which is fine. The **barrier load is broken**: `apple_load_usc` stays 0 for it, so the
+winsys treats Mesa's SPM background data as a clear-colour DMA. Plan: for `barrier_load` jobs on the A8, build a
+load op for the colour attachment (as for `loadOp = LOAD`: `pvr_load_op_state` with `rt_load_mask`) and set
+`apple_load_usc` / shareds / temps from it, so the winsys runs Apple's A8 load program over the stored attachment.
+Test: a Vulkan render pass with a by-region self-dependency barrier between two draws (none of the glmark2 scenes
+hit it so far).
