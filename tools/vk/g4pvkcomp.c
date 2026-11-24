@@ -13,6 +13,7 @@
 #include "map_comp.h"
 #include "minmax_comp.h"
 #include "sel_comp.h"
+#include "mul_comp.h"
 #include "branch_comp.h"
 #include "loop_comp.h"
 #include "nest_comp.h"
@@ -85,9 +86,9 @@ int main(int argc, char **argv)
 	VkPipelineLayout pl;
 	CHECK(vkCreatePipelineLayout(dev, &pli, NULL, &pl));
 	VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-					 .codeSize = getenv("NEST") ? sizeof(nest_comp_spv) : getenv("LOOP") ? sizeof(loop_comp_spv) : getenv("BRANCH") ? sizeof(branch_comp_spv) : getenv("SEL") ? sizeof(sel_comp_spv) : getenv("MINMAX") ? sizeof(minmax_comp_spv) :
+					 .codeSize = getenv("MUL") ? sizeof(mul_comp_spv) : getenv("NEST") ? sizeof(nest_comp_spv) : getenv("LOOP") ? sizeof(loop_comp_spv) : getenv("BRANCH") ? sizeof(branch_comp_spv) : getenv("SEL") ? sizeof(sel_comp_spv) : getenv("MINMAX") ? sizeof(minmax_comp_spv) :
 						     tg ? sizeof(map_comp_spv) : sizeof(comp_comp_spv),
-					 .pCode = getenv("NEST") ? nest_comp_spv : getenv("LOOP") ? loop_comp_spv : getenv("BRANCH") ? branch_comp_spv : getenv("SEL") ? sel_comp_spv : getenv("MINMAX") ? minmax_comp_spv :
+					 .pCode = getenv("MUL") ? mul_comp_spv : getenv("NEST") ? nest_comp_spv : getenv("LOOP") ? loop_comp_spv : getenv("BRANCH") ? branch_comp_spv : getenv("SEL") ? sel_comp_spv : getenv("MINMAX") ? minmax_comp_spv :
 						  tg ? map_comp_spv : comp_comp_spv };
 	VkShaderModule sm;
 	CHECK(vkCreateShaderModule(dev, &smi, NULL, &sm));
@@ -160,6 +161,10 @@ int main(int argc, char **argv)
 				v >>= 1;
 			}
 			want = sm > 10 ? ((i & 1) ? sm : sm + 1000) : 7;
+		}
+		if (getenv("MUL")) { /* 9.69: integer multiply of two variables, division by a constant (umul_high) */
+			uint32_t v = amap[i] + k;
+			want = v * (i + 3u) + v / 7u;
 		}
 		if (map[i] == want)
 			ok++;
