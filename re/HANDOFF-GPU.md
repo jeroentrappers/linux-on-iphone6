@@ -56,7 +56,7 @@ offset fixed); mipmapping now works (Rogue texture / sampler words on the A8, 9.
 (9.65: spill reloads dropped source modifiers such as floor; homes overlapped per-group scratch past r31). Compare
 against llvmpipe only with highp shaders (its mediump is fp16). A Python interpreter for the post-RA IR
 (`tools/gl/pcosim.py`, method in 9.65) separates compiler bugs from encoder / hardware ones. Colour formats: all 15 render-target formats exact (565 / 5551 / 4444 opt-in, G4P_PACKED16RT=1, 9.67) (9.67: the end of tile format word = pack mode, from brkosebay). Then the remaining formats (their EOT /
-PBE words); `mbyp` phase 1; SPM barrier loads (format 101 reload states). vkmark at 750x1334 done (9.68: headless 316,
+PBE words); SPM barrier loads (format 101 reload states; `mbyp` in phase 1 was done in 9.64). vkmark at 750x1334 done (9.68: headless 316,
 on screen 60 FPS vsync, apple-g4p exports its buffers).
 
 ## Findings worth keeping
@@ -85,3 +85,10 @@ the batch directory; module with 30 PB blocks = the batch's `apple-g4p.ko`).
 - Debug: `G4P_WSIDBG=1` (pco/apple groups that do not encode, selects, BO / blit logs), `PCO_DEBUG_PRINT=vs|fs`.
 - Safety rules unchanged (never read 0x20e01c300 / fuses, no PMGR byte loads, no "prep", never reload adp-t7000,
   power the GPU down after tests).
+
+## Open branches to test on the device (2026-11-24, test host down)
+
+- Mesa `g4p-rgb-no565`: GL_RGB tries RGBA8 before RGB565 (st_format.c) and 565 / 5551 / 4444 render targets become
+  default. Check: glmark2 terrain unchanged (G4P_WSIDBG=1 shows no "target format 4"), g4pgl RTTFMT rgb565 / rgb5a1.
+- Mesa `g4p-smp-defer`: `G4P_SMPDEFER=1` defers each sample's wait (004d) to the first use of its result. Check blur
+  exactness (g4pgl RTT=blur, g4pvk TRI=4), then terrain / desktop blur / refract FPS.
