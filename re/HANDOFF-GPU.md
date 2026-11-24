@@ -55,7 +55,7 @@ Terrain (9.64): every shader encodes and the landscape draws (saturate, select m
 offset fixed); mipmapping now works (Rogue texture / sampler words on the A8, 9.64). **Terrain now renders correctly**
 (9.65: spill reloads dropped source modifiers such as floor; homes overlapped per-group scratch past r31). Compare
 against llvmpipe only with highp shaders (its mediump is fp16). A Python interpreter for the post-RA IR
-(`tools/gl/pcosim.py`, method in 9.65) separates compiler bugs from encoder / hardware ones. Colour formats: all 15 render-target formats exact (565 / 5551 / 4444 opt-in, G4P_PACKED16RT=1, 9.67) (9.67: the end of tile format word = pack mode, from brkosebay). Then the remaining formats (their EOT /
+(`tools/gl/pcosim.py`, method in 9.65) separates compiler bugs from encoder / hardware ones. Colour formats: all 15 render-target formats exact, 565 / 5551 / 4444 on by default (9.67, GL_RGB prefers RGBA8) (9.67: the end of tile format word = pack mode, from brkosebay). Then the remaining formats (their EOT /
 PBE words); SPM barrier loads (format 101 reload states; `mbyp` in phase 1 was done in 9.64). vkmark at 750x1334 done (9.68: headless 316,
 on screen 60 FPS vsync, apple-g4p exports its buffers).
 
@@ -86,7 +86,17 @@ the batch directory; module with 30 PB blocks = the batch's `apple-g4p.ko`).
 - Safety rules unchanged (never read 0x20e01c300 / fuses, no PMGR byte loads, no "prep", never reload adp-t7000,
   power the GPU down after tests).
 
-## Open branches to test on the device (2026-11-24, test host down)
+## Branches tested on the device (2026-11-24)
+
+- `g4p-rgb-no565` **merged into g4p** (27992c43ff2; its message still says "untested"): with 565 / 5551 / 4444 render
+  targets on by default, g4pgl RTTFMT rgb565 / rgb5a1 / rgba4 / rgb8 / rgba8 clear and draw exact, glmark2 terrain
+  uses only formats 37 / 44 (no 565) and renders right, refract / ideas / jellyfish / desktop blur unchanged.
+- `g4p-smp-defer` **not merged**: exact (g4pvk TRI=4/5/6, g4pgl blur / tex / drawmip) but no gain: terrain 5 -> 5,
+  desktop blur 11 -> 11 FPS. Sample latency is already hidden by thread switching; the blur passes' cost is elsewhere
+  (linear textures' cache behaviour on vertical taps, bandwidth).
+- `g4p-barrier-load`: not tested yet (needs an occlusion query / xfb / stencil self-dependency inside a pass).
+
+## Branches as first written (2026-11-24, test host down)
 
 - Mesa `g4p-rgb-no565`: GL_RGB tries RGBA8 before RGB565 (st_format.c) and 565 / 5551 / 4444 render targets become
   default. Check: glmark2 terrain unchanged (G4P_WSIDBG=1 shows no "target format 4"), g4pgl RTTFMT rgb565 / rgb5a1.
