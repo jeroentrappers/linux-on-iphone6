@@ -183,3 +183,23 @@ GLES CTS: built and deployed (`tools/cts/run-gles.sh`, `glesN-sample10.txt`); `d
   test runs on an empty rendering (split each time); filling the empty rendering's CLEAR load ops first (branch
   g4p-pending-clear) changes nothing. Open: which of the first / last cleared rows it is (y-flip of the read-back),
   and whether the last fill before the drawing render is lost.
+
+## 2026-11-25: GLES3 second sample, 32-bit targets, readback blit (open)
+
+- GLES3 sample 2: 3233 pass / 1052 fail / 38 crash / 150 skip (sample 1: 3241 / 715 / 369). Results in
+  var/cts-results/gles3-2.
+- Mesa 427912b5940: dFdx/dFdy encoded (derivate.dfdx 164/204); R32/RGBA32 UINT/SINT render targets; integer
+  clear colours raw; render-pass LOAD of 32-bit targets uses the 32-bit sample form (byte 1 0x79); texelFetch
+  rewritten as an explicit-level sample at texel centres; usclib: stride textures have no base level (sizes were
+  halved). fbo.color.clear 8/36 (was 5/36). Verified in Vulkan with g4pvk TRI=Q (integer bits into 32-bit
+  targets) and G4PVK_LOAD=1 (LOAD keeps 0x12345678).
+- OPEN, the largest remaining GLES3 blocker: every 1- and 2-channel colour format (r8, rg8, r16f, rg16f, r32f,
+  rg32f, r32ui, r32i) reads back black. GL reads them through Zink's u_blitter conversion draw into RGBA (format 37 /
+  107 target), which texelFetches the source. Established with debug builds: the draw covers every pixel and a
+  constant output arrives (solid red); the interpolated integer x varies; but the fetched values, and debug
+  expressions of the coordinate / size, arrive as 0 or tiny values (red 0 or 8 of 255, green 0). Not the
+  noperspective PDS bit (G4P_NP2P experiment: no change). Next: reproduce the blit in Vulkan (a sampled R8 / R32UI
+  linear image, texelFetch in the FS, RGBA8 target) and dump the shader's pco/A8 encoding; suspect the
+  txs / texture-state decode for these views or the fragment output of the converted values.
+- builtin_functions (164 fails) depend on this: the shader executor writes floatBitsToUint into R32UI and reads it
+  back through the same conversion.
