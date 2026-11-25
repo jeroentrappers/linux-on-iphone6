@@ -365,6 +365,8 @@ int main(void)
 			{ -0.4f, -0.4f, 0.8f, 1, 0, 0, 1, 1 }, { 0.4f, -0.4f, 0.8f, 1, 0, 0, 1, 1 }, { 0, 0.4f, 0.8f, 1, 0, 0, 1, 1 } };
 		/* G4PVK_ZRED / G4PVK_ZBLUE (TRI=7): the red / blue triangles' z (9.69: depth 0.0 writes) */
 		for (unsigned i = 0; i < 3; i++) {
+			if (getenv("G4PVK_ZGREEN"))
+				dverts[i][2] = (float)atof(getenv("G4PVK_ZGREEN"));
 			if (getenv("G4PVK_ZRED"))
 				dverts[3 + i][2] = (float)atof(getenv("G4PVK_ZRED"));
 			if (getenv("G4PVK_ZBLUE"))
@@ -425,6 +427,12 @@ int main(void)
 			.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
 		VkViewport vpt = { 0, 0, 64, 64, 0, 1 };
 		VkRect2D sc = { { 0, 0 }, { 64, 64 } };
+		/* G4PVK_VP=x,y,w,h: viewport and scissor (9.69: GL's per-cell viewports at odd offsets) */
+		int vpx, vpy, vpw, vph;
+		if (getenv("G4PVK_VP") && sscanf(getenv("G4PVK_VP"), "%d,%d,%d,%d", &vpx, &vpy, &vpw, &vph) == 4) {
+			vpt = (VkViewport){ vpx, vpy, vpw, vph, 0, 1 };
+			sc = (VkRect2D){ { vpx, vpy }, { vpw, vph } };
+		}
 		VkPipelineViewportStateCreateInfo vps = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
 			.viewportCount = 1, .pViewports = &vpt, .scissorCount = 1, .pScissors = &sc };
 		VkPipelineRasterizationStateCreateInfo rs = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
@@ -708,6 +716,14 @@ int main(void)
 				}
 			const uint32_t mid = px[32 * lay.rowPitch / 4 + 32], ring = px[40 * lay.rowPitch / 4 + 32];
 			printf("depth: %u red, %u green, %u blue; centre %08x, (32,40) %08x\n", r, g, b, mid, ring);
+			if (getenv("G4PVK_VP")) /* the viewport's pixels: G green, R red, B blue, . other */
+				for (int y = vpy; y < vpy + vph; y++) {
+					for (int x = vpx; x < vpx + vpw; x++) {
+						const uint32_t v = px[y * lay.rowPitch / 4 + x];
+						putchar(v == 0xff00ff00 ? 'G' : v == 0xff0000ff ? 'R' : (v & 0xffffff) == 0xff0000 ? 'B' : '.');
+					}
+					putchar('\n');
+				}
 			draw_ok = b == 0 && r > 20 && mid == 0xff0000ff && ring == 0xff00ff00;
 		} else if (floop) {
 			/* every drawn pixel: g = 0.1 x int(b x 8) (b read back in 8 bits: either neighbour count accepted) */
