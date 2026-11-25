@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <vulkan/vulkan.h>
 #include "tri_vert.h"
+#include "mrt_frag.h"
 #include "tri_frag.h"
 #include "uint_frag.h"
 #include "texf_frag.h"
@@ -448,8 +449,8 @@ int main(void)
 		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_vert_spv) : textured && getenv("G4PVK_UVEC") ? sizeof(texu_vert_spv) : vidx ? sizeof(vid_vert_spv) : col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
 		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_vert_spv : textured && getenv("G4PVK_UVEC") ? texu_vert_spv : vidx ? vid_vert_spv : col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
-		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_frag_spv) : texf ? sizeof(texf_frag_spv) : quint ? sizeof(uint_frag_spv) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
-		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_frag_spv : texf ? texf_frag_spv : quint ? uint_frag_spv : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
+		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_frag_spv) : texf ? sizeof(texf_frag_spv) : quint ? sizeof(uint_frag_spv) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : mrt ? sizeof(mrt_frag_spv) : sizeof(tri_frag_spv);
+		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_frag_spv : texf ? texf_frag_spv : quint ? uint_frag_spv : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : mrt ? mrt_frag_spv : tri_frag_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -483,9 +484,9 @@ int main(void)
 			.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT };
 		VkPipelineDepthStencilStateCreateInfo dss = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
 			.depthTestEnable = VK_TRUE, .depthWriteEnable = VK_TRUE, .depthCompareOp = VK_COMPARE_OP_LESS };
-		VkPipelineColorBlendAttachmentState cba = { .colorWriteMask = 0xf };
+		VkPipelineColorBlendAttachmentState cba = { .colorWriteMask = 0xf }, cbas[2] = { cba, cba };
 		VkPipelineColorBlendStateCreateInfo cbs = { .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-			.attachmentCount = 1, .pAttachments = &cba };
+			.attachmentCount = mrt ? 2 : 1, .pAttachments = mrt ? cbas : &cba };
 		VkPushConstantRange pcr = { VK_SHADER_STAGE_VERTEX_BIT, 0, 16 };
 		/* the texture: linear, host visible, written by the CPU; a combined image sampler at set 0 binding 0 */
 		VkDescriptorSetLayout dsl = VK_NULL_HANDLE;
@@ -678,6 +679,20 @@ int main(void)
 			putchar('\n');
 		}
 		printf("triangle: %u green, %u clear, %u other\n", green, bg, 4096 - green - bg);
+		if (mrt) { /* G4PVK_MRT=1 with TRI=1: target 1 magenta (ffff00ff) where target 0 is green, blue elsewhere */
+			const uint32_t *p2 = (const uint32_t *)((const char *)map2 + lay.offset);
+			unsigned mag = 0, blue = 0, same = 0;
+			for (unsigned y = 0; y < 64; y++)
+				for (unsigned x = 0; x < 64; x++) {
+					const uint32_t v = p2[y * lay.rowPitch / 4 + x];
+					const uint32_t v0 = px[y * lay.rowPitch / 4 + x];
+					mag += v == 0xffff00ff;
+					blue += v == 0xffff0000;
+					same += (v == 0xffff00ff) == (v0 == 0xff00ff00);
+				}
+			printf("mrt triangle target 1: %u magenta, %u blue, %u other; %u of 4096 agree with target 0\n", mag, blue,
+			       4096 - mag - blue, same);
+		}
 		if (quint) { /* the centre texel's channels (want 12345678 9abcdef0 0f1e2d3c 4b5a6978) and a corner */
 			const unsigned bpp = rtf ? rtf->bpp : 4, c = 36 * lay.rowPitch / 4 + 32 * bpp / 4;
 			printf("uint: centre");
