@@ -288,3 +288,17 @@ Note: mesa/CLAUDE.md (upstream, 2026-11-07) asks that src/imagination not be cha
   Tester: G4PVK_MRT=1. Mesa passes target 1's PBE state in a second stream tail record ("G4P" | 4).
 - Builds: ninja is in /home/jeroentrappers/Developer/iphone6-linux/.venv-mesa/bin (without it on PATH the old .so
   is silently re-stripped).
+
+## Multiple colour targets (2026-11-25, Mesa 326fd3a514f)
+
+- Two RGBA8 targets work on the A8 (g4pvk G4PVK_MRT=1: clear 4096/4096 both, TRI=1 512 drawn pixels in both).
+  Pieces: T40 DMA of one {address lo, hi, format word, 0} block per target (0x90000000 | 4n dwords), Apple's
+  two-target store program (`1c 01 00 70  4c 04  1e 01 00 71 08 00`, branch to byte 64), the target's 3D slot word
+  (+0x118 / +0x4c0 / +0x540 + 0x10 k), the outputs in target order (target k from its first register), and
+  3D +0x3cc = 0x1fd (four output registers; with 0x1fc both targets stored o2..o3).
+- Store instruction: byte 0 0x1c (more follow) / 0x1e (last); byte 3 bit 0: a 2-byte operand follows whose low byte
+  is the target's DMA block offset in dwords x 2 (0x08 = block 1; 0x0a / 0x0c hung). The 0x120 bits of Apple's
+  0x122 format word, byte 2 and the operand's high byte changed nothing.
+- Pending (next11.so): up to four targets (RGBA8 / BGRA8 = 2 registers, R32 = 1, at most 4), the program generated
+  by g4p_mrt_eot() (n = 1, 2 identical to Apple's), tester G4PVK_MRT=4 G4PVK_RTFMT=r32f.
+- Not done: loads of several targets (refused), more than four output registers.

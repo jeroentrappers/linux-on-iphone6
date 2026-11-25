@@ -11,6 +11,7 @@
 #include <vulkan/vulkan.h>
 #include "tri_vert.h"
 #include "mrt_frag.h"
+#include "mrt4_frag.h"
 #include "tri_frag.h"
 #include "uint_frag.h"
 #include "texf_frag.h"
@@ -193,13 +194,15 @@ int main(void)
 	VkImageView view;
 	CHECK(vkCreateImageView(dev, &vci, NULL, &view));
 	/* G4PVK_MRT=1: a second linear RGBA8 colour attachment (cleared to 0, 0, 1, 1), read back too (9.69: two targets) */
+	/* G4PVK_MRT=4 (with G4PVK_RTFMT=r32f): four R32F targets, cleared to 1, 2, 3, 4; TRI=1 writes 10, 20, 30, 40 */
 	const int mrt = getenv("G4PVK_MRT") != NULL;
-	VkImage img2 = VK_NULL_HANDLE;
-	VkImageView view2 = VK_NULL_HANDLE;
-	void *map2 = NULL;
-	if (mrt) {
+	const unsigned nmrt = !mrt ? 1 : getenv("G4PVK_MRT")[0] == '4' ? 4 : 2;
+	VkImage img2 = VK_NULL_HANDLE, imgx[4] = { 0 };
+	VkImageView view2 = VK_NULL_HANDLE, viewx[4] = { 0 };
+	void *map2 = NULL, *mapx[4] = { 0 };
+	for (unsigned t = 1; t < nmrt; t++) {
 		VkImageCreateInfo ii2 = ii;
-		ii2.format = VK_FORMAT_R8G8B8A8_UNORM;
+		ii2.format = nmrt == 4 ? VK_FORMAT_R32_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM;
 		CHECK(vkCreateImage(dev, &ii2, NULL, &img2));
 		VkMemoryRequirements mr2;
 		vkGetImageMemoryRequirements(dev, img2, &mr2);
@@ -214,6 +217,7 @@ int main(void)
 		vci2.image = img2;
 		vci2.format = ii2.format;
 		CHECK(vkCreateImageView(dev, &vci2, NULL, &view2));
+		imgx[t] = img2, viewx[t] = view2, mapx[t] = map2;
 	}
 	VkAttachmentDescription ad = { .format = ii.format, .samples = VK_SAMPLE_COUNT_1_BIT,
 				       /* G4PVK_LOAD=1: load the target (pre-filled with 0x12345678 words) instead of clearing (9.69) */
@@ -224,7 +228,7 @@ int main(void)
 				       .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_GENERAL };
 	/* G4PVK_TRI=7: a D32 depth attachment (cleared to 1.0, not stored) */
 	const int depth = getenv("G4PVK_TRI") && getenv("G4PVK_TRI")[0] == '7';
-	VkImageView views[3] = { view, VK_NULL_HANDLE, VK_NULL_HANDLE };
+	VkImageView views[4] = { view, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
 	if (depth) {
 		VkImageCreateInfo di = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
 					 .format = getenv("G4PVK_ZS8") ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_D32_SFLOAT,
@@ -255,15 +259,17 @@ int main(void)
 		.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
 		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL } };
 	VkAttachmentReference ar = { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
-	VkAttachmentReference ars[2] = { ar, { 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL } };
-	VkAttachmentDescription mads[2] = { ad, ad };
-	mads[1].format = VK_FORMAT_R8G8B8A8_UNORM;
-	if (mrt)
-		views[1] = view2;
+	VkAttachmentReference ars[4] = { ar, { 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL },
+					 { 2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL }, { 3, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL } };
+	VkAttachmentDescription mads[4] = { ad, ad, ad, ad };
+	for (unsigned t = 1; t < nmrt; t++) {
+		mads[t].format = nmrt == 4 ? VK_FORMAT_R32_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM;
+		views[t] = viewx[t];
+	}
 	VkAttachmentReference dr = { 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
-	VkSubpassDescription sd = { .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS, .colorAttachmentCount = mrt ? 2 : 1,
+	VkSubpassDescription sd = { .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS, .colorAttachmentCount = nmrt,
 				    .pColorAttachments = mrt ? ars : &ar, .pDepthStencilAttachment = depth && !mrt ? &dr : NULL };
-	VkRenderPassCreateInfo rpi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = depth || mrt ? 2 : 1,
+	VkRenderPassCreateInfo rpi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = mrt ? nmrt : depth ? 2 : 1,
 				       .pAttachments = mrt ? mads : ads, .subpassCount = 1, .pSubpasses = &sd };
 	VkRenderPass rp, rp2 = VK_NULL_HANDLE;
 	CHECK(vkCreateRenderPass(dev, &rpi, NULL, &rp));
@@ -277,7 +283,7 @@ int main(void)
 		CHECK(vkCreateRenderPass(dev, &rpi2, NULL, &rp2));
 	}
 	VkFramebufferCreateInfo fci = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp,
-					.attachmentCount = depth || mrt ? 2 : 1, .pAttachments = views, .width = 64, .height = 64,
+					.attachmentCount = mrt ? nmrt : depth ? 2 : 1, .pAttachments = views, .width = 64, .height = 64,
 					.layers = 1 };
 	VkFramebuffer fb;
 	CHECK(vkCreateFramebuffer(dev, &fci, NULL, &fb));
@@ -290,11 +296,13 @@ int main(void)
 	CHECK(vkAllocateCommandBuffers(dev, &cai, &cb));
 	VkCommandBufferBeginInfo cbi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 	CHECK(vkBeginCommandBuffer(cb, &cbi));
-	VkClearValue clears[2] = { { .color = { .float32 = { 1.0f, 0.5f, 0.25f, 1.0f } } }, { .depthStencil = { 1.0f, 0 } } };
+	VkClearValue clears[4] = { { .color = { .float32 = { 1.0f, 0.5f, 0.25f, 1.0f } } }, { .depthStencil = { 1.0f, 0 } } };
 	if (mrt)
 		clears[1].color = (VkClearColorValue){ .float32 = { 0.0f, 0.0f, 1.0f, 1.0f } };
+	for (unsigned t = 0; nmrt == 4 && t < 4; t++)
+		clears[t].color = (VkClearColorValue){ .float32 = { (float)(t + 1), 0.0f, 0.0f, 1.0f } };
 	VkRenderPassBeginInfo rbi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = rp, .framebuffer = fb,
-				      .renderArea = { { 0, 0 }, { 64, 64 } }, .clearValueCount = depth || mrt ? 2 : 1,
+				      .renderArea = { { 0, 0 }, { 64, 64 } }, .clearValueCount = mrt ? nmrt : depth ? 2 : 1,
 				      .pClearValues = clears };
 	vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
 	vkCmdEndRenderPass(cb);
@@ -337,7 +345,15 @@ int main(void)
 	}
 	printf("tile (32..63, 32..63): %08x %08x %08x %08x\n", px[32 * lay.rowPitch / 4 + 32], px[33 * lay.rowPitch / 4 + 32],
 	       px[40 * lay.rowPitch / 4 + 50], px[63 * lay.rowPitch / 4 + 63]);
-	if (mrt) {
+	if (nmrt == 4) { /* every target's count of its clear value */
+		for (unsigned t = 0; t < 4; t++) {
+			const float *pf = (const float *)((const char *)(t ? mapx[t] : map) + lay.offset);
+			unsigned c = 0;
+			for (unsigned k = 0; k < 64 * 64; k++)
+				c += pf[(k / 64) * lay.rowPitch / 4 + k % 64] == (float)(t + 1);
+			printf("mrt4 target %u: %u of 4096 = %.1f, first %g\n", t, c, (float)(t + 1), pf[0]);
+		}
+	} else if (mrt) {
 		const uint32_t *p2 = (const uint32_t *)((const char *)map2 + lay.offset);
 		unsigned w2 = 0, u2 = 0;
 		for (unsigned k = 0; k < 64 * 64; k++) {
@@ -450,8 +466,8 @@ int main(void)
 		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_vert_spv) : textured && getenv("G4PVK_UVEC") ? sizeof(texu_vert_spv) : vidx ? sizeof(vid_vert_spv) : col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
 		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_vert_spv : textured && getenv("G4PVK_UVEC") ? texu_vert_spv : vidx ? vid_vert_spv : col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
-		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_frag_spv) : texf ? sizeof(texf_frag_spv) : quint ? sizeof(uint_frag_spv) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : mrt ? sizeof(mrt_frag_spv) : sizeof(tri_frag_spv);
-		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_frag_spv : texf ? texf_frag_spv : quint ? uint_frag_spv : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : mrt ? mrt_frag_spv : tri_frag_spv;
+		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_frag_spv) : texf ? sizeof(texf_frag_spv) : quint ? sizeof(uint_frag_spv) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : nmrt == 4 ? sizeof(mrt4_frag_spv) : mrt ? sizeof(mrt_frag_spv) : sizeof(tri_frag_spv);
+		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_frag_spv : texf ? texf_frag_spv : quint ? uint_frag_spv : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : nmrt == 4 ? mrt4_frag_spv : mrt ? mrt_frag_spv : tri_frag_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -485,9 +501,9 @@ int main(void)
 			.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT };
 		VkPipelineDepthStencilStateCreateInfo dss = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
 			.depthTestEnable = VK_TRUE, .depthWriteEnable = VK_TRUE, .depthCompareOp = VK_COMPARE_OP_LESS };
-		VkPipelineColorBlendAttachmentState cba = { .colorWriteMask = 0xf }, cbas[2] = { cba, cba };
+		VkPipelineColorBlendAttachmentState cba = { .colorWriteMask = 0xf }, cbas[4] = { cba, cba, cba, cba };
 		VkPipelineColorBlendStateCreateInfo cbs = { .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-			.attachmentCount = mrt ? 2 : 1, .pAttachments = mrt ? cbas : &cba };
+			.attachmentCount = nmrt, .pAttachments = mrt ? cbas : &cba };
 		VkPushConstantRange pcr = { VK_SHADER_STAGE_VERTEX_BIT, 0, 16 };
 		/* the texture: linear, host visible, written by the CPU; a combined image sampler at set 0 binding 0 */
 		VkDescriptorSetLayout dsl = VK_NULL_HANDLE;
@@ -680,7 +696,21 @@ int main(void)
 			putchar('\n');
 		}
 		printf("triangle: %u green, %u clear, %u other\n", green, bg, 4096 - green - bg);
-		if (mrt) { /* G4PVK_MRT=1 with TRI=1: target 1 magenta (ffff00ff) where target 0 is green, blue elsewhere */
+		if (nmrt == 4) { /* per target: 10 (t + 1) where drawn, t + 1 elsewhere; the drawn pixels the same in all */
+			const float *p0 = (const float *)((const char *)map + lay.offset);
+			for (unsigned t = 0; t < 4; t++) {
+				const float *pf = (const float *)((const char *)(t ? mapx[t] : map) + lay.offset);
+				unsigned dr = 0, cl = 0, same = 0;
+				for (unsigned k = 0; k < 64 * 64; k++) {
+					const unsigned i = (k / 64) * lay.rowPitch / 4 + k % 64;
+					dr += pf[i] == 10.0f * (t + 1);
+					cl += pf[i] == (float)(t + 1);
+					same += (pf[i] == 10.0f * (t + 1)) == (p0[i] == 10.0f);
+				}
+				printf("mrt4 triangle target %u: %u drawn, %u clear, %u other, %u agree with target 0\n", t, dr, cl,
+				       4096 - dr - cl, same);
+			}
+		} else if (mrt) { /* G4PVK_MRT=1 with TRI=1: target 1 magenta (ffff00ff) where target 0 is green, blue elsewhere */
 			const uint32_t *p2 = (const uint32_t *)((const char *)map2 + lay.offset);
 			unsigned mag = 0, blue = 0, same = 0;
 			for (unsigned y = 0; y < 64; y++)
