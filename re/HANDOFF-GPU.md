@@ -118,3 +118,17 @@ stencil (stencil self-dependency), for queries begun / ended inside a render pas
 transform-feedback paths (pvr_arch_xfb.c); a plain colour barrier does not. Test with an occlusion query inside a
 render pass between two draws covering different regions (both must remain), e.g. a g4pvk mode; none of the glmark2
 scenes hit it.
+
+## Conformance tests (2026-11-25, GPU-BRINGUP 9.69)
+- CTS lives in `~/Developer/iphone6-linux/cts` (VK-GL-CTS 1.4.7.1 + deqp-runner 0.24.0, cross-built); on the phone
+  `/data/cts` (`run-vk.sh LIST OUT`, `run-gles.sh gles2|gles3|gles31`, sample list `vk-sample200.txt`). Single
+  tests: `cd /data/cts; HOME=/tmp VK_DRIVER_FILES=/tmp/vk/powervr_icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1
+  LD_LIBRARY_PATH=/tmp/vk ./deqp-vk --deqp-archive-dir=/data/cts '--deqp-case=dEQP-VK.x.y.*'` (no comma lists).
+- Harness for bisecting a CTS shader: `g4pvkcomp` with `SPV=file.spv DUMP=n DISPATCH=x DISPATCHY=y DISPATCHZ=z`.
+- compute.pipeline.basic: 38/81. Open in compute, by count: stores that are not 32-bit words / other st forms (9),
+  mbyp forms (9), image store `smp.wrt` (6), image sample in compute `smp` (4), shared memory, cmpxchg.
+- **Shared (threadgroup) memory** is native on the A8 (corpus `tgmem`): store `1514 (0x0500 | 2d) (0x8001 | 2a)`,
+  load `1515 (0x0500 | 2d) (2a) 024d` (a = byte offset register), barrier = the `0d16 8106 000e` /
+  `1516 0104 4004|c004` loop around it. pco models shared memory as coefficient registers instead: needs its own
+  translation (new op or a lowering) on the A8.
+- Image access: brkosebay's g5p_image.h has the A9 form (`1a`-class sample words with a store bit); unverified on A8.
