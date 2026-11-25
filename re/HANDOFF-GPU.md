@@ -132,3 +132,7 @@ scenes hit it.
   `1516 0104 4004|c004` loop around it. pco models shared memory as coefficient registers instead: needs its own
   translation (new op or a lowering) on the A8.
 - Image access: brkosebay's g5p_image.h has the A9 form (`1a`-class sample words with a store bit); unverified on A8.
+- **Image access from the corpus** (`texwrite` / `texread`, RGBA8 16 × 16): write `791a 4100 0100 55ac 0100 801c`,
+  read (integer coords) `7d1a 4108 0100 05a8 0104 8026`, sample `bd1a 4100 0100 05ac 0100 8026`; the same layout as
+  the fragment sample (`W1 4100 | 2 dest`, `W2 state`, `W4 0100 | 2 coords`). Open: where the write takes its data
+  (W3 `55ac` vs `05ac`: bits 12-14), the `801c` / `8026` tails. Probe on the GPU before encoding.
