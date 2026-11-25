@@ -224,3 +224,18 @@ GLES CTS: built and deployed (`tools/cts/run-gles.sh`, `glesN-sample10.txt`); `d
   isp_position_depth_clamp_z) changes nothing in GL. From the visualisation colours, the GL depth -1 cells end with
   the test draw's depth (0.5): the base-depth draws at z = 0 did not land there. GL draws each cell through its own
   4 x 12 viewport inside a 256 x 256 surface at odd offsets: reproduce that next (small offset viewports, z = 0).
+
+### GLES3.1 first baseline (2026-11-25, evening)
+- Mesa 711a397d17b: movc_operand left *out unset on pck.zero (every GLES3.1 test hit pco_ref_get_bits' unreachable).
+- be4a0ba3bf0: 3D slice addresses (pitch x height_pitch, not layer_size) in pvr_setup_pbe_state; the A8 reports 3D
+  images with attachment usage unsupported (G4P_3DRT=1 allows) because the slice LOAD still faulted (MMU fault,
+  hung GPU, and the following test processes crashed). Zink then logs "blit unsupported" for those copy_image cases
+  and deqp aborts the run (counted as crashes): they no longer hang.
+- e5bb2966f6a: border colours without a format packed as RGBA32 (texture.border_clamp asserted); dispatches of
+  stand-in compute shaders skipped; CDM stream split after fence kernels (000c000c records) opt-in with
+  G4P_CDMSPLIT=1 (the GLES3.1 exp compute case then ran a kernel that hangs the A8).
+- UNCOMMITTED in mesa (pvr_arch_image.c): the view texture state of 2D views of linear 3D images uses the slice
+  offset and a slice-sized layer stride (the LOAD fault above). Built as var/batch/next6.so, untested: test with
+  G4P_3DRT=1 on dEQP-GLES31.functional.copy_image.non_compressed.viewclass_32_bits.r32i_r32f.texture2d_to_texture3d.
+- GLES3.1 sample (3781): 1049 pass / 1717 fail / 75 crash / 902 not supported. Crash logs are in
+  /data/cts/out-gles31-1 on the phone (not pulled: the phone dropped off USB right after the run, ~15:53).
