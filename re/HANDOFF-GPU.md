@@ -178,3 +178,8 @@ GLES CTS: built and deployed (`tools/cts/run-gles.sh`, `glesN-sample10.txt`); `d
   is not a plain address register in either reading; candidates: a 16-bit half-register address, an implicit
   per-instance base, the `0d16 8106 000e` after the corpus store. Needs a corpus kernel with a computed address
   that is not the lane index (capture), or the tgmem kernel replayed with its registers dumped.
+- GLES2 fragment_ops.depth_stencil (62 of the sample's 199 failures): with the split clear the image is right except
+  one row of 4 x 12 cells (image rows 0-11, red channel: a draw passes the stencil test there). Every clear in the
+  test runs on an empty rendering (split each time); filling the empty rendering's CLEAR load ops first (branch
+  g4p-pending-clear) changes nothing. Open: which of the first / last cleared rows it is (y-flip of the read-back),
+  and whether the last fill before the drawing render is lost.
