@@ -141,3 +141,9 @@ scenes hit it.
   Known from brkosebay's A9 compiler output (g5p_mrt_out.h, never run on a device): one emitpix with the TOTAL word
   count (`1c21` 2, `1c41` 4, `1c01` 8 words, 3-bit field), each 8-bit target two f16-pair registers; the
   end-of-tile (PBE emit per target, +0x6a0 / +0x3cc, pixel event program) is what the capture must show.
+- **cmpxchg on the A8** (corpus `mem.atomic_cas`) is a lane-serialised loop, not one instruction: `000e`; lane id
+  `0198 83ii 0101 0120 01b9 0038`; mask push `21c8 030c 0118 86d0`; loop { `1181 0d21 0110 a1bd 0070` (i == lane),
+  mask `46d1`, wait, skip `0900 011e 0000`, load `2510 050a 0102 0020` + wait, compare `3181 1194 a0bd`,
+  predicated store `2530 0500 8102 0020`, mask pop `46d2`, i++ `1199 0306 8d03 0120 01a1 0070`, i == 32
+  `1181 0d41 0120 a1bd 0070`, `a6d7`, jump back `0101 ffa9 feff` }; `86d2`; `040e`. The same shape as brkosebay's
+  g5p_device_cas (A9: `2310` / `2330` exclusive load / store instead of the A8's 2510 / 2530).
