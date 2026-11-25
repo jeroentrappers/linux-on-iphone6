@@ -50,6 +50,7 @@ static const struct tfmt tfmts[] = {
 	{ "r11g11b10f", VK_FORMAT_B10G11R11_UFLOAT_PACK32, 4, 3, 0 }, /* G4PVK_RTFMT only */
 	{ "r32ui", VK_FORMAT_R32_UINT, 4, 1, 0 }, /* G4PVK_RTFMT only (9.69): the clear's float bits as the value */
 	{ "rgba32ui", VK_FORMAT_R32G32B32A32_UINT, 16, 4, 0 }, /* G4PVK_RTFMT only */
+	{ "rg32f", VK_FORMAT_R32G32_SFLOAT, 8, 2, 0 }, { "rg32ui", VK_FORMAT_R32G32_UINT, 8, 2, 0 }, /* G4PVK_RTFMT only */
 };
 static uint16_t f2h(float f)
 {
