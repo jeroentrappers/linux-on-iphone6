@@ -302,3 +302,12 @@ Note: mesa/CLAUDE.md (upstream, 2026-11-07) asks that src/imagination not be cha
 - Pending (next11.so): up to four targets (RGBA8 / BGRA8 = 2 registers, R32 = 1, at most 4), the program generated
   by g4p_mrt_eot() (n = 1, 2 identical to Apple's), tester G4PVK_MRT=4 G4PVK_RTFMT=r32f.
 - Not done: loads of several targets (refused), more than four output registers.
+- 9.69 later: four targets work (Mesa fdb012fe525). Extra targets' format word bits 4..5 = first output register
+  (sweep: 0x20 -> o2, 0x40 / 0x80 / 0x100 no effect, 0x10 k for target k: four R32F 4096/4096 each, drawn too).
+  3D +0x3cc: 0x1fc one 64-bit output chunk per pixel (every target read o2..o3), 0x1fd two (four registers);
+  0x1fe / 0x1ff moved the source. Mesa's state word 1 source_pos (bits 14..15) = first output register too, but
+  the A8 does not take it from there (whole word in the DMA hung).
+- GLES3 sample 4 (4477, Mesa 326fd3a514f): 3317 / 924 / 57, the same as sample 3 (3315 / 922 / 57). Lost: 3D
+  linear filtering across slices and r wrap modes (apple_lower_tex_3d samples the nearest slice: needs the sampler's
+  filter / address mode, i.e. the lowering inside pco_nir_tex where smp_state is loaded), texture.format.sized.3d
+  r16f / rg16f. RG32 int fragment_out cases went from Skip to Crash (RG32 targets offered).
