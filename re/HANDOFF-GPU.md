@@ -136,3 +136,8 @@ scenes hit it.
   read (integer coords) `7d1a 4108 0100 05a8 0104 8026`, sample `bd1a 4100 0100 05ac 0100 8026`; the same layout as
   the fragment sample (`W1 4100 | 2 dest`, `W2 state`, `W4 0100 | 2 coords`). Open: where the write takes its data
   (W3 `55ac` vs `05ac`: bits 12-14), the `801c` / `8026` tails. Probe on the GPU before encoding.
+- **Next iOS boot (user: "we can boot iOS later")**, capture: a render with 2 and 4 colour targets (RGBA8, mixed
+  RGBA8 + RGBA16F + R32F), a layered render (gl_Layer / multi-layer clear), an image write in compute, 3-D texture.
+  Known from brkosebay's A9 compiler output (g5p_mrt_out.h, never run on a device): one emitpix with the TOTAL word
+  count (`1c21` 2, `1c41` 4, `1c01` 8 words, 3-bit field), each 8-bit target two f16-pair registers; the
+  end-of-tile (PBE emit per target, +0x6a0 / +0x3cc, pixel event program) is what the capture must show.
