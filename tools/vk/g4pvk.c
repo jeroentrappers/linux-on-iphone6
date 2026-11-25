@@ -12,6 +12,11 @@
 #include "tri_vert.h"
 #include "tri_frag.h"
 #include "uint_frag.h"
+#include "texf_frag.h"
+#include "texd_frag.h"
+#include "texu_vert.h"
+#include "texnp_vert.h"
+#include "texnp_frag.h"
 #include "col_vert.h"
 #include "col_frag.h"
 #include "xf_vert.h"
@@ -124,6 +129,15 @@ int main(void)
 					.pQueuePriorities = &prio };
 	VkDeviceCreateInfo dci = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1,
 				   .pQueueCreateInfos = &qci };
+	/* G4PVK_2D3D=1: VK_EXT_image_2d_view_of_3d enabled, as Zink does (pco then samples 2D images as 3D, 9.69) */
+	const char *ext2d3d = VK_EXT_IMAGE_2D_VIEW_OF_3D_EXTENSION_NAME;
+	VkPhysicalDeviceImage2DViewOf3DFeaturesEXT f2d3d = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_2D_VIEW_OF_3D_FEATURES_EXT,
+							     .image2DViewOf3D = VK_TRUE, .sampler2DViewOf3D = VK_TRUE };
+	if (getenv("G4PVK_2D3D")) {
+		dci.pNext = &f2d3d;
+		dci.enabledExtensionCount = 1;
+		dci.ppEnabledExtensionNames = &ext2d3d;
+	}
 	VkDevice dev;
 	CHECK(vkCreateDevice(pd[0], &dci, NULL, &dev));
 	printf("logical device created\n");
@@ -307,7 +321,10 @@ int main(void)
 		/* G4PVK_TRI=4: a full-target quad sampling a 16 x 16 linear RGBA8 texture (nearest, clamp) */
 		/* G4PVK_TRI=6: uv from the position in the vertex shader, texture x a vertex colour (1, 0.5, 1, 1) */
 		const int texcol = getenv("G4PVK_TRI")[0] == '6';
-		const int textured = getenv("G4PVK_TRI")[0] == '4' || getenv("G4PVK_TRI")[0] == '5' || texcol;
+		/* G4PVK_TRI=T: the TRI=4 check with texelFetch at gl_FragCoord / 4 (9.69) */
+		const int texd = getenv("G4PVK_TRI")[0] == 'D'; /* TRI=T with ivec / 4 (signed division) */
+		const int texf = getenv("G4PVK_TRI")[0] == 'T' || texd;
+		const int textured = getenv("G4PVK_TRI")[0] == '4' || getenv("G4PVK_TRI")[0] == '5' || texcol || texf;
 		/* G4PVK_TRI=5: the same with an optimal-tiling texture uploaded from a staging buffer (rows padded to 24
 		 * texels: a strided copy), and read back with vkCmdCopyImageToBuffer */
 		const int upload = getenv("G4PVK_TRI")[0] == '5';
@@ -364,11 +381,11 @@ int main(void)
 		vkUnmapMemory(dev, vmem);
 		VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 		VkShaderModule vsm, fsm;
-		smi.codeSize = vidx ? sizeof(vid_vert_spv) : col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
-		smi.pCode = vidx ? vid_vert_spv : col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
+		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_vert_spv) : textured && getenv("G4PVK_UVEC") ? sizeof(texu_vert_spv) : vidx ? sizeof(vid_vert_spv) : col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
+		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_vert_spv : textured && getenv("G4PVK_UVEC") ? texu_vert_spv : vidx ? vid_vert_spv : col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
-		smi.codeSize = quint ? sizeof(uint_frag_spv) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
-		smi.pCode = quint ? uint_frag_spv : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
+		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_frag_spv) : texf ? sizeof(texf_frag_spv) : quint ? sizeof(uint_frag_spv) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
+		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_frag_spv : texf ? texf_frag_spv : quint ? uint_frag_spv : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -378,6 +395,8 @@ int main(void)
 		VkVertexInputBindingDescription vbd = { 0, 32, VK_VERTEX_INPUT_RATE_VERTEX };
 		VkVertexInputAttributeDescription vad[2] = { { 0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0 },
 							     { 1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16 } };
+		if (getenv("G4PVK_UVEC") && getenv("G4PVK_UVEC")[0] == '2') /* =2: UINT attribute formats */
+			vad[0].format = vad[1].format = VK_FORMAT_R32G32B32A32_UINT;
 		VkPipelineVertexInputStateCreateInfo vis = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
 			.vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &vbd,
 			.vertexAttributeDescriptionCount = colour || textured ? 2 : 1, .pVertexAttributeDescriptions = vad };
