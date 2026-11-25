@@ -1,0 +1,111 @@
+From b37800ee5e25f99a32fa0a69bc661d320a75bc92 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Wed, 25 Nov 2026 19:50:43 +0100
+Subject: [PATCH] drm/apple-g4p: optional render wait timeout
+
+SUBMIT_RENDER takes APPLE_G4P_RENDER_TIMEOUT: timeout_ms (100 ms to
+10 s) replaces the fixed 2 s wait for that render. Without the flag the
+behaviour is unchanged.
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p.h        | 3 ++-
+ drivers/gpu/drm/apple-g4p/g4p_drm.c    | 7 +++++--
+ drivers/gpu/drm/apple-g4p/g4p_render.c | 5 +++--
+ include/uapi/drm/apple_g4p_drm.h       | 7 +++++--
+ 4 files changed, 15 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index 82492d80a939..6803b2573993 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -213,7 +213,8 @@ u32 g4p_boot_list_a_fw(struct g4p *g, u32 off);
+ unsigned int g4p_boot_vm_slot(struct g4p *g, unsigned int ctx);
+ void g4p_render_free(struct g4p *g);
+ unsigned int g4p_render_ctx(struct g4p *g);
+-int g4p_render_submit(struct g4p *g, unsigned int ctx, const void *ta, const void *td, u32 *status, u32 *elapsed_us);
++int g4p_render_submit(struct g4p *g, unsigned int ctx, const void *ta, const void *td, u32 timeout_ms, u32 *status,
++		      u32 *elapsed_us);
+ bool g4p_boot_alive(struct g4p *g);
+ int g4p_boot_rgx_read(struct g4p *g, u32 off, u64 *val);
+ int g4p_boot_meta_core_read(struct g4p *g, unsigned int thr, unsigned int unit, unsigned int reg, u32 *val);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drm.c b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+index cbdaf3c24c6a..2c4145022a9b 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drm.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+@@ -866,13 +866,16 @@ static int g4p_ioctl_submit_render(struct drm_device *drm, void *data, struct dr
+ 	struct drm_apple_g4p_submit_render *a = data;
+ 	unsigned int ctx = ((struct g4p_file *)file->driver_priv)->ctx;
+ 	void *ta, *td = NULL;
++	u32 timeout_ms;
+ 	struct dma_fence *prev;
+ 	int ret;
+ 
+ 	if (!raw_jobs)
+ 		return -EPERM;
+-	if (a->flags)
++	if (a->flags & ~APPLE_G4P_RENDER_TIMEOUT)
+ 		return -EINVAL;
++	/* 9.69: large renders (GLES3.1 draw_indirect 500 x 500 grids) took longer than the fixed 2 s */
++	timeout_ms = a->flags & APPLE_G4P_RENDER_TIMEOUT ? clamp(a->timeout_ms, 100U, 10000U) : 2000;
+ 	ta = memdup_user(u64_to_user_ptr(a->ta_cmd), APPLE_G4P_TA_CMD_SIZE);
+ 	if (IS_ERR(ta))
+ 		return PTR_ERR(ta);
+@@ -904,7 +907,7 @@ static int g4p_ioctl_submit_render(struct drm_device *drm, void *data, struct dr
+ 	if (!ret)
+ 		ret = g4p_boot_ctx_bind(g, ctx);
+ 	if (!ret)
+-		ret = g4p_render_submit(g, ctx, ta, td, &a->status, &a->elapsed_us);
++		ret = g4p_render_submit(g, ctx, ta, td, timeout_ms, &a->status, &a->elapsed_us);
+ 	if (!ret && a->status)
+ 		g4p_recover_locked(g);	/* the next submit boots the firmware again */
+ 	if (idle_ms && g->boot)
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_render.c b/drivers/gpu/drm/apple-g4p/g4p_render.c
+index f9098d31b265..03f589a3fcbe 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_render.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_render.c
+@@ -321,7 +321,8 @@ static void g4p_render_nodes(struct g4p *g, struct g4p_render *r, void *s, u64 s
+  * One render pass of address space @ctx (bound to a hardware slot): @ta / @td are the user's command bodies.
+  * Called with g->lock held, the firmware booted and nothing else in flight.
+  */
+-int g4p_render_submit(struct g4p *g, unsigned int ctx, const void *ta, const void *td, u32 *status, u32 *elapsed_us)
++int g4p_render_submit(struct g4p *g, unsigned int ctx, const void *ta, const void *td, u32 timeout_ms, u32 *status,
++		      u32 *elapsed_us)
+ {
+ 	struct g4p_render *r;
+ 	unsigned int hw = g4p_boot_vm_slot(g, ctx), us;
+@@ -426,7 +427,7 @@ int g4p_render_submit(struct g4p *g, unsigned int ctx, const void *ta, const voi
+ 	}
+ 	if (ret)
+ 		return ret;
+-	for (us = 0; us < 2000000; us += 50) {
++	for (us = 0; us < timeout_ms * 1000; us += 50) {
+ 		if (!(us % 1000))
+ 			g4p_boot_ack_rings(g);	/* host-bound trace / statistics rings (8.89) */
+ 		if (READ_ONCE(st[1]) == seq)
+diff --git a/include/uapi/drm/apple_g4p_drm.h b/include/uapi/drm/apple_g4p_drm.h
+index 085f2567aba0..bff2d24225be 100644
+--- a/include/uapi/drm/apple_g4p_drm.h
++++ b/include/uapi/drm/apple_g4p_drm.h
+@@ -129,13 +129,16 @@ struct drm_apple_g4p_vm_bind {
+ #define APPLE_G4P_TA_CMD_SIZE		0x580
+ #define APPLE_G4P_3D_CMD_SIZE		0x8c0
+ 
++/* 9.69: SUBMIT_RENDER flags: APPLE_G4P_RENDER_TIMEOUT: timeout_ms is the wait (at most 10 s; else 2 s) */
++#define APPLE_G4P_RENDER_TIMEOUT	(1 << 0)
++
+ struct drm_apple_g4p_submit_render {
+ 	__u64 ta_cmd;		/* in: user pointer */
+ 	__u64 td_cmd;		/* in: user pointer */
+-	__u32 flags;		/* in: 0 */
++	__u32 flags;		/* in: APPLE_G4P_RENDER_* */
+ 	__u32 status;		/* out */
+ 	__u32 elapsed_us;	/* out */
+-	__u32 pad;
++	__u32 timeout_ms;	/* in (APPLE_G4P_RENDER_TIMEOUT) */
+ };
+ 
+ #define DRM_IOCTL_APPLE_G4P_GET_PARAM	DRM_IOWR(DRM_COMMAND_BASE + DRM_APPLE_G4P_GET_PARAM, struct drm_apple_g4p_get_param)
+-- 
+2.47.3
+

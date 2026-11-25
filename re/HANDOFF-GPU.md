@@ -321,3 +321,8 @@ Fixes behind it: linear texture base level, stride meta (array size / levels), 3
 (up to four), CDM stream link (the split's later jobs never started), 3D copies, render clip to the target level,
 unstorable linear targets skipped, multi-target refusals store the first target only.
 Note: /data on the phone is 487 MB; delete pulled out-* directories before a full run (one run is ~50 MB).
+- Compute job timeout now scales with workgroups (Mesa; 500 x 500 grid compute ran 2.9 s and completes). The
+  draw_indirect.compute_interop.large renders still fail: the TA stalls with the 61-block parameter buffer full
+  (TA stamp 0 after 6 s with G4P_RENDER_TIMEOUT=6000). Needs PB grow / partial renders (kernel + firmware).
+  Kernel b37800ee5e25 (patch 0201): optional render timeout; reload apple-g4p with experimental=1 and
+  echo 1 > /sys/module/apple_g4p/parameters/raw_jobs.
