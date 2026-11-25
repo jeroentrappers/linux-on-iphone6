@@ -272,3 +272,19 @@ Next steps on the Mesa side:
 
 Note: mesa/CLAUDE.md (upstream, 2026-11-07) asks that src/imagination not be changed with LLM help
 (src/imagination/README.md#contribution-policy). Mesa-side work is paused pending the owner's decision.
+
+## Linear texture state findings (2026-11-25)
+
+- Stride (linear) texture states have no base level: views with base_mip_level > 0 sampled level 0. Fixed in Mesa
+  e3543aba110 (state rebased to the level: address, extent, row stride). GLES3.1 copy_image 2D cases now pass all
+  levels; GLES3 mipmap.2d.base_level passes.
+- usclib read STRIDE word 1 with the IMAGE_WORD1 layout: array_max was (stride - 1) >> 4, num_mip_levels the
+  stride's low bits, 2D-array textureSize().z was 1. Pending fix (built as next9.so, untested): A8 image views put
+  bit 31 | levels << 16 | last layer in PCO_IMAGE_META_BUFFER_ELEMS; tex.cl *_m queries use it.
+- 3D textures on the A8 are 2D-array stride states. Pending (next9.so): apple_lower_tex_3d samples the nearest slice
+  floor(r * depth); 3D views' layer stride = one slice of the base level.
+- Pending (next9.so): CDM split on by default (G4P_NOCDMSPLIT=1 off); two-target end of tile behind G4P_MRT=1
+  (ST_TAU2 = Apple's mrt2 program, 8-dword T40 DMA with {t1 addr, 0x122, 0}, target 1 slot word, clear in o2..o3).
+  Tester: G4PVK_MRT=1. Mesa passes target 1's PBE state in a second stream tail record ("G4P" | 4).
+- Builds: ninja is in /home/jeroentrappers/Developer/iphone6-linux/.venv-mesa/bin (without it on PATH the old .so
+  is silently re-stripped).

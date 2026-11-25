@@ -190,6 +190,29 @@ int main(void)
 				      .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
 	VkImageView view;
 	CHECK(vkCreateImageView(dev, &vci, NULL, &view));
+	/* G4PVK_MRT=1: a second linear RGBA8 colour attachment (cleared to 0, 0, 1, 1), read back too (9.69: two targets) */
+	const int mrt = getenv("G4PVK_MRT") != NULL;
+	VkImage img2 = VK_NULL_HANDLE;
+	VkImageView view2 = VK_NULL_HANDLE;
+	void *map2 = NULL;
+	if (mrt) {
+		VkImageCreateInfo ii2 = ii;
+		ii2.format = VK_FORMAT_R8G8B8A8_UNORM;
+		CHECK(vkCreateImage(dev, &ii2, NULL, &img2));
+		VkMemoryRequirements mr2;
+		vkGetImageMemoryRequirements(dev, img2, &mr2);
+		VkMemoryAllocateInfo mai2 = mai;
+		mai2.allocationSize = mr2.size;
+		VkDeviceMemory imem2;
+		CHECK(vkAllocateMemory(dev, &mai2, NULL, &imem2));
+		CHECK(vkBindImageMemory(dev, img2, imem2, 0));
+		CHECK(vkMapMemory(dev, imem2, 0, VK_WHOLE_SIZE, 0, &map2));
+		memset(map2, 0x5a, mr2.size);
+		VkImageViewCreateInfo vci2 = vci;
+		vci2.image = img2;
+		vci2.format = ii2.format;
+		CHECK(vkCreateImageView(dev, &vci2, NULL, &view2));
+	}
 	VkAttachmentDescription ad = { .format = ii.format, .samples = VK_SAMPLE_COUNT_1_BIT,
 				       /* G4PVK_LOAD=1: load the target (pre-filled with 0x12345678 words) instead of clearing (9.69) */
 				       .loadOp = getenv("G4PVK_LOAD") ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
@@ -199,7 +222,7 @@ int main(void)
 				       .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_GENERAL };
 	/* G4PVK_TRI=7: a D32 depth attachment (cleared to 1.0, not stored) */
 	const int depth = getenv("G4PVK_TRI") && getenv("G4PVK_TRI")[0] == '7';
-	VkImageView views[2] = { view, VK_NULL_HANDLE };
+	VkImageView views[3] = { view, VK_NULL_HANDLE, VK_NULL_HANDLE };
 	if (depth) {
 		VkImageCreateInfo di = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
 					 .format = getenv("G4PVK_ZS8") ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_D32_SFLOAT,
@@ -230,11 +253,16 @@ int main(void)
 		.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
 		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL } };
 	VkAttachmentReference ar = { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+	VkAttachmentReference ars[2] = { ar, { 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL } };
+	VkAttachmentDescription mads[2] = { ad, ad };
+	mads[1].format = VK_FORMAT_R8G8B8A8_UNORM;
+	if (mrt)
+		views[1] = view2;
 	VkAttachmentReference dr = { 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
-	VkSubpassDescription sd = { .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS, .colorAttachmentCount = 1,
-				    .pColorAttachments = &ar, .pDepthStencilAttachment = depth ? &dr : NULL };
-	VkRenderPassCreateInfo rpi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = depth ? 2 : 1,
-				       .pAttachments = ads, .subpassCount = 1, .pSubpasses = &sd };
+	VkSubpassDescription sd = { .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS, .colorAttachmentCount = mrt ? 2 : 1,
+				    .pColorAttachments = mrt ? ars : &ar, .pDepthStencilAttachment = depth && !mrt ? &dr : NULL };
+	VkRenderPassCreateInfo rpi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = depth || mrt ? 2 : 1,
+				       .pAttachments = mrt ? mads : ads, .subpassCount = 1, .pSubpasses = &sd };
 	VkRenderPass rp, rp2 = VK_NULL_HANDLE;
 	CHECK(vkCreateRenderPass(dev, &rpi, NULL, &rp));
 	if (zsplit) {
@@ -247,7 +275,7 @@ int main(void)
 		CHECK(vkCreateRenderPass(dev, &rpi2, NULL, &rp2));
 	}
 	VkFramebufferCreateInfo fci = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp,
-					.attachmentCount = depth ? 2 : 1, .pAttachments = views, .width = 64, .height = 64,
+					.attachmentCount = depth || mrt ? 2 : 1, .pAttachments = views, .width = 64, .height = 64,
 					.layers = 1 };
 	VkFramebuffer fb;
 	CHECK(vkCreateFramebuffer(dev, &fci, NULL, &fb));
@@ -261,8 +289,10 @@ int main(void)
 	VkCommandBufferBeginInfo cbi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 	CHECK(vkBeginCommandBuffer(cb, &cbi));
 	VkClearValue clears[2] = { { .color = { .float32 = { 1.0f, 0.5f, 0.25f, 1.0f } } }, { .depthStencil = { 1.0f, 0 } } };
+	if (mrt)
+		clears[1].color = (VkClearColorValue){ .float32 = { 0.0f, 0.0f, 1.0f, 1.0f } };
 	VkRenderPassBeginInfo rbi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = rp, .framebuffer = fb,
-				      .renderArea = { { 0, 0 }, { 64, 64 } }, .clearValueCount = depth ? 2 : 1,
+				      .renderArea = { { 0, 0 }, { 64, 64 } }, .clearValueCount = depth || mrt ? 2 : 1,
 				      .pClearValues = clears };
 	vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
 	vkCmdEndRenderPass(cb);
@@ -305,6 +335,17 @@ int main(void)
 	}
 	printf("tile (32..63, 32..63): %08x %08x %08x %08x\n", px[32 * lay.rowPitch / 4 + 32], px[33 * lay.rowPitch / 4 + 32],
 	       px[40 * lay.rowPitch / 4 + 50], px[63 * lay.rowPitch / 4 + 63]);
+	if (mrt) {
+		const uint32_t *p2 = (const uint32_t *)((const char *)map2 + lay.offset);
+		unsigned w2 = 0, u2 = 0;
+		for (unsigned k = 0; k < 64 * 64; k++) {
+			const uint32_t v = p2[(k / 64) * lay.rowPitch / 4 + k % 64];
+			w2 += v == 0xffff0000;
+			u2 += v == 0x5a5a5a5a;
+		}
+		printf("mrt target 1: %u of 4096 pixels = ffff0000, %u untouched, first %08x %08x, px(40,50) %08x\n", w2,
+		       u2, p2[0], p2[1], p2[50 * lay.rowPitch / 4 + 40]);
+	}
 	printf("clear: row pitch %llu, %u of 4096 pixels = ff4080ff, %u untouched, first %08x\n",
 	       (unsigned long long)lay.rowPitch, want, poison, px[0]);
 	/* a triangle: vertex buffer + pipeline (pass-through position, constant green), drawn after the clear */
