@@ -1,0 +1,7 @@
+Conformance tests for the iPhone 6 GPU (re/GPU-BRINGUP.md 9.69, re/HANDOFF-GPU.md "Conformance tests").
+VK-GL-CTS 1.4.7.1 and deqp-runner 0.24.0, cross-built in ~/Developer/iphone6-linux/cts with the toolchain files here
+(clang / lld against var/mesa-sysroot; GLES: EGL / GLES libraries staged in var/mesa-sysroot/usr/local, link with
+-fuse-ld=lld -L<sysroot>/usr/local/lib). On the phone in /data/cts:
+  sh run-vk.sh LIST OUT           Vulkan (vulkan_headless), Orchard stopped, one job
+  sh run-gles.sh gles2|gles3|gles31 [LIST] [OUT]   GLES through Zink (surfaceless pbuffer 256x256)
+Sample lists: every 200th Vulkan must-pass test (vk-sample200.txt), every 10th GLES one (glesN-sample10.txt).
