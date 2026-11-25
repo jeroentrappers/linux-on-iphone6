@@ -1,0 +1,13 @@
+#version 450
+layout(local_size_x = 16) in;
+layout(set = 0, binding = 0) readonly buffer A { uint a[]; };
+layout(set = 0, binding = 1) buffer O { uint o[]; };
+/* 9.69 shared-memory probe (SPV=, DUMP=): t[l] = l * 7 + a[g], barrier, o[g] = t[15 - l] */
+shared uint t[16];
+void main()
+{
+	uint l = gl_LocalInvocationID.x, g = gl_GlobalInvocationID.x;
+	t[l] = l * 7u + a[g];
+	barrier();
+	o[g] = t[15u - l];
+}
