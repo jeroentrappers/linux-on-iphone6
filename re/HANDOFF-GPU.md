@@ -247,3 +247,28 @@ GLES CTS: built and deployed (`tools/cts/run-gles.sh`, `glesN-sample10.txt`); `d
   Our winsys builds one target (pvr_g4p.c ST_PBE / t0w / t40w, emit0); pco_apple refuses ntargets > 1 (G4P_MRT=1).
   Steps: second PBE block + EOT DMA in the winsys, the two-target EOT USC, the fragment emit of 2 x 2 output
   registers (target 1 in o2..o3), lift the refusal for two RGBA8/BGRA8 targets; test with a g4pvk two-attachment pass.
+
+## GLES3.1 sample 1 crash triage (2026-11-25, Mesa e5bb2966f6a)
+
+Results: var/cts-results/gles31-1 (not committed). 1049 pass / 1717 fail / 75 crash / 902 skip / 38 warn.
+Zink `zink_wait_on_batch: batch_id` asserts (148 log hits) are secondary: they follow VK_ERROR_DEVICE_LOST.
+Root causes per crashing group (log files, roughly 2 per case):
+
+| cause | group | logs |
+|---|---|---|
+| CDM stream too long (> 0x700 B job image) | shaders.builtin_functions.precision | 50 |
+| | sample_variables.max_samples, multisample_interpolation.interpolate_at_offset, program_uniform.by_pointer.render | 2 each |
+| render did not finish | copy_image.non_compressed.viewclass_32_bits | 42 |
+| | copy_image.non_compressed.viewclass_16_bits | 10 |
+| | fbo.no_attachments.maximums | 2 |
+| vkEndCommandBuffer VK_ERROR_INITIALIZATION_FAILED | opaque_type_indexing.sampler (12), builtin_functions.integer (10), .uniform (4), sample_variables.sample_id, opaque_type_indexing.ubo/ssbo, arrays_of_arrays.es31 (2 each) | |
+| compute job did not finish | draw_indirect.compute_interop.large (6), program_uniform.by_pointer.render (2) | |
+
+Next steps on the Mesa side:
+- CDM splitting in winsys/g4p (`G4P_CDMSPLIT`, opt-in) would cover the largest cluster. The earlier blocker
+  was one exp kernel hanging the A8 after a split, so it needs an isolated test first.
+- Test the uncommitted pvr_arch_image.c 3D-view slice offset with G4P_3DRT=1 against copy_image ..._to_texture3d.
+- Find what returns INITIALIZATION_FAILED at EndCommandBuffer (likely an unencodable shader/pipeline path).
+
+Note: mesa/CLAUDE.md (upstream, 2026-11-07) asks that src/imagination not be changed with LLM help
+(src/imagination/README.md#contribution-policy). Mesa-side work is paused pending the owner's decision.
