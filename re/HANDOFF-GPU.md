@@ -239,3 +239,11 @@ GLES CTS: built and deployed (`tools/cts/run-gles.sh`, `glesN-sample10.txt`); `d
   G4P_3DRT=1 on dEQP-GLES31.functional.copy_image.non_compressed.viewclass_32_bits.r32i_r32f.texture2d_to_texture3d.
 - GLES3.1 sample (3781): 1049 pass / 1717 fail / 75 crash / 902 not supported. Crash logs are in
   /data/cts/out-gles31-1 on the phone (not pulled: the phone dropped off USB right after the run, ~15:53).
+- MRT plan (offline, phone unavailable): brkosebay's A8 two-target end of tile (a8-passcap mrt2, BGRA8 + RGBA8;
+  ext/bk-mesa src/imagination/g5p/g5p_mrt_programs.h g5p_mrt_eot_usc_mode(), vulkan/pvr_arch_g5p.c ~927): USC
+  `1c 01 00 70` (target 0) `4c 04` `1e 01 00 71 08 00` (target 1, state from the second EOT DMA block), branch to the
+  END at byte 64; target 1 has its own PBE register pair and EOT format word PACKMODE_U8U8U8U8 << 16 | 0x120 | 2
+  (0x120 not decoded; only RGBA8 / BGRA8 captured); EOT info word for n targets on the A8: ((8n - 1 + 15) / 16) << 9 | 2.
+  Our winsys builds one target (pvr_g4p.c ST_PBE / t0w / t40w, emit0); pco_apple refuses ntargets > 1 (G4P_MRT=1).
+  Steps: second PBE block + EOT DMA in the winsys, the two-target EOT USC, the fragment emit of 2 x 2 output
+  registers (target 1 in o2..o3), lift the refusal for two RGBA8/BGRA8 targets; test with a g4pvk two-attachment pass.
