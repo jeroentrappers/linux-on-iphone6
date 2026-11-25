@@ -1,0 +1,4 @@
+#!/bin/sh
+# the test process is the first the OOM killer takes (a GLES3 test once exhausted RAM and the killer took deqp-runner)
+echo 1000 > /proc/self/oom_score_adj
+exec /data/cts/deqp-vk "$@"

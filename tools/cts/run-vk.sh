@@ -6,7 +6,7 @@ killall orchard 2>/dev/null
 rm -rf "$OUT"
 cd /data/cts
 export G4P_REFUSEPIPE=1 HOME=/tmp VK_DRIVER_FILES=/tmp/vk/powervr_icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 LD_LIBRARY_PATH=/tmp/vk
-./deqp-runner run --deqp /data/cts/deqp-vk --caselist "$LIST" --output "$OUT" --jobs 1 --timeout 120 \
+./deqp-runner run --deqp /data/cts/deqp-vk-oom --caselist "$LIST" --output "$OUT" --jobs 1 --timeout 120 \
 	--tests-per-group 200 -- --deqp-archive-dir=/data/cts --deqp-log-images=disable \
 	--deqp-log-shader-sources=disable > /data/cts/run-vk.log 2>&1
 echo "exit $?" >> /data/cts/run-vk.log

@@ -9,7 +9,7 @@ ln -sf libEGL.so.1 /tmp/vk/libEGL.so; ln -sf libGLESv2.so.2 /tmp/vk/libGLESv2.so
 cd /data/cts/$M
 export HOME=/tmp VK_DRIVER_FILES=/tmp/vk/powervr_icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 LD_LIBRARY_PATH=/tmp/vk
 export MESA_LOADER_DRIVER_OVERRIDE=zink EGL_PLATFORM=surfaceless
-/data/cts/deqp-runner run --deqp /data/cts/deqp-$M --caselist "$LIST" --output "$OUT" --jobs 1 --timeout 120 \
+/data/cts/deqp-runner run --deqp /data/cts/deqp-$M-oom --caselist "$LIST" --output "$OUT" --jobs 1 --timeout 120 \
 	--tests-per-group 500 -- --deqp-surface-width=256 --deqp-surface-height=256 --deqp-surface-type=pbuffer \
 	--deqp-gl-config-name=rgba8888d24s8ms0 --deqp-visibility=hidden --deqp-log-images=disable \
 	--deqp-log-shader-sources=disable > /data/cts/run-$M.log 2>&1
