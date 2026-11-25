@@ -311,3 +311,13 @@ Note: mesa/CLAUDE.md (upstream, 2026-11-07) asks that src/imagination not be cha
   linear filtering across slices and r wrap modes (apple_lower_tex_3d samples the nearest slice: needs the sampler's
   filter / address mode, i.e. the lowering inside pco_nir_tex where smp_state is loaded), texture.format.sized.3d
   r16f / rg16f. RG32 int fragment_out cases went from Skip to Crash (RG32 targets offered).
+
+## GLES3.1 sample 2 (2026-11-25 evening, Mesa e03917e6121)
+
+1127 pass / 1711 fail / 16 crash / 23 warn / 902 not supported (sample 1: 1049 / 1717 / 75 / 38 / 902).
+Per case against sample 1: 40 fail -> pass, 21 warn -> pass, 18 crash -> pass, 33 crash -> fail, 7 crash -> warn,
+5 warn -> fail, 4 fail -> warn; one pass -> flake (draw_base_vertex). Results: var/cts-results/gles31-2.
+Fixes behind it: linear texture base level, stride meta (array size / levels), 3D as 2D array, multi-target end of tile
+(up to four), CDM stream link (the split's later jobs never started), 3D copies, render clip to the target level,
+unstorable linear targets skipped, multi-target refusals store the first target only.
+Note: /data on the phone is 487 MB; delete pulled out-* directories before a full run (one run is ~50 MB).
