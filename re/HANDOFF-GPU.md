@@ -219,3 +219,8 @@ GLES CTS: built and deployed (`tools/cts/run-gles.sh`, `glesN-sample10.txt`); `d
   clipping (no change with clip_mode NO_FRONT_OR_REAR), the stencil-byte fills (no change without them), missing
   barriers. Plain fragment_ops.depth / stencil cases pass. Next: whether depth 0.0 survives the ISP depth store /
   load across the split renders (a Vulkan repro: draw depth 0 in a rect, end, LOAD, depth-test LESS at 0.475).
+- depth_stencil, continued: in Vulkan (g4pvk TRI=7 with G4PVK_ZRED / ZBLUE / ZSPLIT / ZS8) a z = 0 depth write
+  survives within a pass and across a stored / loaded split, D32 and D32S8 alike; ISP Z clamp (TA_OUTPUT_SEL
+  isp_position_depth_clamp_z) changes nothing in GL. From the visualisation colours, the GL depth -1 cells end with
+  the test draw's depth (0.5): the base-depth draws at z = 0 did not land there. GL draws each cell through its own
+  4 x 12 viewport inside a 256 x 256 surface at odd offsets: reproduce that next (small offset viewports, z = 0).

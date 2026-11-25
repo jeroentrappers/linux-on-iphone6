@@ -202,7 +202,8 @@ int main(void)
 	VkImageView views[2] = { view, VK_NULL_HANDLE };
 	if (depth) {
 		VkImageCreateInfo di = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
-					 .format = VK_FORMAT_D32_SFLOAT, .extent = { 64, 64, 1 }, .mipLevels = 1, .arrayLayers = 1,
+					 .format = getenv("G4PVK_ZS8") ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_D32_SFLOAT,
+					 .extent = { 64, 64, 1 }, .mipLevels = 1, .arrayLayers = 1,
 					 .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
 					 .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
 					 .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
@@ -217,11 +218,15 @@ int main(void)
 		CHECK(vkBindImageMemory(dev, dimg, dmem, 0));
 		VkImageViewCreateInfo dvi = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = dimg,
 					      .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = di.format,
-					      .subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 } };
+					      .subresourceRange = { getenv("G4PVK_ZS8") ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 } };
 		CHECK(vkCreateImageView(dev, &dvi, NULL, &views[1]));
 	}
-	VkAttachmentDescription ads[2] = { ad, { .format = VK_FORMAT_D32_SFLOAT, .samples = VK_SAMPLE_COUNT_1_BIT,
-		.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+	/* G4PVK_ZSPLIT=1 (TRI=7): depth stored, the blue triangle drawn in a second render pass loading colour and depth
+	 * (9.69: GL depth -1 cells lost across split renders); G4PVK_ZS8=1: a D32S8 depth attachment */
+	const int zsplit = getenv("G4PVK_ZSPLIT") != NULL;
+	VkAttachmentDescription ads[2] = { ad, { .format = getenv("G4PVK_ZS8") ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_D32_SFLOAT,
+		.samples = VK_SAMPLE_COUNT_1_BIT,
+		.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = zsplit ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
 		.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
 		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL } };
 	VkAttachmentReference ar = { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
@@ -230,8 +235,17 @@ int main(void)
 				    .pColorAttachments = &ar, .pDepthStencilAttachment = depth ? &dr : NULL };
 	VkRenderPassCreateInfo rpi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = depth ? 2 : 1,
 				       .pAttachments = ads, .subpassCount = 1, .pSubpasses = &sd };
-	VkRenderPass rp;
+	VkRenderPass rp, rp2 = VK_NULL_HANDLE;
 	CHECK(vkCreateRenderPass(dev, &rpi, NULL, &rp));
+	if (zsplit) {
+		VkAttachmentDescription ads2[2] = { ads[0], ads[1] };
+		ads2[0].loadOp = ads2[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+		ads2[0].initialLayout = ads2[0].finalLayout;
+		ads2[1].initialLayout = ads2[1].finalLayout;
+		VkRenderPassCreateInfo rpi2 = rpi;
+		rpi2.pAttachments = ads2;
+		CHECK(vkCreateRenderPass(dev, &rpi2, NULL, &rp2));
+	}
 	VkFramebufferCreateInfo fci = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp,
 					.attachmentCount = depth ? 2 : 1, .pAttachments = views, .width = 64, .height = 64,
 					.layers = 1 };
@@ -345,10 +359,17 @@ int main(void)
 			cverts[i][4] = 1; cverts[i][5] = 0.5f; cverts[i][6] = 1; cverts[i][7] = 1;
 		}
 		/* depth: green z 0.5 (big), red z 0.2 (small, centre), blue z 0.8 (medium, centre, drawn last: hidden) */
-		static const float dverts[9][8] = {
+		static float dverts[9][8] = {
 			{ -0.9f, -0.9f, 0.5f, 1, 0, 1, 0, 1 }, { 0.9f, -0.9f, 0.5f, 1, 0, 1, 0, 1 }, { 0, 0.9f, 0.5f, 1, 0, 1, 0, 1 },
 			{ -0.2f, -0.2f, 0.2f, 1, 1, 0, 0, 1 }, { 0.2f, -0.2f, 0.2f, 1, 1, 0, 0, 1 }, { 0, 0.2f, 0.2f, 1, 1, 0, 0, 1 },
 			{ -0.4f, -0.4f, 0.8f, 1, 0, 0, 1, 1 }, { 0.4f, -0.4f, 0.8f, 1, 0, 0, 1, 1 }, { 0, 0.4f, 0.8f, 1, 0, 0, 1, 1 } };
+		/* G4PVK_ZRED / G4PVK_ZBLUE (TRI=7): the red / blue triangles' z (9.69: depth 0.0 writes) */
+		for (unsigned i = 0; i < 3; i++) {
+			if (getenv("G4PVK_ZRED"))
+				dverts[3 + i][2] = (float)atof(getenv("G4PVK_ZRED"));
+			if (getenv("G4PVK_ZBLUE"))
+				dverts[6 + i][2] = (float)atof(getenv("G4PVK_ZBLUE"));
+		}
 		/* G4PVK_WRAP=repeat|mirror|clamp|border (TRI=4): uv scaled to [-0.5, 1.5], both axes in that mode */
 		const char *wrap = getenv("G4PVK_WRAP");
 		static float wverts[6][8];
@@ -575,7 +596,20 @@ int main(void)
 			const int dynb = (xubo || fubo) && getenv("G4PVK_DYN");
 			vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &ds, dynb, dynb ? &doff : NULL);
 		}
-		vkCmdDraw(cb, depth ? 9 : textured ? 6 : 3, 1, 0, 0);
+		if (depth && zsplit) {
+			vkCmdDraw(cb, 6, 1, 0, 0);
+			vkCmdEndRenderPass(cb);
+			const VkMemoryBarrier mbz = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+						      .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+						      .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT };
+			vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mbz,
+					     0, NULL, 0, NULL);
+			VkRenderPassBeginInfo rbi2 = rbi;
+			rbi2.renderPass = rp2;
+			vkCmdBeginRenderPass(cb, &rbi2, VK_SUBPASS_CONTENTS_INLINE);
+			vkCmdDraw(cb, 3, 1, 6, 0);
+		} else
+			vkCmdDraw(cb, depth ? 9 : textured ? 6 : 3, 1, 0, 0);
 		vkCmdEndRenderPass(cb);
 		CHECK(vkEndCommandBuffer(cb));
 		CHECK(vkQueueSubmit(q, 1, &si, VK_NULL_HANDLE));
