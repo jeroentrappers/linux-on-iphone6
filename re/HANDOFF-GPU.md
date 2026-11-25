@@ -169,3 +169,6 @@ render targets (capture), shared memory (address ignored: `G4P_SHM`), image stor
 data register unclear), cmpxchg (corpus loop decoded), geometry clears after draws (render split), indirect
 parameters written by the GPU (submit-time patching), the barrier-load branch (`g4p-test`, no CTS case found yet).
 GLES CTS: built and deployed (`tools/cts/run-gles.sh`, `glesN-sample10.txt`); `dEQP-GLES2.info.*` passes.
+- roundEven edge case (tools/vk/rnd.comp, g4pvkcomp SPV= DUMP=72): x.5 with an odd floor rounds down (3.5 → 3,
+  7.5 → 7, -7.5 → -7; 0.5, 1.5, 2.5, 6.5 right): pco's lowered_fround_even is right, so ffract(floor(|x|) * 0.5)
+  is wrong on the A8 for some values (the floor source modifier on a product?).
