@@ -1,0 +1,14 @@
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) readonly buffer A { uint a[]; };
+layout(set = 0, binding = 1) buffer O { uint o[]; };
+/* 9.69 atomics probe (SPV=, DUMP=): o[0] += 1 per thread, o[1] |= bit, o[2] = min, o[3] = max, o[4] ^= i, old values from o[16] */
+void main()
+{
+	uint i = gl_GlobalInvocationID.x;
+	o[16u + i] = atomicAdd(o[0], 1u);
+	atomicOr(o[1], 1u << (i & 31u));
+	atomicMin(o[2], i + 5u);
+	atomicMax(o[3], i);
+	atomicXor(o[4], i);
+}
