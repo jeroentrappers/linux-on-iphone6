@@ -147,3 +147,8 @@ scenes hit it.
   predicated store `2530 0500 8102 0020`, mask pop `46d2`, i++ `1199 0306 8d03 0120 01a1 0070`, i == 32
   `1181 0d41 0120 a1bd 0070`, `a6d7`, jump back `0101 ffa9 feff` }; `86d2`; `040e`. The same shape as brkosebay's
   g5p_device_cas (A9: `2310` / `2330` exclusive load / store instead of the A8's 2510 / 2530).
+- **Twiddled textures work on the A8** with y in the even Morton bits (g4pvk TRI=5: 4096/4096; x-first 256/4096).
+  Opt-in `G4P_TWIDDLE=1` (sample-only optimal 2D images; CPU uploads in that order). Cube views sample as 2D: the
+  A8's sample words (W0 `191a`, W3 `0188` = 2D normalised) have no known cube / 3D / array form; the A9's are W0 bits
+  8-11 (2D 5, array 7, 3D b, cube d) plus a direction-to-face op `087d` (brkosebay g9p_isa.h). Capture at the next
+  iOS boot: a cube, a 3D and an array sample.
