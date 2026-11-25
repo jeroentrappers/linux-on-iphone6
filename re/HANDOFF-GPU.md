@@ -172,3 +172,9 @@ GLES CTS: built and deployed (`tools/cts/run-gles.sh`, `glesN-sample10.txt`); `d
 - roundEven edge case (tools/vk/rnd.comp, g4pvkcomp SPV= DUMP=72): x.5 with an odd floor rounds down (3.5 → 3,
   7.5 → 7, -7.5 → -7; 0.5, 1.5, 2.5, 6.5 right): pco's lowered_fround_even is right, so ffract(floor(|x|) * 0.5)
   is wrong on the A8 for some values (the floor source modifier on a product?).
+- Shared memory probes (shm.spv, G4P_SHM=1): W2 = `0x8001 | 2a` (store) / `2a` (load): every lane hits one word
+  (byte or dword offsets alike, address in any register or r4 as the corpus). W2 = `0x8001 | a << 2` /
+  `0x0001 | a << 2` (ALU source-byte form) on either side: store and load no longer meet (zeros). So the field
+  is not a plain address register in either reading; candidates: a 16-bit half-register address, an implicit
+  per-instance base, the `0d16 8106 000e` after the corpus store. Needs a corpus kernel with a computed address
+  that is not the lane index (capture), or the tgmem kernel replayed with its registers dumped.
