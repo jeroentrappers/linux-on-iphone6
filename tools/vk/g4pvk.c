@@ -11,6 +11,7 @@
 #include <vulkan/vulkan.h>
 #include "tri_vert.h"
 #include "tri_frag.h"
+#include "uint_frag.h"
 #include "col_vert.h"
 #include "col_frag.h"
 #include "xf_vert.h"
@@ -41,6 +42,8 @@ static const struct tfmt tfmts[] = {
 	{ "r16f", VK_FORMAT_R16_SFLOAT, 2, 1, 0 }, { "r32f", VK_FORMAT_R32_SFLOAT, 4, 1, 0 },
 	{ "rgba16f", VK_FORMAT_R16G16B16A16_SFLOAT, 8, 4, 0 }, { "rgba32f", VK_FORMAT_R32G32B32A32_SFLOAT, 16, 4, 0 },
 	{ "r11g11b10f", VK_FORMAT_B10G11R11_UFLOAT_PACK32, 4, 3, 0 }, /* G4PVK_RTFMT only */
+	{ "r32ui", VK_FORMAT_R32_UINT, 4, 1, 0 }, /* G4PVK_RTFMT only (9.69): the clear's float bits as the value */
+	{ "rgba32ui", VK_FORMAT_R32G32B32A32_UINT, 16, 4, 0 }, /* G4PVK_RTFMT only */
 };
 static uint16_t f2h(float f)
 {
@@ -166,13 +169,17 @@ int main(void)
 	CHECK(vkBindImageMemory(dev, img, imem, 0));
 	CHECK(vkMapMemory(dev, imem, 0, VK_WHOLE_SIZE, 0, &map));
 	memset(map, 0x5a, mr.size);
+	for (VkDeviceSize k = 0; getenv("G4PVK_LOAD") && k + 4 <= mr.size; k += 4)
+		*(uint32_t *)((uint8_t *)map + k) = 0x12345678;
 	VkImageViewCreateInfo vci = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = img,
 				      .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = ii.format,
 				      .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
 	VkImageView view;
 	CHECK(vkCreateImageView(dev, &vci, NULL, &view));
 	VkAttachmentDescription ad = { .format = ii.format, .samples = VK_SAMPLE_COUNT_1_BIT,
-				       .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+				       /* G4PVK_LOAD=1: load the target (pre-filled with 0x12345678 words) instead of clearing (9.69) */
+				       .loadOp = getenv("G4PVK_LOAD") ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
+				       .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
 				       .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
 				       .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
 				       .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_GENERAL };
@@ -292,6 +299,8 @@ int main(void)
 		const int xubo = getenv("G4PVK_TRI")[0] == 'U';
 		/* G4PVK_TRI=F: the triangle's colour (0, 1, 0, 1) from a uniform buffer in the fragment shader */
 		const int fubo = getenv("G4PVK_TRI")[0] == 'F';
+		/* G4PVK_TRI=Q: the constant triangle writing uvec4 0x12345678 0x9abcdef0 .. (integer targets, 9.69) */
+		const int quint = getenv("G4PVK_TRI")[0] == 'Q';
 		/* G4PVK_TRI=I: vertices placed from gl_VertexIndex alone: (-0.5,-0.5) (0,-0.5) (0.5,0.5), 256 px */
 		const int vidx = getenv("G4PVK_TRI")[0] == 'I';
 		const int xform = getenv("G4PVK_TRI")[0] == '3' || xubo;
@@ -358,8 +367,8 @@ int main(void)
 		smi.codeSize = vidx ? sizeof(vid_vert_spv) : col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
 		smi.pCode = vidx ? vid_vert_spv : col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
-		smi.codeSize = fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
-		smi.pCode = fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
+		smi.codeSize = quint ? sizeof(uint_frag_spv) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : sizeof(tri_frag_spv);
+		smi.pCode = quint ? uint_frag_spv : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : tri_frag_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -567,6 +576,13 @@ int main(void)
 			putchar('\n');
 		}
 		printf("triangle: %u green, %u clear, %u other\n", green, bg, 4096 - green - bg);
+		if (quint) { /* the centre texel's channels (want 12345678 9abcdef0 0f1e2d3c 4b5a6978) and a corner */
+			const unsigned bpp = rtf ? rtf->bpp : 4, c = 36 * lay.rowPitch / 4 + 32 * bpp / 4;
+			printf("uint: centre");
+			for (unsigned k = 0; k < bpp / 4; k++)
+				printf(" %08x", px[c + k]);
+			printf(", corner %08x\n", px[0]);
+		}
 		if (fubo)
 			printf("fs ubo: centre %08x (want ff00ff00)\n", px[36 * lay.rowPitch / 4 + 32]);
 		draw_ok = green > 400 && green + bg == 4096;
