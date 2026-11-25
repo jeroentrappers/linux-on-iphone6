@@ -203,3 +203,19 @@ GLES CTS: built and deployed (`tools/cts/run-gles.sh`, `glesN-sample10.txt`); `d
   txs / texture-state decode for these views or the fragment output of the converted values.
 - builtin_functions (164 fails) depend on this: the shader executor writes floatBitsToUint into R32UI and reads it
   back through the same conversion.
+
+### Later on 2026-11-25
+- Mesa b29e4ae4028 / 5da55830cfe: w forced on the A8 when a fragment shader has noperspective inputs (the encoder
+  divides noperspective iterates by the W coefficients at 0); apple_lower_alu also at the end of postprocess (signed
+  division by constants no longer reaches imadd64); barriers around split-clear fills.
+- GLES2 sample: 1537 pass / 170 fail / 1 crash (was 1474 / 199 / 35). GLES3 sample 3: 3315 / 922 / 57 (sample 2:
+  3233 / 1052 / 38); the new crashes pass when rerun alone (flaky in a long, hot run, battery ~39 C);
+  builtin_functions 0 -> 10, fbo.blit 3 -> 13. Results in var/cts-results/gles2-w and gles3-3.
+- GL read-backs now: R8 passes; RG8 has the right red and green 0; R16F / RG16F / R32F / R32UI / R32I still fail
+  (R32UI black). In Vulkan, clears, LOAD, texture() and texelFetch (incl. 2D-view-of-3D, Zink-style uvec
+  attributes, noperspective) are exact for all of these: the remaining cause is in Zink's conversion setup.
+- fragment_ops.depth_stencil (62 in GLES2 and GLES3): the wrong pixels are the GL depth -1 cells (z = 0 after Zink's
+  conversion) of the base-depth grid, ragged per pixel; depth there stays above -0.05. Ruled out: near / far
+  clipping (no change with clip_mode NO_FRONT_OR_REAR), the stencil-byte fills (no change without them), missing
+  barriers. Plain fragment_ops.depth / stencil cases pass. Next: whether depth 0.0 survives the ISP depth store /
+  load across the split renders (a Vulkan repro: draw depth 0 in a rect, end, LOAD, depth-test LESS at 0.475).
