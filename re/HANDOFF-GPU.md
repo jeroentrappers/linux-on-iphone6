@@ -152,3 +152,20 @@ scenes hit it.
   A8's sample words (W0 `191a`, W3 `0188` = 2D normalised) have no known cube / 3D / array form; the A9's are W0 bits
   8-11 (2D 5, array 7, 3D b, cube d) plus a direction-to-face op `087d` (brkosebay g9p_isa.h). Capture at the next
   iOS boot: a cube, a 3D and an array sample.
+
+## State after the CTS session (2026-11-25)
+First full Vulkan sample (every 200th must-pass test, 8468): **383 pass, 377 fail, 65 crash, 7642 not supported**
+(results in `var/cts-results/`, not in git). Fixed since (Mesa g4p, all with `G4P_*` switches back):
+- no Rogue code on the A8: unencodable shaders → pipeline not created; query programs on the CPU; the static
+  clear's vertex passthrough encoded at run time; indirect draws / dispatches emulated at record time;
+- refused instead of hanging: several colour targets, layered framebuffers, merged subpasses, integer / norm16 /
+  snorm render targets, MSAA, geometry clears after draws (skipped), scratch memory (if/else trees instead);
+- new encodings: integer multiply `00a2`, two's-complement negate (integer subtract was a float negate), device
+  atomics (corpus), multi-word stores, variable left shift, mul_high / bitfield / uadd_sat lowering, linear
+  compute dispatch with y / z rebuilt (the group-ID load gives x only), gl_NumWorkGroups via push constants,
+  1D textures as 2D, the A8's twiddle order (y first, opt-in `G4P_TWIDDLE`).
+Open, in order of CTS weight: image views 3D / cube / arrays (sample words unknown: iOS capture), multiple
+render targets (capture), shared memory (address ignored: `G4P_SHM`), image store (`smp.wrt`, corpus words known,
+data register unclear), cmpxchg (corpus loop decoded), geometry clears after draws (render split), indirect
+parameters written by the GPU (submit-time patching), the barrier-load branch (`g4p-test`, no CTS case found yet).
+GLES CTS: built and deployed (`tools/cts/run-gles.sh`, `glesN-sample10.txt`); `dEQP-GLES2.info.*` passes.
