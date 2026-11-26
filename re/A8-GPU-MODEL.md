@@ -143,3 +143,23 @@ Each probe states the hypothesis, the test, and what changes in the driver if it
 | P5 | The PBE needs a 16-byte row pitch and a 64-byte base (brkosebay); the L1 / burst rules (64 bytes) suggest 64 for both. | g4pvk RTFMT with widths giving pitches 4, 8, 16, 32, 48, 64 bytes, bases offset by 16 / 32 / 48. | Exact store rules: fewer skipped renders (section 1). |
 | P6 | Parameter-buffer growth / partial renders work as in Imagination's DDK (free-list grow, partial render on PB full). | Compare the DDK's rgx_fwif (FREELIST grow, partial render commands) with Apple's firmware structures (re/GPU-FW-PROTO.md); then a dense mesh (g4pgl) with a small PB and grow handling in the kernel. | Dense geometry (compute_interop.large, heavy glmark2 scenes). |
 | P7 | The TPU's integer formats differ from Rogue's texture format enum on the A8 (8 / 16-bit int read wrong). | g4pvk TRI=I (fix the tester first: it draws nothing) with each integer texture format and the raw texformat values swept. | Native integer sampling instead of the UNORM rebuild. |
+
+## 11. Instruction encodings: the table and the risk list (2026-11-26)
+
+`tools/g4pisa/a8isa.py` holds the A8 instruction forms as data (word-0 mask / value, lengths, fields, fixed bits);
+its disassembler, encoder and `--test` (round trip + coverage over the iOS corpus) come from that one table. The
+A8 encoding matches the A10's (OrchardLinux/gpu a8/M2-IOS-CAPTURE.md), so their a10/ISA.md is a source of facts
+(GPL text: facts only). State: 55% of the corpus's 22250 instructions with every bit explained, 66% matching a form.
+
+`G4P_CODEDUMP=FILE` dumps our compiler's programs; `a8isa.py --compare FILE` lists our instruction shapes that
+Apple's corpus does not use: **unverified encodings, the first suspects for wrong results and hangs** (GLES3 smoke
+list: 9.6% of 139053 instructions, 393 shapes). Leading items, each to be checked against iOS or probed:
+
+| Ours | Apple's | Status |
+|---|---|---|
+| 5-word compare / select `3199 … 61b6 / 415c 0008` (min / max, compares) | `3181 … a0cc`, `399a … 60cc` | [open] |
+| sample W0 `391a` / `b91a` (bit 13) | `591a`, `bd1a` (bit 14, no bit 13) | [open] works in tests |
+| f32 <-> f16 conversions `0199 … 01a0 0d44 0070` (op-word bits 10-11) | `0189 … 0b44 0070` | [open] |
+| three-source select / FMA modifiers `/0x30`, `/0x10` | not in the corpus | [open] corpus small |
+
+The graphics part of the iOS corpus is 37 programs: a larger capture of graphics shaders narrows this list.
