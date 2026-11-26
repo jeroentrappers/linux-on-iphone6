@@ -168,10 +168,24 @@ FORMS = [
     # the workgroup ID into r2.. (g4pasm GROUP_ID_R2: 1516 0004)
     Form('ld.groupid', 0xffff, 0x1516, [2, 3], fields=[('d', r6(1)), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 9, 7)]),
          ('_w2', [(2, 0, 8), (2, 9, 7)])], fmt='ld.groupid r{d}', src='g4pasm 8.74'),
-    # compare (ISA.md "Control flow"): operands not decoded yet
-    Form('cmp', 0x00ff, 0x0081, [3, 4, 5, 6, 7], fields=[('_w0', [(0, 9, 7)]), ('_w1', [(1, 0, 8), (1, 9, 7)]),
-         ('_w2', [(2, 0, 8), (2, 9, 7)]), ('_w3', [(3, 0, 8), (3, 9, 7)]), ('_w4', [(4, 0, 8), (4, 9, 7)]),
-         ('_w5', [(5, 0, 8), (5, 9, 7)]), ('_w6', [(6, 0, 8), (6, 9, 7)])], fmt='cmp', src='ISA.md'),
+    # compares: the two-source layout without a destination (ISA.md "Control flow"): W1 the source bytes (half
+    # indices), an extension word when a is extended (0x4100 uniform: the prologue's `1181 8189 4100 acb7`, r0 > the
+    # thread count; 0x0120-based immediate), the op word (condition in the low byte: b6 / b7 unsigned < / >, bd ==,
+    # be / bf signed < / >; float 55 / 59 / 5d), an optional selector word
+    Form('cmp', 0x07ff, 0x0181, [3], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]),
+         ('ah', [(1, 1, 6)]), ('a_last', [(1, 7, 1)]), ('_a', [(1, 0, 1)]), ('bh', [(1, 9, 6)]), ('b_last', [(1, 15, 1)]),
+         ('cc', [(2, 0, 8)]), ('mod', [(2, 9, 7)])], fmt='cmp.{cc:02x}/{mod:#x} {a}, {b}', src='ISA.md, A8 corpus'),
+    Form('cmp.u', 0x07ff, 0x0181, [4], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]),
+         ('ah', [(1, 1, 6)]), ('_a7', [(1, 7, 1)]), ('bh', [(1, 9, 6)]), ('b_last', [(1, 15, 1)]),
+         ('uhi', [(2, 1, 6)]), ('_w2', [(2, 7, 1), (2, 9, 5), (2, 15, 1)]), ('cc', [(3, 0, 8)]), ('mod', [(3, 9, 7)])],
+         fixed={1: (0x0001, 0x0001), 2: (0x4001, 0x4000)},
+         fmt='cmp.{cc:02x}/{mod:#x} U{u}, {b}', src='ISA.md, A8 corpus'),
+    Form('cmp.i', 0x07ff, 0x0181, [5], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]),
+         ('imm', [(1, 1, 6), (2, 1, 3), (0, 13, 1), (2, 4, 1), (2, 12, 3), (2, 6, 2)]), ('_a7', [(1, 7, 1)]),
+         ('bh', [(1, 9, 6)]), ('b_last', [(1, 15, 1)]), ('cc', [(3, 0, 8)]), ('mod', [(3, 9, 7)]),
+         ('sel', [(4, 0, 8), (4, 9, 7)])],
+         fixed={1: (0x0001, 0x0001), 2: (0x4021, 0x0020)},
+         fmt='cmp.{cc:02x}/{mod:#x} #{imm:#x}, {b} sel {sel:#x}', src='ISA.md (immediate fields), A8 corpus'),
 ]
 
 def alu3_forms():
@@ -239,6 +253,8 @@ def fmt_one(ws):
     for k in ('dh', 'ah', 'bh', 'ch', 'sh'):     # half-register index -> rN / rN.hi (ISA.md: 16-bit halves)
         if k in v:
             v[k[0]] = 'r%d%s' % (v[k] >> 1, '.hi' if v[k] & 1 else '')
+    if 'uhi' in v and 'ah' in v:                   # a compare's uniform operand
+        v['u'] = (v['ah'] >> 1) | v['uhi'] << 5
     for k, x in (('a', 'ax'), ('c', 'cx')):      # an extended source: a uniform (bit 14) or an immediate (0x0120 base)
         if x in v and k + 'h' in v:
             e = v[x]
