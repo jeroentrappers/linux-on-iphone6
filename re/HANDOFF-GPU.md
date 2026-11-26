@@ -343,3 +343,14 @@ device atomics in the 2510 form (ssbo.atomic, atomic counters, ssbo.layout). Res
 (pack mode | 8, packed bytes in one register, two for RGBA16; RGB10A2UI wrong, off) and integer textures sampled
 as UNORM with the integer rebuilt in the shader (PCK_INFO bits 24..26). Results: var/cts-results/gles31-4.
 Next: copy_image (integer copies still fail at level 0 / the 1x1 level), texture.gather, image_load_store.
+
+## GLES3 sample 5 (2026-11-26, Mesa c799f372d09) and after
+
+3390 pass / 910 fail / 50 crash (sample 4: 3317 / 924 / 57). Regressions there: texture.filtering cube / 2d_array /
+3d with mipmaps crashed (tall states walked their own mip chain past the image: fixed in 6390fcb3a28, one level),
+texture.specification PBO cases (see below). Mesa 6390fcb3a28: textureGather as four explicit-level samples at the
+texel centres (GLES3.1 texture.gather basic 2d rgba8 passes). Mesa (zero background): renders without a background
+ran the DMA from address 0; R8 / RG8 / R16 integer targets off again (G4P_INTRT8=1).
+Open: GLES3 teximage2d_pbo.rgba8 / rgba8i hang in the 65x37 render after Zink's y-flipped blit (44 -> 37), also on
+builds from before this work: the old "render after a flipped blit" MMU fault. Phone /tmp is RAM and fills up:
+delete old next*.so / logs there (a short wget left a truncated driver once).
