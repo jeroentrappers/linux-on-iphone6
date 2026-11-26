@@ -13,6 +13,8 @@
 #include "mrt_frag.h"
 #include "mrt4_frag.h"
 #include "texu_frag.h"
+#include "texa_frag.h"
+#include "texa0_frag.h"
 #include "tri_frag.h"
 #include "uint_frag.h"
 #include "texf_frag.h"
@@ -403,10 +405,14 @@ int main(void)
 		const int texd = getenv("G4PVK_TRI")[0] == 'D'; /* TRI=T with ivec / 4 (signed division) */
 		const int texi = getenv("G4PVK_TRI")[0] == 'I';
 		const int texf = getenv("G4PVK_TRI")[0] == 'T' || texd || texi;
-		const int textured = getenv("G4PVK_TRI")[0] == '4' || getenv("G4PVK_TRI")[0] == '5' || texcol || texf;
+		const int textured = getenv("G4PVK_TRI")[0] == '4' || getenv("G4PVK_TRI")[0] == '5' ||
+				     getenv("G4PVK_TRI")[0] == 'A' || texcol || texf;
 		/* G4PVK_TRI=5: the same with an optimal-tiling texture uploaded from a staging buffer (rows padded to 24
 		 * texels: a strided copy), and read back with vkCmdCopyImageToBuffer */
-		const int upload = getenv("G4PVK_TRI")[0] == '5';
+		/* G4PVK_TRI=A: TRI=5 with a two-layer 2D array (optimal tiling), the shader reading layer 1 (9.69, probe P1) */
+		const int tarr = getenv("G4PVK_TRI")[0] == 'A';
+		const int tarr0 = tarr && getenv("G4PVK_LAYER0"); /* layer 0 instead of 1 */
+		const int upload = getenv("G4PVK_TRI")[0] == '5' || tarr;
 		const struct tfmt *tf = &tfmts[0];
 		for (unsigned k = 0; getenv("G4PVK_FMT") && k < sizeof(tfmts) / sizeof(tfmts[0]); k++)
 			if (!strcmp(getenv("G4PVK_FMT"), tfmts[k].name))
@@ -472,8 +478,8 @@ int main(void)
 		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_vert_spv) : textured && getenv("G4PVK_UVEC") ? sizeof(texu_vert_spv) : vidx ? sizeof(vid_vert_spv) : col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
 		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_vert_spv : textured && getenv("G4PVK_UVEC") ? texu_vert_spv : vidx ? vid_vert_spv : col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
-		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_frag_spv) : texi ? sizeof(texu_frag_spv) : texf ? sizeof(texf_frag_spv) : quint ? sizeof(uint_frag_spv) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : nmrt == 4 ? sizeof(mrt4_frag_spv) : mrt ? sizeof(mrt_frag_spv) : sizeof(tri_frag_spv);
-		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_frag_spv : texi ? texu_frag_spv : texf ? texf_frag_spv : quint ? uint_frag_spv : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : nmrt == 4 ? mrt4_frag_spv : mrt ? mrt_frag_spv : tri_frag_spv;
+		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_frag_spv) : tarr ? (tarr0 ? sizeof(texa0_frag_spv) : sizeof(texa_frag_spv)) : texi ? sizeof(texu_frag_spv) : texf ? sizeof(texf_frag_spv) : quint ? sizeof(uint_frag_spv) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : nmrt == 4 ? sizeof(mrt4_frag_spv) : mrt ? sizeof(mrt_frag_spv) : sizeof(tri_frag_spv);
+		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_frag_spv : tarr ? (tarr0 ? texa0_frag_spv : texa_frag_spv) : texi ? texu_frag_spv : texf ? texf_frag_spv : quint ? uint_frag_spv : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : nmrt == 4 ? mrt4_frag_spv : mrt ? mrt_frag_spv : tri_frag_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -518,7 +524,7 @@ int main(void)
 		if (textured) {
 			VkImageCreateInfo ti = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
 						 .format = upload ? VK_FORMAT_R8G8B8A8_UNORM : tf->vk, .extent = { 16, 16, 1 }, .mipLevels = 1,
-						 .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+						 .arrayLayers = tarr ? 2 : 1, .samples = VK_SAMPLE_COUNT_1_BIT,
 						 .tiling = upload ? VK_IMAGE_TILING_OPTIMAL : VK_IMAGE_TILING_LINEAR,
 						 .usage = VK_IMAGE_USAGE_SAMPLED_BIT | (upload ? VK_IMAGE_USAGE_TRANSFER_DST_BIT |
 											    VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0),
@@ -541,7 +547,7 @@ int main(void)
 						tfmt_texel(tf, tm + tl.offset + y * tl.rowPitch + x * tf->bpp, x, y, texp[y][x]);
 				printf("texture %s: row pitch %llu\n", tf->name, (unsigned long long)tl.rowPitch);
 			} else {
-				VkBufferCreateInfo sbi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 24 * 16 * 4,
+				VkBufferCreateInfo sbi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 2 * 24 * 16 * 4,
 							   .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT };
 				VkBuffer bs[2];
 				uint32_t *ms[2];
@@ -555,16 +561,17 @@ int main(void)
 					CHECK(vkAllocateMemory(dev, &sai, NULL, &smem));
 					CHECK(vkBindBufferMemory(dev, bs[k], smem, 0));
 					CHECK(vkMapMemory(dev, smem, 0, VK_WHOLE_SIZE, 0, (void **)&ms[k]));
-					memset(ms[k], 0x5a, 24 * 16 * 4);
+					memset(ms[k], 0x5a, 2 * 24 * 16 * 4);
 				}
 				stage = bs[0]; rb = bs[1]; stm = ms[0]; rbm = ms[1];
 				for (unsigned y = 0; y < 16; y++)
 					for (unsigned x = 0; x < 16; x++)
-						stm[y * 24 + x] = 0xff800000 | (16 * y) << 8 | 16 * x;
+						stm[y * 24 + x] = 0xff800000 | (16 * y) << 8 | 16 * x,
+						stm[24 * 16 + y * 24 + x] = 0xff800000 | (16 * x) << 8 | 16 * y; /* layer 1: R, G swapped */
 			}
 			VkImageViewCreateInfo tvi = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = timg,
-						      .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = ti.format,
-						      .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
+						      .viewType = tarr ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, .format = ti.format,
+						      .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, tarr ? 2u : 1u } };
 			VkImageView tview;
 			CHECK(vkCreateImageView(dev, &tvi, NULL, &tview));
 			VkSamplerCreateInfo sci = { .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_NEAREST,
@@ -646,7 +653,8 @@ int main(void)
 		CHECK(vkResetCommandBuffer(cb, 0));
 		CHECK(vkBeginCommandBuffer(cb, &cbi));
 		if (upload) {
-			VkBufferImageCopy bic = { .bufferRowLength = 24, .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+			VkBufferImageCopy bic = { .bufferRowLength = 24, .bufferImageHeight = 16,
+						  .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, tarr ? 2u : 1u },
 						  .imageExtent = { 16, 16, 1 } };
 			vkCmdCopyBufferToImage(cb, stage, timg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
 			VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -772,7 +780,8 @@ int main(void)
 								c[k] = c[k] < 0 ? 0 : 15;
 							}
 						}
-						e = out ? 0 : 0xff800000 | (16 * c[1]) << 8 | 16 * c[0];
+						e = out ? 0 : tarr && !tarr0 ? 0xff800000 | (16 * c[0]) << 8 | 16 * c[1]
+							      : 0xff800000 | (16 * c[1]) << 8 | 16 * c[0];
 					} else if (!upload && !texcol && tf != &tfmts[0]) {
 						const float *t = texp[y / 4][x / 4];
 						e = 0;
