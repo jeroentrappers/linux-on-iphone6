@@ -17,6 +17,17 @@
 #include "texa0_frag.h"
 #include "uintz_frag.h"
 #include "xss_vert.h"
+#include "xsl1_vert.h"
+#include "xsl2_vert.h"
+#include "xsl3_vert.h"
+#include "xsl4_vert.h"
+#include "xsl5_vert.h"
+#include "xsl6_vert.h"
+#include "xsl7_vert.h"
+#include "xsl8_vert.h"
+#include "xsl9_vert.h"
+#include "xsl10_vert.h"
+#include "xsl11_vert.h"
 #include "xsp_vert.h"
 static volatile uint32_t *xss_map;
 #include "tri_frag.h"
@@ -395,6 +406,7 @@ int main(void)
 		/* G4PVK_TRI=3: position scaled and moved by push constants (scale 0.5, offset +0.25 in x) */
 		/* G4PVK_TRI=U: the TRI=3 transform from a uniform buffer (vertex-shader UBO loads) */
 		const int xss = getenv("G4PVK_TRI")[0] == 'S'; /* a vertex-shader storage-buffer store (xss.vert) */
+		const int vl = getenv("G4PVK_VL") ? atoi(getenv("G4PVK_VL")) : 0; /* xsl1..3.vert: vertex loops / loads */
 		const int xubo = getenv("G4PVK_TRI")[0] == 'U' || xss;
 		/* G4PVK_TRI=F: the triangle's colour (0, 1, 0, 1) from a uniform buffer in the fragment shader */
 		const int fubo = getenv("G4PVK_TRI")[0] == 'F';
@@ -480,8 +492,8 @@ int main(void)
 		vkUnmapMemory(dev, vmem);
 		VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 		VkShaderModule vsm, fsm;
-		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_vert_spv) : textured && getenv("G4PVK_UVEC") ? sizeof(texu_vert_spv) : vidx ? sizeof(vid_vert_spv) : col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xss ? (getenv("G4PVK_PC144") ? sizeof(xsp_vert_spv) : sizeof(xss_vert_spv)) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
-		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_vert_spv : textured && getenv("G4PVK_UVEC") ? texu_vert_spv : vidx ? vid_vert_spv : col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xss ? (getenv("G4PVK_PC144") ? xsp_vert_spv : xss_vert_spv) : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
+		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_vert_spv) : textured && getenv("G4PVK_UVEC") ? sizeof(texu_vert_spv) : vidx ? sizeof(vid_vert_spv) : col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xss ? (getenv("G4PVK_PC144") ? sizeof(xsp_vert_spv) : vl == 1 ? sizeof(xsl1_vert_spv) : vl == 2 ? sizeof(xsl2_vert_spv) : vl == 3 ? sizeof(xsl3_vert_spv) : vl == 4 ? sizeof(xsl4_vert_spv) : vl == 5 ? sizeof(xsl5_vert_spv) : vl == 6 ? sizeof(xsl6_vert_spv) : vl == 7 ? sizeof(xsl7_vert_spv) : vl == 8 ? sizeof(xsl8_vert_spv) : vl == 9 ? sizeof(xsl9_vert_spv) : vl == 10 ? sizeof(xsl10_vert_spv) : vl == 11 ? sizeof(xsl11_vert_spv) : sizeof(xss_vert_spv)) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
+		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_vert_spv : textured && getenv("G4PVK_UVEC") ? texu_vert_spv : vidx ? vid_vert_spv : col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xss ? (getenv("G4PVK_PC144") ? xsp_vert_spv : vl == 1 ? xsl1_vert_spv : vl == 2 ? xsl2_vert_spv : vl == 3 ? xsl3_vert_spv : vl == 4 ? xsl4_vert_spv : vl == 5 ? xsl5_vert_spv : vl == 6 ? xsl6_vert_spv : vl == 7 ? xsl7_vert_spv : vl == 8 ? xsl8_vert_spv : vl == 9 ? xsl9_vert_spv : vl == 10 ? xsl10_vert_spv : vl == 11 ? xsl11_vert_spv : xss_vert_spv) : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
 		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_frag_spv) : tarr ? (tarr0 ? sizeof(texa0_frag_spv) : sizeof(texa_frag_spv)) : texi ? sizeof(texu_frag_spv) : texf ? sizeof(texf_frag_spv) : quint ? (getenv("G4PVK_NEGZERO") ? sizeof(uintz_frag_spv) : sizeof(uint_frag_spv)) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : nmrt == 4 ? sizeof(mrt4_frag_spv) : mrt ? sizeof(mrt_frag_spv) : sizeof(tri_frag_spv);
 		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_frag_spv : tarr ? (tarr0 ? texa0_frag_spv : texa_frag_spv) : texi ? texu_frag_spv : texf ? texf_frag_spv : quint ? (getenv("G4PVK_NEGZERO") ? uintz_frag_spv : uint_frag_spv) : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : nmrt == 4 ? mrt4_frag_spv : mrt ? mrt_frag_spv : tri_frag_spv;
@@ -780,6 +792,52 @@ int main(void)
 					sx += px[y * lay.rowPitch / 4 + x] == 0xff00ff00 ? x : 0;
 			const double cx = green ? (double)sx / green : 0;
 			printf("transformed: centre x %.1f (want ~39.5)\n", cx);
+			if (xss && vl) {
+				/* the expected words: v[16 + vid * 8 + i] (1, 3) or v[16 + vid] (2), vid 0..2 */
+				unsigned ok = 0, nw = vl == 2 || vl == 4 || vl == 5 || vl == 10 ? 3 : vl == 6 ? 48 : 24;
+				if (vl == 11) {
+					for (unsigned j = 0; j < 3; j++)
+						ok += xss_map[16 + j] == 0x5a5a5a5au * (0x5au + j + 1);
+					nw = 0;
+				}
+				if (vl == 10) {
+					uint32_t t = 0;
+					for (uint32_t i = 0; i < 91; i++)
+						t += (0x5a5a5a5au >> (i & 7)) & 0xff;
+					for (unsigned j = 0; j < 3; j++)
+						ok += xss_map[16 + j] == j + t;
+					nw = 0;
+				}
+				if (vl == 8 || vl == 9) { /* 8: v[16 + k] written by some vertex (0x3000 + k + 0x5a5a5a5a * vid); 9: untouched */
+					for (unsigned k = 0; k < 48; k++) {
+						const uint32_t x = xss_map[16 + k];
+						ok += vl == 9 ? x == 0x5a5a5a5au
+							      : (x == 0x3000u + k || x == 0x3000u + k + 0x5a5a5a5au || x == 0x3000u + k + 2u * 0x5a5a5a5au);
+					}
+					printf("vertex long branch %d: after-branch v[12..14] %08x %08x %08x (want 00004000 00004001 00004002)\n", vl,
+					       xss_map[12], xss_map[13], xss_map[14]);
+					nw = 0;
+				}
+				if (vl == 6 || vl == 7) { /* the last i < 91 (7: the last x, any y) with i % 16 == k: v[64 + (i & 31)] + i */
+					for (unsigned j = 0; j < 48; j++) {
+						uint32_t last = 0;
+						for (uint32_t i = 0; i < 91; i++)
+							if ((i & 15) == j % 16)
+								last = i;
+						ok += xss_map[16 + j] == 0x5a5a5a5au + last;
+					}
+					nw = 0;
+				}
+				for (unsigned j = 0; j < nw; j++) {
+					const uint32_t i = j % 8, vid = vl == 2 || vl >= 4 ? j : j / 8;
+					const uint32_t n = vl == 4 ? 0x5au + 1 : 0x5a5au + 1;
+					const uint32_t want = vl == 1 ? 0x2000u + i : vl == 2 ? 0x5a5a5a5au + vid
+							      : vl >= 4 ? vid + n * 0x5a5a5a5au : 0x5a5a5a5au + i;
+					ok += xss_map[16 + j] == want;
+				}
+				printf("vertex loop %d: %u/%u words right (v[16..19] %08x %08x %08x %08x)\n", vl, ok, vl == 10 || vl == 11 ? 3 : vl >= 6 ? 48 : nw, xss_map[16],
+				       xss_map[17], xss_map[18], xss_map[19]);
+			}
 			if (xss)
 				printf("vertex stores: %08x %08x %08x %08x %08x (want 00001000 00001001 00001002 5a5a5a5a / cafe0144 beef0148)\n",
 				       xss_map[0], xss_map[1], xss_map[2], xss_map[3], xss_map[4]);

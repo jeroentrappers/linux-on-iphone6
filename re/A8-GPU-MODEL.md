@@ -189,3 +189,13 @@ The graphics part of the iOS corpus is 37 programs: a larger capture of graphics
 | **ALU op `00a2` is a full 32 × 32 multiply (the low 32 bits)**. Apple's compiler builds 32-bit products from 16-bit pieces (corpus int.mul: `0ca2`, `1ea3`), which made a narrower `00a2` plausible: it is not. The CTS operator tests use small inputs and could not tell. | [dev] `g4pvkcomp MUL2` (both factors full 32-bit, `3199 … 00a2` in the program): 256/256 |
 | A capturing vertex shader's record index is its vertex index: in an indexed draw that is the index value, unbounded. The stores went past the scratch records into other memory (a device loss one test later). The lowering now clamps the index to a limit in the push-constant block; indexed draws write one scratch record. | [dev] GLES3 negative_api.vertex_array.draw_range_elements + multisample.fbo_max_samples, bisected |
 | Vertex-stage stores work; vertex-stage image / buffer **reads** hung renders (Vulkan synchronization *_read_image_vertex / *_read_ssbo_vertex). [open: which load form; vertexPipelineStoresAndAtomics stays off] | [dev] 16 "render did not finish" in 169 cases |
+
+### Vertex-stage loops, long skips, the image-copy stall (2026-11-26, late afternoon)
+
+| Fact | Evidence |
+|---|---|
+| Vertex shaders run loops (runtime trip counts up to 23131, nested 91 x 91), loads and stores inside them, register shifts and variable multiplies correctly; 9 ms for 8281 nested iterations. | [dev] g4pvk `TRI=S VL=1..7, 10, 11` |
+| **The skip (`0900`) over more than 254 bytes works**, taken and not taken (the layout borrowed from the backward jump was unverified). | [dev] g4pvk `VL=8 / 9` (11200-word program) |
+| The CTS image copy `for y, x: imageStore(dst, (x, y), imageLoad(src, (x, y)))` on 128 x 128 images **stalls in vertex and fragment shaders** (TA / 3D not done after 10 s), **works in compute** (rgba16ui, rgba32f, 3D r32f pass). 1D (128 texels) passes in vertex shaders; there the row term folds away, so the texture state's stride (words 2-3) and the image meta (layer size, tall flag) are never read. The emulator runs the vertex program to its normal end (5450 inner / 42 outer iterations in 3 M steps). Lead: the vertex / fragment stage's shared registers for image descriptors (state words 2-3, meta) are not what the program expects. [open] | [dev] CTS synchronization*.write_image_compute_read_image_{vertex,fragment,compute}; a8emu |
+| rgba8 unorm image copies fail even in compute (the unorm pack / unpack of the memory path). [open] | [dev] |
+| The kernel module on the device was the 2026-11-24 batch build: `G4P_RENDER_TIMEOUT` (up to 10 s) needs the 2026-11-25 module (render wait timeout), now loaded (`/tmp/apple-g4p-new.ko`, smoke 516/516). | [dev] |

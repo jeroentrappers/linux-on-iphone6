@@ -96,6 +96,22 @@ FORMS = [
          ('_w1', [(1, 7, 1), (1, 10, 6)]), ('sh', [(2, 1, 6)]), ('s_last', [(2, 7, 1)]), ('_w2', [(2, 9, 7)])],
          fixed={2: (0x0001, 0x0000), 3: (0xffff, 0x0154), 4: (0xffff, 0x0038)},
          fmt='mov {d} = {s}', src='ISA.md, pco_apple.c'),
+    # one-source float ops: x19c W1 (0x0100 | 2 s) op (iOS 2198 / 219c family; pco_apple.c): 0040 floor, 0080 rcp,
+    # 0081 rsqrt, 0084 log2, 0085 exp2
+    Form('alu1', 0xc7ff, 0x019c, [4], fields=[('bank', [(0, 11, 3)]), ('dh', [(1, 0, 7)]), ('dbank', [(1, 9, 1)]),
+         ('_w1', [(1, 7, 1), (1, 10, 6)]), ('sh', [(2, 1, 6)]), ('s_last', [(2, 7, 1)]), ('_w2', [(2, 0, 1), (2, 9, 7)]),
+         ('op', [(3, 0, 16)])],
+         fmt='alu1.{op:04x} {d} = {s}', src='iOS corpus float.floor / rcp, pco_apple.c (g4psel FLOATIN)'),
+    # vertex output writes (pco_apple.c PCO_OP_UVSW_WRITE*): 141e r0 -> output 0, 151e (0x0100 | 2 r) out, 155e
+    # (0xc100 | 2 r) out 0000 the last (end of program)
+    Form('vout.0', 0xffff, 0x141e, [1], fields=[], fmt='vout r0 -> 0', src='pco_apple.c, iOS (8.99)'),
+    Form('vout', 0xffff, 0x151e, [3], fields=[('r', [(1, 1, 6)]), ('o', [(2, 0, 16)])], fmt='vout r{r} -> {o}', src='pco_apple.c'),
+    Form('vout.end', 0xffff, 0x155e, [3], fields=[('r', [(1, 1, 6)]), ('o', [(2, 0, 16)])], fmt='vout.end r{r} -> {o}', src='pco_apple.c'),
+    # predicated move: x1f8, the move's layout (pco_apple.c enc_movc: 21f8 moves where the last compare was false)
+    Form('mov.p', 0xc7ff, 0x01f8, [5], fields=[('bank', [(0, 11, 3)]), ('dh', [(1, 0, 7)]), ('dbank', [(1, 9, 1)]),
+         ('_w1', [(1, 7, 1), (1, 10, 6)]), ('sh', [(2, 1, 6)]), ('s_last', [(2, 7, 1)]), ('_w2', [(2, 9, 7)])],
+         fixed={2: (0x0001, 0x0000), 3: (0xffff, 0x0154), 4: (0xffff, 0x0038)},
+         fmt='mov.p {d} = {s}', src='pco_apple.c (device: CTS selects)'),
     # move from a uniform: x198 W1 (0x0181 | dword << 2) (0x4100 | hi << 1) 0154 0038 (g4pasm.mov_uniform, ISA.md)
     Form('mov.u', 0xc7ff, 0x0198, [6], fields=[('bank', [(0, 11, 3)]), ('dh', [(1, 0, 7)]), ('dbank', [(1, 9, 1)]),
          ('_w1', [(1, 7, 1), (1, 10, 6)]), ('ah', [(2, 1, 6)]), ('_a7', [(2, 7, 1)]), ('_w2', [(2, 9, 7)]),
@@ -118,6 +134,27 @@ FORMS = [
          ('_a', [(2, 0, 1)]), ('bh', [(2, 9, 6)]), ('b_last', [(2, 15, 1)]), ('op', [(3, 0, 8)]),
          ('_w3', [(3, 9, 7)])],
          fmt='alu2.{op:02x}/c{cls} {d} = {a}, {b}', src='ISA.md, g4pasm'),
+    # our five-word two-source form x199 W1 W2 OP 0008 (pco_apple.c; re/A8-GPU-MODEL.md section 11: Apple's integer
+    # min / max are this family): op-word bits 13-14 pick the kind; compare: sets the lane predicate (the destination is scratch)
+    Form('cmp.x', 0x07eb, 0x0189, [5], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('dh', [(1, 0, 7)]),
+         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 7, 1), (1, 10, 6)]), ('ah', [(2, 1, 6)]), ('a_last', [(2, 7, 1)]),
+         ('_a', [(2, 0, 1)]), ('bh', [(2, 9, 6)]), ('b_last', [(2, 15, 1)]), ('op', [(3, 0, 16)])],
+         fixed={2: (0x0001, 0x0000), 3: (0x6000, 0x6000), 4: (0xffff, 0x0008)},
+         fmt='cmp.x.{op:04x} {d} = {a}, {b}', src='pco_apple.c (device: CTS), A8 corpus (integer min / max)'),
+    # our five-word two-source form x199 W1 W2 OP 0008 (pco_apple.c; re/A8-GPU-MODEL.md section 11: Apple's integer
+    # min / max are this family): op-word bits 13-14 pick the kind; float min (4158) / max (415c)
+    Form('fminmax.x', 0x07eb, 0x0189, [5], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('dh', [(1, 0, 7)]),
+         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 7, 1), (1, 10, 6)]), ('ah', [(2, 1, 6)]), ('a_last', [(2, 7, 1)]),
+         ('_a', [(2, 0, 1)]), ('bh', [(2, 9, 6)]), ('b_last', [(2, 15, 1)]), ('op', [(3, 0, 16)])],
+         fixed={2: (0x0001, 0x0000), 3: (0x6000, 0x4000), 4: (0xffff, 0x0008)},
+         fmt='fminmax.x.{op:04x} {d} = {a}, {b}', src='pco_apple.c (device: CTS), A8 corpus (integer min / max)'),
+    # our five-word two-source form x199 W1 W2 OP 0008 (pco_apple.c; re/A8-GPU-MODEL.md section 11: Apple's integer
+    # min / max are this family): op-word bits 13-14 pick the kind; integer min / max (21b2 / 21b3 unsigned, 21ba / 21bb signed)
+    Form('iminmax.x', 0x07eb, 0x0189, [5], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('dh', [(1, 0, 7)]),
+         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 7, 1), (1, 10, 6)]), ('ah', [(2, 1, 6)]), ('a_last', [(2, 7, 1)]),
+         ('_a', [(2, 0, 1)]), ('bh', [(2, 9, 6)]), ('b_last', [(2, 15, 1)]), ('op', [(3, 0, 16)])],
+         fixed={2: (0x0001, 0x0000), 3: (0x6000, 0x2000), 4: (0xffff, 0x0008)},
+         fmt='iminmax.x.{op:04x} {d} = {a}, {b}', src='pco_apple.c (device: CTS), A8 corpus (integer min / max)'),
     # with an extension word (uniform operands / registers above r31: ISA.md "Registers above r31", "Fragment
     # uniforms"): x199 W1 W2 4100|ext op
     # first source a uniform (common-store dword): a byte 0x01 | (u & 31) << 2 (bit 7 open: 0x81 in ISA.md's examples,

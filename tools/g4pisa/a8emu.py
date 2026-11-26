@@ -53,12 +53,16 @@ OPS2 = {
     0x00c8: (lambda a, b: a & b, 'fact: and'),
     0x00ce: (lambda a, b: a | b, 'fact: or (also the move: or of a register with itself)'),
     0x00c6: (lambda a, b: a ^ b, 'fact: xor'),
+    0x00fc: (lambda a, b: (s32(a) >> (b & 31)) & M32, 'ours: arithmetic shift right a >> b (pco_apple enc_int; device: CTS shifts)'),
     0x0044: (fop(lambda a, b: a + b), 'fact: fadd, denormals flushed (corpus float.add)'),
     0x0048: (fop(lambda a, b: a * b), 'fact: fmul, denormals flushed'),
+    0x0046: (fop(lambda a, b: min(max(a + b, 0.0), 1.0)), 'ours: fadd.sat (binop | 2, 9.64; device: glmark2 terrain)'),
+    0x004a: (fop(lambda a, b: min(max(a * b, 0.0), 1.0)), 'ours: fmul.sat (binop | 2, 9.64)'),
     0x4044: (fop(lambda a, b: a - b), 'fact: fsub a - b (g4pasm ALU32), denormals flushed'),
 }
 OPS3 = {
     0x004c: (fop(lambda a, b, c: a * b + c), 'fact: ffma a * b + c (ISA.md three-source), denormals flushed'),
+    0x04f4: (lambda a, b, c: (a + (b >> (c & 31))) & M32, 'ours: a + (b >> c), a = 0 as the logical shift right (pco_apple enc_int; HYP 14f4)'),
 }
 # Hypotheses (used only with hyp=True / --hyp, and reported as such): the compute address skeleton every corpus
 # kernel starts with (thread position = group x width + local index, then a 64-bit buffer address). A launch of one
@@ -238,10 +242,62 @@ class Emu:
                 if self.active[l]:
                     self.wr(l, v['dh'], self.u[(v['ah'] >> 1) | v['uhi'] << 5])
             return nxt
+        if name == 'alu1':
+            import math
+            def f1(fn):
+                return lambda x: ftz(f2u(fn(u2f(ftz(x)))))
+            def lg(x):
+                return float('-inf') if x == 0 else float('nan') if x < 0 else math.log2(x)
+            def ex(x):
+                try:
+                    return 2.0 ** x
+                except OverflowError:
+                    return float('inf')
+            one = {0x0040: f1(math.floor), 0x0080: f1(lambda x: 1.0 / x if x else math.copysign(float('inf'), x)),
+                   0x0081: f1(lambda x: 1.0 / math.sqrt(x) if x > 0 else float('inf') if x == 0 else float('nan')),
+                   0x0084: f1(lg), 0x0085: f1(ex)}
+            if v['op'] not in one:
+                self.unsupported(ws, 'one-source op %04x' % v['op'])
+            for l in range(self.lanes):
+                if self.active[l]:
+                    self.wr(l, v['dh'], one[v['op']](self.rd(l, v['sh'])))
+            return nxt
+        if name in ('vout.0', 'vout'):        # vertex outputs: recorded, nothing else
+            self.vouts = getattr(self, 'vouts', 0) + 1
+            return nxt
+        if name == 'vout.end':
+            self.vouts = getattr(self, 'vouts', 0) + 1
+            return None
+        if name == 'mov.p':
+            if ws[0] != 0x21f8:
+                self.unsupported(ws, 'predicated move %04x' % ws[0])
+            for l in range(self.lanes):
+                if self.active[l] and not self.pred[l]:
+                    self.wr(l, v['dh'], self.rd(l, v['sh']))
+            return nxt
         if name == 'mov':
             for l in range(self.lanes):
                 if self.active[l]:
                     self.wr(l, v['dh'], self.rd(l, v['sh']))
+            return nxt
+        if name == 'cmp.x':                 # ours: the predicate only (re/GPU-BRINGUP.md 9.59: 615d is a >= b here)
+            cx = {0xb6: lambda a, b: a < b, 0xbe: lambda a, b: s32(a) < s32(b), 0x59: lambda a, b: u2f(a) < u2f(b),
+                  0x5d: lambda a, b: u2f(a) >= u2f(b), 0x55: lambda a, b: u2f(a) == u2f(b)}
+            cc = v['op'] & 0xff
+            if v['op'] >> 8 != 0x61 or cc not in cx:
+                self.unsupported(ws, 'compare %04x' % v['op'])
+            for l in range(self.lanes):
+                self.pred[l] = bool(cx[cc](self.src(l, v, 'a', ws), self.src(l, v, 'b', ws))) if self.active[l] else False
+            return nxt
+        if name in ('fminmax.x', 'iminmax.x'):
+            mm = {0x4158: lambda a, b: a if u2f(a) <= u2f(b) else b, 0x415c: lambda a, b: a if u2f(a) >= u2f(b) else b,
+                  0x21b2: min, 0x21b3: max, 0x21ba: lambda a, b: a if s32(a) <= s32(b) else b,
+                  0x21bb: lambda a, b: a if s32(a) >= s32(b) else b}
+            if v['op'] not in mm:
+                self.unsupported(ws, 'min / max %04x' % v['op'])
+            for l in range(self.lanes):
+                if self.active[l]:
+                    self.wr(l, v['dh'], mm[v['op']](self.src(l, v, 'a', ws), self.src(l, v, 'b', ws)))
             return nxt
         if name.startswith('cmp'):
             cc = v['cc']
@@ -264,6 +320,13 @@ class Emu:
                     if not self.stack:
                         self.unsupported(ws, 'pop of an empty mask stack')
                     self.active = self.stack.pop()
+                return nxt
+            if op == 0x86d0:                 # loop open (re/GPU-BRINGUP.md 9.44): two levels, 86d2 pops both
+                self.stack.append(list(self.active))
+                self.stack.append(list(self.active))
+                return nxt
+            if op == 0xa6d7:                 # break: the predicate lanes leave the loop (9.44, measured)
+                self.active = [a and not p for a, p in zip(self.active, self.pred)]
                 return nxt
             if op == 0x46d4:                 # else: the innermost level's other lanes
                 outer = self.stack[-1]
@@ -308,6 +371,41 @@ class Emu:
                 else:
                     self.unsupported(ws, 'conversion %04x / %02x' % (ow, sel))
                 self.wr(l, v['dh'], r)
+            return nxt
+        if name == 'alu2.imm' and len(ws) == 6 and (ws[3] == 0x01a0 and ws[5] & 0x7fff == 0x0070
+                                                    or ws[3] == 0x0120 and ws[4] == 0x0460):
+            # ours (pco_apple.c): the modifier move and conversions in the immediate layout; the source is the
+            # register in the move's source byte (sh), its half by bit 1 of that byte
+            import struct
+            def h2f(h):
+                return struct.unpack('<e', struct.pack('<H', h & 0xffff))[0]
+            def f2h(x):
+                try:
+                    return struct.unpack('<H', struct.pack('<e', x))[0]
+                except (OverflowError, struct.error):
+                    return 0x7c00 if x > 0 else 0xfc00
+            op = ws[4] & ~0x8100
+            for l in range(self.lanes):
+                if not self.active[l]:
+                    continue
+                x = self.rd(l, v['sh'] & ~1)
+                if ws[3] == 0x0120:                  # f32 -> u32 (source byte 0x11) / s32 (0x13), truncating
+                    f = u2f(x)
+                    if (ws[2] & 0xff) == 0x11:
+                        r = 0 if f != f or f <= 0 else 0xffffffff if f >= 4294967296.0 else int(f)
+                    else:
+                        r = 0 if f != f else (-0x80000000 if f <= -2147483648.0 else 0x7fffffff if f >= 2147483647.0 else int(f)) & M32
+                    self.wr(l, v['dh'], r)
+                elif op == 0x0844:                   # the modifier move: d = (neg) (abs) s
+                    r = x & 0x7fffffff if ws[5] & 0x8000 else x
+                    self.wr(l, v['dh'], r ^ 0x80000000 if ws[4] & 0x8000 else r)
+                elif op == 0x0c44:                   # f16 (the low / high half of s) -> f32
+                    hv = (x >> 16) if (ws[2] >> 9) & 1 else x
+                    self.wr(l, v['dh'], f2u(h2f(hv)))
+                elif op == 0x0a44:                   # f32 -> f16 into the destination half
+                    self.wr(l, v['dh'], f2h(u2f(x)), half=True)
+                else:
+                    self.unsupported(ws, 'immediate-layout op %04x' % ws[4])
             return nxt
         if name.startswith('alu2'):
             ow = ws[OPWORD.get(name, 3)] & ~0x0100
@@ -444,12 +542,13 @@ def dataflow(path):
             if e.uninit:
                 bad.append((j.get('name', '?'), j.get('stage'), sorted(e.uninit)[:4]))
         except Unsupported as ex:
-            stop[' '.join(str(ex).split()[:4])] += 1
+            m = str(ex)
+            stop[' '.join(m.split()[:6]) if '(alu' in m else ' '.join(m.split()[:4])] += 1
     print('programs %d: ran to the end %d, with reads of registers nothing wrote %d' % (n, done, len(bad)))
     for b_ in bad[:15]:
         print('  ', b_)
     print('first unsupported instruction (top):')
-    for k, c in stop.most_common(10):
+    for k, c in stop.most_common(25):
         print('  %5d  %s' % (c, k))
 
 def main():
