@@ -423,3 +423,19 @@ Design (software stream-out, as brkosebay's A9 driver and other Mesa drivers do;
 3. Begin / End: counter buffers tracked on the CPU within a command buffer and written at End; queries
    (primitives written) computed on the CPU.
 4. Verify: GLES3 `transform_feedback.*` and the vertex-stage shader tests, then the smoke list.
+
+### Transform feedback: state 2026-11-26 (evening)
+
+Implemented (mesa ff51459ce8a, opt-in `G4P_SWXFB=1`): the stores (`nir_lower_xfb_to_stores` in the window where
+outputs are intrinsics, after `nir_io_add_intrinsic_xfb_info`), 32-bit address halves (`uadd64_32`; a 64-bit add
+became an unencodable pack), the push-constant block (dword offsets: pco_nir_lower_io has run), the driver's per-draw
+block, CPU counters and stream-query counts. Vertex-shader stores use Apple's general store form.
+
+Proven in isolation (g4pvk): a vertex-shader storage-buffer store is exact (`G4PVK_TRI=S`); push constants written by
+the application at bytes 144 / 148 reach the vertex shader (`G4PVK_TRI=S G4PVK_PC144=1`). The driver writes the right
+record bases (`G4P_XFBDBG=1`: 0x3_203d1000 ...), the shader reads uniforms U36 / U37 and stores through the right pair.
+
+Open: under GLES3 transform_feedback.* the store (or the vertex push-constant DMA, new in these shaders) faults at a
+constant address, BIF 0x00000e0000000000, also with the record index forced to 0. Next: compare the vertex PDS
+program / DMA of a Zink XFB pipeline with the tester's push-constant pipeline (G4P_WSIDBG), and write the block
+through the application path (vkCmdPushConstants-like) to tell the driver-internal update apart.
