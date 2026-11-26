@@ -707,7 +707,31 @@ int main(void)
 			}
 			vkCmdCopyImageToBuffer(cb, timg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb, 1, &back);
 		}
-		vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+		/*
+		 * G4PVK_SEC=1 (9.69): the draw recorded in a secondary command buffer that binds the descriptor set itself
+		 * (Vulkan binding_model.shader_access.secondary_cmd_buf hung the TA); SEC=2: the set bound in the primary
+		 */
+		const int sec = getenv("G4PVK_SEC") ? atoi(getenv("G4PVK_SEC")) : 0;
+		VkCommandBuffer rc = cb;
+		if (sec && !(depth && zsplit)) {
+			VkCommandBufferAllocateInfo sai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+							    .commandPool = pool, .level = VK_COMMAND_BUFFER_LEVEL_SECONDARY,
+							    .commandBufferCount = 1 };
+			CHECK(vkAllocateCommandBuffers(dev, &sai, &rc));
+			VkCommandBufferInheritanceInfo inh = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO,
+							       .renderPass = rp, .subpass = 0, .framebuffer = fb };
+			VkCommandBufferBeginInfo sbi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+							 .flags = VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT,
+							 .pInheritanceInfo = &inh };
+			CHECK(vkBeginCommandBuffer(rc, &sbi));
+			vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+			if (sec == 2 && (textured || xubo || fubo))
+				vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &ds, 0, NULL);
+		} else {
+			vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+		}
+		VkCommandBuffer prim = cb;
+		cb = rc;
 		vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
 		VkDeviceSize zero = 0;
 		vkCmdBindVertexBuffers(cb, 0, 1, &vbuf, &zero);
@@ -719,7 +743,7 @@ int main(void)
 			static const float pcv[4] = { 0.5f, 0.5f, 0.25f, 0 };
 			vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pcv), pcv);
 		}
-		if (textured || xubo || fubo) {
+		if ((textured || xubo || fubo) && sec != 2) {
 			const uint32_t doff = 256;
 			const int dynb = (xubo || fubo) && getenv("G4PVK_DYN");
 			vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &ds, dynb, dynb ? &doff : NULL);
@@ -738,6 +762,11 @@ int main(void)
 			vkCmdDraw(cb, 3, 1, 6, 0);
 		} else
 			vkCmdDraw(cb, depth ? 9 : textured ? 6 : 3, 1, 0, 0);
+		if (cb != prim) {
+			CHECK(vkEndCommandBuffer(cb));
+			vkCmdExecuteCommands(prim, 1, &cb);
+			cb = prim;
+		}
 		vkCmdEndRenderPass(cb);
 		CHECK(vkEndCommandBuffer(cb));
 		CHECK(vkQueueSubmit(q, 1, &si, VK_NULL_HANDLE));
