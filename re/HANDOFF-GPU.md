@@ -335,3 +335,11 @@ Behind it: array layers as one tall 2D image (the A8 sample has no array form; l
 samples as face layers, 3D render targets for RGBA8-like formats, 32-row tile padding of linear colour images,
 device atomics in the 2510 form (ssbo.atomic, atomic counters, ssbo.layout). Results: var/cts-results/gles31-3.
 3D render targets for other formats (RGBA32F, RG8, ...) still hang in long runs: refused (G4P_3DRT=1 to try).
+
+## GLES3.1 sample 4 (2026-11-26, Mesa c799f372d09)
+
+1808 pass / 1035 fail / 11 crash / 24 warn / 902 not supported (sample 3: 1749 / 1086 / 19). Against sample 3:
+60 fail -> pass, 10 crash -> fail, 2 fail -> crash, 1 pass -> fail. Behind it: 8 / 16-bit integer render targets
+(pack mode | 8, packed bytes in one register, two for RGBA16; RGB10A2UI wrong, off) and integer textures sampled
+as UNORM with the integer rebuilt in the shader (PCK_INFO bits 24..26). Results: var/cts-results/gles31-4.
+Next: copy_image (integer copies still fail at level 0 / the 1x1 level), texture.gather, image_load_store.
