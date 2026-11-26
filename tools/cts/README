@@ -5,3 +5,13 @@ VK-GL-CTS 1.4.7.1 and deqp-runner 0.24.0, cross-built in ~/Developer/iphone6-lin
   sh run-vk.sh LIST OUT           Vulkan (vulkan_headless), Orchard stopped, one job
   sh run-gles.sh gles2|gles3|gles31 [LIST] [OUT]   GLES through Zink (surfaceless pbuffer 256x256)
 Sample lists: every 200th Vulkan must-pass test (vk-sample200.txt), every 10th GLES one (glesN-sample10.txt).
+
+## Skipping Vulkan "not supported" cases (vk-filter.sh)
+
+`tools/cts/vk-filter.sh LIST OUT` classifies LIST on the laptop (drm-shim, no GPU; ~2 min for the 8468-case
+vk-sample200) and writes OUT (the cases to run on the phone) and OUT.skipped (the driver reports them not
+supported: the same feature / format code as on the phone). vk-sample200: 7454 skipped, 1014 to run; none of the
+skipped cases ran on the phone in the full run before (vk-4). Each phone case costs ~0.4 s outside its own test time,
+so this takes a full sample from ~67 min to ~10. Run the filtered list with `run-vk.sh OUT`, and count the skipped
+file as Skip when comparing with full runs. Regenerate the filter after any change to features, extensions or
+formats (a stale filter hides newly supported cases), and do a full unfiltered run now and then to check it.
