@@ -326,3 +326,12 @@ Note: /data on the phone is 487 MB; delete pulled out-* directories before a ful
   (TA stamp 0 after 6 s with G4P_RENDER_TIMEOUT=6000). Needs PB grow / partial renders (kernel + firmware).
   Kernel b37800ee5e25 (patch 0201): optional render timeout; reload apple-g4p with experimental=1 and
   echo 1 > /sys/module/apple_g4p/parameters/raw_jobs.
+
+## GLES3.1 sample 3 (2026-11-26, Mesa 7bc88adc1d8)
+
+1749 pass / 1086 fail / 19 crash / 24 warn / 902 not supported (sample 2: 1127 / 1711 / 16 / 23 / 902).
+Per case against sample 2: 619 fail -> pass, 9 fail -> crash, 2 crash -> pass, 4 crash -> fail; no pass -> fail.
+Behind it: array layers as one tall 2D image (the A8 sample has no array form; level-major linear arrays), cube
+samples as face layers, 3D render targets for RGBA8-like formats, 32-row tile padding of linear colour images,
+device atomics in the 2510 form (ssbo.atomic, atomic counters, ssbo.layout). Results: var/cts-results/gles31-3.
+3D render targets for other formats (RGBA32F, RG8, ...) still hang in long runs: refused (G4P_3DRT=1 to try).
