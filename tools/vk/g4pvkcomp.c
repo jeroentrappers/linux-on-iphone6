@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <vulkan/vulkan.h>
 #include "comp_comp.h"
+#include "mul2_comp.h"
 #include "map_comp.h"
 #include "minmax_comp.h"
 #include "sel_comp.h"
@@ -90,9 +91,9 @@ int main(int argc, char **argv)
 	VkPipelineLayout pl;
 	CHECK(vkCreatePipelineLayout(dev, &pli, NULL, &pl));
 	VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-					 .codeSize = getenv("LST2") ? sizeof(lst2_comp_spv) : getenv("LST") ? sizeof(lst_comp_spv) : getenv("PROBE") ? sizeof(probe_comp_spv) : getenv("DIV") ? sizeof(div_comp_spv) : getenv("MUL") ? sizeof(mul_comp_spv) : getenv("NEST") ? sizeof(nest_comp_spv) : getenv("LOOP") ? sizeof(loop_comp_spv) : getenv("BRANCH") ? sizeof(branch_comp_spv) : getenv("SEL") ? sizeof(sel_comp_spv) : getenv("MINMAX") ? sizeof(minmax_comp_spv) :
+					 .codeSize = getenv("LST2") ? sizeof(lst2_comp_spv) : getenv("LST") ? sizeof(lst_comp_spv) : getenv("PROBE") ? sizeof(probe_comp_spv) : getenv("DIV") ? sizeof(div_comp_spv) : getenv("MUL2") ? sizeof(mul2_comp_spv) : getenv("MUL") ? sizeof(mul_comp_spv) : getenv("NEST") ? sizeof(nest_comp_spv) : getenv("LOOP") ? sizeof(loop_comp_spv) : getenv("BRANCH") ? sizeof(branch_comp_spv) : getenv("SEL") ? sizeof(sel_comp_spv) : getenv("MINMAX") ? sizeof(minmax_comp_spv) :
 						     tg ? sizeof(map_comp_spv) : sizeof(comp_comp_spv),
-					 .pCode = getenv("LST2") ? lst2_comp_spv : getenv("LST") ? lst_comp_spv : getenv("PROBE") ? probe_comp_spv : getenv("DIV") ? div_comp_spv : getenv("MUL") ? mul_comp_spv : getenv("NEST") ? nest_comp_spv : getenv("LOOP") ? loop_comp_spv : getenv("BRANCH") ? branch_comp_spv : getenv("SEL") ? sel_comp_spv : getenv("MINMAX") ? minmax_comp_spv :
+					 .pCode = getenv("LST2") ? lst2_comp_spv : getenv("LST") ? lst_comp_spv : getenv("PROBE") ? probe_comp_spv : getenv("DIV") ? div_comp_spv : getenv("MUL2") ? mul2_comp_spv : getenv("MUL") ? mul_comp_spv : getenv("NEST") ? nest_comp_spv : getenv("LOOP") ? loop_comp_spv : getenv("BRANCH") ? branch_comp_spv : getenv("SEL") ? sel_comp_spv : getenv("MINMAX") ? minmax_comp_spv :
 						  tg ? map_comp_spv : comp_comp_spv };
 	/* SPV=file: the shader from a SPIR-V file (bisecting variants without a rebuild); the check is then LST2's */
 	static uint32_t spv_file[65536];
@@ -214,7 +215,14 @@ int main(int argc, char **argv)
 			}
 			want = sm > 10 ? ((i & 1) ? sm : sm + 1000) : 7;
 		}
-		if (getenv("MUL")) { /* 9.69: integer multiply of two variables, division by a constant (umul_high) */
+		if (getenv("MUL2")) { /* 9.69: both factors full 32-bit (ALU op 00a2 against Apple's 16-bit pieces) */
+			const uint32_t x = (amap[i] + k) ^ 0x5a5a1234u, y = (amap[i] << 7) ^ 0x9e3779b9u;
+			want = x * y;
+			if (map[i] != want && first_bad == n)
+				printf("MUL2 o[%u]: x %#x y %#x got %#x want %#x; xl*y %#x x*yl %#x xl*yl %#x\n", i, x, y, map[i],
+				       want, (x & 0xffff) * y, x * (y & 0xffff), (x & 0xffff) * (y & 0xffff));
+		}
+		if (getenv("MUL") && !getenv("MUL2")) { /* 9.69: integer multiply of two variables, division by a constant (umul_high) */
 			uint32_t v = amap[i] + k;
 			want = v * (i + 3u) + v / 7u;
 		}

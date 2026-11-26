@@ -181,3 +181,11 @@ The graphics part of the iOS corpus is 37 programs: a larger capture of graphics
 | Vertex shaders read push constants at any offset the pipeline's range covers, application- or driver-written (bytes 144 / 148 arrive). | [dev] g4pvk `TRI=S PC144`, `G4P_XFBFAKE` probe |
 | A capturing (transform feedback) vertex shader stores on every draw, so draws with capture inactive need a valid (scratch) target: with a zero block they faulted at address 0 (BIF `0x00000e0000000000` = address 0). | [dev] GLES3 transform_feedback |
 | Vertex-stage scratch registers live above the shader's own and homes; with homes past r31 a constant operand of a three-source op finds no register (`alu source not encodable`, large lowp outputs). [open: borrow the reload temporaries, or a lower vertex budget] | [dev] |
+
+### Integer multiply, transform feedback bounds (2026-11-26, afternoon)
+
+| Fact | Evidence |
+|---|---|
+| **ALU op `00a2` is a full 32 × 32 multiply (the low 32 bits)**. Apple's compiler builds 32-bit products from 16-bit pieces (corpus int.mul: `0ca2`, `1ea3`), which made a narrower `00a2` plausible: it is not. The CTS operator tests use small inputs and could not tell. | [dev] `g4pvkcomp MUL2` (both factors full 32-bit, `3199 … 00a2` in the program): 256/256 |
+| A capturing vertex shader's record index is its vertex index: in an indexed draw that is the index value, unbounded. The stores went past the scratch records into other memory (a device loss one test later). The lowering now clamps the index to a limit in the push-constant block; indexed draws write one scratch record. | [dev] GLES3 negative_api.vertex_array.draw_range_elements + multisample.fbo_max_samples, bisected |
+| Vertex-stage stores work; vertex-stage image / buffer **reads** hung renders (Vulkan synchronization *_read_image_vertex / *_read_ssbo_vertex). [open: which load form; vertexPipelineStoresAndAtomics stays off] | [dev] 16 "render did not finish" in 169 cases |

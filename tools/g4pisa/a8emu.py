@@ -48,7 +48,7 @@ def s32(x):
 # word) makes another op: only listed words run.
 OPS2 = {
     0x00a1: (lambda a, b: (a + b) & M32, 'fact: iadd (ISA.md, pco_apple ALU_IADD, g4pasm)'),
-    0x00a2: (lambda a, b: (a * b) & M32, 'fact: imul low 32 bits (ISA.md, pco_apple ALU_IMUL)'),
+    0x00a2: (lambda a, b: (a * b) & M32, 'fact: imul low 32 bits, full 32 x 32 (device: g4pvkcomp MUL2 256/256)'),
     0x00a9: (lambda a, b: (a - b) & M32, 'fact: isub a - b (g4pasm ALU32 / alu_const)'),
     0x00c8: (lambda a, b: a & b, 'fact: and'),
     0x00ce: (lambda a, b: a | b, 'fact: or (also the move: or of a register with itself)'),

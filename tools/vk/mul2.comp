@@ -1,0 +1,12 @@
+#version 450
+layout(local_size_x_id = 0) in;
+layout(set = 0, binding = 0) readonly buffer A { uint a[]; };
+layout(set = 0, binding = 1) buffer O { uint o[]; };
+layout(push_constant) uniform PC { uint k; } pc;
+void main()
+{
+	uint i = gl_GlobalInvocationID.x;
+	uint x = (a[i] + pc.k) ^ 0x5a5a1234u;
+	uint y = (a[i] << 7) ^ 0x9e3779b9u;
+	o[i] = x * y;
+}
