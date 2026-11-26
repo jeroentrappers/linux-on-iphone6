@@ -85,6 +85,26 @@ Open, by size: compute register pressure (the remaining "scratch registers" refu
 (the store), rgba8 image copies in compute, 3D integer textures, narrow integer render targets (data wrong), then the
 failing cases by area (triage of vk-5 / gles31-7).
 
+### Vulkan failure triage (vkf-1, 2026-11-26; 433 failing cases)
+
+By area, with the cause where it is known (laptop-reproducible ones marked [laptop]):
+
+| Area | Cases | Cause / next step |
+|---|---|---|
+| binding_model.shader_access | 102 | 89 image verification (descriptor variants: templates / push descriptors / mutable samplers), 9 pipeline creation |
+| robustness.robustness2 | 55 | 46 pipeline creation [laptop]: 1D textureGrad (fixed 2026-11-26), compute selects at r35 (register pressure), 4-sample textures (no MSAA) |
+| renderpasses | 51 | layered rendering (framebuffers / renders of more than one layer refused) [laptop], result verification |
+| api.image_clearing | 27 | 25 framebuffer creation: **layered rendering** [laptop] |
+| synchronization(2) | ~60 | mostly image / buffer data (formats), cross-instance external memory |
+| spirv_assembly, glsl | ~65 | instruction semantics, texture functions, conversions |
+| transform_feedback.primitives_generated_query | 24 | rasterization-discard / stream variants |
+
+Two missing features stand out, both CPU-side bookkeeping first:
+1. **Layered rendering**: framebuffers with more than one layer, and attachment clears of layers other than 0. Without
+   geometry shaders only clears, load ops and multiview touch other layers: per-layer clears / loads are enough.
+2. **Attachment clears after draws** in a render pass are skipped ("not done yet"): Zink uses vkCmdClearAttachments
+   for a glClear inside a render pass, so this costs GL cases too.
+
 ## Way of working: modern, stable driver development (user's choice, 2026-11-26)
 
 Modelled on how the mature drivers (AMD, NVIDIA, Intel, Mesa's NVK / RADV / ANV) stay stable. In order:
