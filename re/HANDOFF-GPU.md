@@ -1,5 +1,7 @@
 # GPU handoff (A8 / G4P, 2026-11-23)
 
+
+> The hardware model the driver relies on (facts with their evidence, open questions): **re/A8-GPU-MODEL.md**.
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
