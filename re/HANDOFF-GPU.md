@@ -2,10 +2,38 @@
 
 
 > The hardware model the driver relies on (facts with their evidence, open questions): **re/A8-GPU-MODEL.md**.
+
+## Goal (set by the user, 2026-11-26)
+
+**100% supported cases and 100% compliance on the CTS suites**: the driver should not have to report
+"not supported" for any case, and every case should pass. Measured with the CTS samples (GLES3 4477 cases,
+GLES3.1 3781, Vulkan vk-sample200 8468), then the full suites.
+
+Where it stands (last complete runs):
+
+| Suite | Pass | Not supported | Notes |
+|---|---|---|---|
+| GLES3 sample | 3390 / 4477 (76%) | 56 | sample 5; sample 6 with G4P_TAO=1 running 2026-11-26 |
+| GLES3.1 sample | 1808 / 3781 (48%) | 902 | sample 4, before the 2026-11-26 work |
+| Vulkan sample | no complete run | | stopped at 40 °C ~3600 cases in |
+
+The 902 GLES3.1 skips are mostly GLES 3.2 / extension features the driver does not claim (cases overlap):
+tessellation ~330, geometry shaders ~180, GLSL ES 3.20 language ~180, multisampling ~50, texture buffers ~40,
+sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
+
+1. Finish GLES 3.1 compliance first (the supported cases that fail).
+2. Texture buffers (small): a buffer read as a 1D texture, as image accesses are already memory accesses;
+   Zink needs Vulkan texel buffers advertised.
+3. Multisampling (medium): native on PowerVR, a bring-up; research the iOS captures first.
+4. Geometry and tessellation shaders (large): no hardware for either on Apple GPUs; emulate with compute as
+   the Asahi drivers do (Mesa's shared `src/poly`, used unmodified: Mesa's policy asks AI tools not to change
+   that directory; the integration lives in our driver).
+5. GLES 3.2 then follows (the GLSL ES 3.20 cases), and Vulkan features to match.
+
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
-## Open decision first: someone else is further along
+## Background: brkosebay's stack (decided 2026-11-23: we keep developing our own driver, using theirs for details)
 
 brkosebay works on the same GPU from the iPod touch 6 side, inside Orchard's `powervr` kernel driver and Mesa's pvr
 driver (`pvr/g5p` with an `apple_g4p` path), forms taken from Apple's A8 Metal driver output. Open PRs, iPod only,
