@@ -1,4 +1,4 @@
-# GPU handoff (A8 / G4P, 2026-11-23)
+# GPU handoff (A8 / G4P, 2026-11-23; updated 2026-11-26)
 
 
 > The hardware model the driver relies on (facts with their evidence, open questions): **re/A8-GPU-MODEL.md**.
@@ -11,11 +11,14 @@ GLES3.1 3781, Vulkan vk-sample200 8468), then the full suites.
 
 Where it stands (last complete runs):
 
-| Suite | Pass | Not supported | Notes |
-|---|---|---|---|
-| GLES3 sample | 3390 / 4477 (76%) | 56 | sample 5; sample 6 with G4P_TAO=1 running 2026-11-26 |
-| GLES3.1 sample | 1808 / 3781 (48%) | 902 | sample 4, before the 2026-11-26 work |
-| Vulkan sample | no complete run | | stopped at 40 °C ~3600 cases in |
+| Suite | Pass | Fail | Crash | Not supported | Run |
+|---|---|---|---|---|---|
+| GLES3 sample | 3586 / 4477 (80%) | | | 56 | sample 8, 2026-11-26 |
+| GLES3.1 sample | 1995 / 3781 (53%) | 842 | 23 | 894 | gles31-7, 2026-11-26 evening (before the 3D slice fix) |
+| Vulkan sample | 540 / 8468 | 402 | 40 | 7454 + 29 | vkf-1 (filtered, tools/cts/vk-filter.sh), 2026-11-26 evening |
+
+Full unfiltered Vulkan run vk-5 (2026-11-26): 520 pass / 361 fail / 102 crash / 7483 not supported; the filtered
+run that followed (secondary command buffers fixed) is the row above.
 
 **Scope of "100% supported" for Vulkan (user, 2026-11-26):** everything this hardware class can do. The Vulkan
 CTS also tests features no GPU of the A8's generation has; they stay "not supported" by design, as in Imagination's
@@ -40,6 +43,47 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
+
+## Latest (2026-11-26, evening): root causes found today
+
+Each of these looked like a "GPU hang" or a shader bug; none was. Read them before chasing a new hang.
+
+- **Firmware lockup detection** (kernel `lockup_detect`, firmware config +0x254) stopped any vertex / fragment job
+  longer than ~22 ms: the TA / 3D never finished and the render timed out after 2 s. Off by default now (kernel
+  85109aa9091b); the 2 s render wait still catches real hangs. A slower firmware timer does not help.
+- **VDM call links**: the A8's VDM does not follow a stream link with return nor STREAM_RETURN. Secondary command
+  buffers are linked that way: every draw in one hung. The winsys flattens calls into plain links before each render
+  (Mesa afae35fbcb1).
+- **A 3D slice counted twice**: a 2D view of a 3D image carries the slice as base_array_layer and as
+  z_slice_offset; the render target address added both. Renders into the upper half of a 3D image wrote past it and
+  corrupted the next buffer (a VDM stream: the "hang" was a later render reading the garbage). Fixed, and 3D
+  render targets are allowed for all formats again (the restriction was guarding against this bug).
+- **Integer texture swizzle lanes**: 8 / 16-bit integer textures are sampled as UNORM; the view swizzle's constant
+  alpha 1.0 became 255 (-1 signed). Only data lanes are converted now (415b89c7427).
+- **Transform feedback stores were unbounded** in indexed draws (index values as record numbers): stores went past
+  the scratch records into other memory (afa72a26a67).
+
+How they were found, the tools to reach for first:
+
+- `tools/cts/smoke.sh DRIVER.so`: 516 GLES3 cases + g4pvk lines, 3 min; after every change.
+- `tools/shim/census.sh` (laptop drm-shim): encoder refusals in minutes; CPU-side features (queries) give real
+  results there. `tools/cts/vk-filter.sh`: Vulkan cases the driver reports not supported, classified on the laptop
+  (exact against the device), so device runs take 22 min instead of 100.
+- `tools/g4pisa/a8emu.py`: runs our programs (compares, selects, loops, shifts, conversions modelled); a hang whose
+  program terminates in the emulator is not a shader bug.
+- Winsys debug: `G4P_VDMDUMP=1` (the VDM stream block by block), `G4P_TDDUMP=1` (TA / 3D command words, diff two
+  renders), `G4P_WATCHVA=<va>` (which job changes 16 bytes at an address), `G4P_PBEDBG=1` (render target
+  subresource and address), `G4P_SHDBG=1` (shared-register DMA plan), `G4P_REGDBG=1`.
+- g4pvk probes: `G4PVK_TRI=S G4PVK_VL=1..13` (vertex loops / loads / stores / long skips / shifts / multiplies),
+  `G4PVK_SEC=1/2` (secondary command buffers); g4pvkcomp `MUL2`, `UNORM`.
+
+Also new today: strip / fan transform feedback (8755a884811), primitives-generated and stream queries, multi-draw,
+vertex-stage stores, 1D image memory path, wide loads / stores, integer abs / sign, vertex input relocation,
+compute r0..r4 as select scratch and subgroups of size 1 (the last two not yet on the device).
+
+Open, by size: compute register pressure (the remaining "scratch registers" refusals), rgb10_a2ui render targets
+(the store), rgba8 image copies in compute, 3D integer textures, narrow integer render targets (data wrong), then the
+failing cases by area (triage of vk-5 / gles31-7).
 
 ## Way of working: modern, stable driver development (user's choice, 2026-11-26)
 
@@ -127,6 +171,11 @@ on screen 60 FPS vsync, apple-g4p exports its buffers).
   likely has the A8 store / address forms.
 
 ## Running it
+
+Module: build it from hoolock-linux (`make ARCH=arm64 LLVM=1 M=drivers/gpu/drm/apple-g4p modules`; the batch's
+2026-11-24 `apple-g4p.ko` predates the render wait timeout and the lockup default). It can be reloaded in a running
+boot (`rmmod apple_g4p; insmod apple-g4p.ko experimental=1; echo 1 > .../raw_jobs`) with no GPU process running;
+adp-t7000 never.
 
 Boot: DFU, `var/m1n1-gpu.bin` (cma=256M), then on the phone: `insmod apple-g4p.ko experimental=1`,
 `echo 1 > /sys/module/apple_g4p/parameters/raw_jobs`, fetch `/tmp/vk` libraries, the GL libraries, g4pgl / g4pglkms /
