@@ -172,3 +172,12 @@ The graphics part of the iOS corpus is 37 programs: a larger capture of graphics
 | Vertex samples: the address override takes the address right after u, v (the level is not in the vertex form's vector). | [dev] texture_functions.*2darray*_vertex pass |
 | Vertex samples read their level from a common-store dword (the tail word's low byte = 2 x dword); the fragment explicit-level form (W3 0x09a8) in a vertex shader gives wrong results. A per-vertex level (textureLod in vertex shaders) needs another form: [open]. | [bk] sample_g4p(), [dev] |
 | Our 5-word compare `3199 … 41xx / 61xx 0008` is the family of Apple's integer min / max `3199 … 21b2..21bb 0008`; the mode bits 13-14 differ. Works in CTS. | [iOS] corpus, [dev] |
+
+### Memory stores and push constants (2026-11-26, evening)
+
+| Fact | Evidence |
+|---|---|
+| **The general store**: `2510 (0x0500 \| 2 data) (0x8100 \| 2 pair) 4020`: any data register, any address pair. In the iOS corpus every store (~460) has address-word bit 15 with the last word `4020`; loads (`2510 (0x0500 \| 2 d) (0x0100 \| 2 pair) 0020`) have neither. W0 `2510` / `1510` / `0d10` vary (size / count, not decoded). | [iOS] corpus; [dev] g4pvk `TRI=S`: vertex-shader stores exact |
+| Vertex shaders read push constants at any offset the pipeline's range covers, application- or driver-written (bytes 144 / 148 arrive). | [dev] g4pvk `TRI=S PC144`, `G4P_XFBFAKE` probe |
+| A capturing (transform feedback) vertex shader stores on every draw, so draws with capture inactive need a valid (scratch) target: with a zero block they faulted at address 0 (BIF `0x00000e0000000000` = address 0). | [dev] GLES3 transform_feedback |
+| Vertex-stage scratch registers live above the shader's own and homes; with homes past r31 a constant operand of a three-source op finds no register (`alu source not encodable`, large lowp outputs). [open: borrow the reload temporaries, or a lower vertex budget] | [dev] |
