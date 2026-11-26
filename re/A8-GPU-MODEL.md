@@ -163,3 +163,12 @@ list: 9.6% of 139053 instructions, 393 shapes). Leading items, each to be checke
 | three-source select / FMA modifiers `/0x30`, `/0x10` | not in the corpus | [open] corpus small |
 
 The graphics part of the iOS corpus is 37 programs: a larger capture of graphics shaders narrows this list.
+
+### Facts found 2026-11-26 (late)
+
+| Fact | Evidence |
+|---|---|
+| A render with neither a clear nor a load starts from garbage: a zero background (a clear to 0 from a static block) fixes it, except on targets under one tile row high and wider than one tile (516 x 1, 8192 x 2 R32UI), where some results read NaN with it. Why is open. | [dev] GLES3 fragment_out / fbo / builtin_variable vs precision.* |
+| Vertex samples: the address override takes the address right after u, v (the level is not in the vertex form's vector). | [dev] texture_functions.*2darray*_vertex pass |
+| Vertex samples read their level from a common-store dword (the tail word's low byte = 2 x dword); the fragment explicit-level form (W3 0x09a8) in a vertex shader gives wrong results. A per-vertex level (textureLod in vertex shaders) needs another form: [open]. | [bk] sample_g4p(), [dev] |
+| Our 5-word compare `3199 … 41xx / 61xx 0008` is the family of Apple's integer min / max `3199 … 21b2..21bb 0008`; the mode bits 13-14 differ. Works in CTS. | [iOS] corpus, [dev] |

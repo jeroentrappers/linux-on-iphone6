@@ -259,8 +259,8 @@ dEQP-GLES3.functional.shaders.builtin_functions.precision.atanh.lowp_fragment.sc
 dEQP-GLES3.functional.shaders.builtin_functions.precision.div.lowp_vertex.scalar,Pass
 dEQP-GLES3.functional.shaders.builtin_functions.precision.inverse.lowp_fragment.mat2,Pass
 dEQP-GLES3.functional.shaders.builtin_functions.precision.tan.lowp_vertex.scalar,Pass
-dEQP-GLES3.functional.shaders.builtin_variable.max_fragment_uniform_vectors_fragment,Fail
-dEQP-GLES3.functional.shaders.builtin_variable.max_vertex_output_vectors_fragment,Fail
+dEQP-GLES3.functional.shaders.builtin_variable.max_fragment_uniform_vectors_fragment,Pass
+dEQP-GLES3.functional.shaders.builtin_variable.max_vertex_output_vectors_fragment,Pass
 dEQP-GLES3.functional.shaders.conditionals.if.uniform_conditional_assignment_to_matrix,Pass
 dEQP-GLES3.functional.shaders.conditionals.invalid_if.int_one_condition_fragment,Pass
 dEQP-GLES3.functional.shaders.conditionals.invalid_if.sampler_condition_fragment,Pass
