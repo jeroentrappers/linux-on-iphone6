@@ -17,6 +17,14 @@ Where it stands (last complete runs):
 | GLES3.1 sample | 1808 / 3781 (48%) | 902 | sample 4, before the 2026-11-26 work |
 | Vulkan sample | no complete run | | stopped at 40 °C ~3600 cases in |
 
+**Scope of "100% supported" for Vulkan (user, 2026-11-26):** everything this hardware class can do. The Vulkan
+CTS also tests features no GPU of the A8's generation has; they stay "not supported" by design, as in Imagination's
+and Apple's own drivers for these chips: ray tracing / ray query / acceleration structures, cooperative matrix /
+vector and long vectors, fragment shading rate, mesh shaders, Windows-only handles, multi-queue concurrency (~2000
+of the vk-sample200's ~6100 skips). Everything else not supported is work: cheap first (primitives-generated query,
+vertex-stage stores / atomics, multi-draw), then formats and API extensions (maintenance6/8, mutable descriptors,
+robustness2), then tessellation (compute emulation, as for GLES).
+
 The 902 GLES3.1 skips are mostly GLES 3.2 / extension features the driver does not claim (cases overlap):
 tessellation ~330, geometry shaders ~180, GLSL ES 3.20 language ~180, multisampling ~50, texture buffers ~40,
 sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
