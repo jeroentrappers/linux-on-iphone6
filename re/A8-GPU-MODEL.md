@@ -42,7 +42,8 @@ Rogue's TEXSTATE words are used as Mesa packs them ("stride" form for linear ima
 | **8 / 16-bit integer formats read wrong**; 32-bit integer formats read right. Sampled as the UNORM format of the same layout and rebuilt in the shader, they are exact. | [dev] CTS texture.format.sized.2d.rgba8ui / r32ui (Mesa c799f372d09) |
 | The sample instruction has **no array form**: the encoder emits a 2D sample from (u, v) and the per-layer address override is not encoded. | [dev] every layer read layer 0 (CTS copy_image "Layer 1 failed") |
 
-Driver policy: array layers, cube faces and 3D slices are sampled as **one tall 2D image** (height spans all layers, R
+Driver policy (an emulation of what the hardware does natively for twiddled textures, section 3; replace it when
+the native forms are brought up): array layers, cube faces and 3D slices are sampled as **one tall 2D image** (height spans all layers, R
 rows apart; the shader maps v into layer L's rows: v' = (v h + L R) / H), one level per tall state (its own chain
 would run past the image). Cube directions pick the face in the shader; 3D samples the nearest slice (Mesa 096b2c98f67,
 d2e93de83ec, 6390fcb3a28). Cost: no filtering across faces / slices, no mip chain for array views.
@@ -54,6 +55,8 @@ d2e93de83ec, 6390fcb3a28). Cost: no filtering across faces / slices, no mip chai
 | Fragment sample `391a` / vertex `3d1a`: byte 1 bit 5 = 32-bit result, bits 4..3 = components - 1, bits 7..6 + word 2 bits 10..9 = sampler slot. | [bk] sample_g4p(); [dev] used everywhere |
 | Explicit-level fragment sample (word 3 `09a8`, level after the coordinate). | [bk]; [dev] |
 | Cube sample form (mode 4, byte 6 0xc8). | [bk] captured, **unused** by us |
+| **Native array / 3D / cube samples exist** (iOS phase-B captures `B-tex-2darray` / `-3d` / `-cube`, var/gpu-cap/gfx-20261122, decoded with tools/g4pisa/texcap.py): narrow sample words 2D `591a 4100 0100 0188 0100 8000`; **2D array `591a c100 0100 0998 0100 8000`** (W1 bit 15, W3 bits 4 and 11; the layer in the coordinate's third register, rounded and clamped by the program first); **3D and cube `591a 4100 0100 01c8 0100 8000`** (W3 bit 6; 3D: r2 = z, cube: the direction from FMAs, no cube-coordinate instruction). | [iOS] |
+| iOS's textures for these are **twiddled Rogue IMAGE states**: word 0 low nibble = textype 1 (2D, also the array), 2 (3D), 3 (cube) — `60000a61` / `60000a62` / `60000a63`; word 1 the IMAGE_WORD1 layout (3D: depth field 7 = 8 slices, `12800071`). Array size field: not decoded (the 2D-array word 1 `a0000001` has depth 0). | [iOS] texcap.py |
 | **No gather form** known (theirs neither). Emulated: four explicit-level samples at the footprint's texel centres. | [dev] CTS texture.gather basic 2d (Mesa 6390fcb3a28) |
 | Image write: corpus `texwrite` 791a 4100 0100 55ac 0100 801c; where the data comes from is **[open]**. | [iOS] corpus |
 
@@ -132,7 +135,7 @@ Each probe states the hypothesis, the test, and what changes in the driver if it
 
 | # | Hypothesis (source) | Test | If true |
 |---|---|---|---|
-| P1 | The A8 sample has an **array form** (ISR `SMP .ARRAY`): a bit in the sample words takes the layer from the coordinate vector. | g4pvk: a 2-layer linear 2D-array texture with different layers; sweep the undecoded bits of words 0 / 2 / 3 of the sample (`391a 4100 01xx 0188 01xx 8000`) with the layer in the coordinate's third register; compare against the tall-image emulation. Corpus: look for Metal array samples (`texture2d_array`) in the iOS USC corpus first. | Replace the tall-image emulation (section 2): mip chains for arrays, filtering across nothing lost, no level-major layout needed. |
+| P1 | **Partly confirmed [iOS]**: the A8 sample has an array form (W1 bit 15 + W3 0x0810) and a 3D / cube form (W3 0x40), used by iOS with *twiddled* states (section 3). Still to probe: the forms with our states (twiddled 2D-array / 3D / cube states built by Mesa), the array size field. | g4pvk: a 2-layer linear 2D-array texture with different layers; sweep the undecoded bits of words 0 / 2 / 3 of the sample (`391a 4100 01xx 0188 01xx 8000`) with the layer in the coordinate's third register; compare against the tall-image emulation. Corpus: look for Metal array samples (`texture2d_array`) in the iOS USC corpus first. | Replace the tall-image emulation (section 2): mip chains for arrays, filtering across nothing lost, no level-major layout needed. |
 | P2 | Image writes are the sample instruction with **`.WRT`** (data in a register) or **`ST.TEXELMODE`** (ISR); the corpus `texwrite` W3 `55ac` vs a read's `05ac` differs in the write bits. | Decode corpus `texwrite` against the ISR SMP operand order (DRC, texture state, **data**, sampler, LOD, destination); g4pvk compute: store a known texel through the hypothesised form, read the image back. | Native image stores (today: memory-store emulation, Mesa pending), also for twiddled images and fragment shaders. |
 | P3 | **Compare-and-swap** is `ATOM` with Rogue's cmpxchg op code (pco `PCO_ATOM_OP_CMPXCHG`) and two data registers (compare, new). | g4pvk compute: atomicCompSwap on a buffer word with known values; sweep the data register layout (value, compare in a..a+3). | ssbo.atomic.compswap, image atomics. |
 | P4 | Pixel output registers come from the **partition store** (ISR), so the per-pixel output size word +0x3cc (`0x1fc` 1 chunk, `0x1fd` 2) has `0x1fe` / `0x1ff` = 3 / 4 chunks (6 / 8 registers). | g4pvk MRT with 6 / 8 R32F targets (or RGBA32F + others), +0x3cc swept. | MRT beyond four registers (GLES3 fragment_out 3+ targets). |
