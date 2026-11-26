@@ -33,6 +33,24 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Way of working: modern, stable driver development (user's choice, 2026-11-26)
+
+Modelled on how the mature drivers (AMD, NVIDIA, Intel, Mesa's NVK / RADV / ANV) stay stable. In order:
+
+1. **Regression CI** (in place 2026-11-26): `tools/cts/smoke.sh DRIVER.so` installs a build, runs the g4pvk sweep
+   and the GLES3 smoke list (`tools/cts/smoke-gles3.txt`, ~500 cases, 5 per test group) and compares against the
+   baselines next to it; exit 1 on any regression. Run it before every driver commit; `--rebase` only after
+   reviewing a run whose changes are all intended. Every CTS sample run is compared with the previous one with
+   `tools/cts/ctsdiff.sh OLD.csv NEW.csv`; no regression goes in unexplained.
+2. **Switch cleanup**: proven `G4P_*` paths become the default, dead ones are removed, remaining hardware quirks go
+   into one feature table instead of ad-hoc environment variables.
+3. **Hardware as data**: an A8 instruction-encoding table (like pco_isa.py) with an assembler / disassembler and
+   round-trip tests against the iOS captures, replacing hand-placed words in pco_apple.c; state formats as tables
+   (the render-target format table is the first).
+4. **Kernel hardening**: no raw-job path in normal use, per-context fault and hang recovery, a dump on every hang.
+5. **Performance** after correctness: twiddled textures by default, pipeline-time state baking, shader cache,
+   fewer tile loads / stores.
+
 ## Background: brkosebay's stack (decided 2026-11-23: we keep developing our own driver, using theirs for details)
 
 brkosebay works on the same GPU from the iPod touch 6 side, inside Orchard's `powervr` kernel driver and Mesa's pvr

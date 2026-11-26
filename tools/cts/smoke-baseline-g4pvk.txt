@@ -1,0 +1,26 @@
+clear: clear: row pitch 256, 4096 of 4096 pixels = ff4080ff, 0 untouched, first ff4080ff
+TRI=2 ok
+TRI=4 ok
+TRI=5 ok
+TRI=7 ok
+TRI=T ok
+TRI=A ok
+TRI=A layer0 textured: 4096/4096 exact
+rtfmt rgba8 (clear 1.0 0.5 0.25 1.0): pitch 256, row 0: ff 80 40 ff ff 80 40 ff ff 80 40 ff ff 80 40 ff ff 80 40 ff ff 80 40 ff | row 1: ff 80 40 ff ff 80 40 ff | row 63 px 60: ff 80 40 ff ff 80 40 ff
+rtfmt bgra8 (clear 1.0 0.5 0.25 1.0): pitch 256, row 0: 40 80 ff ff 40 80 ff ff 40 80 ff ff 40 80 ff ff 40 80 ff ff 40 80 ff ff | row 1: 40 80 ff ff 40 80 ff ff | row 63 px 60: 40 80 ff ff 40 80 ff ff
+rtfmt rgb10a2 (clear 1.0 0.5 0.25 1.0): pitch 256, row 0: ff 03 08 d0 ff 03 08 d0 ff 03 08 d0 ff 03 08 d0 ff 03 08 d0 ff 03 08 d0 | row 1: ff 03 08 d0 ff 03 08 d0 | row 63 px 60: ff 03 08 d0 ff 03 08 d0
+rtfmt rg8 (clear 1.0 0.5 0.25 1.0): pitch 128, row 0: ff 80 ff 80 ff 80 ff 80 ff 80 ff 80 ff 80 ff 80 ff 80 ff 80 ff 80 ff 80 | row 1: ff 80 ff 80 ff 80 ff 80 | row 63 px 60: ff 80 ff 80 ff 80 ff 80
+rtfmt r8 (clear 1.0 0.5 0.25 1.0): pitch 64, row 0: ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff | row 1: ff ff ff ff ff ff ff ff | row 63 px 60: ff ff ff ff 5a 5a 5a 5a
+rtfmt r16f (clear 1.0 0.5 0.25 1.0): pitch 128, row 0: 00 3c 00 3c 00 3c 00 3c 00 3c 00 3c 00 3c 00 3c 00 3c 00 3c 00 3c 00 3c | row 1: 00 3c 00 3c 00 3c 00 3c | row 63 px 60: 00 3c 00 3c 00 3c 00 3c
+rtfmt rgba16f (clear 1.0 0.5 0.25 1.0): pitch 512, row 0: 00 3c 00 38 00 34 00 3c 00 3c 00 38 00 34 00 3c 00 3c 00 38 00 34 00 3c | row 1: 00 3c 00 38 00 34 00 3c | row 63 px 60: 00 3c 00 38 00 34 00 3c
+rtfmt r32f (clear 1.0 0.5 0.25 1.0): pitch 256, row 0: 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f | row 1: 00 00 80 3f 00 00 80 3f | row 63 px 60: 00 00 80 3f 00 00 80 3f
+rtfmt rgba32f (clear 1.0 0.5 0.25 1.0): pitch 1024, row 0: 00 00 80 3f 00 00 00 3f 00 00 80 3e 00 00 80 3f 00 00 80 3f 00 00 00 3f | row 1: 00 00 80 3f 00 00 00 3f | row 63 px 60: 00 00 80 3f 00 00 00 3f
+rtfmt r11g11b10f (clear 1.0 0.5 0.25 1.0): pitch 256, row 0: c0 03 1c 68 c0 03 1c 68 c0 03 1c 68 c0 03 1c 68 c0 03 1c 68 c0 03 1c 68 | row 1: c0 03 1c 68 c0 03 1c 68 | row 63 px 60: c0 03 1c 68 c0 03 1c 68
+rtfmt rg32f (clear 1.0 0.5 0.25 1.0): pitch 512, row 0: 00 00 80 3f 00 00 00 3f 00 00 80 3f 00 00 00 3f 00 00 80 3f 00 00 00 3f | row 1: 00 00 80 3f 00 00 00 3f | row 63 px 60: 00 00 80 3f 00 00 00 3f
+r32ui uint: centre bytes 78 56 34 12, corner 3f800000
+rgba32ui uint: centre bytes 78 56 34 12 f0 de bc 9a 3c 2d 1e 0f 78 69 5a 4b, corner 3f800000
+rgba8ui uint: centre bytes 78 f0 3c 78, corner 00000000
+rg16ui uint: centre bytes 78 56 f0 de, corner 00000000
+rgba16ui uint: centre bytes 78 56 f0 de 3c 2d 78 69, corner 00000000
+mrt triangle target 1: 512 magenta, 3584 blue, 0 other; 4096 of 4096 agree with target 0
+mrt4 4
