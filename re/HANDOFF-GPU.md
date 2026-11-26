@@ -439,3 +439,12 @@ Open: under GLES3 transform_feedback.* the store (or the vertex push-constant DM
 constant address, BIF 0x00000e0000000000, also with the record index forced to 0. Next: compare the vertex PDS
 program / DMA of a Zink XFB pipeline with the tester's push-constant pipeline (G4P_WSIDBG), and write the block
 through the application path (vkCmdPushConstants-like) to tell the driver-internal update apart.
+
+### Transform feedback: working (2026-11-26, late; mesa after ff51459ce8a)
+
+The constant-address fault was a second draw of the capturing pipeline while transform feedback was inactive
+(deqp's comparison render): its stores ran with a zero block. Inactive draws now point at scratch memory. With whole-
+primitive records, in-order query results and fewer scratch registers per store: GLES3 transform_feedback list 0 ->
+79 / 220, default on (`G4P_NOSWXFB=1` off). Remaining failures: shaders the encoder refuses for other reasons
+("alu source not encodable" with many outputs: register pressure), multi-instance draws with an incomplete last
+primitive (needs brkosebay's staging copy), and the cases still to be grouped.
