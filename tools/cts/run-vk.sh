@@ -10,4 +10,4 @@ export G4P_REFUSEPIPE=1 MESA_SHADER_CACHE_DISABLE=true HOME=/tmp VK_DRIVER_FILES
 	--tests-per-group 200 -- --deqp-archive-dir=/data/cts --deqp-log-images=disable \
 	--deqp-log-shader-sources=disable > /data/cts/run-vk.log 2>&1
 echo "exit $?" >> /data/cts/run-vk.log
-ORCHARD_DATA=/data/orchard TZ=Europe/Brussels HOME=/root setsid /usr/bin/orchard >/tmp/orchard.log 2>&1 < /dev/null &
+#ORCHARD_DATA=/data/orchard TZ=Europe/Brussels HOME=/root setsid /usr/bin/orchard >/tmp/orchard.log 2>&1 < /dev/null &
