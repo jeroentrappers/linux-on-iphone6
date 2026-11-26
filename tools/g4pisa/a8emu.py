@@ -27,7 +27,10 @@ import seg, a8isa
 M32 = 0xffffffff
 
 def f2u(x):
-    return struct.unpack('<I', struct.pack('<f', x))[0]
+    try:
+        return struct.unpack('<I', struct.pack('<f', x))[0]
+    except OverflowError:   # beyond float range: infinity, as the hardware rounds
+        return 0x7f800000 if x > 0 else 0xff800000
 
 def u2f(x):
     return struct.unpack('<f', struct.pack('<I', x & M32))[0]
@@ -206,6 +209,10 @@ class Emu:
                         self.rd(l, 2 * (v['c'] + k))
                     for k in range(4):
                         self.wr(l, 2 * (v['d'] + k), l)
+                elif v.get('kind') == 0x14:
+                    # a tile read (pco_apple.c: the blend's destination colours): writes r0.. (the out form's regs)
+                    for k in range(max(v.get('regs', 1), 1)):
+                        self.wr(l, 2 * k, l)
                 else:
                     pass                           # the output's register operands are not decoded yet
             return i + 1
@@ -245,7 +252,12 @@ class Emu:
         if name == 'alu1':
             import math
             def f1(fn):
-                return lambda x: ftz(f2u(fn(u2f(ftz(x)))))
+                def g(x):
+                    v = u2f(ftz(x))
+                    if v != v or v in (float('inf'), float('-inf')):
+                        return ftz(f2u(v if fn is math.floor else fn(v) if v == v else v))
+                    return ftz(f2u(fn(v)))
+                return g
             def lg(x):
                 return float('-inf') if x == 0 else float('nan') if x < 0 else math.log2(x)
             def ex(x):
@@ -268,8 +280,24 @@ class Emu:
         if name == 'vout.end':
             self.vouts = getattr(self, 'vouts', 0) + 1
             return None
+        if name == 'alu2.lit':
+            w0, w2, w3, w4, w5 = ws[0], ws[2], ws[3], ws[4], ws[5]
+            imm = ((w2 >> 1) & 0x3f) | ((w3 >> 1) & 7) << 6 | ((w0 >> 13) & 1) << 9 | ((w3 >> 4) & 1) << 10 | \
+                  ((w3 >> 12) & 7) << 11 | ((w3 >> 6) & 3) << 14 | (w4 & 0xff) << 16 | ((w3 >> 15) & 1) << 24 | \
+                  ((w4 >> 9) & 0x7f) << 25
+            code = w5 & 0x00ff
+            if code not in (0x44, 0x46, 0x48, 0x4a, 0xce, 0xa1, 0xa2, 0xc8, 0xc6):
+                self.unsupported(ws, 'literal op %02x' % code)
+            fn = OPS2[code][0]
+            for l in range(self.lanes):
+                if self.active[l]:
+                    bv = self.rd(l, v['bh'])
+                    if w5 & 0x8000:
+                        bv ^= 0x80000000
+                    self.wr(l, v['dh'], fn(imm, bv))
+            return nxt
         if name == 'mov.p':
-            if ws[0] != 0x21f8:
+            if ws[0] not in (0x21f8, 0x01f8):
                 self.unsupported(ws, 'predicated move %04x' % ws[0])
             for l in range(self.lanes):
                 if self.active[l] and not self.pred[l]:
@@ -407,6 +435,18 @@ class Emu:
                 else:
                     self.unsupported(ws, 'immediate-layout op %04x' % ws[4])
             return nxt
+        if name == 'alu2.ext' and len(ws) == 5 and not (ws[3] & 0x4001) and (ws[2] & 0x0101) == 0x0101:
+            # ours (pco_apple.c enc_home_read): a / b register numbers above r31, the extension word holding bit 5 of
+            # each (a: bit 1, b: bit 9); a byte 0x01 | (r & 31) << 2
+            ow = ws[4] & ~0x0100
+            if ow not in OPS2:
+                self.unsupported(ws, 'alu2.ext op word %04x' % ow)
+            ra = ((ws[2] >> 2) & 31) | ((ws[3] >> 1) & 1) << 5
+            rb = ((ws[2] >> 10) & 31) | ((ws[3] >> 9) & 1) << 5
+            for l in range(self.lanes):
+                if self.active[l]:
+                    self.wr(l, v['dh'], OPS2[ow][0](self.rd(l, 2 * ra), self.rd(l, 2 * rb)))
+            return nxt
         if name.startswith('alu2'):
             ow = ws[OPWORD.get(name, 3)] & ~0x0100
             table = {**OPS2, **HYP2} if self.hyp else OPS2
@@ -430,6 +470,37 @@ class Emu:
         if name.startswith('alu3'):
             oi = len(ws) - (2 if name.endswith('.sel') else 1)
             ow = ws[oi] & ~0x0100
+            if ow & 0xff in (0x4c, 0x4e) and ow & 0x1f00 == 0 and ow >> 13:
+                # ours (pco_apple.c FMAD): the negate flags in the op word, 0x80 a / 0x40 b / 0x20 c (<< 8)
+                neg = ow >> 8
+                sat = ow & 0xff == 0x4e
+                for l in range(self.lanes):
+                    if not self.active[l]:
+                        continue
+                    a, b_, c = (self.src(l, v, k, ws) for k in 'abc')
+                    a ^= 0x80000000 if neg & 0x80 else 0
+                    b_ ^= 0x80000000 if neg & 0x40 else 0
+                    c ^= 0x80000000 if neg & 0x20 else 0
+                    r = u2f(ftz(a)) * u2f(ftz(b_)) + u2f(ftz(c))
+                    if sat:
+                        r = min(max(r, 0.0), 1.0)
+                    self.wr(l, v['dh'], ftz(f2u(r)))
+                return nxt
+            if (ow & 0xe000) == 0x6000 and ow & 0xff in (0xb6, 0xbe, 0x59, 0x5d, 0x55) and ws[0] & 0xc7ff == 0x019a:
+                # ours (pco_apple.c fragment select pair): 019a d (a, b) (0x0100 | t) (0x6000 | code): p = a code b
+                # (5d strict a > b in this form), d = t where p; the 01f8 after it moves the other value where not p
+                cc = ow & 0xff
+                cx = {0xb6: lambda a, b: a < b, 0xbe: lambda a, b: s32(a) < s32(b),
+                      0x59: lambda a, b: u2f(a) < u2f(b), 0x5d: lambda a, b: u2f(a) > u2f(b),
+                      0x55: lambda a, b: u2f(a) == u2f(b)}[cc]
+                for l in range(self.lanes):
+                    if self.active[l]:
+                        self.pred[l] = bool(cx(self.src(l, v, 'a', ws), self.src(l, v, 'b', ws)))
+                        if self.pred[l]:
+                            self.wr(l, v['dh'], self.src(l, v, 'c', ws))
+                    else:
+                        self.pred[l] = False
+                return nxt
             table3 = {**OPS3, **HYP3} if self.hyp else OPS3
             if ow not in table3:
                 self.unsupported(ws, 'alu3 op word %04x' % ow)
@@ -533,7 +604,8 @@ def dataflow(path):
         n += 1
         e = Emu(bytes.fromhex(j['usc']), lanes=1, uniforms=[0] * 64)
         e.track, e.stubs = True, True
-        e.inputs = set(range(4)) if j.get('stage') == 0 else set()
+        # vertex: r0..r31 (the vertex inputs, those past r11 copied up by the prologue); fragment: r0 / r1 hold the pixel's inputs at entry, as the load programs'
+        e.inputs = set(range(32)) if j.get('stage') == 0 else {0, 1} if j.get('stage') == 4 else set()
         if (j.get('name') or '').startswith(('spm_load', 'loadop')):
             e.inputs = {0, 1}                    # Mesa's tile-load / load-op programs: r0 / r1 hold the pixel position
         try:

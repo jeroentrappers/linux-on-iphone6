@@ -107,6 +107,14 @@ FORMS = [
     Form('vout.0', 0xffff, 0x141e, [1], fields=[], fmt='vout r0 -> 0', src='pco_apple.c, iOS (8.99)'),
     Form('vout', 0xffff, 0x151e, [3], fields=[('r', [(1, 1, 6)]), ('o', [(2, 0, 16)])], fmt='vout r{r} -> {o}', src='pco_apple.c'),
     Form('vout.end', 0xffff, 0x155e, [3], fields=[('r', [(1, 1, 6)]), ('o', [(2, 0, 16)])], fmt='vout.end r{r} -> {o}', src='pco_apple.c'),
+    # two-source op with a 32-bit literal as source A (pco_apple.c enc_alu_lit, brkosebay binary_literal): the move-immediate
+    # split layout, imm >= 0x10000 adding a word: W2 0x0001 | imm[5:0] << 1 | (0x01 | b << 2) << 8; W3 0x0121 |
+    # imm[8:6] << 1 | imm[10] << 4 | imm[15:14] << 6 | imm[13:11] << 12 | imm[24] << 15; W4 0x0100 | imm[23:16] |
+    # imm[31:25] << 9; W0 bit 13 imm[9]; then (code | 0x0100 | negate b 0x8000) 0070
+    Form('alu2.lit', 0x07eb, 0x0189, [7], fields=[('bank', [(0, 11, 2)]), ('dh', [(1, 0, 7)]), ('dbank', [(1, 9, 1)]),
+         ('_w1', [(1, 7, 1), (1, 10, 6)]), ('bh', [(2, 9, 6)])],
+         fixed={2: (0x0001, 0x0001), 3: (0x0001, 0x0001), 6: (0xffff, 0x0070)},
+         fmt='alu2.lit {d} = #lit, {b}', src='pco_apple.c enc_alu_lit'),
     # predicated move: x1f8, the move's layout (pco_apple.c enc_movc: 21f8 moves where the last compare was false)
     Form('mov.p', 0xc7ff, 0x01f8, [5], fields=[('bank', [(0, 11, 3)]), ('dh', [(1, 0, 7)]), ('dbank', [(1, 9, 1)]),
          ('_w1', [(1, 7, 1), (1, 10, 6)]), ('sh', [(2, 1, 6)]), ('s_last', [(2, 7, 1)]), ('_w2', [(2, 9, 7)])],
