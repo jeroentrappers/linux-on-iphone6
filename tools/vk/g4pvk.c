@@ -127,6 +127,25 @@ static void tfmt_texel(const struct tfmt *f, uint8_t *d, unsigned x, unsigned y,
 	memcpy(exp, e, sizeof(e));
 }
 
+/* G4PVK_VSPV / G4PVK_FSPV=FILE: replace the selected stage's SPIR-V with FILE (one-off shader checks, no rebuild) */
+static void load_spv(VkShaderModuleCreateInfo *smi, const char *var)
+{
+	static uint32_t buf[2][16384];
+	static unsigned n;
+	const char *f = getenv(var);
+	if (!f)
+		return;
+	FILE *fp = fopen(f, "rb");
+	if (!fp) {
+		perror(f);
+		exit(1);
+	}
+	uint32_t *b = buf[n++ & 1];
+	smi->codeSize = fread(b, 1, sizeof(buf[0]), fp);
+	smi->pCode = b;
+	fclose(fp);
+}
+
 int main(void)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -496,9 +515,11 @@ int main(void)
 		VkShaderModule vsm, fsm;
 		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_vert_spv) : textured && getenv("G4PVK_UVEC") ? sizeof(texu_vert_spv) : vidx ? sizeof(vid_vert_spv) : col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xss ? (getenv("G4PVK_PC144") ? sizeof(xsp_vert_spv) : vl == 1 ? sizeof(xsl1_vert_spv) : vl == 2 ? sizeof(xsl2_vert_spv) : vl == 3 ? sizeof(xsl3_vert_spv) : vl == 4 ? sizeof(xsl4_vert_spv) : vl == 5 ? sizeof(xsl5_vert_spv) : vl == 6 ? sizeof(xsl6_vert_spv) : vl == 7 ? sizeof(xsl7_vert_spv) : vl == 8 ? sizeof(xsl8_vert_spv) : vl == 9 ? sizeof(xsl9_vert_spv) : vl == 10 ? sizeof(xsl10_vert_spv) : vl == 11 ? sizeof(xsl11_vert_spv) : vl == 12 ? sizeof(xsl12_vert_spv) : vl == 13 ? sizeof(xsl13_vert_spv) : sizeof(xss_vert_spv)) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
 		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_vert_spv : textured && getenv("G4PVK_UVEC") ? texu_vert_spv : vidx ? vid_vert_spv : col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xss ? (getenv("G4PVK_PC144") ? xsp_vert_spv : vl == 1 ? xsl1_vert_spv : vl == 2 ? xsl2_vert_spv : vl == 3 ? xsl3_vert_spv : vl == 4 ? xsl4_vert_spv : vl == 5 ? xsl5_vert_spv : vl == 6 ? xsl6_vert_spv : vl == 7 ? xsl7_vert_spv : vl == 8 ? xsl8_vert_spv : vl == 9 ? xsl9_vert_spv : vl == 10 ? xsl10_vert_spv : vl == 11 ? xsl11_vert_spv : vl == 12 ? xsl12_vert_spv : vl == 13 ? xsl13_vert_spv : xss_vert_spv) : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
+		load_spv(&smi, "G4PVK_VSPV");
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
 		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_frag_spv) : tarr ? (tarr0 ? sizeof(texa0_frag_spv) : sizeof(texa_frag_spv)) : texi ? sizeof(texu_frag_spv) : texf ? sizeof(texf_frag_spv) : quint ? (getenv("G4PVK_NEGZERO") ? sizeof(uintz_frag_spv) : sizeof(uint_frag_spv)) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : nmrt == 4 ? sizeof(mrt4_frag_spv) : mrt ? sizeof(mrt_frag_spv) : sizeof(tri_frag_spv);
 		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_frag_spv : tarr ? (tarr0 ? texa0_frag_spv : texa_frag_spv) : texi ? texu_frag_spv : texf ? texf_frag_spv : quint ? (getenv("G4PVK_NEGZERO") ? uintz_frag_spv : uint_frag_spv) : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : nmrt == 4 ? mrt4_frag_spv : mrt ? mrt_frag_spv : tri_frag_spv;
+		load_spv(&smi, "G4PVK_FSPV");
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
