@@ -648,7 +648,8 @@ int main(void)
 		const int pc144 = xss && getenv("G4PVK_PC144");
 		const VkPushConstantRange pcr144 = { VK_SHADER_STAGE_VERTEX_BIT, 0, 152 };
 		VkPipelineLayoutCreateInfo pli = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-						   .pushConstantRangeCount = (xform && !xubo) || pc144, .pPushConstantRanges = pc144 ? &pcr144 : &pcr,
+						   .pushConstantRangeCount = (xform && !xubo) || (pc144 && !getenv("G4PVK_NORANGE")),
+						   .pPushConstantRanges = pc144 ? &pcr144 : &pcr,
 						   .setLayoutCount = textured || xubo || fubo, .pSetLayouts = &dsl };
 		VkPipelineLayout pl;
 		CHECK(vkCreatePipelineLayout(dev, &pli, NULL, &pl));
@@ -686,7 +687,7 @@ int main(void)
 		vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
 		VkDeviceSize zero = 0;
 		vkCmdBindVertexBuffers(cb, 0, 1, &vbuf, &zero);
-		if (pc144) {
+		if (pc144 && !getenv("G4PVK_NORANGE")) { /* G4PVK_NORANGE: no push-constant range in the layout, none written */
 			static const uint32_t pv[2] = { 0xcafe0144, 0xbeef0148 };
 			vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_VERTEX_BIT, 144, sizeof(pv), pv);
 		}
