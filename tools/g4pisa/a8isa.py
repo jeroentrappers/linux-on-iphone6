@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+# a8isa.py - the A8 (G4P) USC instruction table: one description, from which the disassembler, the assembler and
+# the round-trip / coverage test are derived (re/HANDOFF-GPU.md "Way of working" step 3).
+#
+# Facts and their sources: our own iOS captures of Apple's A8 compiler output (var/gpu-cap/, not in git), our
+# encoder (mesa src/imagination/pco/pco_apple.c), tools/g4pisa/g4pasm.py, and the A10 notes of OrchardLinux/gpu
+# (a10/ISA.md, GPL-2.0-or-later; only facts taken, no code): the A8's encoding matches the A10's (their
+# a8/M2-IOS-CAPTURE.md). Every form here is checked against the A8 corpus by `a8isa.py --test`.
+#
+# Encoding model. Code is little-endian 16-bit words; bit 8 of a word means another word follows (the length rule).
+# A form matches on word 0 (mask / value) and on a set of lengths. Its fields are lists of (word, low bit, width)
+# chunks, least significant first. Bits of a form that are neither a field, a fixed bit of the form nor bit 8 are
+# the *residue*: kept verbatim (so decode -> encode always reproduces the words) and reported, which is how the
+# coverage test shows where the model is still blind.
+import json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import seg
+
+class Form:
+    def __init__(self, name, w0mask, w0val, lengths, fields=(), fixed=(), fmt=None, src=''):
+        self.name, self.w0mask, self.w0val, self.lengths = name, w0mask, w0val, set(lengths)
+        self.fields = dict(fields)          # name -> [(word, lo, width), ...]
+        self.fixed = dict(fixed)            # word -> (mask, value), besides word 0's
+        self.fmt = fmt                      # str.format over the fields (and 'n' = length)
+        self.src = src                      # where the form is known from
+    def matches(self, ws):
+        if (ws[0] & self.w0mask) != self.w0val or len(ws) not in self.lengths:
+            return False
+        return all(i >= len(ws) or (ws[i] & m) == v for i, (m, v) in self.fixed.items())
+    def explained(self, n):
+        """per word: the bits this form accounts for (fields, fixed bits, the continuation bit)"""
+        ex = [0x100] * n
+        ex[0] |= self.w0mask
+        for i, (m, _) in self.fixed.items():
+            if i < n:
+                ex[i] |= m
+        for name, chunks in self.fields.items():
+            if name.startswith('_'):        # opaque: kept, not understood
+                continue
+            for (w, lo, wd) in chunks:
+                if w < n:
+                    ex[w] |= ((1 << wd) - 1) << lo
+        return ex
+
+def get(ws, chunks):
+    v, sh = 0, 0
+    for (w, lo, wd) in chunks:
+        if w < len(ws):
+            v |= ((ws[w] >> lo) & ((1 << wd) - 1)) << sh
+        sh += wd
+    return v
+
+def put(ws, chunks, v):
+    for (w, lo, wd) in chunks:
+        m = ((1 << wd) - 1) << lo
+        ws[w] = (ws[w] & ~m) | ((v & ((1 << wd) - 1)) << lo)
+        v >>= wd
+
+# --- field helpers -------------------------------------------------------------------------------------------
+def r6(w):                  # a register number in bits 1-6 of word w (the destination word, ISA.md)
+    return [(w, 1, 6)]
+# a jump's byte offset / 2: word bits 1-7 = offset bits 1-7, bit 0 = offset bit 8, bits 9-15 = 9-15; word 2 the
+# same for bits 16-31 (ISA.md "Jump offsets")
+JUMP_OFF = [(1, 1, 7), (1, 0, 1), (1, 9, 7), (2, 1, 7), (2, 0, 1), (2, 9, 7)]
+# move-immediate value bits (ISA.md "Move immediate"): 0-5 W2[1..6], 6-8 W3[1..3], 9 W0[13], 10 W3[4],
+# 11-13 W3[12..14], 14-15 W3[6..7], 16-23 W4[0..7], 24 W3[15], 25-31 W4[9..15]
+IMM32 = [(2, 1, 6), (3, 1, 3), (0, 13, 1), (3, 4, 1), (3, 12, 3), (3, 6, 2), (4, 0, 8), (3, 15, 1), (4, 9, 7)]
+
+def sext(v, bits):
+    return v - (1 << bits) if v & (1 << (bits - 1)) else v
+
+FORMS = [
+    # program frame, waits, jumps (ISA.md "Program frame", "Jump offsets"; seg.py)
+    Form('end', 0xffff, 0x8000, [1], fmt='end', src='ISA.md, A8 captures'),
+    Form('pad', 0xffff, 0xc000, [1], fmt='pad', src='ISA.md'),
+    Form('nop0', 0xffff, 0x0000, [1], fmt='nop0'),
+    Form('wait', 0xf1ff, 0x004d, [1], fields=[('g', [(0, 9, 3)])], fmt='wait g{g}', src='ISA.md (004d after loads, 024d)'),
+    Form('jmp.none', 0xffff, 0x0900, [3], fields=[('off', JUMP_OFF)], fmt='jmp.if_none_active {off:+d}',
+         src='ISA.md "Jump offsets"'),
+    Form('jmp', 0xffff, 0x0100, [3], fields=[('off', JUMP_OFF)], fmt='jmp {off:+d}', src='ISA.md'),
+    Form('jmp.any', 0xffff, 0x0101, [3], fields=[('off', JUMP_OFF)], fmt='jmp.if_any_active {off:+d}', src='ISA.md'),
+    # execution-mask stack (ISA.md "Control flow", fragment form "Fragment register bank")
+    Form('mask', 0xdfff, 0x01c8, [4, 5], fields=[('bank', [(0, 13, 1)]), ('st', [(1, 0, 8), (1, 9, 7)]),
+         ('a', [(2, 0, 8), (2, 9, 7)]), ('op', [(3, 0, 8), (3, 9, 7)]), ('x', [(4, 0, 8), (4, 9, 7)])],
+         fmt='mask.{op:04x} st={st:#x} a={a:#x}', src='ISA.md'),
+    # move immediate: x198 W1 W2 W3 [W4] 0154 0038 (ISA.md "Move immediate"; g4pasm.mov_imm)
+    Form('mov.imm', 0xdfff, 0x0198, [6, 7], fields=[('d', [(1, 0, 8), (1, 9, 7)]), ('imm', IMM32)],
+         fixed={2: (0x0001, 0x0001), 3: (0x0020, 0x0020)},
+         fmt='mov.imm d={d:#06x} {imm:#x}', src='ISA.md, g4pasm'),
+    # two-source ALU: x199 W1 W2 W3 (ISA.md "Loads and two-source ALU"; g4pasm.alu2)
+    # W0 bits 11-13: the register bank (ISA.md "Fragment register bank": 3199 compute / vertex, 0199 fragment);
+    # W1 0x0100 | 2 d, bit 9 bank, bit 15 [?]; W2 source bytes 0x01 | r << 2 (bit 7 / 15: last use)
+    Form('alu2', 0x07ff, 0x0199, [4], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('d', r6(1)),
+         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 10, 6)]), ('a', [(2, 2, 5)]), ('a_last', [(2, 7, 1)]),
+         ('_a', [(2, 0, 2)]), ('b', [(2, 10, 5)]), ('b_last', [(2, 15, 1)]), ('_b', [(2, 9, 1)]), ('op', [(3, 0, 8)]),
+         ('_w3', [(3, 9, 7)])],
+         fmt='alu2.{op:02x} r{d} = r{a}, r{b}', src='ISA.md, g4pasm'),
+    # with an extension word (uniform operands / registers above r31: ISA.md "Registers above r31", "Fragment
+    # uniforms"): x199 W1 W2 4100|ext op
+    Form('alu2.ext', 0x07ff, 0x0199, [5], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('d', r6(1)),
+         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 10, 6)]), ('_a', [(2, 0, 8)]), ('_b', [(2, 9, 7)]),
+         ('_ext', [(3, 0, 8), (3, 9, 7)]), ('op', [(4, 0, 8)]), ('_w4', [(4, 9, 7)])],
+         fmt='alu2x.{op:02x} r{d}', src='ISA.md'),
+    # immediate form: x199 W1 (0x0101 | imm << 1 | s << 10) 0120.. op sel (ISA.md "add immediate"; g4pasm.add_imm)
+    Form('alu2.imm', 0x07ff, 0x0199, [6], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('d', r6(1)),
+         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 10, 6)]), ('imm', [(2, 1, 6)]), ('s', [(2, 10, 5)]),
+         ('s_last', [(2, 15, 1)]), ('_w2', [(2, 7, 1), (2, 9, 1)]), ('_w3', [(3, 0, 8), (3, 9, 7)]), ('op', [(4, 0, 8)]),
+         ('_w4', [(4, 9, 7)]), ('sel', [(5, 0, 8), (5, 9, 7)])],
+         fmt='alu2i.{op:02x} r{d} = r{s}, #{imm} sel {sel:#x}', src='ISA.md, g4pasm'),
+    # memory: x510 / x310 through an address pair, x312 buffer-indexed (ISA.md "Register-indexed memory access")
+    Form('mem.pair', 0x00ff, 0x0010, [3, 4], fields=[('size', [(0, 11, 5)]), ('w0b', [(0, 9, 2)]),
+         ('data', [(1, 1, 6)]), ('st', [(1, 7, 1)]), ('pair', [(1, 9, 7)]), ('x', [(2, 0, 8), (2, 9, 7)]),
+         ('y', [(3, 0, 8), (3, 9, 7)])],
+         fmt='mem.pair size={size} data=r{data} store={st} pair={pair:#x} x={x:#x}', src='ISA.md, g4pasm'),
+    Form('mem.buf', 0x00ff, 0x0012, [3, 4], fields=[('size', [(0, 11, 5)]), ('w0b', [(0, 9, 2)]),
+         ('data', [(1, 1, 6)]), ('st', [(1, 7, 1)]), ('buf', [(1, 9, 7)]), ('off', [(2, 0, 8), (2, 9, 7)]),
+         ('y', [(3, 0, 8), (3, 9, 7)])],
+         fmt='mem.buf size={size} data=r{data} store={st} buf={buf:#x} off={off:#x}', src='ISA.md'),
+    # iterate a varying: 1118 8100|2r c (pco_apple.c; ISA.md "Iterate component count": W0 bits 11-12 = count & 3)
+    Form('iter', 0xe7ff, 0x0118, [2, 3], fields=[('cnt', [(0, 11, 2)]), ('d', r6(1)), ('d_last', [(1, 15, 1)]),
+         ('_w1', [(1, 0, 1), (1, 7, 1), (1, 9, 6)]), ('c', [(2, 0, 8), (2, 9, 7)])],
+         fmt='iter.{cnt} r{d} varying {c:#x}', src='pco_apple.c, ISA.md'),
+    # colour output / tile read: x11c W1 [W2] (ISA.md "Tile read and blending"; pco_apple.c: 211c 0900 8200)
+    Form('out', 0x87ff, 0x011c, [2, 3], fields=[('regs', [(0, 12, 3)]), ('kind', [(1, 9, 7)]), ('h', [(1, 0, 8)]),
+         ('_w2', [(2, 0, 8), (2, 9, 7)])], fmt='out.{regs} kind={kind:#x} h={h:#x}', src='ISA.md, pco_apple.c'),
+    # texture sample (pco_apple.c PCO_OP_SMP; re/A8-GPU-MODEL.md section 3, P1): W0 x91a (fragment) / xd1a
+    # (vertex), slot low bits 14-15; W1 0x4100 | 2 sd, bit 15 address override; W2 0x0100 | slot_hi << 9 | 2 tex;
+    # W3 the mode (0188 implicit, 09a8 level, 0998 bias, 05a8 vertex); W4 0x0100 | 2 coords; W5 0x8000 / 0x801c
+    Form('smp', 0x00ff, 0x001a, [6, 7, 8], fields=[('slotlo', [(0, 14, 2)]), ('vtx', [(0, 10, 1)]),
+         ('_w0', [(0, 9, 1), (0, 11, 3)]), ('d', r6(1)), ('tao', [(1, 15, 1)]), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 9, 6)]),
+         ('tex', r6(2)), ('slothi', [(2, 9, 7)]), ('_w2', [(2, 0, 1), (2, 7, 1)]), ('mode', [(3, 0, 16)]),
+         ('c', r6(4)), ('_w4', [(4, 0, 1), (4, 7, 1), (4, 9, 7)]), ('tail', [(5, 0, 16)]),
+         ('_x6', [(6, 0, 8), (6, 9, 7)]), ('_x7', [(7, 0, 8), (7, 9, 7)])],
+         fmt='smp r{d} tex sh{tex} slot {slotlo}+{slothi} mode {mode:#06x} coords r{c} tail {tail:#06x} tao {tao}',
+         src='pco_apple.c, iOS captures'),
+    # the workgroup ID into r2.. (g4pasm GROUP_ID_R2: 1516 0004)
+    Form('ld.groupid', 0xffff, 0x1516, [2, 3], fields=[('d', r6(1)), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 9, 7)]),
+         ('_w2', [(2, 0, 8), (2, 9, 7)])], fmt='ld.groupid r{d}', src='g4pasm 8.74'),
+    # compare (ISA.md "Control flow"): operands not decoded yet
+    Form('cmp', 0x00ff, 0x0081, [3, 4, 5, 6, 7], fields=[('_w0', [(0, 9, 7)]), ('_w1', [(1, 0, 8), (1, 9, 7)]),
+         ('_w2', [(2, 0, 8), (2, 9, 7)]), ('_w3', [(3, 0, 8), (3, 9, 7)]), ('_w4', [(4, 0, 8), (4, 9, 7)]),
+         ('_w5', [(5, 0, 8), (5, 9, 7)]), ('_w6', [(6, 0, 8), (6, 9, 7)])], fmt='cmp', src='ISA.md'),
+]
+
+def decode(ws):
+    """-> (form or None, fields dict, residue list)"""
+    for f in FORMS:
+        if f.matches(ws):
+            vals = {k: get(ws, c) for k, c in f.fields.items()}
+            ex = f.explained(len(ws))
+            res = [w & ~e & 0xffff for w, e in zip(ws, ex)]
+            return f, vals, res
+    return None, {}, list(ws)
+
+def encode(f, vals, res, n):
+    ws = [0] * n
+    ws[0] = f.w0val
+    for i, (m, v) in f.fixed.items():
+        if i < n:
+            ws[i] |= v
+    for k, c in f.fields.items():
+        if not k.startswith('_'):
+            put(ws, [ch for ch in c if ch[0] < n], vals.get(k, 0))
+    for i in range(n - 1):
+        ws[i] |= 0x100
+    return [w | r for w, r in zip(ws, res)]
+
+def fmt_one(ws):
+    f, vals, res = decode(ws)
+    raw = ' '.join('%04x' % w for w in ws)
+    if not f:
+        return '%-40s ??' % raw
+    v = dict(vals, n=len(ws))
+    if 'off' in v and f.name.startswith('jmp'):
+        v['off'] = 2 * sext(v['off'], 30)
+    try:
+        txt = f.fmt.format(**v) if f.fmt else f.name
+    except (KeyError, ValueError):
+        txt = f.name
+    if any(res):
+        txt += '   ?' + ' '.join('%04x' % r for r in res)
+    return '%-40s %s' % (raw, txt)
+
+def disasm(code):
+    out = []
+    for off, ws in seg.split(code):
+        if ws == [0xc000]:
+            continue
+        out.append('%04x  %s' % (off, fmt_one(ws)))
+    return '\n'.join(out)
+
+def corpus(paths):
+    for p in paths:
+        for ln in open(p):
+            j = json.loads(ln)
+            if 'usc' in j:
+                yield j.get('name') or j.get('kind', '?'), bytes.fromhex(j['usc'])
+
+def test(paths):
+    """round trip (decode -> encode == words) and coverage over the corpus"""
+    import collections
+    n = known = clean = bad = 0
+    gaps = collections.Counter()
+    for _, code in corpus(paths):
+        for off, ws in seg.split(code):
+            n += 1
+            f, vals, res = decode(ws)
+            if f:
+                known += 1
+                if encode(f, vals, res, len(ws)) != ws:
+                    bad += 1
+                    if bad < 5:
+                        print('ROUND TRIP', f.name, ' '.join('%04x' % w for w in ws))
+                if not any(res):
+                    clean += 1
+                else:
+                    gaps[f.name] += 1
+            else:
+                gaps['?%02x' % (ws[0] & 0xff)] += 1
+    print('instructions %d: matched a form %d (%.1f%%), no unexplained bits %d (%.1f%%), round-trip failures %d'
+          % (n, known, 100.0 * known / n, clean, 100.0 * clean / n, bad))
+    print('largest gaps:', ', '.join('%s %d' % kv for kv in gaps.most_common(12)))
+    return bad == 0
+
+DEFAULT = ['var/gpu-cap/gfx-usc.jsonl', 'var/gpu-cap/session-20261122-002509/kernels.jsonl']
+
+if __name__ == '__main__':
+    a = sys.argv[1:]
+    if a and a[0] == '--test':
+        sys.exit(0 if test(a[1:] or DEFAULT) else 1)
+    elif a and a[0] == '--corpus':           # a8isa.py --corpus FILE.jsonl NAME...
+        for name, code in corpus([a[1]]):
+            if name in a[2:] or not a[2:]:
+                print('==', name); print(disasm(code))
+    elif a and a[0] == '--hex':              # a8isa.py --hex "0198 0300 ..."
+        ws = [int(x, 16) for x in ' '.join(a[1:]).split()]
+        import struct
+        print(disasm(struct.pack('<%dH' % len(ws), *ws)))
+    else:                                     # a8isa.py FILE.bin
+        print(disasm(open(a[0], 'rb').read()))
