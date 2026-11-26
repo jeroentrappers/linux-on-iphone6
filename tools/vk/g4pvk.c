@@ -28,6 +28,8 @@
 #include "xsl9_vert.h"
 #include "xsl10_vert.h"
 #include "xsl11_vert.h"
+#include "xsl12_vert.h"
+#include "xsl13_vert.h"
 #include "xsp_vert.h"
 static volatile uint32_t *xss_map;
 #include "tri_frag.h"
@@ -492,8 +494,8 @@ int main(void)
 		vkUnmapMemory(dev, vmem);
 		VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 		VkShaderModule vsm, fsm;
-		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_vert_spv) : textured && getenv("G4PVK_UVEC") ? sizeof(texu_vert_spv) : vidx ? sizeof(vid_vert_spv) : col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xss ? (getenv("G4PVK_PC144") ? sizeof(xsp_vert_spv) : vl == 1 ? sizeof(xsl1_vert_spv) : vl == 2 ? sizeof(xsl2_vert_spv) : vl == 3 ? sizeof(xsl3_vert_spv) : vl == 4 ? sizeof(xsl4_vert_spv) : vl == 5 ? sizeof(xsl5_vert_spv) : vl == 6 ? sizeof(xsl6_vert_spv) : vl == 7 ? sizeof(xsl7_vert_spv) : vl == 8 ? sizeof(xsl8_vert_spv) : vl == 9 ? sizeof(xsl9_vert_spv) : vl == 10 ? sizeof(xsl10_vert_spv) : vl == 11 ? sizeof(xsl11_vert_spv) : sizeof(xss_vert_spv)) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
-		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_vert_spv : textured && getenv("G4PVK_UVEC") ? texu_vert_spv : vidx ? vid_vert_spv : col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xss ? (getenv("G4PVK_PC144") ? xsp_vert_spv : vl == 1 ? xsl1_vert_spv : vl == 2 ? xsl2_vert_spv : vl == 3 ? xsl3_vert_spv : vl == 4 ? xsl4_vert_spv : vl == 5 ? xsl5_vert_spv : vl == 6 ? xsl6_vert_spv : vl == 7 ? xsl7_vert_spv : vl == 8 ? xsl8_vert_spv : vl == 9 ? xsl9_vert_spv : vl == 10 ? xsl10_vert_spv : vl == 11 ? xsl11_vert_spv : xss_vert_spv) : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
+		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_vert_spv) : textured && getenv("G4PVK_UVEC") ? sizeof(texu_vert_spv) : vidx ? sizeof(vid_vert_spv) : col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xss ? (getenv("G4PVK_PC144") ? sizeof(xsp_vert_spv) : vl == 1 ? sizeof(xsl1_vert_spv) : vl == 2 ? sizeof(xsl2_vert_spv) : vl == 3 ? sizeof(xsl3_vert_spv) : vl == 4 ? sizeof(xsl4_vert_spv) : vl == 5 ? sizeof(xsl5_vert_spv) : vl == 6 ? sizeof(xsl6_vert_spv) : vl == 7 ? sizeof(xsl7_vert_spv) : vl == 8 ? sizeof(xsl8_vert_spv) : vl == 9 ? sizeof(xsl9_vert_spv) : vl == 10 ? sizeof(xsl10_vert_spv) : vl == 11 ? sizeof(xsl11_vert_spv) : vl == 12 ? sizeof(xsl12_vert_spv) : vl == 13 ? sizeof(xsl13_vert_spv) : sizeof(xss_vert_spv)) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
+		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_vert_spv : textured && getenv("G4PVK_UVEC") ? texu_vert_spv : vidx ? vid_vert_spv : col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xss ? (getenv("G4PVK_PC144") ? xsp_vert_spv : vl == 1 ? xsl1_vert_spv : vl == 2 ? xsl2_vert_spv : vl == 3 ? xsl3_vert_spv : vl == 4 ? xsl4_vert_spv : vl == 5 ? xsl5_vert_spv : vl == 6 ? xsl6_vert_spv : vl == 7 ? xsl7_vert_spv : vl == 8 ? xsl8_vert_spv : vl == 9 ? xsl9_vert_spv : vl == 10 ? xsl10_vert_spv : vl == 11 ? xsl11_vert_spv : vl == 12 ? xsl12_vert_spv : vl == 13 ? xsl13_vert_spv : xss_vert_spv) : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
 		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_frag_spv) : tarr ? (tarr0 ? sizeof(texa0_frag_spv) : sizeof(texa_frag_spv)) : texi ? sizeof(texu_frag_spv) : texf ? sizeof(texf_frag_spv) : quint ? (getenv("G4PVK_NEGZERO") ? sizeof(uintz_frag_spv) : sizeof(uint_frag_spv)) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : nmrt == 4 ? sizeof(mrt4_frag_spv) : mrt ? sizeof(mrt_frag_spv) : sizeof(tri_frag_spv);
 		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_frag_spv : tarr ? (tarr0 ? texa0_frag_spv : texa_frag_spv) : texi ? texu_frag_spv : texf ? texf_frag_spv : quint ? (getenv("G4PVK_NEGZERO") ? uintz_frag_spv : uint_frag_spv) : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : nmrt == 4 ? mrt4_frag_spv : mrt ? mrt_frag_spv : tri_frag_spv;
@@ -618,7 +620,9 @@ int main(void)
 		if (xubo || fubo) {	/* the uniform buffer: { scale 0.5 0.5, offset 0.25 0 } / the colour */
 			static const float uv4x[4] = { 0.5f, 0.5f, 0.25f, 0 }, uv4f[4] = { 0.2f, 0.4f, 0.6f, 0.8f };
 			const float *uv4 = fubo ? uv4f : uv4x;
-			VkBufferCreateInfo ubi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 512,
+			const uint32_t cn = getenv("G4PVK_N") ? (uint32_t)atoi(getenv("G4PVK_N")) : 128; /* VL=12: the copy's N */
+			const VkDeviceSize ssz = xss && getenv("G4PVK_VL") && atoi(getenv("G4PVK_VL")) == 12 ? 512 + 16ull * cn * cn : 512;
+			VkBufferCreateInfo ubi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = ssz,
 						   .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT };
 			VkBuffer ub;
 			CHECK(vkCreateBuffer(dev, &ubi, NULL, &ub));
@@ -635,8 +639,16 @@ int main(void)
 			const int dyn = getenv("G4PVK_DYN") != NULL;
 			const VkDescriptorType ut = xss ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : dyn ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 			if (xss) {
-				memset(up, 0x5a, 512);
+				memset(up, 0x5a, ssz);
 				xss_map = up;
+				if (ssz > 512) { /* VL=12: N, the source pattern, the destination cleared */
+					uint32_t *w = up;
+					w[125] = cn;
+					for (uint32_t i = 0; i < 2 * cn * cn; i++) {
+						w[128 + i] = 0x10000000u + i;
+						w[128 + 2 * cn * cn + i] = 0;
+					}
+				}
 			} else
 				memcpy((char *)up + (dyn ? 256 : 0), uv4, 16);
 			VkDescriptorSetLayoutBinding lb = { 0, ut, 1, fubo ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT };
@@ -651,7 +663,7 @@ int main(void)
 			VkDescriptorSetAllocateInfo dai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
 							    .descriptorPool = dp, .descriptorSetCount = 1, .pSetLayouts = &dsl };
 			CHECK(vkAllocateDescriptorSets(dev, &dai, &ds));
-			VkDescriptorBufferInfo dbi = { ub, 0, xss ? 512 : 16 };
+			VkDescriptorBufferInfo dbi = { ub, 0, xss ? ssz : 16 };
 			VkWriteDescriptorSet w = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0,
 						   .descriptorCount = 1, .descriptorType = ut,
 						   .pBufferInfo = &dbi };
@@ -794,7 +806,15 @@ int main(void)
 			printf("transformed: centre x %.1f (want ~39.5)\n", cx);
 			if (xss && vl) {
 				/* the expected words: v[16 + vid * 8 + i] (1, 3) or v[16 + vid] (2), vid 0..2 */
-				unsigned ok = 0, nw = vl == 2 || vl == 4 || vl == 5 || vl == 10 ? 3 : vl == 6 ? 48 : 24;
+				unsigned ok = 0, nw = vl == 2 || vl == 4 || vl == 5 || vl == 10 || vl == 13 ? 3 : vl == 6 ? 48 : 24;
+				if (vl == 12) {
+					const uint32_t cn = getenv("G4PVK_N") ? (uint32_t)atoi(getenv("G4PVK_N")) : 128;
+					unsigned good = 0;
+					for (uint32_t i = 0; i < 2 * cn * cn; i++)
+						good += xss_map[128 + 2 * cn * cn + i] == 0x10000000u + i;
+					printf("vertex copy %u x %u: %u/%u words right\n", cn, cn, good, 2 * cn * cn);
+					nw = 0;
+				}
 				if (vl == 11) {
 					for (unsigned j = 0; j < 3; j++)
 						ok += xss_map[16 + j] == 0x5a5a5a5au * (0x5au + j + 1);
@@ -830,7 +850,7 @@ int main(void)
 				}
 				for (unsigned j = 0; j < nw; j++) {
 					const uint32_t i = j % 8, vid = vl == 2 || vl >= 4 ? j : j / 8;
-					const uint32_t n = vl == 4 ? 0x5au + 1 : 0x5a5au + 1;
+					const uint32_t n = vl == 4 ? 0x5au + 1 : vl == 13 ? 0xa5a5au + 1 : 0x5a5au + 1;
 					const uint32_t want = vl == 1 ? 0x2000u + i : vl == 2 ? 0x5a5a5a5au + vid
 							      : vl >= 4 ? vid + n * 0x5a5a5a5au : 0x5a5a5a5au + i;
 					ok += xss_map[16 + j] == want;
