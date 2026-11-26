@@ -15,7 +15,7 @@ Where it stands (last complete runs):
 |---|---|---|---|---|---|
 | GLES3 sample | 3586 / 4477 (80%) | | | 56 | sample 8, 2026-11-26 |
 | GLES3.1 sample | 2194 / 3781 (58%) | 664 | 14 | 894 | gles31-8, 2026-11-26 night (Mesa 3edde7422fc: 3D slices, compute pressure, subgroups) |
-| Vulkan sample | 540 / 8468 | 402 | 40 | 7454 + 29 | vkf-1 (filtered, tools/cts/vk-filter.sh), 2026-11-26 evening |
+| Vulkan sample | 581 / 8468 | 365 | 41 | 7454 + 29 | vkf-2 (filtered), 2026-11-26 night (Mesa 3edde7422fc); vkf-1 was 540 / 402 / 40 |
 
 Full unfiltered Vulkan run vk-5 (2026-11-26): 520 pass / 361 fail / 102 crash / 7483 not supported; the filtered
 run that followed (secondary command buffers fixed) is the row above.
@@ -86,6 +86,15 @@ Open, by size: compute register pressure (the remaining "scratch registers" refu
 failing cases by area (triage of vk-5 / gles31-7).
 
 ### Vulkan failure triage (vkf-1, 2026-11-26; 433 failing cases)
+
+vkf-2 vs vkf-1: 38 Fail->Pass (subgroups arithmetic / shuffle / basic compute 11, primitives-generated queries 11,
+robustness2 5, synchronization 6, ssbo / spirv / compute 5); two changes the other way:
+`draw.renderpass.indirect_draw.sequential.indirect_draw_first_instance.triangle_list` is flaky (passes on a rerun);
+`robustness.oob_access.robust_on.rba_texel_buffer_uniform_r32_uint_read_off_256` hangs the compute job with a BIF read
+fault at GPU VA 0x180 (bank-0 status 0x1001, request 0x42e0000000180: read, address 0x180) with next81 too and with
+lockup detection on: an out-of-bounds texel-buffer fetch in compute goes to address 0 + offset (not today's changes; its
+vkf-1 Pass is not reproducible). Next: the texel-buffer state for out-of-range reads (robust clamp in the shader).
+
 
 By area, with the cause where it is known (laptop-reproducible ones marked [laptop]):
 
