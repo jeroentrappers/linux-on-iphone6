@@ -88,14 +88,14 @@ FORMS = [
          fixed={2: (0x0001, 0x0001), 3: (0x0020, 0x0020)},
          fmt='mov.imm d={d:#06x} {imm:#x}', src='ISA.md, g4pasm'),
     # register move: x198 W1 (0x0100 | r << 2) 0154 0038 (ISA.md "Plain move"; pco_apple.c)
-    Form('mov', 0xc7ff, 0x0198, [5], fields=[('bank', [(0, 11, 3)]), ('d', r6(1)), ('dbank', [(1, 9, 1)]),
-         ('_w1', [(1, 0, 1), (1, 7, 1), (1, 10, 6)]), ('s', [(2, 2, 5)]), ('s_last', [(2, 7, 1)]), ('_w2', [(2, 1, 1), (2, 9, 7)])],
+    Form('mov', 0xc7ff, 0x0198, [5], fields=[('bank', [(0, 11, 3)]), ('dh', [(1, 0, 7)]), ('dbank', [(1, 9, 1)]),
+         ('_w1', [(1, 7, 1), (1, 10, 6)]), ('sh', [(2, 1, 6)]), ('s_last', [(2, 7, 1)]), ('_w2', [(2, 9, 7)])],
          fixed={2: (0x0001, 0x0000), 3: (0xffff, 0x0154), 4: (0xffff, 0x0038)},
-         fmt='mov r{d} = r{s}', src='ISA.md, pco_apple.c'),
+         fmt='mov {d} = {s}', src='ISA.md, pco_apple.c'),
     # three sources: x19a W1 (a, b) c op (ISA.md: FMA `399a 0300 8580 0188 004c`, select `399a 03dd SSSS 01cc 60xx`)
-    Form('alu3', 0x07eb, 0x018a, [5], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('d', r6(1)),
-         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 10, 6)]), ('a', [(2, 2, 5)]), ('a_last', [(2, 7, 1)]),
-         ('_a', [(2, 0, 2)]), ('b', [(2, 10, 5)]), ('b_last', [(2, 15, 1)]), ('_b', [(2, 9, 1)]),
+    Form('alu3', 0x07eb, 0x018a, [5], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('dh', [(1, 0, 7)]),
+         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 7, 1), (1, 10, 6)]), ('ah', [(2, 1, 6)]), ('a_last', [(2, 7, 1)]),
+         ('_a', [(2, 0, 1)]), ('bh', [(2, 9, 6)]), ('b_last', [(2, 15, 1)]),
          ('c', [(3, 2, 5)]), ('c_last', [(3, 7, 1)]), ('_c', [(3, 0, 2), (3, 9, 7)]), ('op', [(4, 0, 8)]),
          ('mod', [(4, 9, 7)])],
          fmt='alu3.{op:02x}/{mod:#x} r{d} = r{a}, r{b}, r{c}', src='ISA.md'),
@@ -103,42 +103,42 @@ FORMS = [
     # Classes 99 / 9d / 89 / 8d (and 9a / 9e / 8a / 8e for three sources) share their operand layouts; word-0 bits 2
     # and 4 tell them apart (the cls field; its meaning is open). W0 bits 11-13: the register bank (ISA.md "Fragment register bank": 3199 compute / vertex, 0199 fragment);
     # W1 0x0100 | 2 d, bit 9 bank, bit 15 [?]; W2 source bytes 0x01 | r << 2 (bit 7 / 15: last use)
-    Form('alu2', 0x07eb, 0x0189, [4], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('d', r6(1)),
-         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 10, 6)]), ('a', [(2, 2, 5)]), ('a_last', [(2, 7, 1)]),
-         ('_a', [(2, 0, 2)]), ('b', [(2, 10, 5)]), ('b_last', [(2, 15, 1)]), ('_b', [(2, 9, 1)]), ('op', [(3, 0, 8)]),
+    Form('alu2', 0x07eb, 0x0189, [4], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('dh', [(1, 0, 7)]),
+         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 7, 1), (1, 10, 6)]), ('ah', [(2, 1, 6)]), ('a_last', [(2, 7, 1)]),
+         ('_a', [(2, 0, 1)]), ('bh', [(2, 9, 6)]), ('b_last', [(2, 15, 1)]), ('op', [(3, 0, 8)]),
          ('_w3', [(3, 9, 7)])],
-         fmt='alu2.{op:02x}/c{cls} r{d} = r{a}, r{b}', src='ISA.md, g4pasm'),
+         fmt='alu2.{op:02x}/c{cls} {d} = {a}, {b}', src='ISA.md, g4pasm'),
     # with an extension word (uniform operands / registers above r31: ISA.md "Registers above r31", "Fragment
     # uniforms"): x199 W1 W2 4100|ext op
     # first source a uniform (common-store dword): a byte 0x01 | (u & 31) << 2 (bit 7 open: 0x81 in ISA.md's examples,
     # clear in 119d 0306 0101 4100), extension word 0x4100 | (u >> 5) << 1 (bit 14: uniform)
     # (ISA.md "Fragment uniforms"; 1882 of the corpus's 2016 five-word 99s)
-    Form('alu2.u', 0x07eb, 0x0189, [5], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('d', r6(1)),
-         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 10, 6)]), ('u', [(2, 2, 5), (3, 1, 6)]),
-         ('_a7', [(2, 7, 1)]), ('b', [(2, 10, 5)]), ('b_last', [(2, 15, 1)]), ('_b', [(2, 9, 1)]),
+    Form('alu2.u', 0x07eb, 0x0189, [5], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('dh', [(1, 0, 7)]),
+         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 7, 1), (1, 10, 6)]), ('u', [(2, 2, 5), (3, 1, 6)]),
+         ('_a7', [(2, 7, 1)]), ('bh', [(2, 9, 6)]), ('b_last', [(2, 15, 1)]),
          ('_w3', [(3, 7, 1), (3, 9, 5), (3, 15, 1)]), ('op', [(4, 0, 8)]), ('_w4', [(4, 9, 7)])],
          fixed={2: (0x0001, 0x0001), 3: (0x4001, 0x4000)},  # the uniform mark is extension bit 14; byte bit 7 varies
-         fmt='alu2.{op:02x}/c{cls} r{d} = U{u}, r{b}', src='ISA.md, A8 corpus'),
+         fmt='alu2.{op:02x}/c{cls} {d} = U{u}, {b}', src='ISA.md, A8 corpus'),
     # first source a 16-bit immediate in the move-immediate layout: W2 bits 1-6, W3 base 0x0120
-    Form('alu2.i16', 0x07eb, 0x0189, [5], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('d', r6(1)),
-         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 10, 6)]),
+    Form('alu2.i16', 0x07eb, 0x0189, [5], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('dh', [(1, 0, 7)]),
+         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 7, 1), (1, 10, 6)]),
          ('imm', [(2, 1, 6), (3, 1, 3), (0, 13, 1), (3, 4, 1), (3, 12, 3), (3, 6, 2)]),
-         ('_a7', [(2, 7, 1)]), ('b', [(2, 10, 5)]), ('b_last', [(2, 15, 1)]), ('_b', [(2, 9, 1)]),
+         ('_a7', [(2, 7, 1)]), ('bh', [(2, 9, 6)]), ('b_last', [(2, 15, 1)]),
          ('op', [(4, 0, 8)]), ('_w4', [(4, 9, 7)])],
          fixed={2: (0x0001, 0x0001), 3: (0x4021, 0x0020)},
-         fmt='alu2.{op:02x} r{d} = #{imm:#x}, r{b}', src='ISA.md (move-immediate fields), A8 corpus'),
-    Form('alu2.ext', 0x07eb, 0x0189, [5], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('d', r6(1)),
-         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 10, 6)]), ('_a', [(2, 0, 8)]), ('_b', [(2, 9, 7)]),
+         fmt='alu2.{op:02x} {d} = #{imm:#x}, {b}', src='ISA.md (move-immediate fields), A8 corpus'),
+    Form('alu2.ext', 0x07eb, 0x0189, [5], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('dh', [(1, 0, 7)]),
+         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 7, 1), (1, 10, 6)]), ('_a', [(2, 0, 8)]), ('_b', [(2, 9, 7)]),
          ('_ext', [(3, 0, 8), (3, 9, 7)]), ('op', [(4, 0, 8)]), ('_w4', [(4, 9, 7)])],
-         fmt='alu2x.{op:02x} r{d}', src='ISA.md'),
+         fmt='alu2x.{op:02x} {d}', src='ISA.md'),
     # immediate form: x199 W1 (0x0101 | imm << 1 | s << 10) 0120.. op sel (ISA.md "add immediate"; g4pasm.add_imm)
-    Form('alu2.imm', 0x07eb, 0x0189, [6], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('d', r6(1)),
-         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 10, 6)]),
-         ('imm', [(2, 1, 6), (3, 1, 3), (3, 4, 1), (3, 12, 3), (3, 6, 2)]), ('s', [(2, 10, 5)]),
-         ('s_last', [(2, 15, 1)]), ('_w2', [(2, 7, 1), (2, 9, 1)]), ('_w3', [(3, 9, 3), (3, 15, 1)]), ('op', [(4, 0, 8)]),
+    Form('alu2.imm', 0x07eb, 0x0189, [6], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('dh', [(1, 0, 7)]),
+         ('dbank', [(1, 9, 1)]), ('_w1', [(1, 7, 1), (1, 10, 6)]),
+         ('imm', [(2, 1, 6), (3, 1, 3), (3, 4, 1), (3, 12, 3), (3, 6, 2)]), ('sh', [(2, 9, 6)]),
+         ('s_last', [(2, 15, 1)]), ('_w2', [(2, 7, 1)]), ('_w3', [(3, 9, 3), (3, 15, 1)]), ('op', [(4, 0, 8)]),
          ('_w4', [(4, 9, 7)]), ('sel', [(5, 0, 8), (5, 9, 7)])],
          fixed={2: (0x0001, 0x0001), 3: (0x0021, 0x0020)},
-         fmt='alu2i.{op:02x} r{d} = r{s}, #{imm} sel {sel:#x}', src='ISA.md, g4pasm'),
+         fmt='alu2i.{op:02x} {d} = {s}, #{imm} sel {sel:#x}', src='ISA.md, g4pasm'),
     # memory: x510 / x310 through an address pair, x312 buffer-indexed (ISA.md "Register-indexed memory access")
     Form('mem.pair', 0x00ff, 0x0010, [3, 4], fields=[('size', [(0, 11, 5)]), ('w0b', [(0, 9, 2)]),
          ('data', [(1, 1, 6)]), ('st', [(1, 7, 1)]), ('pair', [(1, 9, 7)]), ('x', [(2, 0, 8), (2, 9, 7)]),
@@ -174,6 +174,39 @@ FORMS = [
          ('_w5', [(5, 0, 8), (5, 9, 7)]), ('_w6', [(6, 0, 8), (6, 9, 7)])], fmt='cmp', src='ISA.md'),
 ]
 
+def alu3_forms():
+    """three-source forms with optional extension words (A8 corpus: 8a / 9a / 9e / 8e): W2 the a, b bytes; an
+    extension word after it when a's bit 0 is set (0x4100 | hi << 1 a uniform, 0x0120-based an immediate, ISA.md);
+    c's word; c's extension when its bit 0 is set; the op word (low byte op, bits 9-15 modifiers); an optional last
+    selector word (0070 / 00b0 / 0058: which operand an immediate replaces, ISA.md)"""
+    out = []
+    for aext in (0, 1):
+        for cext in (0, 1):
+            for sel in (0, 1):
+                n = 5 + aext + cext + sel
+                ci = 3 + aext
+                oi = ci + 1 + cext
+                f = [('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('dh', [(1, 0, 7)]),
+                     ('dbank', [(1, 9, 1)]), ('_w1', [(1, 7, 1), (1, 10, 6)]),
+                     ('ah', [(2, 1, 6)]), ('a_last', [(2, 7, 1)]),
+                     ('bh', [(2, 9, 6)]), ('b_last', [(2, 15, 1)]),
+                     ('ch', [(ci, 1, 6)]), ('c_last', [(ci, 7, 1)]), ('_c', [(ci, 9, 7)]),
+                     ('op', [(oi, 0, 8)]), ('mod', [(oi, 9, 7)])]
+                fixed = {2: (0x0001, aext), ci: (0x0001, cext)}
+                if aext:
+                    f.append(('ax', [(3, 0, 16)]))
+                if cext:
+                    f.append(('cx', [(ci + 1, 0, 16)]))
+                if sel:
+                    f.append(('sel', [(n - 1, 0, 8), (n - 1, 9, 7)]))
+                    fixed[n - 1] = (0xff0f, 0x0000)    # 0070 / 00b0 / 0058-like: one byte, low nibble 0 or 8
+                name = 'alu3' + ('.ax' if aext else '') + ('.cx' if cext else '') + ('.sel' if sel else '')
+                out.append(Form(name, 0x07eb, 0x018a, [n], fields=f, fixed=fixed,
+                                fmt='alu3.{op:02x}/{mod:#x} {d} = {a}, {b}, {c}', src='A8 corpus, ISA.md'))
+    return out
+
+FORMS = [f for f in FORMS if f.name != 'alu3'] + alu3_forms()
+
 def decode(ws):
     """-> (form or None, fields dict, residue list)"""
     for f in FORMS:
@@ -203,6 +236,17 @@ def fmt_one(ws):
     if not f:
         return '%-40s ??' % raw
     v = dict(vals, n=len(ws))
+    for k in ('dh', 'ah', 'bh', 'ch', 'sh'):     # half-register index -> rN / rN.hi (ISA.md: 16-bit halves)
+        if k in v:
+            v[k[0]] = 'r%d%s' % (v[k] >> 1, '.hi' if v[k] & 1 else '')
+    for k, x in (('a', 'ax'), ('c', 'cx')):      # an extended source: a uniform (bit 14) or an immediate (0x0120 base)
+        if x in v and k + 'h' in v:
+            e = v[x]
+            if e & 0x4000:
+                v[k] = 'U%d' % ((v[k + 'h'] >> 1) | ((e >> 1) & 0x3f) << 5)
+            elif e & 0x0020:
+                imm = (v[k + 'h'] & 0x3f) | ((e >> 1) & 7) << 6 | ((e >> 4) & 1) << 10 | ((e >> 12) & 7) << 11 | ((e >> 6) & 3) << 14
+                v[k] = '#%#x' % imm
     if 'off' in v and f.name.startswith('jmp'):
         v['off'] = 2 * sext(v['off'], 30)
     try:
