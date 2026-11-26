@@ -119,6 +119,14 @@ FORMS = [
          ('_w3', [(3, 7, 1), (3, 9, 5), (3, 15, 1)]), ('op', [(4, 0, 8)]), ('_w4', [(4, 9, 7)])],
          fixed={2: (0x0001, 0x0001), 3: (0x4001, 0x4000)},  # the uniform mark is extension bit 14; byte bit 7 varies
          fmt='alu2.{op:02x}/c{cls} {d} = U{u}, {b}', src='ISA.md, A8 corpus'),
+    # the uniform form with a trailing selector word (A8 corpus: 8d / 9d `518d 0301 018f 4100 1fa7 007c`)
+    Form('alu2.u.sel', 0x07eb, 0x0189, [6], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]),
+         ('cls', [(0, 2, 1), (0, 4, 1)]), ('dh', [(1, 0, 7)]), ('dbank', [(1, 9, 1)]), ('_w1', [(1, 7, 1), (1, 10, 6)]),
+         ('ah', [(2, 1, 6)]), ('_a7', [(2, 7, 1)]), ('bh', [(2, 9, 6)]), ('b_last', [(2, 15, 1)]),
+         ('uhi', [(3, 1, 6)]), ('_w3', [(3, 7, 1), (3, 9, 5), (3, 15, 1)]), ('op', [(4, 0, 8)]), ('mod', [(4, 9, 7)]),
+         ('sel', [(5, 0, 8), (5, 9, 7)])],
+         fixed={2: (0x0001, 0x0001), 3: (0x4001, 0x4000)},
+         fmt='alu2.{op:02x}/c{cls}/{mod:#x} {d} = U{u}, {b} sel {sel:#x}', src='A8 corpus'),
     # first source a 16-bit immediate in the move-immediate layout: W2 bits 1-6, W3 base 0x0120
     Form('alu2.i16', 0x07eb, 0x0189, [5], fields=[('bank', [(0, 11, 3)]), ('_w0', [(0, 14, 2)]), ('cls', [(0, 2, 1), (0, 4, 1)]), ('dh', [(1, 0, 7)]),
          ('dbank', [(1, 9, 1)]), ('_w1', [(1, 7, 1), (1, 10, 6)]),
