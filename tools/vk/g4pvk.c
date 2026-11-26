@@ -12,6 +12,7 @@
 #include "tri_vert.h"
 #include "mrt_frag.h"
 #include "mrt4_frag.h"
+#include "texu_frag.h"
 #include "tri_frag.h"
 #include "uint_frag.h"
 #include "texf_frag.h"
@@ -52,6 +53,10 @@ static const struct tfmt tfmts[] = {
 	{ "r32ui", VK_FORMAT_R32_UINT, 4, 1, 0 }, /* G4PVK_RTFMT only (9.69): the clear's float bits as the value */
 	{ "rgba32ui", VK_FORMAT_R32G32B32A32_UINT, 16, 4, 0 }, /* G4PVK_RTFMT only */
 	{ "rg32f", VK_FORMAT_R32G32_SFLOAT, 8, 2, 0 }, { "rg32ui", VK_FORMAT_R32G32_UINT, 8, 2, 0 }, /* G4PVK_RTFMT only */
+	{ "rgba8ui", VK_FORMAT_R8G8B8A8_UINT, 4, 4, 0 }, { "rg16ui", VK_FORMAT_R16G16_UINT, 4, 2, 0 }, /* G4PVK_RTFMT only */
+	{ "rgba8i", VK_FORMAT_R8G8B8A8_SINT, 4, 4, 0 }, { "r8ui", VK_FORMAT_R8_UINT, 1, 1, 0 }, /* G4PVK_RTFMT only */
+	{ "rg8ui", VK_FORMAT_R8G8_UINT, 2, 2, 0 }, { "r16ui", VK_FORMAT_R16_UINT, 2, 1, 0 }, /* G4PVK_RTFMT only */
+	{ "rgba16ui", VK_FORMAT_R16G16B16A16_UINT, 8, 4, 0 }, { "rgb10a2ui", VK_FORMAT_A2B10G10R10_UINT_PACK32, 4, 4, 0 },
 };
 static uint16_t f2h(float f)
 {
@@ -396,7 +401,8 @@ int main(void)
 		const int texcol = getenv("G4PVK_TRI")[0] == '6';
 		/* G4PVK_TRI=T: the TRI=4 check with texelFetch at gl_FragCoord / 4 (9.69) */
 		const int texd = getenv("G4PVK_TRI")[0] == 'D'; /* TRI=T with ivec / 4 (signed division) */
-		const int texf = getenv("G4PVK_TRI")[0] == 'T' || texd;
+		const int texi = getenv("G4PVK_TRI")[0] == 'I';
+		const int texf = getenv("G4PVK_TRI")[0] == 'T' || texd || texi;
 		const int textured = getenv("G4PVK_TRI")[0] == '4' || getenv("G4PVK_TRI")[0] == '5' || texcol || texf;
 		/* G4PVK_TRI=5: the same with an optimal-tiling texture uploaded from a staging buffer (rows padded to 24
 		 * texels: a strided copy), and read back with vkCmdCopyImageToBuffer */
@@ -466,8 +472,8 @@ int main(void)
 		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_vert_spv) : textured && getenv("G4PVK_UVEC") ? sizeof(texu_vert_spv) : vidx ? sizeof(vid_vert_spv) : col3 ? sizeof(col3_vert_spv) : vif ? sizeof(vif_vert_spv) : texcol ? sizeof(texcol_vert_spv) : textured ? sizeof(tex_vert_spv) : colour ? sizeof(col_vert_spv) : xubo ? sizeof(xfu_vert_spv) : xform ? sizeof(xf_vert_spv) : sizeof(tri_vert_spv);
 		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_vert_spv : textured && getenv("G4PVK_UVEC") ? texu_vert_spv : vidx ? vid_vert_spv : col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
-		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_frag_spv) : texf ? sizeof(texf_frag_spv) : quint ? sizeof(uint_frag_spv) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : nmrt == 4 ? sizeof(mrt4_frag_spv) : mrt ? sizeof(mrt_frag_spv) : sizeof(tri_frag_spv);
-		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_frag_spv : texf ? texf_frag_spv : quint ? uint_frag_spv : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : nmrt == 4 ? mrt4_frag_spv : mrt ? mrt_frag_spv : tri_frag_spv;
+		smi.codeSize = textured && getenv("G4PVK_NP") ? sizeof(texnp_frag_spv) : texi ? sizeof(texu_frag_spv) : texf ? sizeof(texf_frag_spv) : quint ? sizeof(uint_frag_spv) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : nmrt == 4 ? sizeof(mrt4_frag_spv) : mrt ? sizeof(mrt_frag_spv) : sizeof(tri_frag_spv);
+		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_frag_spv : texi ? texu_frag_spv : texf ? texf_frag_spv : quint ? uint_frag_spv : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : nmrt == 4 ? mrt4_frag_spv : mrt ? mrt_frag_spv : tri_frag_spv;
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -725,10 +731,11 @@ int main(void)
 			       4096 - mag - blue, same);
 		}
 		if (quint) { /* the centre texel's channels (want 12345678 9abcdef0 0f1e2d3c 4b5a6978) and a corner */
-			const unsigned bpp = rtf ? rtf->bpp : 4, c = 36 * lay.rowPitch / 4 + 32 * bpp / 4;
-			printf("uint: centre");
-			for (unsigned k = 0; k < bpp / 4; k++)
-				printf(" %08x", px[c + k]);
+			const unsigned bpp = rtf ? rtf->bpp : 4;
+			const uint8_t *cb = (const uint8_t *)px + 36 * lay.rowPitch + 32 * bpp;
+			printf("uint: centre bytes");
+			for (unsigned k = 0; k < bpp; k++)
+				printf(" %02x", cb[k]);
 			printf(", corner %08x\n", px[0]);
 		}
 		if (fubo)
