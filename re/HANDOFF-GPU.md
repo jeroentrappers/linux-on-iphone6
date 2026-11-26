@@ -402,3 +402,24 @@ ran the DMA from address 0; R8 / RG8 / R16 integer targets off again (G4P_INTRT8
 Open: GLES3 teximage2d_pbo.rgba8 / rgba8i hang in the 65x37 render after Zink's y-flipped blit (44 -> 37), also on
 builds from before this work: the old "render after a flipped blit" MMU fault. Phone /tmp is RAM and fills up:
 delete old next*.so / logs there (a short wget left a truncated driver once).
+
+## Transform feedback on the A8: design (2026-11-26)
+
+Why first: it is the largest missing GLES3 feature. Not implemented on the A8 (pvr_arch_xfb.c skips the draws), so
+the 100 `transform_feedback.*` failures of the GLES3 sample *and* nearly every vertex-stage shader test (37 / 39 in
+the sample: deqp reads vertex results back through transform feedback) fail; the full lists hold ~10x that.
+
+Design (software stream-out, as brkosebay's A9 driver and other Mesa drivers do; their MIT code in ext/bk-mesa,
+`pvr_g5p_xfb_core.h`, may be ported with attribution):
+1. Shader: upstream `nir_lower_xfb_to_stores` (keep_outputs, 64-bit global addresses) on vertex shaders with xfb
+   outputs: each captured output is a `store_global` at `xfb_address(b) + (instance * num_vertices + raw_vertex_id)
+   * stride + offset`. `load_xfb_address` / `load_num_vertices` become push-constant loads from a driver block after
+   the user's push constants (as `PVR_APPLE_NUM_WGS_OFFSET` does for compute); `raw_vertex_id` = the hardware
+   vertex index, `raw_vertex_offset` = 0 (the draw's first vertex is folded into the addresses on the CPU).
+2. Driver, per captured draw (ES 3.0 allows only non-indexed draws while capturing): address(b) = buffer + offset +
+   bytes written - firstVertex * stride(b); num_vertices = vertexCount; written += instances * vertices * stride
+   (whole primitives that fit; overflow later via staging, as brkosebay's resolve does). Capture draws run (also
+   with rasterizer discard).
+3. Begin / End: counter buffers tracked on the CPU within a command buffer and written at End; queries
+   (primitives written) computed on the CPU.
+4. Verify: GLES3 `transform_feedback.*` and the vertex-stage shader tests, then the smoke list.
