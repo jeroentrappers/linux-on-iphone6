@@ -16,4 +16,4 @@ export MESA_SHADER_CACHE_DISABLE=true
 	--deqp-gl-config-name=rgba8888d24s8ms0 --deqp-visibility=hidden --deqp-log-images=disable \
 	--deqp-log-shader-sources=disable > /data/cts/run-$M.log 2>&1
 echo "exit $?" >> /data/cts/run-$M.log
-ORCHARD_DATA=/data/orchard TZ=Europe/Brussels HOME=/root setsid /usr/bin/orchard >/tmp/orchard.log 2>&1 < /dev/null &
+#ORCHARD_DATA=/data/orchard TZ=Europe/Brussels HOME=/root setsid /usr/bin/orchard >/tmp/orchard.log 2>&1 < /dev/null &
