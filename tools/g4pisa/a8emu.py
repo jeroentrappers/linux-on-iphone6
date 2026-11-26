@@ -102,6 +102,11 @@ class Unsupported(Exception):
 class Emu:
     def __init__(self, code, lanes=16, uniforms=(), memory=None, group=(0, 0, 0), regs_init=None, hyp=False):
         self.hyp = hyp
+        self.track = False                      # dataflow mode: record reads of registers nothing wrote
+        self.inputs = set(range(128))           # registers valid at entry (dataflow mode narrows it)
+        self.uninit = set()                     # (register, instruction offset)
+        self.cur = 0
+        self.stubs = False                      # graphics dataflow stubs (iterate / sample / output)
         self.carry = [0] * lanes                # hyp: the carry of the last 00a5 add per lane
         self.ins = [(off, ws) for off, ws in seg.split(code)]
         self.at = {off: i for i, (off, _) in enumerate(self.ins)}
@@ -123,7 +128,10 @@ class Emu:
 
     # half-register access
     def rd(self, l, h):
-        v = self.r[l][h >> 1]
+        reg = h >> 1
+        if self.track and (l, reg) not in self.written and reg not in self.inputs:
+            self.uninit.add((reg, self.cur))
+        v = self.r[l][reg]
         return (v >> 16) & 0xffff if h & 1 else v
 
     def wr(self, l, h, v, half=False):
@@ -177,8 +185,26 @@ class Emu:
 
     def step(self, i):
         off, ws = self.ins[i]
+        self.cur = off
         f, v, res = a8isa.decode(ws)
         name = f.name if f else '?'
+        if self.stubs and name in ('iter', 'smp', 'out'):
+            # dataflow stubs, not semantics: an iterate writes its registers, a sample reads its coordinates and writes
+            # four results, an output reads its registers (values: the lane number; only the dataflow is checked)
+            for l in range(self.lanes):
+                if not self.active[l]:
+                    continue
+                if name == 'iter':
+                    for k in range({0: 4, 1: 1, 2: 2, 3: 3}[v['cnt']]):
+                        self.wr(l, 2 * (v['d'] + k), l)
+                elif name == 'smp':
+                    for k in range(2):
+                        self.rd(l, 2 * (v['c'] + k))
+                    for k in range(4):
+                        self.wr(l, 2 * (v['d'] + k), l)
+                else:
+                    pass                           # the output's register operands are not decoded yet
+            return i + 1
         nxt = i + 1
         if name in ('wait', 'pad', 'nop0'):
             return nxt
@@ -264,6 +290,24 @@ class Emu:
                         self.mem[a + i] = (val >> (8 * i)) & 0xff
                 else:
                     self.wr(l, d, sum(self.mem.get(a + i, 0) << (8 * i) for i in range(size)))
+            return nxt
+        if name == 'alu2.i16' and (ws[4] & ~0x0100) in (0x0468, 0x0460):
+            # conversions (pco_apple.c PCO_OP_UNPCK / PCK, iOS conv.*): 0468 with selector 0a u32 -> f32, 0b s32 -> f32;
+            # 0460 with 08 f32 -> u32, 09 f32 -> s32 (truncating; out-of-range clamped [hypothesis])
+            ow, sel = ws[4] & ~0x0100, v['imm'] & 0x3f
+            for l in range(self.lanes):
+                if not self.active[l]:
+                    continue
+                x = self.src(l, v, 'b', ws)
+                if ow == 0x0468 and sel in (0x0a, 0x0b):
+                    r = f2u(float(x if sel == 0x0a else s32(x)))
+                elif ow == 0x0460 and sel in (0x08, 0x09):
+                    fx = u2f(ftz(x))
+                    lo, hi = (0, M32) if sel == 0x08 else (-2**31, 2**31 - 1)
+                    r = 0 if fx != fx else int(max(lo, min(hi, fx))) & M32
+                else:
+                    self.unsupported(ws, 'conversion %04x / %02x' % (ow, sel))
+                self.wr(l, v['dh'], r)
             return nxt
         if name.startswith('alu2'):
             ow = ws[OPWORD.get(name, 3)] & ~0x0100
@@ -378,9 +422,41 @@ def coverage(kernels_path, corpus_path, hyp=False):
     for k, c in stop.most_common(12):
         print('  %4d  %s' % (c, k))
 
+def dataflow(path):
+    """our compiler's programs (G4P_CODEDUMP JSON lines): run each in dataflow mode (graphics stubs, nothing valid at
+    entry but r0 in vertex programs [the vertex index / inputs: r0..r3 assumed]) and report reads of registers that
+    no instruction wrote, the signature of clobbered or misallocated registers"""
+    import collections
+    n = done = 0
+    stop = collections.Counter()
+    bad = []
+    for ln in open(path):
+        j = json.loads(ln)
+        n += 1
+        e = Emu(bytes.fromhex(j['usc']), lanes=1, uniforms=[0] * 64)
+        e.track, e.stubs = True, True
+        e.inputs = set(range(4)) if j.get('stage') == 0 else set()
+        if (j.get('name') or '').startswith(('spm_load', 'loadop')):
+            e.inputs = {0, 1}                    # Mesa's tile-load / load-op programs: r0 / r1 hold the pixel position
+        try:
+            e.run(20000)
+            done += 1
+            if e.uninit:
+                bad.append((j.get('name', '?'), j.get('stage'), sorted(e.uninit)[:4]))
+        except Unsupported as ex:
+            stop[' '.join(str(ex).split()[:4])] += 1
+    print('programs %d: ran to the end %d, with reads of registers nothing wrote %d' % (n, done, len(bad)))
+    for b_ in bad[:15]:
+        print('  ', b_)
+    print('first unsupported instruction (top):')
+    for k, c in stop.most_common(10):
+        print('  %5d  %s' % (c, k))
+
 def main():
     a = sys.argv[1:]
-    if a and a[0] == '--coverage':      # a8emu.py --coverage [--hyp] [kernels.jsonl corpus.jsonl]
+    if a and a[0] == '--dataflow':      # a8emu.py --dataflow OURS.jsonl (G4P_CODEDUMP)
+        dataflow(a[1])
+    elif a and a[0] == '--coverage':      # a8emu.py --coverage [--hyp] [kernels.jsonl corpus.jsonl]
         hyp = '--hyp' in a
         a = [x for x in a if x != '--hyp']
         d = 'var/gpu-cap/session-20261122-002509/'
