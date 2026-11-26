@@ -44,6 +44,25 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Latest (2026-11-27, night): flat varyings were wrong on the A8 (Mesa 580155db82a)
+
+Every fragment iterate divides by the W slot, flat ones too, and flat values go through the float datapath (raw
+integer bits that are denormals read 0). Details and probes: `re/A8-GPU-MODEL.md` "Flat varyings and the vertex
+index". Fixed: W sourced from a vertex output fixed at 1.0 for shaders without perspective inputs, 32-bit integer flat
+varyings (and float ones used as bits) sent as two exact 16-bit float halves, one-component iterates next to a live
+register via save / restore. Same-binary before / after (G4P_NOFLATINT / NOFLATW / NOONES):
+
+| List (var/batch) | Before | After |
+|---|---|---|
+| GLES3 linkage / flatshading / fragment_out int (flin3, 374) | 146 pass | 287 pass (all 136 fragment_out int / uint now pass) |
+| GLES3.1 separate_shader (fsep, 263) | 170 pass | 207 pass |
+| Vulkan glsl linkage / interpolation (vflat, 223) | 123 pass | 160 pass |
+
+Smoke 516/516. Open: separate_shader.random.65 (Pass -> Fail: a partially split mixed shader); random.11 / 12 / 88 /
+124 pass only with G4P_FLATFLOATALL=1, which breaks flat colours on strips / fans / wide lines; shaders that mix
+perspective and flat inputs keep the real W (flat values right only where w = 1). The earlier "stub-vs-stub" note:
+separate_shader cases whose programs are both refused still pass falsely (17, 87, 107: scratch pressure).
+
 ## Latest (2026-11-26, evening): root causes found today
 
 Each of these looked like a "GPU hang" or a shader bug; none was. Read them before chasing a new hang.
