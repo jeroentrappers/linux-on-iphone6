@@ -661,7 +661,14 @@ int main(void)
 					       .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT };
 			vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
 					     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
-			VkBufferImageCopy back = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { 16, 16, 1 } };
+			/* TRI=A: both layers, layer 1 at texel 256 (G4PVK_BACK1=1: layer 1 alone, its own copy) */
+			VkBufferImageCopy back = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, tarr ? 2u : 1u },
+						   .imageExtent = { 16, 16, 1 } };
+			if (tarr && getenv("G4PVK_BACK1")) {
+				back.imageSubresource.baseArrayLayer = 1;
+				back.imageSubresource.layerCount = 1;
+				back.bufferOffset = 256 * 4;
+			}
 			vkCmdCopyImageToBuffer(cb, timg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb, 1, &back);
 		}
 		vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
@@ -765,7 +772,8 @@ int main(void)
 			for (unsigned y = 0; y < 64; y++)
 				for (unsigned x = 0; x < 64; x++) {
 					const uint32_t v = px[y * lay.rowPitch / 4 + x];
-					uint32_t e = 0xff800000 | (texcol ? 8 : 16) * (y / 4) << 8 | 16 * (x / 4);
+					uint32_t e = tarr && !tarr0 ? 0xff800000 | 16 * (x / 4) << 8 | 16 * (y / 4) /* layer 1 */
+								    : 0xff800000 | (texcol ? 8 : 16) * (y / 4) << 8 | 16 * (x / 4);
 					int tol = texcol ? 1 : 0;
 					if (wrap) {	/* texel coordinate (x + 0.5) / 2 - 8 per axis, wrapped */
 						int c[2] = { (int)floorf((x + 0.5f) / 2 - 8), (int)floorf((y + 0.5f) / 2 - 8) }, out = 0;
@@ -805,6 +813,12 @@ int main(void)
 				for (unsigned i = 0; i < 256; i++)
 					rok += rbm[i] == (0xff800000 | (16 * (i / 16)) << 8 | 16 * (i % 16));
 				printf("readback (vkCmdCopyImageToBuffer): %u/256 exact\n", rok);
+				if (tarr) {
+					unsigned r1 = 0;
+					for (unsigned i = 0; i < 256; i++)
+						r1 += rbm[256 + i] == (0xff800000 | (16 * (i % 16)) << 8 | 16 * (i / 16));
+					printf("readback layer 1: %u/256 exact (first %08x)\n", r1, rbm[256]);
+				}
 				draw_ok &= rok == 256;
 			}
 		}
