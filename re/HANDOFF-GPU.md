@@ -14,7 +14,7 @@ Where it stands (last complete runs):
 | Suite | Pass | Fail | Crash | Not supported | Run |
 |---|---|---|---|---|---|
 | GLES3 sample | 3586 / 4477 (80%) | | | 56 | sample 8, 2026-11-26 |
-| GLES3.1 sample | 1995 / 3781 (53%) | 842 | 23 | 894 | gles31-7, 2026-11-26 evening (before the 3D slice fix) |
+| GLES3.1 sample | 2194 / 3781 (58%) | 664 | 14 | 894 | gles31-8, 2026-11-26 night (Mesa 3edde7422fc: 3D slices, compute pressure, subgroups) |
 | Vulkan sample | 540 / 8468 | 402 | 40 | 7454 + 29 | vkf-1 (filtered, tools/cts/vk-filter.sh), 2026-11-26 evening |
 
 Full unfiltered Vulkan run vk-5 (2026-11-26): 520 pass / 361 fail / 102 crash / 7483 not supported; the filtered
