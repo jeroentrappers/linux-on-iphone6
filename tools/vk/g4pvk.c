@@ -720,6 +720,20 @@ int main(void)
 		VkPipeline pipe;
 		CHECK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpi, NULL, &pipe));
 		printf("pipeline created\n");
+		/*
+		 * G4PVK_ZMASK0=1 (TRI=7, 9.69): the green triangle drawn first with colour writes off (a depth-only draw,
+		 * GLES3 fragment_ops.depth_stencil's base-depth cells): red and blue must then be hidden where it wrote
+		 */
+		const int zmask0 = depth && getenv("G4PVK_ZMASK0") != NULL;
+		VkPipeline pipe0 = VK_NULL_HANDLE;
+		if (zmask0) {
+			VkPipelineColorBlendAttachmentState cb0 = { .colorWriteMask = 0 };
+			VkPipelineColorBlendStateCreateInfo cbs0 = cbs;
+			cbs0.pAttachments = &cb0;
+			VkGraphicsPipelineCreateInfo gpi0 = gpi;
+			gpi0.pColorBlendState = &cbs0;
+			CHECK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpi0, NULL, &pipe0));
+		}
 		memset(map, 0x5a, mr.size);
 		CHECK(vkResetCommandBuffer(cb, 0));
 		CHECK(vkBeginCommandBuffer(cb, &cbi));
@@ -795,6 +809,11 @@ int main(void)
 			rbi2.renderPass = rp2;
 			vkCmdBeginRenderPass(cb, &rbi2, VK_SUBPASS_CONTENTS_INLINE);
 			vkCmdDraw(cb, 3, 1, 6, 0);
+		} else if (zmask0) {
+			vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe0);
+			vkCmdDraw(cb, 3, 1, 0, 0);
+			vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+			vkCmdDraw(cb, 6, 1, 3, 0);
 		} else
 			vkCmdDraw(cb, depth ? 9 : textured ? 6 : 3, 1, 0, 0);
 		if (cb != prim) {

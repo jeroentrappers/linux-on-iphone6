@@ -44,20 +44,25 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
-## Latest (2026-11-27, night): RGB10A2UI targets, depth / stencil uploads, encoder fixes, hang recovery
+## Latest (2026-11-27, night): RGB10A2UI targets, depth-only draws, ETC2 twiddle, encoder fixes, hang recovery
 
 - Hang recovery works on the device (re/GPU-RECOVERY.md section 7): 5 / 5 deliberate render hangs recovered with the
   next render correct; the module is var/batch/apple-g4p.ko. Load it with experimental=1, then raw_jobs=1.
-- Fixed and verified: RGB10A2UI render targets (stored as R32 raw, GLES3.1 +25), depth / stencil aspect uploads
-  into the combined format (+11), narrow integer render targets on (+19, two PBO uploads open), 3D R wrap (+12),
-  three encoder bugs from the fragment emulator (tools/g4pisa/a8diff.py: 22 mismatches -> 0 over the GLES3 shaders
-  groups; no real mismatch in 5665 programs of the other GLES3 groups and GLES3.1).
-- fragment_ops.depth_stencil (62): reproduced in GL with tools/gl/g4pglds: a draw with all colour writes masked
-  (depth ALWAYS, writes on) leaves its depth nondeterministically unwritten in part of the area (1..1600 of 4096
-  pixels, varying run to run; 0 with colour writes on). Not the pass-through fragment shader being skipped
-  (G4P_NOSKIPFS=1: the same), not a split render (one render either way). Its fragment program is empty and emits
-  two unwritten registers (no colour mask in the shader). Next: the same in Vulkan (g4pvk TRI=7 with the first
-  triangle's colorWriteMask 0) to separate Zink, then the PBE / ISP state of a zero-mask draw.
+- Fixed and verified on the A8 (each with smoke 516/516):
+  - depth-only draws (all colour writes masked): their empty fragment program emitted unwritten registers, storing
+    garbage and losing depth writes; it now emits the tile's colour (Mesa f1be81d7694): fragment_ops.depth_stencil
+    62 / 62. Repro tools/gl/g4pglds, g4pvk TRI=7 G4PVK_ZMASK0=1.
+  - twiddled (compressed) uploads of images taller than wide (Mesa c47441cd188): ETC2 / EAC +60.
+  - RGB10A2UI render targets stored as R32 raw (06d2300418c): +25. Depth / stencil aspect uploads (+11), narrow
+    integer targets on (+19, two PBO uploads open), 3D R wrap (+12).
+  - three encoder bugs from the fragment emulator (b3009727990); with them the 15 shaders.operator vec4 fragment
+    failures pass too. Emulator sweeps: no real mismatch left in any GLES3 / GLES3.1 fragment program.
+- Open: transform_feedback (19): a resumed capture writes 0 primitives (query) or wrong values; texture.units
+  all_units (register allocation); vertex textureLod (38, needs the per-vertex level form); mipmapped 3D (68, native
+  3D); cube filtering (27); MSAA (36); multi-target sets over 128 bits (47: split renders); compute instruction forms.
+- Tooling (tonight): tools/cts/phone-run.sh (install, clean /data, run, diff), tools/cts/*-quick.txt (25 min),
+  tools/g4pisa/casemap.py (cases per instruction shape), a8emu.py / a8diff.py (emulator vs IR), ryzen as a second
+  laptop (memory: compute-hosts).
 
 ## Latest (2026-11-27, late evening): measured limits, uniform buffers, multi-target formats
 
