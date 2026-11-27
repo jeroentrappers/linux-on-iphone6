@@ -60,6 +60,7 @@ d2e93de83ec, 6390fcb3a28). Cost: no filtering across faces / slices, no mip chai
 | iOS's textures for these are **twiddled Rogue IMAGE states**: word 0 low nibble = textype 1 (2D, also the array), 2 (3D), 3 (cube) — `60000a61` / `60000a62` / `60000a63`; word 1 the IMAGE_WORD1 layout (3D: depth field 7 = 8 slices, `12800071`). Array size field: not decoded (the 2D-array word 1 `a0000001` has depth 0). | [iOS] texcap.py |
 | **No gather form** known (theirs neither). Emulated: four explicit-level samples at the footprint's texel centres. | [dev] CTS texture.gather basic 2d (Mesa 6390fcb3a28) |
 | Image write: corpus `texwrite` 791a 4100 0100 55ac 0100 801c; where the data comes from is **[open]**. | [iOS] corpus |
+| **Per-lane explicit level in vertex / compute samples (2026-11-27, iOS capture var/gpu-cap/gfx-20261127-224639, re/IOS-CAPTURE-VTXLOD.md)**: W3 **`0x0da8`** (the constant-level `05a8` + bit 11), tail **`0x8000`** (the constant form's `801x` names the shared dword holding the level), the level a float in the register after the coordinate (u r0, v r1, level r2 in cs-lod-tid). 3D `0de8`, integer-coordinate read `0dac`, 2D array `0da8` with W1 `c1xx` (address override). Every lane read its level: vertex L0..L3 per vertex, compute per thread, 3D and 2D array too. | [iOS] capture, 16 / 16 cases |
 
 ## 4. Render targets: the end of tile
 
