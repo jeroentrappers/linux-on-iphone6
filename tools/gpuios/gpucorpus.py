@@ -458,3 +458,76 @@ def epilogue_corpus():
     for vs in ('vs', 'vs_inst', 'vs_attr', 'vs_pt', 'vs_many'):
         pass	# vertex programs come with the gfx cases above
     return c
+
+# ---------------- per-lane explicit mip level in vertex and compute samples (re/IOS-CAPTURE-VTXLOD.md) ----------------
+# Our encoder knows only the vertex sample form `3d1a .. 05a8 .. 801c`, whose level is a common-store dword (one level
+# per draw). These cases make Apple's compiler sample with a level that differs per lane (vertex_id, an attribute, a
+# buffer value per thread), next to references with a draw-constant level (literal, uniform) and without a level.
+# Every texture has one solid colour per mip level (gpusession.js filllevels): the result names the level read.
+# Each case has its own Metal source, so a function the compiler rejects costs only its own case.
+LVCOL = [0xff0000ff, 0xff00ff00, 0xffff0000, 0xff00ffff, 0xffffffff]	# rgba8 u32: level 0 red, 1 green, 2 blue, 3 yellow, 4 white
+VHEAD = '''
+struct VL { float4 pos [[position]]; float4 col; float ps [[point_size]]; };
+struct VLA { float4 p [[attribute(0)]]; };
+fragment float4 fs_vl(VL in [[stage_in]]) { return in.col; }
+'''
+# vertex functions: one point per vertex (VPTS: x, y, level, 1), the sampled colour as the point's colour
+VFNS = {
+    'lod-vid': 'vertex VL vs_k(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {\n'
+               '    VL o; o.pos = float4(v[vid].xy, 0, 1); o.ps = 8.0; o.col = t.sample(s, v[vid].xy * 0.5 + 0.5, level(float(vid))); return o; }',
+    'lod-attr': 'vertex VL vs_k(VLA a [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {\n'
+                '    VL o; o.pos = float4(a.p.xy, 0, 1); o.ps = 8.0; o.col = t.sample(s, a.p.xy * 0.5 + 0.5, level(a.p.z)); return o; }',
+    'lod-uniform': 'vertex VL vs_k(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]], constant float &lv [[buffer(2)]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {\n'
+                   '    VL o; o.pos = float4(v[vid].xy, 0, 1); o.ps = 8.0; o.col = t.sample(s, v[vid].xy * 0.5 + 0.5, level(lv)); return o; }',
+    'lod-const': 'vertex VL vs_k(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {\n'
+                 '    VL o; o.pos = float4(v[vid].xy, 0, 1); o.ps = 8.0; o.col = t.sample(s, v[vid].xy * 0.5 + 0.5, level(2.0)); return o; }',
+    'nolod': 'vertex VL vs_k(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {\n'
+             '    VL o; o.pos = float4(v[vid].xy, 0, 1); o.ps = 8.0; o.col = t.sample(s, v[vid].xy * 0.5 + 0.5); return o; }',
+    'read-lod': 'vertex VL vs_k(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]], texture2d<float> t [[texture(0)]]) {\n'
+                '    VL o; o.pos = float4(v[vid].xy, 0, 1); o.ps = 8.0; o.col = t.read(uint2(vid & 1, 0), vid); return o; }',
+    '3d-lod': 'vertex VL vs_k(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]], texture3d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {\n'
+              '    VL o; o.pos = float4(v[vid].xy, 0, 1); o.ps = 8.0; o.col = t.sample(s, float3(v[vid].xy * 0.5 + 0.5, 0.5), level(float(vid))); return o; }',
+    '2darray-lod': 'vertex VL vs_k(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]], texture2d_array<float> t [[texture(0)]], sampler s [[sampler(0)]]) {\n'
+                   '    VL o; o.pos = float4(v[vid].xy, 0, 1); o.ps = 8.0; o.col = t.sample(s, v[vid].xy * 0.5 + 0.5, 3 - vid, level(float(vid))); return o; }',
+}
+VPTS = f4(-0.5, -0.5, 0.0, 1, 0.5, -0.5, 1.0, 1, -0.5, 0.5, 2.0, 1, 0.5, 0.5, 3.0, 1)	# level = z = vertex_id
+# compute kernels: 16 threads, o[i] = the sample of thread i (level from i, or from a buffer read per thread);
+# whole-number levels, so the nearest-mip result is exact: o[i] = LVCOL[level] as float4
+KTEX = 'kernel void k(%s t [[texture(0)]], sampler s [[sampler(0)]], device float4 *o [[buffer(0)]], %suint i [[thread_position_in_grid]]) { %s }'
+KFNS = {
+    'lod-tid': ('texture2d<float>', '', 'o[i] = t.sample(s, float2(0.5), level(float(i & 3)));'),
+    'lod-buf': ('texture2d<float>', 'device const float *lv [[buffer(1)]], ', 'o[i] = t.sample(s, float2(0.5), level(lv[i]));'),
+    'lod-uniform': ('texture2d<float>', 'constant float &lv [[buffer(1)]], ', 'o[i] = t.sample(s, float2(0.5), level(lv));'),
+    'lod-const': ('texture2d<float>', '', 'o[i] = t.sample(s, float2(0.5), level(2.0));'),
+    'read-lod': ('texture2d<float>', '', 'o[i] = t.read(uint2(i & 1, 0), i >> 2);'),
+    '3d-lod': ('texture3d<float>', '', 'o[i] = t.sample(s, float3(0.5), level(float(i & 3)));'),
+    '3d-read-lod': ('texture3d<float>', '', 'o[i] = t.read(uint3(i & 1, 0, 0), i >> 2);'),
+    '2darray-lod': ('texture2d_array<float>', '', 'o[i] = t.sample(s, float2(0.5), i & 3, level(float(i >> 2)));'),
+}
+
+def vtxlod_cases():
+    """(name, 'gfx' | 'compute', spec) for gpugfx.py --set vtxlod"""
+    out = []
+    t2d = {'fmt': 70, 'w': 16, 'h': 16, 'usage': 1, 'mips': True, 'levels': LVCOL}
+    tex = {'3d-lod': dict(t2d, type=7, depth3d=16), '2darray-lod': dict(t2d, type=3, arr=4)}
+    smp = {'mip': 1}	# nearest filters, nearest mip: the level rounds to the nearest integer
+    for n, fn in VFNS.items():
+        d = gdraw('vs_k', 'fs_vl', VPTS, 4, prim=0, vtextures=[tex.get(n, t2d)], vsampler=smp)
+        if n == 'lod-attr':
+            del d['verts']
+            d.update(vdesc=[{'fmt': 31, 'offset': 0}], stride=16, vbytes=VPTS)
+        if n == 'lod-uniform':
+            d['vconst'] = [{'idx': 2, 'data': f4(2.0)}]
+        out.append(('vtxlod-vs-' + n, 'gfx', gspec([gpass([gcol('rgba8', (0, 0, 0, 0))], draws=[d])], 16, 16,
+                                                    src=VHEAD + fn + '\n', readback='full')))
+    kt = {'3d-lod': dict(t2d, type=7, depth3d=16), '3d-read-lod': dict(t2d, type=7, depth3d=16), '2darray-lod': dict(t2d, type=3, arr=4)}
+    for n, (tt, extra, body) in KFNS.items():
+        spec = {'src': KTEX % (tt, extra, body), 'bufs': [{'len': 16 * 16}],
+                'textures': [dict(kt.get(n, t2d), idx=0, noread=True)], 'samplers': [dict(smp, idx=0)],
+                'passes': [[{'fn': 'k', 'grid': [1, 1, 1], 'tg': [16, 1, 1]}]]}
+        if n == 'lod-buf':
+            spec['bufs'].append({'len': 64, 'init': f4(*[float(i * 3 % 5) for i in range(16)])})
+        if n == 'lod-uniform':
+            spec['bytes'] = [{'idx': 1, 'data': f4(2.0)}]
+        out.append(('vtxlod-cs-' + n, 'compute', spec))
+    return out

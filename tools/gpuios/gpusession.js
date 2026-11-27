@@ -245,10 +245,12 @@ function newtex(t) {
 	if (t.arr) msg(d, 'setArrayLength:', 'void', ['uint64'], U(t.arr));
 	if (t.depth3d) msg(d, 'setDepth:', 'void', ['uint64'], U(t.depth3d));
 	if (t.samples) msg(d, 'setSampleCount:', 'void', ['uint64'], U(t.samples));
+	if (t.levels) msg(d, 'setMipmapLevelCount:', 'void', ['uint64'], U(t.levels.length));
 	msg(d, 'setUsage:', 'void', ['uint64'], U(t.usage === undefined ? 7 : t.usage));
 	msg(d, 'setStorageMode:', 'void', ['uint64'], U(t.storage === undefined ? 0 : t.storage));
 	const tx = must(msg(dev, 'newTextureWithDescriptor:', 'pointer', ['pointer'], d), 'newTexture');
-	if (t.init) {
+	if (t.levels) filllevels(tx, t);
+	else if (t.init) {
 		const bpp = t.bpp || 4;
 		const data = Memory.alloc(t.w * t.h * bpp);
 		data.writeByteArray(unhex(t.init));
@@ -256,6 +258,24 @@ function newtex(t) {
 		    [U(0), U(0), U(0), U(t.w), U(t.h), U(1)], U(t.level || 0), data, U(t.w * bpp));
 	}
 	return tx;
+}
+/* t.levels = one u32 per mip level (4-byte formats only): every texel of level l = levels[l], so a sample's result
+   names the level it read. 2D arrays: slice s gets alpha 0xff - 0x20 * s (the result names the layer too);
+   3D: every slice of a level the same. The descriptor gets mipmapLevelCount = levels.length. */
+function filllevels(tx, t) {
+	if ((t.bpp || 4) !== 4) throw new Error('levels: 4-byte formats only');
+	const slices = t.arr || 1;
+	t.levels.forEach((lv, l) => {
+		const w = Math.max(1, t.w >> l), h = Math.max(1, t.h >> l), dd = t.depth3d ? Math.max(1, t.depth3d >> l) : 1;
+		const n = w * h * dd, data = Memory.alloc(4 * n);
+		for (let s = 0; s < slices; s++) {
+			const v = (slices > 1 ? (lv & 0x00ffffff) | ((0xff - 0x20 * s) << 24) : lv) >>> 0;
+			for (let i = 0; i < n; i++) data.add(4 * i).writeU32(v);
+			msg(tx, 'replaceRegion:mipmapLevel:slice:withBytes:bytesPerRow:bytesPerImage:', 'void',
+			    REGION.concat(['uint64', 'uint64', 'pointer', 'uint64', 'uint64']),
+			    [U(0), U(0), U(0), U(w), U(h), U(dd)], U(l), U(s), data, U(4 * w), U(t.depth3d ? 4 * w * h : 0));	/* 0 unless 3D */
+		}
+	});
 }
 function texread(tx, t) {
 	const bpp = t.bpp || 4, w = t.w >> (t.level || 0), h = t.h >> (t.level || 0);
@@ -274,14 +294,16 @@ function pool(f) {
 	try { return f(); } finally { msg(p, 'drain', 'void'); }
 }
 /*
- * spec = { src, bufs:[{len, init?}], bytes:[{idx, data}], textures:[{idx, fmt, w, h, bpp, init?}], samplers:[{idx}],
+ * spec = { src, bufs:[{len, init?}], bytes:[{idx, data}], textures:[{idx, fmt, w, h, bpp, init? | levels?, type?, arr?,
+ *          depth3d?, mips?, noread?}], samplers:[{idx, linear?, mip?, repeat?, sa?, ta?, minf?, magf?} (gsampler)],
  *          tgmem:[{idx, len}], passes:[[{fn, grid:[x,y,z], tg:[x,y,z]}, ...] per encoder], keep? }
+ * noread: no texture readback (3D / array / mipmapped textures: the results come through a buffer)
  */
 function runk(spec) {
 	return pool(() => {
 		const bufs = (spec.bufs || []).map(b => newbuf(b.len, b.init));
 		const texs = (spec.textures || []).map(t => newtex(t));
-		const smps = (spec.samplers || []).map(s => sampler(s));
+		const smps = (spec.samplers || []).map(s => gsampler(s));
 		const cb = must(msg(q, 'commandBuffer'), 'commandBuffer');
 		for (const enclist of spec.passes) {
 			const enc = must(msg(cb, 'computeCommandEncoder'), 'computeCommandEncoder');
@@ -304,7 +326,7 @@ function runk(spec) {
 		msg(cb, 'waitUntilCompleted', 'void');
 		const st = msg(cb, 'status', 'uint64').toNumber();
 		const out = { status: st, bufs: bufs.map((b, i) => hex(msg(b, 'contents').readByteArray(spec.bufs[i].len))),
-			      textures: texs.map((tx, i) => texread(tx, spec.textures[i])) };
+			      textures: texs.map((tx, i) => spec.textures[i].noread ? null : texread(tx, spec.textures[i])) };
 		if (st !== 4) out.error = cstr(msg(msg(cb, 'error'), 'description'));
 		if (spec.keep) { bufs.concat(texs).forEach(o => keep.push(retain(o))); }
 		return out;
@@ -444,7 +466,9 @@ function pipeinfo(src, name) {
  *                       vdesc? [{fmt, offset}], stride?, blend? {src, dst, op?, srcA?, dstA?}, mask?, cull?, ccw?, lines?,
  *                       depth? {func, write}, stencil? {func, fail, zfail, pass, ref, rmask?, wmask?},
  *                       scissor? [x, y, w, h], viewport? [x, y, w, h, zn, zf],
- *                       textures? [{from: 'p0c0'} | {fmt, w, h, init, mips?}], sampler? {linear?, repeat?, mip?}}] }] }
+ *                       textures? [{from: 'p0c0'} | {fmt, w, h, init, mips?}], sampler? {linear?, repeat?, mip?},
+ *                       vtextures? [same, bound with setVertexTexture], vsamplers? [{idx, ...}] | vsampler? {...},
+ *                       vconst? [{idx, data (hex)}] (setVertexBytes at idx)}] }] }
  * Targets of pass i are named 'p<i>c<j>' (colors) and 'p<i>d' (depth) and stay alive for later passes. */
 function fnv32(ab) {
 	const w = new Uint8Array(ab);
@@ -668,6 +692,18 @@ function gfx(spec) {
 				if (d.samplers) d.samplers.forEach(sm => msg(enc, 'setFragmentSamplerState:atIndex:', 'void', ['pointer', 'uint64'],
 									      gsampler(sm), U(sm.idx)));
 				else if (d.textures) msg(enc, 'setFragmentSamplerState:atIndex:', 'void', ['pointer', 'uint64'], gsampler(d.sampler || {}), U(0));
+				/* vertex-stage textures and samplers (same forms as the fragment ones) */
+				(d.vtextures || []).forEach((t, i) => {
+					const tx = t.from ? named[t.from].tex : newtex(t);
+					msg(enc, 'setVertexTexture:atIndex:', 'void', ['pointer', 'uint64'], tx, U(t.idx !== undefined ? t.idx : i));
+				});
+				if (d.vsamplers) d.vsamplers.forEach(sm => msg(enc, 'setVertexSamplerState:atIndex:', 'void', ['pointer', 'uint64'],
+									       gsampler(sm), U(sm.idx)));
+				else if (d.vtextures) msg(enc, 'setVertexSamplerState:atIndex:', 'void', ['pointer', 'uint64'], gsampler(d.vsampler || {}), U(0));
+				for (const b of d.vconst || []) {
+					const m = Memory.alloc(b.data.length / 2); m.writeByteArray(unhex(b.data));
+					msg(enc, 'setVertexBytes:length:atIndex:', 'void', ['pointer', 'uint64', 'uint64'], m, U(b.data.length / 2), U(b.idx));
+				}
 				if (d.vdesc) {
 					const vb = newbuf(d.vbytes.length / 2, d.vbytes);
 					msg(enc, 'setVertexBuffer:offset:atIndex:', 'void', ['pointer', 'uint64', 'uint64'], vb, U(0), U(1));

@@ -10,6 +10,11 @@
 # Output: var/gpu-cap/gfx-<time>/ (Apple-made data: var/ is gitignored). Per case: <name>.json (results, iolog,
 # pipes), and in phase B <name>/walk-<ctx>.bin (u32 triples gpuva>>12, pa>>12, pte flags), <name>/pages.bin
 # (records: u32 n, n x u32 pa>>12, n x 4 KiB), <name>/snap.json (walk stats, page counts, agxcap).
+# --set vtxlod (re/IOS-CAPTURE-VTXLOD.md): only gpucorpus.vtxlod_cases(), per-lane explicit mip levels in vertex
+#   and compute samples. Phase A also saves, in user space only: each compute kernel's pipeinfo (USC bytes) into
+#   pipes.jsonl, SpringBoard's code-heap regions after each case (A-<name>/heap-*.bin: the newly compiled programs
+#   are the ones not in the previous case's dump) and at the end (heap/*.bin, for gpupipes.py). Phase B snapshots
+#   the graphics cases only.
 import argparse, json, os, struct, sys, time, traceback, frida
 here = os.path.dirname(os.path.abspath(__file__)); repo = os.path.dirname(os.path.dirname(here))
 sys.path.insert(0, here)
@@ -23,6 +28,7 @@ ap.add_argument('--survey', action='store_true', help='phase B: physinit + one w
 ap.add_argument('--ctx', default='', help='contexts whose pages are dumped (default: all with a page catalogue)')
 ap.add_argument('--budget-s', type=float, default=180, help='per snapshot and context: stop hashing after this')
 ap.add_argument('--no-epilogue', action='store_true')
+ap.add_argument('--set', default='all', choices=('all', 'vtxlod'), help='all: the 8.85 corpus; vtxlod: gpucorpus.vtxlod_cases()')
 a = ap.parse_args()
 out = a.resume or os.path.join(repo, 'var', 'gpu-cap', 'gfx-' + time.strftime('%Y%m%d-%H%M%S'))
 os.makedirs(out, exist_ok=True)
@@ -170,8 +176,100 @@ def run_case(name, fn, snap):
     say(name, 'status', r.get('status') if isinstance(r, dict) else r, 'io', len(rec.get('iolog', [])))
     jsave(name + '.json', rec)
 
+def heapregions(l):
+    """SpringBoard's code-heap regions (GPU-tagged, writable, up to 4 MiB, holding a PDS guard c2c0000x), as
+    gpusession.py step_pipes: [(base, bytes)]. User space only."""
+    try:
+        l.gputag()
+    except Exception:	# the code heap is found by the compute fence program: run one kernel first
+        l.runk(gpucorpus.store_spec(0x1234))
+    out = []
+    for r in l.tagged(0x1000000):
+        if not (r['prot'] & 2) or r['size'] > 0x400000:
+            continue
+        b = l.dump(r['base'], r['size'])
+        if b'\x02\x00\xc0\xc2' in b or b'\x03\x00\xc0\xc2' in b:
+            out.append((r['base'], b))
+    return out
+
+def withheap(name, fn):
+    """fn, then every code-heap region saved under <name>/heap-<base>-<size>.bin: the programs not in the previous
+    case's dump are this case's (tools/g4pisa/vtxlodcap.py). A diff of all GPU pages (gpusession.py capture()) did
+    not show code-heap writes in session-20261122-002509, so the regions are dumped whole (about 1 MiB)."""
+    def g(l):
+        r = fn(l)
+        d = os.path.join(out, name); os.makedirs(d, exist_ok=True)
+        hr = heapregions(l)
+        for base, b in hr:
+            open(os.path.join(d, 'heap-%s-%x.bin' % (base, len(b))), 'wb').write(b)
+        r['heap'] = [(base, len(b)) for base, b in hr]
+        return r
+    return g
+
+def heapdump():
+    """every code-heap region once more at the end: heap/<base>-<size>.bin (the layout gpupipes.py reads)"""
+    d = os.path.join(out, 'heap'); os.makedirs(d, exist_ok=True)
+    hr = heapregions(ml())
+    for base, b in hr:
+        open(os.path.join(d, '%s-%x.bin' % (base, len(b))), 'wb').write(b)
+    say('heap: dumped', len(hr), 'code-heap regions')
+
+def vtxlod_compute(spec):
+    def f(l):
+        r = l.runk(spec)
+        r['pipes'] = [l.pipeinfo(spec['src'], 'k')]	# pipeline words + USC bytes from the user-space code heap
+        return r
+    return f
+
 phases = a.phase.split(',')
 cases = gpucorpus.gfx_cases()
+if a.set == 'vtxlod':
+    vcases = gpucorpus.vtxlod_cases()
+    if 'A' in phases:
+        say('### phase A (vtxlod): user space only')
+        if not done('A-vtxlod-base.json'):	# the code heap before the first case: what SpringBoard had already
+            try:
+                d = os.path.join(out, 'A-vtxlod-base'); os.makedirs(d, exist_ok=True)
+                hr = heapregions(ml())
+                for base, b in hr:
+                    open(os.path.join(d, 'heap-%s-%x.bin' % (base, len(b))), 'wb').write(b)
+                jsave('A-vtxlod-base.json', {'name': 'A-vtxlod-base', 't': time.time(), 'heap': [(x, len(b)) for x, b in hr]})
+                say('A-vtxlod-base: code-heap regions', len(hr))
+            except Exception:
+                say(traceback.format_exc())
+        for name, kind, spec in vcases:
+            fn = vtxlod_compute(spec) if kind == 'compute' else (lambda l, s=spec: l.gfx(s))
+            run_case('A-' + name, withheap('A-' + name, fn), False)
+        with open(os.path.join(out, 'pipes.jsonl'), 'w') as pj:	# the gpusession.py format: gpupipes.py OUT works
+            for name, kind, spec in vcases:
+                p = os.path.join(out, 'A-%s.json' % name)
+                if kind == 'compute' and os.path.exists(p):
+                    r = json.load(open(p)).get('result') or {}
+                    pj.write(json.dumps({'name': name, 'pipes': r.get('pipes', []),
+                                         'result': {k: v for k, v in r.items() if k not in ('pipes', 'heap')}}) + '\n')
+        try:
+            heapdump()
+        except Exception:
+            say(traceback.format_exc())
+    if 'B' in phases:
+        say('### phase B (vtxlod): kernel snapshots of the graphics cases')
+        try:
+            kl()
+            if a.survey or not done('survey.json'):
+                keep = a.survey; a.survey = True	# walks only, no page reads
+                s = snapshot('survey'); a.survey = keep
+                jsave('survey.json', s)
+                for w in s['walks']:
+                    say('survey ctx', w.get('ctx'), {k: v for k, v in w.items() if k != 'ctx'})
+            if not a.survey:
+                run_case('B-compute-store1234', lambda l: l.runk(gpucorpus.store_spec(0x1234)), True)
+                for name, kind, spec in vcases:
+                    if kind == 'gfx':
+                        run_case('B-' + name, lambda l, s=spec: l.gfx(s), True)
+                snapshot('B-final')
+        except Exception:
+            say(traceback.format_exc())
+    phases = []	# the 8.85 corpus below is not run with --set vtxlod
 if 'A' in phases:
     say('### phase A: user space only')
     for name, spec in cases:
