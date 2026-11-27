@@ -9,8 +9,10 @@
 #include <string.h>
 #include <stdlib.h>
 #include <vulkan/vulkan.h>
+#include <time.h>
 #include "comp_comp.h"
 #include "mul2_comp.h"
+#include "unorm_comp.h"
 #include "map_comp.h"
 #include "minmax_comp.h"
 #include "sel_comp.h"
@@ -91,9 +93,9 @@ int main(int argc, char **argv)
 	VkPipelineLayout pl;
 	CHECK(vkCreatePipelineLayout(dev, &pli, NULL, &pl));
 	VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-					 .codeSize = getenv("LST2") ? sizeof(lst2_comp_spv) : getenv("LST") ? sizeof(lst_comp_spv) : getenv("PROBE") ? sizeof(probe_comp_spv) : getenv("DIV") ? sizeof(div_comp_spv) : getenv("MUL2") ? sizeof(mul2_comp_spv) : getenv("MUL") ? sizeof(mul_comp_spv) : getenv("NEST") ? sizeof(nest_comp_spv) : getenv("LOOP") ? sizeof(loop_comp_spv) : getenv("BRANCH") ? sizeof(branch_comp_spv) : getenv("SEL") ? sizeof(sel_comp_spv) : getenv("MINMAX") ? sizeof(minmax_comp_spv) :
+					 .codeSize = getenv("LST2") ? sizeof(lst2_comp_spv) : getenv("LST") ? sizeof(lst_comp_spv) : getenv("PROBE") ? sizeof(probe_comp_spv) : getenv("DIV") ? sizeof(div_comp_spv) : getenv("UNORM") ? sizeof(unorm_comp_spv) : getenv("MUL2") ? sizeof(mul2_comp_spv) : getenv("MUL") ? sizeof(mul_comp_spv) : getenv("NEST") ? sizeof(nest_comp_spv) : getenv("LOOP") ? sizeof(loop_comp_spv) : getenv("BRANCH") ? sizeof(branch_comp_spv) : getenv("SEL") ? sizeof(sel_comp_spv) : getenv("MINMAX") ? sizeof(minmax_comp_spv) :
 						     tg ? sizeof(map_comp_spv) : sizeof(comp_comp_spv),
-					 .pCode = getenv("LST2") ? lst2_comp_spv : getenv("LST") ? lst_comp_spv : getenv("PROBE") ? probe_comp_spv : getenv("DIV") ? div_comp_spv : getenv("MUL2") ? mul2_comp_spv : getenv("MUL") ? mul_comp_spv : getenv("NEST") ? nest_comp_spv : getenv("LOOP") ? loop_comp_spv : getenv("BRANCH") ? branch_comp_spv : getenv("SEL") ? sel_comp_spv : getenv("MINMAX") ? minmax_comp_spv :
+					 .pCode = getenv("LST2") ? lst2_comp_spv : getenv("LST") ? lst_comp_spv : getenv("PROBE") ? probe_comp_spv : getenv("DIV") ? div_comp_spv : getenv("UNORM") ? unorm_comp_spv : getenv("MUL2") ? mul2_comp_spv : getenv("MUL") ? mul_comp_spv : getenv("NEST") ? nest_comp_spv : getenv("LOOP") ? loop_comp_spv : getenv("BRANCH") ? branch_comp_spv : getenv("SEL") ? sel_comp_spv : getenv("MINMAX") ? minmax_comp_spv :
 						  tg ? map_comp_spv : comp_comp_spv };
 	/* SPV=file: the shader from a SPIR-V file (bisecting variants without a rebuild); the check is then LST2's */
 	static uint32_t spv_file[65536];
@@ -152,8 +154,21 @@ int main(int argc, char **argv)
 		      getenv("DISPATCHZ") ? atoi(getenv("DISPATCHZ")) : 1);
 	CHECK(vkEndCommandBuffer(cb));
 	VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb };
-	CHECK(vkQueueSubmit(q, 1, &si, VK_NULL_HANDLE));
-	CHECK(vkQueueWaitIdle(q));
+	/* REPS=n (throughput probe, tools/limits/flops-*): submit the dispatch n times, print the wall time per dispatch */
+	const int reps = getenv("REPS") ? atoi(getenv("REPS")) : 1;
+	struct timespec t0, t1;
+	double best = 1e30, total = 0;
+	for (int r = 0; r < reps; r++) {
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		CHECK(vkQueueSubmit(q, 1, &si, VK_NULL_HANDLE));
+		CHECK(vkQueueWaitIdle(q));
+		clock_gettime(CLOCK_MONOTONIC, &t1);
+		const double ms = (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+		best = ms < best ? ms : best;
+		total += ms;
+	}
+	if (getenv("REPS"))
+		printf("time: best %.3f ms, mean %.3f ms over %d dispatches\n", best, total / reps, reps);
 	if (getenv("PROBE")) { /* 9.69: the pieces of nir_lower_idiv's udiv, slot by slot, against the CPU */
 		unsigned bad[8] = { 0 };
 		for (uint32_t i = 0; i < n / 8; i++) {
@@ -187,7 +202,7 @@ int main(int argc, char **argv)
 		printf("\n");
 		return 0;
 	}
-	unsigned ok = 0, first_bad = n;
+	unsigned ok = 0, first_bad = n, bad_shown = 0;
 	for (uint32_t i = 0; i < n; i++) {
 		uint32_t want = tg ? ((amap[i] + k) ^ 0x5555aaaau) : i * 3 + 1;
 		if (getenv("MINMAX")) {
@@ -214,6 +229,18 @@ int main(int argc, char **argv)
 				v >>= 1;
 			}
 			want = sm > 10 ? ((i & 1) ? sm : sm + 1000) : 7;
+		}
+		if (getenv("UNORM")) { /* 9.69: the byte back from roundEven (low byte) and floor(s + 0.5) (second byte) */
+			const uint32_t by = i & 0xff;
+			want = (map[i] & 0xffff0000u) | by | by << 8;
+			if (map[i] != want && bad_shown < 12) {
+				float s = (float)by * (1.0f / 255.0f) * 255.0f;
+				uint32_t sb;
+				memcpy(&sb, &s, 4);
+				printf("UNORM %3u: roundEven %3u floor(s+.5) %3u s bits lo %04x (cpu %04x)\n", by, map[i] & 0xff,
+				       (map[i] >> 8) & 0xff, map[i] >> 16, sb & 0xffff);
+				bad_shown++;
+			}
 		}
 		if (getenv("MUL2")) { /* 9.69: both factors full 32-bit (ALU op 00a2 against Apple's 16-bit pieces) */
 			const uint32_t x = (amap[i] + k) ^ 0x5a5a1234u, y = (amap[i] << 7) ^ 0x9e3779b9u;
