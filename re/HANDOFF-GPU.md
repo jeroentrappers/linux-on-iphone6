@@ -13,7 +13,7 @@ Where it stands (last complete runs):
 
 | Suite | Pass | Fail | Crash | Not supported | Run |
 |---|---|---|---|---|---|
-| GLES3 sample | 3755 / 4477 (85.6% of supported) | 529 | 14 | 92 | gles3-9, 2026-11-27 (Mesa be99dee87e5: flat varyings); gles3-8 was 3586 / 708 / 14 |
+| GLES3 sample | 3877 / 4477 (88.4% of supported) | 462 | 7 | 92 | gles3-10, 2026-11-27 (Mesa 7d8dae496db: zero background at every size, zink raw copies); gles3-9 was 3755 / 529 / 14 |
 | GLES3.1 sample | 2589 / 3781 (89.7% of supported) | 274 | 9 | 894 | gles31-10, 2026-11-27 (Mesa 34c600462f5: zink raw copies, compute samples); gles31-9 was 2226 / 628 / 18 |
 | Vulkan sample | 676 / 1019 (68.3% of supported) | 271 | 40 | 29 | vkf-3, 2026-11-27 (Mesa ca0bb88f614); vkf-2 was 581 / 365 / 41; self-dependency renders fixed after (14 more) |
 
@@ -43,6 +43,19 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
+
+## Latest (2026-11-27, evening): the GLES shader executor's vertex cases (zero background at every size)
+
+- Renders without a clear or load under one tile row high and wider than one tile ran the previous job's
+  background program; their texture samples then read (0, 0, 0, 1.0). Zink's R32UI readback is such a render
+  (the executor's N x 1 / 8192 x 2 targets), so nearly every builtin_functions *_vertex case read 0. The winsys's
+  zero background now covers every size (Mesa 7d8dae496db; it was limited on 11-26). GLES3 sample 3755 -> 3877,
+  GLES3.1 builtin / precision +37. Probe: tools/gl/g4pglpts (PTS_SAMPLE=r32ui PTS_RT=64x16: 0 -> 256 / 256).
+- Open from it: 9 GLES3 + 2 GLES3.1 precision cases Warn -> Fail, each one NaN value in thousands (deterministic;
+  not reproduced by g4pglpts at 8192 x 2).
+- /data on the phone (487 MB) fills up with run logs: a GLES3 sample stopped at 'No space left on device'. Old
+  out-*/ dirs were cut to their results.csv.
+- Open: RGBA32UI samples return the right R and wrong G / B / A (g4pglpts PTS_SAMPLE=rgba32ui prints them).
 
 ## Latest (2026-11-27, afternoon): copy_image, compute samples, texel buffers, self-dependencies
 
