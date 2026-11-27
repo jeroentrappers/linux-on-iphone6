@@ -530,4 +530,57 @@ def vtxlod_cases():
         if n == 'lod-uniform':
             spec['bytes'] = [{'idx': 1, 'data': f4(2.0)}]
         out.append(('vtxlod-cs-' + n, 'compute', spec))
+    # 2026-11-27, same session: other forms our encoder lacks (re/A8-GPU-MODEL.md section 8 / 12)
+    # compare-and-swap (ssbo.atomic.compswap): the old value per thread into r[]
+    cas = ('kernel void k(device atomic_uint *o [[buffer(0)]], device uint *r [[buffer(1)]], uint i [[thread_position_in_grid]]) {\n'
+           '    uint e = i; bool ok = atomic_compare_exchange_weak_explicit(&o[i & 3], &e, i + 100u, memory_order_relaxed, memory_order_relaxed);\n'
+           '    r[i] = e | (ok ? 0x80000000u : 0u); }')
+    out.append(('xtra-cs-cas', 'compute', {'src': cas, 'bufs': [{'len': 64, 'init': u32s([0, 1, 2, 3] * 4)}, {'len': 64}],
+                                           'passes': [[{'fn': 'k', 'grid': [1, 1, 1], 'tg': [16, 1, 1]}]]}))
+    # threadgroup memory at computed addresses (the mbyp-form refusals; our shared-memory address was ignored)
+    tg = ('kernel void k(device uint *o [[buffer(0)]], threadgroup uint *t [[threadgroup(0)]], uint l [[thread_index_in_threadgroup]]) {\n'
+          '    t[(l * 7u) & 15u] = l + 0x100u; threadgroup_barrier(mem_flags::mem_threadgroup); o[l] = t[(l * 3u) & 15u]; }')
+    out.append(('xtra-cs-tgaddr', 'compute', {'src': tg, 'bufs': [{'len': 64}], 'tgmem': [{'idx': 0, 'len': 64}],
+                                              'passes': [[{'fn': 'k', 'grid': [1, 1, 1], 'tg': [16, 1, 1]}]]}))
+    # a fragment shader reading a 4 KiB constant buffer at a per-pixel index (more than the 256 shareds: Apple must load)
+    fsrc = VHEAD + ('vertex VL vs_q(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]]) { VL o; o.pos = v[vid]; o.col = 0; o.ps = 1; return o; }\n'
+                    'fragment float4 fs_k(VL in [[stage_in]], constant float4 *c [[buffer(0)]]) {\n'
+                    '    return c[(uint(in.pos.x) * 16u + uint(in.pos.y)) & 255u]; }\n')
+    cvals = []
+    for i in range(256):
+        cvals += [i / 255.0, (255 - i) / 255.0, (i % 16) / 15.0, 1.0]
+    d = gdraw('vs_q', 'fs_k', QUAD, 6)
+    d['fbytes'] = f4(*cvals)
+    out.append(('xtra-fs-cbuf-dyn', 'gfx', gspec([gpass([gcol('rgba8', (0, 0, 0, 0))], draws=[d])], 16, 16, src=fsrc, readback='full')))
+    # texture forms for native 3D / cube / gather / gradients / depth compare, and a vertex constant buffer read at a
+    # per-vertex index (phase B adds their texture and sampler states)
+    QH = ('struct QV { float4 pos [[position]]; float2 uv; };\n'
+          'vertex QV vs_qq(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]]) { QV o; o.pos = v[vid]; o.uv = v[vid].xy * 0.5 + 0.5; return o; }\n')
+    FX = {
+        '3dmip': ('texture3d<float>', 'return t.sample(s, float3(in.uv * 8.0, 0.5));', dict(t2d, type=7, depth3d=16), {'mip': 2, 'linear': 1}),
+        'cubemip': ('texturecube<float>', 'return t.sample(s, float3(in.uv * 16.0 - 8.0, 1.0));', dict(t2d, type=5), {'mip': 2, 'linear': 1}),
+        'gather': ('texture2d<float>', 'return t.gather(s, in.uv);', t2d, {}),
+        'grad': ('texture2d<float>', 'return t.sample(s, in.uv, gradient2d(float2(0.25, 0.0), float2(0.0, 0.25)));', t2d, {'mip': 2}),
+        'cmp': ('depth2d<float>', 'return float4(t.sample_compare(s, in.uv, 0.5));', {'fmt': 252, 'w': 16, 'h': 16, 'usage': 1},
+                {'cmp': 1, 'linear': 1}),
+    }
+    for n, (tt, body, tx, sm) in FX.items():
+        src = QH + 'fragment float4 fs_x(QV in [[stage_in]], %s t [[texture(0)]], sampler s [[sampler(0)]]) { %s }\n' % (tt, body)
+        d = gdraw('vs_qq', 'fs_x', QUAD, 6, textures=[dict(tx, idx=0)], sampler=sm)
+        out.append(('xtra-fs-' + n, 'gfx', gspec([gpass([gcol('rgba8', (0, 0, 0, 0))], draws=[d])], 16, 16, src=src, readback='full')))
+    vsrc = VHEAD + ('vertex VL vs_k(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]], constant float4 *c [[buffer(2)]]) {\n'
+                    '    VL o; o.pos = float4(v[vid].xy, 0, 1); o.ps = 8.0; o.col = c[(vid * 77u) & 255u]; return o; }\n')
+    d = gdraw('vs_k', 'fs_vl', VPTS, 4, prim=0)
+    d['vconst'] = [{'idx': 2, 'data': f4(*cvals)}]
+    out.append(('xtra-vs-cbuf-dyn', 'gfx', gspec([gpass([gcol('rgba8', (0, 0, 0, 0))], draws=[d])], 16, 16, src=vsrc, readback='full')))
+    # a scene that overflows the parameter buffer (PB growth / partial renders on iOS): 300000 tiny triangles over a
+    # 256 x 256 target, each instance at its own spot, every tile with thousands of primitives
+    dsrc = VHEAD + ('vertex VL vs_d(uint vid [[vertex_id]], uint iid [[instance_id]]) {\n'
+                    '    float2 c = float2(iid % 547u, (iid / 547u) % 548u) / 273.5 - 1.0;\n'
+                    '    float2 o = float2(vid == 1u ? 0.006 : 0.0, vid == 2u ? 0.006 : 0.0);\n'
+                    '    VL r; r.pos = float4(c + o, (iid % 97u) / 97.0, 1); r.ps = 1.0;\n'
+                    '    r.col = float4((iid & 255u) / 255.0, ((iid >> 8) & 255u) / 255.0, 0.5, 1); return r; }\n')
+    d = gdraw('vs_d', 'fs_vl', TRI, 3, instances=300000)
+    out.append(('xtra-dense-300k', 'gfx', gspec([gpass([gcol('rgba8', (0, 0, 0, 1))], draws=[d])], 256, 256, src=dsrc,
+                                                 readback='hash')))
     return out

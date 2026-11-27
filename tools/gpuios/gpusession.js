@@ -565,6 +565,8 @@ function gsampler(s) {
 	if (s.ta !== undefined) msg(d, 'setTAddressMode:', 'void', ['uint64'], U(s.ta));
 	if (s.minf !== undefined) msg(d, 'setMinFilter:', 'void', ['uint64'], U(s.minf));
 	if (s.magf !== undefined) msg(d, 'setMagFilter:', 'void', ['uint64'], U(s.magf));
+	/* a depth compare (MTLCompareFunction: 1 less ...) for sample_compare */
+	if (s.cmp !== undefined) msg(d, 'setCompareFunction:', 'void', ['uint64'], U(s.cmp));
 	return must(msg(dev, 'newSamplerStateWithDescriptor:', 'pointer', ['pointer'], d), 'sampler');
 }
 function blits(cb, list, named, out) {
