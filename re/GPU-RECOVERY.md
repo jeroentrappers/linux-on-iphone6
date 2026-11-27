@@ -232,3 +232,19 @@ make ARCH=arm64 LLVM=1 M=/tmp/g4p CONFIG_DRM_APPLE_G4P=m modules     # -> /tmp/g
   understood yet; every recovery here is a full power cycle, which drops every client's in-flight work.
 - Event type 4 (lockup / restart request) is drained and ignored; with `lockup_detect=1` it would be an early fault
   signal (decode as brkosebay's `t7000_event_fault()`).
+
+## 7. First phone run (2026-11-27)
+
+tools/limits/recovery-phone.sh (module swap with experimental=1 and raw_jobs=1 as phone-setup.sh does, then the
+checks) on the running 7.3.0-rc1+ kernel, no reboot:
+
+- module load: render correct (512 green, 3584 clear), RGBA32UI integer render exact.
+- five deliberate render hangs (g4pvk G4PVK_TRI=S G4PVK_VL=13, ~678 k iterations per vertex, G4P_RENDER_TIMEOUT=100):
+  each returned in <= 1 s and the render right after was correct; status `recovery 1: 5 recoveries (last: render:
+  TA did not finish), wedged 0 lost 0, boot failures 0`.
+- the GLES3 smoke on the module afterwards: 516 / 516, no regressions.
+
+Not yet run: compute faults (g4pdrm 3 async, g4piso fault), the texel-buffer VA 0x180 fault, debugfs recover, 20x
+loops, PLL5 reads. The module is var/batch/apple-g4p.ko (phone-setup.sh loads it); the previous one is
+var/batch/apple-g4p.ko.1127-before-recovery.
+
