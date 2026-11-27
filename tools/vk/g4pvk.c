@@ -549,6 +549,9 @@ int main(void)
 			vpt = (VkViewport){ vpx, vpy, vpw, vph, 0, 1 };
 			sc = (VkRect2D){ { vpx, vpy }, { vpw, vph } };
 		}
+		/* G4PVK_VPFLIP=1: a y-flipped viewport (y 64, height -64) as Zink sets for GL, scissor unchanged */
+		if (getenv("G4PVK_VPFLIP"))
+			vpt = (VkViewport){ 0, 64, 64, -64, 0, 1 };
 		VkPipelineViewportStateCreateInfo vps = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
 			.viewportCount = 1, .pViewports = &vpt, .scissorCount = 1, .pScissors = &sc };
 		VkPipelineRasterizationStateCreateInfo rs = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
