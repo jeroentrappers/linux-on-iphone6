@@ -236,6 +236,23 @@ The graphics part of the iOS corpus is 37 programs: a larger capture of graphics
 | Null image descriptors are zeroed and the A8 path has no shader-side null guard for image reads: robustness2 null_descriptor storage / sampled image reads fail or time out (40 of the sample's 49 robustness2 failures). [open: guards, or dummy states] | [dev] vkf-3 |
 | **Compute samples take the vertex sample form** (`3d1a … 05a8 … 801c`): in the fragment form (`391a … 0188 / 09a8 … 8000`) a compute sample wrote nothing (the result registers kept the coordinates: binding_model.shader_access compute expected (0.997, 0.125, 0.502, 1), got (0.0117, 0.5, 0, 0)). Compute programs, like vertex ones, keep temporaries in bank 3. Exception: plain texel fetches (integer coordinates, no address override: texel buffers) lose the job in the vertex form and keep the fragment form; array fetches (with the override) need the vertex form. With it, compute array-layer samples (address override) work. | [dev] Vulkan compute sampling 4 → 12 / 13; vk84 6 pass, 0 crash |
 
+## 11b. iOS capture 2026-11-27 (var/gpu-cap/gfx-20261127-224639, tools/gpuios vtxlod set, re/IOS-CAPTURE-VTXLOD.md)
+
+Every case ran on iOS with the result checked; the code is Apple's compiler output (phase A heap dumps), the states
+are in the phase-B snapshots. Decode status per item.
+
+| Item | Apple's code | Status |
+|---|---|---|
+| Per-lane level, vertex / compute samples | W3 `0da8` (3D `0de8`, read `0dac`), tail `8000`, level after u, v | **decoded, in the encoder** (Mesa: vlod) |
+| Fragment memory load | `8110 0100 0100 0020` (16 bytes, destination r0, address r0:r1): the bank-1 form, W0 / W1 bit 10 clear, where ours used the vertex / compute `2510 (0500 \| 2 d)` | decoded; encoder behind G4P_FSLD=1 until tested |
+| Compare-and-swap (compute) | `2510 0502 0106 0020` (load), `2530 0504 8106 0020` (W0 bit 5 over the 2510 form), store `2510 0504 8100 4020` | the 2530 word to decode (operand registers) |
+| Threadgroup memory, computed address | store `1514 0504 800b`, load `1515 0504 000a`, barrier-like `0d16 8106 0008` / `0d16 0106 0001` and a short loop | to decode: the address operand of 1514 / 1515 (G4P_SHM's fixed words were wrong) |
+| Gather | `411a 4106 0100 01a8 0100 8210` (W0 411a, W3 01a8, tail 8210) | to decode: the component in the tail |
+| Explicit gradients (fragment) | `591a 4100 0100 01b8 0100 8000` (W3 01b8) | to decode: where the gradients go |
+| Mipmapped 3D / cube with linear filtering | programs in the heap dumps, texture / sampler states in B-xtra-fs-3dmip / -cubemip | to decode (states) |
+| A scene that overflows the parameter buffer (300 000 triangles) | completed on iOS; snapshot changed 308 pages in context 0, 265 in SpringBoard's | to decode (firmware side) |
+| Depth-compare sampler | `sample_compare` aborts on the A8's Metal (no compare samplers) | hardware / OS limit: keep the ALU compare |
+
 ## 12. Measured limits (probes, not assumptions)
 
 Each limit states how it was measured; a value without a probe is marked [assumed] and is the next thing to measure.
