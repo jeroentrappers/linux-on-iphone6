@@ -44,6 +44,19 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Full census (2026-11-27, late night; ryzen, re/census-refusals-20261127.txt)
+
+All of GLES3 (42173 cases) and GLES3.1 (37596) and 1/20 of the Vulkan mustpass (80642) through the laptop shim:
+refused programs GLES3 115, GLES3.1 798, Vulkan 435. Leaders: compute smp (161: smp.2d.pplod.tao, an explicit
+per-invocation level in the vertex / compute sample form, the same open form as vertex textureLod; GLES3.1
+image_load_store.3d 46, VK synchronization*.op 37), compute mbyp form (161), shuffle (139), FS bbyp0bm_imm32 (109:
+index-register shared access, sh >= 256, a hardware limit), compute scratch registers, VS tst / msk_lsl. The census
+found a compile that never finished (robustness2 ...unroll... null_descriptor: one spill per allocation round, > 10
+min): fixed, Mesa ab402ffdfbe. Index of every program by case: ryzen:/tmp/census/index-all.json (598065 programs,
+71575 cases with programs).
+Next research item with the largest pay-off: the vertex / compute explicit-level sample form (needs an iOS capture
+of a vertex or compute textureLod, or brkosebay's material).
+
 ## Latest (2026-11-27, night): RGB10A2UI targets, depth-only draws, ETC2 twiddle, encoder fixes, hang recovery
 
 - Hang recovery works on the device (re/GPU-RECOVERY.md section 7): 5 / 5 deliberate render hangs recovered with the

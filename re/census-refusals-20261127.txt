@@ -1,0 +1,48 @@
+161 smp (40) | CS shader
+161 mbyp form (11) | CS shader
+139 shuffle (52) | CS shader
+109 bbyp0bm_imm32 (60) | FS shader
+63 scratch registers (33) | CS shader
+50 tst (22) | VS shader
+50 msk_lsl (63) | VS shader
+47 mutex (79) | CS shader
+42 imadd32 (20) | VS shader
+40 smp (40) | FS shader
+39 scratch registers (32) | FS shader
+39 imadd32 (20) | CS shader
+26 tst (22) | FS shader
+26 scratch registers (32) | VS shader
+26 ld (33) | CS shader
+24 msk_lsl (63) | CS shader
+21 alu form (1) | CS shader
+20 imadd32 (20) | FS shader
+20 fitr (31) | FS shader
+18 shuffle (52) | VS shader
+17 smp (40) | VS shader
+17 bbyp0bm_imm32 (60) | VS shader
+16 scratch registers (32) | CS shader
+15 scratch registers (34) | CS shader
+14 st (35) | CS shader
+14 bbyp0bm_imm32 (60) | CS shader
+13 tst (22) | CS shader
+13 pck (16) | CS shader
+11 mbyp form (11) | VS shader
+11 atomic (39) | VS shader
+10 pck (16) | FS shader
+9 msk_lsl (63) | FS shader
+9 cndsm (73) | FS shader
+8 atomic (39) | FS shader
+7 pck (16) | VS shader
+7 movwm form (24) | FS shader
+7 add64_32 (18) | VS shader
+6 cndsm (73) | VS shader
+4 fragment if (8) | VS shader
+4 alu form (1) | FS shader
+3 scratch registers (35) | CS shader
+3 fragment if (8) | FS shader
+2 scratch registers (35) | FS shader
+2 add64_32 (18) | FS shader
+2 add64_32 (18) | CS shader
+1 shuffle (52) | FS shader
+1 mbyp repeat (11) | FS shader
+1 logical (53) | FS shader
