@@ -44,6 +44,22 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Latest (2026-11-27, afternoon): copy_image, compute samples, texel buffers, self-dependencies
+
+- copy_image (GLES3.1, 1240 cases): 821 -> 1152 pass. Two causes: Zink dropped every copy between two
+  size-compatible formats it saw as a float <-> integer blit ('blit unsupported', nothing copied; zink_blit.c
+  try_copy_region now copies, Mesa after d27dfc868b7), and RG16UI / RG16I / RGB10A2UI textures read wrong (16-bit
+  UNORM rebuild lost bits; now sampled as raw R32UI words, texture kinds 5..7). The phone's zink library
+  (var/batch/libgallium-27.0.0-devel.so) is the rebuilt one; the 11-25 one is kept as .1125.
+- Compute samples take the vertex sample form (they returned their coordinates); compute array samples on.
+- The point sampler (txf) used clamp to border, which reads the unset border-colour table: texel buffer reads
+  faulted at 0x180; clamp to edge now.
+- No transparent flush object for in-pass fragment barriers (it hung every self-dependency render).
+- Open: null descriptors (robustness2: a dummy texture state did not help and added crashes, reverted); the GLES
+  vertex executor (35 of 37 builtin_functions.common vertex cases: points + flat varyings, probes ready:
+  g4pvk G4PVK_TOPO=points); GLES stencil (depth_stencil cluster); R16* / RGBA16* integer reads (2 / 8-byte raw
+  kinds not done).
+
 ## Latest (2026-11-27, night): flat / noperspective varyings were wrong on the A8 (Mesa 580155db82a .. HEAD)
 
 Every fragment iterate divides by the W slot, flat values go through the float datapath, and the one-component pair
