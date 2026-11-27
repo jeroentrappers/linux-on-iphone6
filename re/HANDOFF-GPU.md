@@ -13,8 +13,8 @@ Where it stands (last complete runs):
 
 | Suite | Pass | Fail | Crash | Not supported | Run |
 |---|---|---|---|---|---|
-| GLES3 sample | 3586 / 4477 (80%) | | | 56 | sample 8, 2026-11-26 |
-| GLES3.1 sample | 2194 / 3781 (58%) | 664 | 14 | 894 | gles31-8, 2026-11-26 night (Mesa 3edde7422fc: 3D slices, compute pressure, subgroups) |
+| GLES3 sample | 3755 / 4477 (85.6% of supported) | 529 | 14 | 92 | gles3-9, 2026-11-27 (Mesa be99dee87e5: flat varyings); gles3-8 was 3586 / 708 / 14 |
+| GLES3.1 sample | 2226 / 3781 (77.1% of supported) | 628 | 18 | 894 | gles31-9, 2026-11-27 (Mesa be99dee87e5: flat varyings); gles31-8 was 2194 / 664 / 14 |
 | Vulkan sample | 581 / 8468 | 365 | 41 | 7454 + 29 | vkf-2 (filtered), 2026-11-26 night (Mesa 3edde7422fc); vkf-1 was 540 / 402 / 40 |
 
 Full unfiltered Vulkan run vk-5 (2026-11-26): 520 pass / 361 fail / 102 crash / 7483 not supported; the filtered
