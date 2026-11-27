@@ -1,7 +1,8 @@
 #!/bin/sh
 # census.sh MODULE LIST OUT: run a CTS case list against the A8 driver on this machine (shim-run.sh, no GPU) and count
 # what the A8 encoder refuses: OUT/refusals.txt (reason, stage, count; from G4P_WSIDBG), OUT/code.jsonl (every emitted
-# program, for tools/g4pisa/a8isa.py --compare), OUT/run.log. MODULE: gles3 | gles31 | vk. Results of the tests
+# program, for tools/g4pisa/a8isa.py --compare; run.log's 'g4p codedump' markers tie each one to its case:
+# tools/g4pisa/casemap.py), OUT/run.log. MODULE: gles3 | gles31 | vk. Results of the tests
 # themselves mean nothing here (nothing executes).
 set -e
 here=$(cd "$(dirname "$0")" && pwd); top=$(cd "$here/../../.." && pwd)
@@ -20,7 +21,7 @@ extra="--deqp-surface-width=256 --deqp-surface-height=256 --deqp-surface-type=pb
 rm -f "$out/run.log" "$out"/chunk.*
 split -l 300 "$list" "$out/chunk."
 for c in "$out"/chunk.*; do
-	HOME=/tmp G4P_WSIDBG=1 G4P_CODEDUMP="$out/code.jsonl" "$here/shim-run.sh" "$bin" --deqp-caselist-file="$c" \
+	HOME=/tmp G4P_WSIDBG=1 G4P_CODEDUMP="$out/code.jsonl" G4P_CODEDUMP_MARK=1 stdbuf -oL -eL "$here/shim-run.sh" "$bin" --deqp-caselist-file="$c" \
 		--deqp-visibility=hidden --deqp-log-images=disable --deqp-log-shader-sources=disable \
 		--deqp-log-filename="$out/run.qpa" $extra >> "$out/run.log" 2>&1 || true
 done
