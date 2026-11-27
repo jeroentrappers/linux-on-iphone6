@@ -535,7 +535,12 @@ int main(void)
 			.vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &vbd,
 			.vertexAttributeDescriptionCount = colour || textured ? 2 : 1, .pVertexAttributeDescriptions = vad };
 		VkPipelineInputAssemblyStateCreateInfo ias = { .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-			.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
+			.topology = !getenv("G4PVK_TOPO") ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+				    : !strcmp(getenv("G4PVK_TOPO"), "points") ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST
+				    : !strcmp(getenv("G4PVK_TOPO"), "strip") ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP
+				    : !strcmp(getenv("G4PVK_TOPO"), "fan") ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN
+				    : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
+		/* G4PVK_TOPO=points|strip|fan: the primitive topology (flat varyings on points / strips, 9.69) */
 		VkViewport vpt = { 0, 0, 64, 64, 0, 1 };
 		VkRect2D sc = { { 0, 0 }, { 64, 64 } };
 		/* G4PVK_VP=x,y,w,h: viewport and scissor (9.69: GL's per-cell viewports at odd offsets) */
