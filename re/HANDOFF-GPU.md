@@ -44,26 +44,24 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
-## Latest (2026-11-27, night): flat varyings were wrong on the A8 (Mesa 580155db82a)
+## Latest (2026-11-27, night): flat / noperspective varyings were wrong on the A8 (Mesa 580155db82a .. HEAD)
 
-Every fragment iterate divides by the W slot, flat ones too, and flat values go through the float datapath (raw
-integer bits that are denormals read 0). Details and probes: `re/A8-GPU-MODEL.md` "Flat varyings and the vertex
-index". Fixed: W sourced from a vertex output fixed at 1.0 for shaders without perspective inputs, 32-bit integer flat
-varyings (and float ones used as bits) sent as two exact 16-bit float halves, one-component iterates next to a live
-register via save / restore. Same-binary before / after (G4P_NOFLATINT / NOFLATW / NOONES):
+Every fragment iterate divides by the W slot, flat values go through the float datapath, and the one-component pair
+iterate clobbered live registers. Details and probes: `re/A8-GPU-MODEL.md` "Flat varyings and the vertex index".
+Fixed: flat iterators with the perspective bit, integer flat varyings (and floats used as bits) as two rounded 16-bit
+float halves, struct varyings split per member, noperspective through a 1.0 W source (or a 1.0 divisor in mixed
+shaders), odd-component iterates saving the next register. Same-binary before / after:
 
 | List (var/batch) | Before | After |
 |---|---|---|
-| GLES3 linkage / flatshading / fragment_out int (flin3, 374) | 146 pass | 287 pass (all 136 fragment_out int / uint now pass) |
-| GLES3.1 separate_shader (fsep, 263) | 170 pass | 210 pass (after the mixed-shader rule) |
-| Vulkan glsl linkage / interpolation (vflat, 223) | 123 pass | 160 pass |
+| GLES3 linkage / flatshading / fragment_out int (flin3, 374) | 146 pass | 287 pass (all 136 fragment_out int / uint) |
+| GLES3.1 separate_shader (fsep, 263) | 170 pass | 219 pass |
+| Vulkan glsl linkage / interpolation (vflat, 223) | 123 pass | 173 pass (all runnable) |
 
-Smoke 516/516, no regressions against the old behaviour. Mixed fragment shaders split every flat float (fixed
-random.11 / 12 / 65 / 124). Open: random.88 (flat-only, needs every float split, which breaks flat colours on strips /
-fans / wide lines); a layout variant gave a flaky result (random.12), so something in these layouts is
-nondeterministic; shaders that mix
-perspective and flat inputs keep the real W (flat values right only where w = 1). The earlier "stub-vs-stub" note:
-separate_shader cases whose programs are both refused still pass falsely (17, 87, 107: scratch pressure).
+Smoke 516/516, no regressions. Left: flin3 3 (fragment_out rg32i highp ivec2..4), fsep 4. Stub-vs-stub false passes
+remain where both programs are refused (scratch pressure). Vulkan oob_access: the 6 uniform r32 texel buffer reads
+hang (BIF read near address 0: the compute path's texture state for a texel buffer looks absent); storage texel
+buffers and images pass.
 
 ## Latest (2026-11-26, evening): root causes found today
 
