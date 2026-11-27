@@ -26,7 +26,7 @@ for c in "$out"/chunk.*; do
 		--deqp-log-filename="$out/run.qpa" $extra >> "$out/run.log" 2>&1 || true
 done
 rm -f "$out"/chunk.*
-grep -o "pco/apple: [a-z0-9 ()]* not encodable yet: [A-Z]* shader" "$out/run.log" | sed 's/pco\/apple: //; s/ not encodable yet: / | /' |
+grep -o "pco/apple: [a-z0-9_ ()]* not encodable yet: [A-Z]* shader" "$out/run.log" | sed 's/pco\/apple: //; s/ not encodable yet: / | /' |
 	sort | uniq -c | sort -rn > "$out/refusals.txt"
 echo "== $(grep -c 'Test case' "$out/run.log") cases, $(wc -l < "$out/code.jsonl" 2>/dev/null || echo 0) programs encoded"
 echo "== refusals (count, reason | stage):"; head -20 "$out/refusals.txt"
