@@ -220,7 +220,8 @@ FORMS = [
          ('_w2', [(2, 0, 8), (2, 9, 7)])], fmt='out.{regs} kind={kind:#x} h={h:#x}', src='ISA.md, pco_apple.c'),
     # texture sample (pco_apple.c PCO_OP_SMP; re/A8-GPU-MODEL.md section 3, P1): W0 x91a (fragment) / xd1a
     # (vertex), slot low bits 14-15; W1 0x4100 | 2 sd, bit 15 address override; W2 0x0100 | slot_hi << 9 | 2 tex;
-    # W3 the mode (0188 implicit, 09a8 level, 0998 bias, 05a8 vertex); W4 0x0100 | 2 coords; W5 0x8000 / 0x801c
+    # W3 the mode (0188 implicit, 09a8 level, 0998 bias, 05a8 vertex constant level, 0da8 / 0de8 / 0dac vertex /
+    # compute per-lane level: 2026-11-27 iOS capture); W4 0x0100 | 2 coords; W5 0x8000 / 0x801c (constant level dword)
     Form('smp', 0x00ff, 0x001a, [6, 7, 8], fields=[('slotlo', [(0, 14, 2)]), ('vtx', [(0, 10, 1)]),
          ('_w0', [(0, 9, 1), (0, 11, 3)]), ('d', r6(1)), ('tao', [(1, 15, 1)]), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 9, 6)]),
          ('tex', r6(2)), ('slothi', [(2, 9, 7)]), ('_w2', [(2, 0, 1), (2, 7, 1)]), ('mode', [(3, 0, 16)]),

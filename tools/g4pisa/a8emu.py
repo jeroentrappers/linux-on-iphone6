@@ -1307,18 +1307,28 @@ class Bank3Emu(FragEmu):
 
     def sample3(self, ws, nxt):
         """`3d1a|slot << 14 (0x4100 | 2 d) (0x0100 | slot >> 2 << 9 | 2 tex) 05a8 (0x0100 | 2 c) 801c` (W1 0xc100: the
-        address override, address in c + 2, c + 3): smp_stub of the texture / sampler bases and u, v (c, c + 1), the
+        address override, address in c + 2, c + 3), or the per-lane level form `.. 0da8 .. 8000` (level in c + 2,
+        the address in c + 3, c + 4): smp_stub of the texture / sampler bases and u, v (c, c + 1), the
         address words folded in with the override"""
-        if ws[1] & 0x7f01 != 0x4100 or ws[2] & 0xf901 != 0x0100 or ws[3] != 0x05a8 or ws[4] & 0xff01 != 0x0100 or \
-                ws[5] != 0x801c:
+        # 2026-11-27 (iOS capture, re/A8-GPU-MODEL.md section 3): the per-lane level form, W3 0da8 / 0de8 (3D) / 0dac
+        # (integer read) with tail 8000, the level in c + 2 and the override address after it (c + 3, c + 4). The
+        # level is read (an unwritten one is an error) but, as on the IR side, not part of the stub's value.
+        const_lvl = ws[3] == 0x05a8 and ws[5] == 0x801c
+        lane_lvl = ws[3] in (0x0da8, 0x0de8, 0x0dac) and ws[5] == 0x8000
+        if ws[1] & 0x7f01 != 0x4100 or ws[2] & 0xf901 != 0x0100 or ws[4] & 0xff01 != 0x0100 or not (const_lvl or lane_lvl):
             self.bad(ws, 'vertex sample words')
         sd, tex = (ws[1] & 0xff) >> 1, (ws[2] & 0xff) >> 1
         slot = (ws[0] >> 14) | ((ws[2] >> 9) & 3) << 2
         cr = (ws[4] & 0xff) >> 1
         u, v = self.rd(cr), self.rd(cr + 1)
+        a0 = cr + 2
+        if lane_lvl:
+            self.rd(cr + 2)
+            a0 = cr + 3
+            self.notes.add('per-lane level samples (0da8 form): the level read, not modelled')
         if ws[1] & 0x8000:
-            u ^= self.rd(cr + 2) * 0x9e3779b1 & M32
-            v ^= self.rd(cr + 3) * 0x85ebca77 & M32
+            u ^= self.rd(a0) * 0x9e3779b1 & M32
+            v ^= self.rd(a0 + 1) * 0x85ebca77 & M32
         self.notes.add('samples stubbed (smp_stub of texture / sampler base and u, v)')
         for c in range(4):
             self.wr(sd + c, smp_stub(tex, 4 * slot, u, v, c))
