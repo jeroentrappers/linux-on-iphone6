@@ -44,6 +44,17 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Cube filtering (2026-11-27, analysis, no phone time yet)
+
+texture.filtering.cube fails 16 of 22 (13 of 15 mipmapped, 3 of 7 without mipmaps) while filtering.2d_array passes
+22 of 22 and mipmap.cube passes: the face-by-face emulation (apple_lower_tex_cube: a 2D-array face sample by address
+override, layer-major images) has no seamless filtering (GLES3 cube maps are seamless: texels across a face edge)
+and its implicit LOD comes from the per-face 2D coordinate. The fix is the A8's own cube sample: the captured iOS form
+(B-tex-cube: `591a 4100 0100 01c8 0100 8000`, W3 bit 6, direction vector from FMAs) on a twiddled CUBE-type state
+(textype 3). The earlier hang (GLES3.1 copy_image ...cubemap_to_cubemap) was a plain 2D sample on a CUBE state, not
+this form. With hang recovery (re/GPU-RECOVERY.md) the probe is safe to run: g4pvk with a twiddled cube image, the
+1c8 form, faces with distinct colours, directions at face centres and at edges.
+
 ## Full census (2026-11-27, late night; ryzen, re/census-refusals-20261127.txt)
 
 All of GLES3 (42173 cases) and GLES3.1 (37596) and 1/20 of the Vulkan mustpass (80642) through the laptop shim:
