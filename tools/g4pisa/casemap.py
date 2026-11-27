@@ -18,19 +18,26 @@ import a8isa
 def build(out, dirs):
     progs = []   # {case, stage, name, usc}
     for d in dirs:
-        code = [json.loads(l) for l in open(os.path.join(d, 'code.jsonl'))]
-        case, k, nomark = None, 0, 0
+        code, bad = {}, 0
+        for l in open(os.path.join(d, 'code.jsonl')):
+            try:
+                c = json.loads(l)
+            except ValueError:
+                bad += 1
+                continue
+            code[c.get('seq')] = c
+        case, seen = None, 0
         for l in open(os.path.join(d, 'run.log'), errors='replace'):
             if l.startswith('Test case '):
                 case = l.split("'")[1]
             elif l.startswith('g4p codedump'):
-                if k < len(code):
-                    c = code[k]
+                seq = l.split()[2] if len(l.split()) > 2 else None
+                c = code.get(seq)
+                if c:
                     progs.append({'case': case, 'stage': c['stage'], 'name': c['name'], 'usc': c['usc']})
-                k += 1
-        if k != len(code):
-            print('%s: %d markers for %d programs (a census from before G4P_CODEDUMP_MARK?)' % (d, k, len(code)),
-                  file=sys.stderr)
+                    seen += 1
+        print('%s: %d of %d programs tied to cases%s' % (d, seen, len(code), ', %d bad lines' % bad if bad else ''),
+              file=sys.stderr)
     json.dump(progs, open(out, 'w'))
     print('%d programs, %d cases' % (len(progs), len({p['case'] for p in progs})))
 
