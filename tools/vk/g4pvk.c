@@ -650,7 +650,10 @@ int main(void)
 			static const float uv4x[4] = { 0.5f, 0.5f, 0.25f, 0 }, uv4f[4] = { 0.2f, 0.4f, 0.6f, 0.8f };
 			const float *uv4 = fubo ? uv4f : uv4x;
 			const uint32_t cn = getenv("G4PVK_N") ? (uint32_t)atoi(getenv("G4PVK_N")) : 128; /* VL=12: the copy's N */
-			const VkDeviceSize ssz = xss && getenv("G4PVK_VL") && atoi(getenv("G4PVK_VL")) == 12 ? 512 + 16ull * cn * cn : 512;
+			/* G4PVK_UBOSZ=bytes (TRI=F): a uniform buffer of that size, word i = 0x1000 + i, bound whole (limit probes) */
+			const unsigned ubosz = getenv("G4PVK_UBOSZ") ? (unsigned)atoi(getenv("G4PVK_UBOSZ")) : 0;
+			const VkDeviceSize ssz = xss && getenv("G4PVK_VL") && atoi(getenv("G4PVK_VL")) == 12 ? 512 + 16ull * cn * cn
+						 : ubosz > 512 ? ubosz : 512;
 			VkBufferCreateInfo ubi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = ssz,
 						   .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT };
 			VkBuffer ub;
@@ -678,6 +681,9 @@ int main(void)
 						w[128 + 2 * cn * cn + i] = 0;
 					}
 				}
+			} else if (ubosz) {
+				for (unsigned i = 0; i < ubosz / 4; i++)
+					((uint32_t *)((char *)up + (dyn ? 256 : 0)))[i] = 0x1000 + i;
 			} else
 				memcpy((char *)up + (dyn ? 256 : 0), uv4, 16);
 			VkDescriptorSetLayoutBinding lb = { 0, ut, 1, fubo ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT };
@@ -692,7 +698,7 @@ int main(void)
 			VkDescriptorSetAllocateInfo dai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
 							    .descriptorPool = dp, .descriptorSetCount = 1, .pSetLayouts = &dsl };
 			CHECK(vkAllocateDescriptorSets(dev, &dai, &ds));
-			VkDescriptorBufferInfo dbi = { ub, 0, xss ? ssz : 16 };
+			VkDescriptorBufferInfo dbi = { ub, 0, xss ? ssz : ubosz ? ubosz : 16 };
 			VkWriteDescriptorSet w = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0,
 						   .descriptorCount = 1, .descriptorType = ut,
 						   .pBufferInfo = &dbi };
@@ -843,7 +849,7 @@ int main(void)
 			printf("mrt triangle target 1: %u magenta, %u blue, %u other; %u of 4096 agree with target 0\n", mag, blue,
 			       4096 - mag - blue, same);
 		}
-		if (quint) { /* the centre texel's channels (want 12345678 9abcdef0 0f1e2d3c 4b5a6978) and a corner */
+		if (quint || (fubo && rtf)) { /* the centre texel's channels (want 12345678 9abcdef0 0f1e2d3c 4b5a6978) and a corner */
 			const unsigned bpp = rtf ? rtf->bpp : 4;
 			const uint8_t *cb = (const uint8_t *)px + 36 * lay.rowPitch + 32 * bpp;
 			printf("uint: centre bytes");

@@ -140,10 +140,12 @@ int main(void)
 		return 1;
 	}
 
+	/* PTS_W=w: dEQP's layout for more values than one row: a w-wide target, value i at (i % w, i / w) */
+	const int fw = getenv("PTS_W") ? atoi(getenv("PTS_W")) : n, fh = (n + fw - 1) / fw;
 	GLuint rb, fbo;
 	glGenRenderbuffers(1, &rb);
 	glBindRenderbuffer(GL_RENDERBUFFER, rb);
-	glRenderbufferStorage(GL_RENDERBUFFER, rgba ? GL_RGBA32UI : GL_R32UI, n, 1);
+	glRenderbufferStorage(GL_RENDERBUFFER, rgba ? GL_RGBA32UI : GL_R32UI, fw, fh);
 	glGenFramebuffers(1, &fbo);
 	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rb);
@@ -151,19 +153,20 @@ int main(void)
 		printf("fbo incomplete\n");
 		return 1;
 	}
-	glViewport(0, 0, n, 1);
+	glViewport(0, 0, fw, fh);
 	const GLuint clear[4] = { 0xdeadbeef, 0, 0, 0 };
 	glClearBufferuiv(GL_COLOR, 0, clear);
 
 	const int per = tri ? 6 : 1;
 	float *pos = calloc(n * per * 2, sizeof(float)), *in0 = calloc(n * per, sizeof(float));
 	for (int i = 0; i < n; i++) {
-		const float fx = -1.0f + 2.0f * ((i + 0.5f) / n), hw = 0.4f * 2.0f / n;
+		const float fx = -1.0f + 2.0f * ((i % fw + 0.5f) / fw), hw = 0.4f * 2.0f / fw;
+		const float fy = -1.0f + 2.0f * ((i / fw + 0.5f) / fh);
 		const float qx[6] = { fx - hw, fx + hw, fx - hw, fx + hw, fx + hw, fx - hw };
 		const float qy[6] = { -1, -1, 1, -1, 1, 1 };
 		for (int k = 0; k < per; k++) {
 			pos[(i * per + k) * 2] = tri ? qx[k] : fx;
-			pos[(i * per + k) * 2 + 1] = tri ? qy[k] : 0.0f;
+			pos[(i * per + k) * 2 + 1] = tri ? qy[k] : fy;
 			in0[i * per + k] = -1.5f - (float)i;
 		}
 	}
@@ -174,8 +177,8 @@ int main(void)
 	glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 0, in0);
 	glDrawArrays(tri ? GL_TRIANGLES : GL_POINTS, 0, n * per);
 
-	GLuint *out = calloc(n * 4, sizeof(GLuint));
-	glReadPixels(0, 0, n, 1, GL_RGBA_INTEGER, GL_UNSIGNED_INT, out);
+	GLuint *out = calloc(fw * fh * 4, sizeof(GLuint));
+	glReadPixels(0, 0, fw, fh, GL_RGBA_INTEGER, GL_UNSIGNED_INT, out);
 	int good = 0, cleared = 0;
 	for (int i = 0; i < n; i++) {
 		float want = 1.5f + (float)i;
@@ -183,7 +186,11 @@ int main(void)
 		memcpy(&w, &want, 4);
 		good += out[i * 4] == w;
 		cleared += out[i * 4] == 0xdeadbeef;
+		static int shown;
+		if (out[i * 4] != w && shown++ < 6)
+			printf("  bad %d: %08x (want %08x)\n", i, out[i * 4], w);
 	}
+	printf("pixel 0: %08x %08x %08x %08x\n", out[0], out[1], out[2], out[3]);
 	printf("%s %s %s: %d / %d exact, %d still the clear value; first %08x %08x %08x, glGetError %x\n",
 	       tri ? "quads" : "points", smooth ? "smooth" : "flat", rgba ? "rgba32ui" : "r32ui", good, n, cleared, out[0],
 	       out[4], out[8], glGetError());

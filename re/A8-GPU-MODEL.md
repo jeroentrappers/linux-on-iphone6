@@ -87,6 +87,9 @@ bytes) or the CTS. Known wrong: **RGB10A2UI** (A2R10B10G10 | 8 stores the wrong 
   sample byte 1 `0x59` narrow f16, `0x79` 32-bit). [bk]; [dev] BRINGUP 9.62, 9.69
 - A render with neither (Mesa gives no background data): run as a clear to zero (Mesa 6a6078b06be); before, the DMA
   read address 0. [dev]
+- That zero background must cover every size (2026-11-27, Mesa 7d8dae496db): without it a render under one tile row
+  high and wider than one tile ran the previous job's background program, and its texture samples read
+  (0, 0, 0, 1.0) (Zink's R32UI readback, tools/gl/g4pglpts PTS_SAMPLE=r32ui PTS_RT=64x16: 0 -> 256 / 256). [dev]
 - Several targets with a load: Mesa's own load-op program, unverified (G4P_MRTLOAD). **[open]**
 
 ## 6. Compute (CDM)
@@ -231,3 +234,19 @@ The graphics part of the iOS corpus is 37 programs: a larger capture of graphics
 | **The transparent flush object hangs renders on the A8**: pvr inserts a full-screen transparent object for a fragment → fragment barrier inside a render pass (Rogue's way of flushing earlier fragments); every such render lost the device. Not inserted on the A8 (`G4P_TRANSPOBJ=1`): per-pixel order and tile-resident input attachments make it unnecessary. | [dev] Vulkan renderpasses *.self_dep_* 23 Crash → 14 Pass / 7 Fail / 2 Crash (the depth / stencil ones) |
 | Null image descriptors are zeroed and the A8 path has no shader-side null guard for image reads: robustness2 null_descriptor storage / sampled image reads fail or time out (40 of the sample's 49 robustness2 failures). [open: guards, or dummy states] | [dev] vkf-3 |
 | **Compute samples take the vertex sample form** (`3d1a … 05a8 … 801c`): in the fragment form (`391a … 0188 / 09a8 … 8000`) a compute sample wrote nothing (the result registers kept the coordinates: binding_model.shader_access compute expected (0.997, 0.125, 0.502, 1), got (0.0117, 0.5, 0, 0)). Compute programs, like vertex ones, keep temporaries in bank 3. Exception: plain texel fetches (integer coordinates, no address override: texel buffers) lose the job in the vertex form and keep the fragment form; array fetches (with the override) need the vertex form. With it, compute array-layer samples (address override) work. | [dev] Vulkan compute sampling 4 → 12 / 13; vk84 6 pass, 0 crash |
+
+## 12. Measured limits (probes, not assumptions)
+
+Each limit states how it was measured; a value without a probe is marked [assumed] and is the next thing to measure.
+
+| Limit | Value | How measured |
+|---|---|---|
+| Shared registers per program | **256** (sh0..255) | tools/limits/shared-regs-*.sh (2026-11-27): a fragment UBO DMA'd into the shareds, N vec4s read at c[N-1] and c[0]: exact up to 251 shareds (240 dwords in one PDS DMA at sh11..250); with G4P_SH512=1 G4P_UBOSHPAD=n (placements sh228..439) every word at sh256 or above reads the register file's power-on pattern (`ad fe df af`, `db ff df ff`), any placement, no fault. Results that looked right at first were stale values of the previous run in the same registers: repeat each point. |
+| PDS DMA of one buffer into the shareds | >= 240 dwords | same sweep (one DMA entry per buffer) |
+| Shared index encoding | the move's n >> 5 field takes bit 4 too (sh256+ encodable) | G4P_SH512 encodes without refusal; useless while the shareds stop at 256 |
+| Fragment memory loads (LD) | return nothing | BRINGUP 9.60; g4pvk TRI=F G4PVK_FSPV=ud (dynamic index) / G4P_NOFSUBO=1: 0, vertex loads exact (2026-11-27) |
+| Uniform buffers in the shareds | fragment 256 dwords, vertex 128 per binding; 8 constant elements | driver choices under the 256-shared bound (Mesa 219da54dfc3, d4c16e71b35) |
+| Pixel output registers | 4 [assumed] | probe P4 (+0x3cc output size swept with 6 / 8 registers) |
+| Temporaries | r0..r31 | BRINGUP 9.60 (a move through r32+ loses the value) |
+| PBE row pitch / base alignment | 16 / 64 bytes [assumed] | probe P5 |
+
