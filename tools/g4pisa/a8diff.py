@@ -4,14 +4,19 @@
 # the outputs that differ: each one is a candidate encoder bug (pco_apple.c emitting a sequence that does not compute
 # what the IR says).
 #
-#   a8diff.py collect LIST OUT [MODULE]   run a CTS case list (gles3 default, gles31) against our driver with the
-#                                         no-op GPU (tools/shim/shim-run.sh): OUT/ir.log (IR + binary, stdout),
-#                                         OUT/err.log, OUT/code.jsonl. Nothing touches the phone.
-#   a8diff.py run OUT [-v] [--case SUBSTR] [--seeds N]
-#                                         compare every (IR, binary) pair in OUT/ir.log; prints a summary, the
+#   a8diff.py collect LIST OUT [MODULE] [--stages vs,fs,cs]
+#                                         run a CTS case list (gles3 default, gles31) against our driver with the
+#                                         no-op GPU (tools/shim/shim-run.sh): OUT/ir.log (IR + binary of the stages
+#                                         printed, PCO_DEBUG_PRINT=STAGES,binary), OUT/err.log, OUT/code.jsonl.
+#                                         Nothing touches the phone.
+#   a8diff.py slim OUT                    OUT/pairs-{fs,vs,cs}.jsonl from a large ir.log (run / mutate use them)
+#   a8diff.py run OUT [-v] [--case SUBSTR] [--seeds N] [--stage fs|vs|cs] [--shard K/N --json F]
+#                                         compare every (IR, binary) pair of the stage; prints a summary, the
 #                                         mismatches (case, IR group, A8 instruction, the two values) and the
-#                                         programs either side could not run (with the reason)
-#   a8diff.py mutate OUT [SEED]           the harness's own sensitivity: one random change per program, counted
+#                                         programs either side could not run (with the reason); --shard runs every
+#                                         N-th distinct program into F, `merge F...` prints the summary of all
+#   a8diff.py mutate OUT [SEED] [--stage fs|vs|cs]
+#                                         the harness's own sensitivity: one random change per program, counted
 #                                         as reported or not (changes that alter nothing are left out)
 #   a8diff.py check-pcosim OUT           the IR interpreter here against tools/gl/pcosim.py on the straight-line
 #                                         programs pcosim handles (an independent reading of the same listings)
@@ -27,6 +32,13 @@
 # small-integer values. Stubs shared by both sides: samples (a8emu.smp_stub of the texture / sampler shared bases and
 # u, v), derivatives (a8emu.deriv_stub). Outputs compared: po0.. (IR) against r0.. at the emit, and the discard.
 #
+# Vertex / compute (--stage vs / cs, a8emu.Bank3Emu): inputs vi0..127 (vertex; A8 registers r0..n-1 for the n inputs
+# the IR names), shared registers, the compute ids (vi0 = local index below the frame's count, cf0..2 = workgroup
+# ID), one a8emu.Mem per side with the same contents (stub words, small for half of the seeds so loop counts and
+# lengths read from buffers end); 8 seeds (float / small-integer / raw-bit / buffer-like words), and when fewer than 3
+# reach an output (bounds checks, zero lengths) up to EXTRA_SEEDS more of mixed words (those writing nothing again are
+# dropped). Outputs compared: the vertex output slots and every stored word (address -> value) plus the store count.
+# A program writing nothing on every seed is "no observable output", not a match.
 # Known limits: float immediates print with six decimals ("%f"); each is resolved to the A8 program's immediate that
 # prints the same, else the nearest f32 (an encoder error below 1e-6 in an immediate is invisible). fmad is
 # a * b + c rounded once on both sides: the encoder's fmul + fadd fallback differs by an ulp and is reported as
@@ -62,14 +74,14 @@ class IRError(Exception):
     pass
 
 # --- collection ----------------------------------------------------------------------------------------------------
-def collect(listfile, out, module='gles3'):
+def collect(listfile, out, module='gles3', stages='vs,fs,cs'):
     os.makedirs(out, exist_ok=True)
     for f in ('ir.log', 'err.log', 'code.jsonl'):
         if os.path.exists(os.path.join(out, f)):
             os.remove(os.path.join(out, f))
     d = os.path.join(TOP, 'cts', 'build-gles-x86', 'modules', module)
     cases = [l.strip() for l in open(listfile) if l.strip()]
-    env = dict(os.environ, HOME='/tmp', PCO_DEBUG_PRINT='fs,binary', G4P_CODEDUMP=os.path.join(out, 'code.jsonl'),
+    env = dict(os.environ, HOME='/tmp', PCO_DEBUG_PRINT=stages + ',binary', G4P_CODEDUMP=os.path.join(out, 'code.jsonl'),
                ZINK_DEBUG='nobgc')
     for k in range(0, len(cases), 300):
         chunk = os.path.join(out, 'chunk.txt')
@@ -104,8 +116,19 @@ def parse_hexdump(lines):
         prev, prev_off = data, off
     return bytes(bs)
 
-def pairs(path):
-    """[(case, IR listing, code or None)] for the fragment listings of an ir.log, in order"""
+STAGE_NAME = {'fs': 'MESA_SHADER_FRAGMENT', 'vs': 'MESA_SHADER_VERTEX', 'cs': 'MESA_SHADER_COMPUTE'}
+
+def pairs(path, stage='fs'):
+    """[(case, IR listing, code or None)] for the listings of one stage ('fs', 'vs', 'cs') of an ir.log, in order
+    (from OUT/pairs-STAGE.jsonl when `slim` wrote one: large logs)"""
+    pj = os.path.join(os.path.dirname(path), 'pairs-%s.jsonl' % stage)
+    if os.path.exists(pj):
+        out = []
+        for l in open(pj):
+            j = json.loads(l)
+            out.append((j['case'], j['ir'], bytes.fromhex(j['code']) if j['code'] is not None else None))
+        return out
+    sname = STAGE_NAME[stage]
     t = open(path, errors='replace').read()
     marks = sorted([(m.start(), 'case', m.group(1)) for m in re.finditer(r"Test case '([^']+)'", t)] +
                    [(m.start(), 'ir', None) for m in re.finditer(r'shader ir after passes:', t)] +
@@ -117,21 +140,21 @@ def pairs(path):
             case, cur = v, None
         elif k == 'ir':
             ir = t[p:end]                # to the next marker (parse_ir stops at the function's closing brace)
-            if 'MESA_SHADER_FRAGMENT' not in ir[:300]:
+            if sname not in ir[:300]:
                 cur = None
                 continue
             cur = [case, ir, None]
             out.append(cur)
         elif k == 'bin' and cur is not None and cur[2] is None:
             body = t[p:end].splitlines()
-            if any('MESA_SHADER_FRAGMENT' in l for l in body[:4]):
+            if any(sname in l for l in body[:4]):
                 cur[2] = parse_hexdump(body[4:])
             cur = None
     return out
 
 # --- IR parsing ----------------------------------------------------------------------------------------------------
 PHASES = ('p0', 'p1', 'p2', 'p2_pck', 'p2_tst', 'p2_mov', 'backend', 'ctrl')
-GROUP_RE = re.compile(r'^\s*(\d{4}): (if\(!?p0\) |\(ignorepe\) )?\{(.*)\}((?:\.[a-z]+)*)\s*$')
+GROUP_RE = re.compile(r'^\s*(\d{4,}): (if\(!?p0\) |\(ignorepe\) )?\{(.*)\}((?:\.[a-z]+)*)\s*$')
 
 class Group:
     def __init__(self, idx, guard, body, flags):
@@ -256,11 +279,19 @@ def fl(x):
     return u2f(x)
 
 class IR:
-    def __init__(self, tree, consts, shared, varyings, tile, pixel, imms=(), max_steps=200000):
+    def __init__(self, tree, consts, shared, varyings, tile, pixel, imms=(), max_steps=200000, stage='fs', vi=None,
+                 lid=0, wgid=(0, 0, 0), mem=None, immbase=8, immhint=None):
+        self.stage, self.vi, self.lid, self.wgid = stage, vi or {}, lid, tuple(wgid)
+        self.mem = mem                 # a8emu.Mem (vertex / compute): loads, stores, atomics
+        self.vout = {}                 # vertex output slot -> value (uvsw.write)
+        self.vout_n = 0
+        self.cfw = {}                  # compute: coefficient registers written (shared memory)
+        self.unfused = False           # fmad as fmul + fadd (compare_b3's second look at a mismatch)
+        self.immbase = immbase
         self.tree, self.k = tree, consts
         self.sh, self.var, self.tile, self.pixel = shared, varyings, tile, pixel
         self.imms = list(imms)
-        self.immmap = align_imms(tree, self.imms)
+        self.immmap = align_imms(tree, self.imms, immbase, immhint)
         self.gi = -1
         self.R = {}
         self.po = {}
@@ -293,8 +324,21 @@ class IR:
                 out.append(self.sh.get(k, 0))
             elif cls == 'po':
                 out.append(self.po[k] if k in self.po else (self.tile[k] if k < len(self.tile) else 0))
+            elif cls == 'cf' and self.stage == 'cs':
+                if k in self.cfw:              # shared memory pco keeps in coefficient registers, written before
+                    out.append(self.cfw[k])
+                    continue
+                if k >= 3:     # cf3..: shared memory in coefficient registers (pco_apple.c: only with G4P_SHM=1)
+                    raise IRError('compute coefficient register cf%d (shared memory)' % k)
+                out.append(self.wgid[k])       # cf0..2: the workgroup ID (pco_apple.c hw_reg)
             elif cls == 'cf':
                 out.append(('cf', k))
+            elif cls == 'vi' and self.stage == 'cs':
+                if k:
+                    raise IRError('compute vertex-input register vi%d' % k)
+                out.append(self.lid)           # vi0: the local invocation index (hw_reg: CS_LID)
+            elif cls == 'vi' and self.stage == 'vs':
+                out.append(self.vi.get(k, 0))
             elif cls == 'sr' and k in (97, 100):        # PCO_SR_X_P / Y_P: the pixel centre (gl_FragCoord.xy)
                 out.append(f2u(self.pixel[k == 100] + 0.5))
             else:
@@ -363,7 +407,7 @@ class IR:
             if 'is0' not in g.map:
                 raise IRError('fte without is0')
             v = self.vec(g, g.map['is0'], integer)
-        elif re.match(r'(r|sc|sh|po|cf|sr)\d', base):
+        elif re.match(r'(r|sc|sh|po|cf|sr|vi)\d', base):
             v = self.reg(base)
         elif base in ('ft0', 'ft1', 'ft2', 'ft3', 'ft4', 'ft5', 'ftt'):
             raise IRError('%s read before written' % base)
@@ -389,6 +433,11 @@ class IR:
                 self.trace.append((g.idx, k, v))
             elif cls == 'po':
                 self.po[k] = v
+            elif cls == 'cf' and self.stage == 'cs':
+                # compute shared memory in coefficient registers: one invocation's view (written, read back); the
+                # encoder maps cf0..2 to registers r6..r8 (hw_reg), so other invocations never see the value
+                self.cfw[k] = v
+                self.notes.add('writes shared memory (cf%d): one-invocation semantics only' % k)
             else:
                 raise IRError('destination class ' + cls)
 
@@ -461,6 +510,10 @@ class IR:
         return self.falu(g, f, a, 2, fop(lambda x, y: x * y))
 
     def op_fmad(self, g, f, a):
+        # the encoder's fallback for an operand with a modifier other than negate (abs / floor): fmul into a scratch
+        # register, then fadd, two roundings (pco_apple.c FMAD; unfused: every fmad so)
+        if self.unfused == 'all' or (self.unfused and any(re.search(r'\.(abs|flr)', t) for t in a[1:4])):
+            return self.falu(g, f, a, 3, lambda x, y, z: fop(lambda p, q: p + q)(fop(lambda p, q: p * q)(x, y), z))
         return self.falu(g, f, a, 3, ffma)
 
     def op_min(self, g, f, a):
@@ -598,9 +651,56 @@ class IR:
         ad = self.vec(g, a[3], True)
         if len(ad) < 2:
             raise IRError('ld address')
-        self.notes.add('memory loads stubbed (mem_stub of the address)')
-        vals = [a8emu.mem_stub(((ad[0] + 4 * i) & M32) | ad[1] << 32) for i in range(n)]
+        if self.mem is not None:
+            vals = [self.mem.load(((ad[0] + 4 * i) & M32) | ad[1] << 32) for i in range(n)]
+        else:
+            self.notes.add('memory loads stubbed (mem_stub of the address)')
+            vals = [a8emu.mem_stub(((ad[0] + 4 * i) & M32) | ad[1] << 32) for i in range(n)]
         self.write(g, g.map[a[0]], vals)
+        return None
+
+    def op_st(self, g, f, a):
+        """st data, size, drc, count, address vector: word c of data to address + 4 c (no carry, as the encoder)"""
+        if self.mem is None:
+            raise IRError('st without a memory')
+        size, n = self.ival(a[1]), self.ival(a[3])
+        if size != 2 or not 1 <= n <= 16 or (len(a) > 5 and a[5] != '_'):
+            raise IRError('st form: size %d count %d' % (size, n))
+        data = self.vec(g, a[0], True)
+        ad = self.vec(g, a[4], True)
+        if len(data) < n or len(ad) < 2:
+            raise IRError('st operands')
+        for c in range(n):
+            self.mem.store(((ad[0] + 4 * c) & M32) | ad[1] << 32, data[c])
+        return None
+
+    def op_atomic(self, g, f, a):
+        """atomic dest, address / data vector (lo, hi, value): old value to dest (pco's atom_op names)"""
+        if self.mem is None:
+            raise IRError('atomic without a memory')
+        names = {'add': 0, 'sub': 1, 'xchg': 2, 'umin': 4, 'imin': 5, 'umax': 6, 'imax': 7, 'and': 8, 'or': 9,
+                 'xor': 10}
+        ops = [names[x] for x in f if x in names]
+        if len(ops) != 1:
+            raise IRError('atomic.' + '.'.join(f))
+        ad = self.vec(g, a[2], True)                  # atomic.<op> dest, drc, (lo, hi, value)
+        if len(ad) < 3:
+            raise IRError('atomic operands')
+        addr = ad[0] | ad[1] << 32
+        old = self.mem.load(addr)
+        self.mem.store(addr, a8emu.ATOMIC[ops[0]](old, ad[2]), 'atomic')
+        d = g.map.get(a[0], a[0])
+        self.write(g, d, [old])
+        return None
+
+    def op_uvsw(self, g, f, a):
+        """uvsw.write[.emit.endtask] data, slot: the vertex output (data w0: the group's is4 route)"""
+        if not f or f[0] != 'write' or self.stage != 'vs':
+            raise IRError('uvsw.' + '.'.join(f))
+        slot = self.ival(a[1])
+        v = self.val(g, 'is4') if a[0] == 'w0' else self.val(g, a[0])
+        self.vout[slot] = v
+        self.vout_n += 1
         return None
 
     def op_movwm(self, g, f, a):
@@ -637,7 +737,15 @@ class IR:
             raise IRError('smp state not in shared registers')
         c = self.vec(g, a[3])
         n = self.ival(a[6])
-        vals = [a8emu.smp_stub(int(mt.group(1)), int(ms.group(1)), c[0], c[1], k) for k in range(4)][:n]
+        u, v = c[0], c[1]
+        if 'tao' in f and self.stage != 'fs':
+            # the vertex form's address override (a8emu.Bank3Emu.sample3): the address after u, v (vector u, v, level,
+            # address lo, hi: the encoder copies words 0, 1, 3, 4), folded into the stub
+            if len(c) < 5:
+                raise IRError('smp.tao coordinate vector')
+            u ^= c[3] * 0x9e3779b1 & M32
+            v ^= c[4] * 0x85ebca77 & M32
+        vals = [a8emu.smp_stub(int(mt.group(1)), int(ms.group(1)), u, v, k) for k in range(4)][:n]
         self.notes.add('samples stubbed (smp_stub of texture / sampler base and u, v)')
         self.write(g, g.map[a[0]], vals)
         return None
@@ -737,7 +845,7 @@ def tree_groups(nodes):
         elif n[0] == 'loop':
             yield from tree_groups(n[1])
 
-def align_imms(tree, imms):
+def align_imms(tree, imms, maxbase=8, hint=None):
     """(group, printed float) -> the A8 immediate. The IR's float immediates (bbyp0bm_imm32 w0 = r<k>) in group
     order are matched to the program's move immediates in program order (the encoder keeps the order), each to the
     next one that prints the same and, where the temporaries' base (A8 register of r0) is known, writes register
@@ -757,7 +865,7 @@ def align_imms(tree, imms):
         if k is None or txt.lstrip('-') == '0.000000':
             continue
         for v, d in imms:
-            if d is not None and '%f' % u2f(v) == txt and 0 <= d - k <= 8:
+            if d is not None and '%f' % u2f(v) == txt and 0 <= d - k <= maxbase:
                 base[d - k] += 1
     for g in groups:                     # exact (integer / hex) immediates anchor the base too
         for _, name, args in g.ops:
@@ -766,9 +874,9 @@ def align_imms(tree, imms):
             m, d = re.match(r'^(0x[0-9a-f]+|\d+)u?$', args[3]), re.match(r'r(\d+)$', g.dests.get('w0', ''))
             if m and d:
                 for v, dd in imms:
-                    if dd is not None and v == int(m.group(1), 0) and 0 <= dd - int(d.group(1)) <= 8:
+                    if dd is not None and v == int(m.group(1), 0) and 0 <= dd - int(d.group(1)) <= maxbase:
                         base[dd - int(d.group(1))] += 1
-    nv = base.most_common(1)[0][0] if base else None
+    nv = base.most_common(1)[0][0] if base else hint     # hint: the known temporaries' base (vertex / compute)
     out, pos = {}, 0
     for gi, txt, k in want:
         for j in range(pos, len(imms)):
@@ -776,7 +884,7 @@ def align_imms(tree, imms):
             if v & 0x7f800000 == 0 and v & 0x7fffffff:
                 continue                 # denormals: integer constants of other groups (a float immediate never is)
             if '%f' % u2f(v) == txt and (k is None or d is None or
-                                         (d == nv + k or nv + k > 31 if nv is not None else 0 <= d - k <= 8)):
+                                         (d == nv + k or nv + k > 31 if nv is not None else 0 <= d - k <= maxbase)):
                 out[(gi, txt)] = v
                 pos = j + 1
                 if nv is None and k is not None and d is not None:
@@ -790,7 +898,7 @@ def program_imms(code):
     program order: to resolve %f-printed IR floats"""
     out = []
     for _, ws in seg.split(code):
-        if (ws[0] & 0xdfff) in (0x0198, 0x0199) and len(ws) in (6, 7) and ws[2] & 1 and ws[3] & 0x20:
+        if (ws[0] & 0xdfff) in (0x0198, 0x0199, 0x1199) and len(ws) in (6, 7) and ws[2] & 1 and ws[3] & 0x20:
             if (ws[0] & 0xdfff) == 0x0198 and ws[-2:] == [0x0154, 0x0038]:
                 out.append((a8emu.imm_split(ws), (ws[1] & 0xff) >> 1))
             elif ws[-1] == 0x0070 and not (ws[-2] & 0x0e00):
@@ -827,12 +935,12 @@ def f32_close(a, b, ulps=4):
         return False
     return abs((a & 0x7fffffff) - (b & 0x7fffffff)) <= ulps
 
-def localise(ir, emu):
+def localise(ir, emu, maxbase=8):
     """the first IR register write whose value the A8 program never produced in the matching register (pco temp k is
-    A8 register nvtx + k; nvtx picked as the best match among 0..8)"""
+    A8 register nvtx + k; nvtx picked as the best match among 0..maxbase)"""
     hb = home_base()
     best = None
-    for nv in range(0, 9):
+    for nv in range(0, maxbase + 1):
         a8 = {}
         for off, r, v in emu.trace:
             a8.setdefault(r, []).append((off, v))
@@ -905,9 +1013,165 @@ def compare_one(case, irtext, code, seeds, consts):
             res.append(('ok', sd, ir, emu))
     return res
 
-def run(out, verbose=False, case_filter=None, nseeds=6):
+# --- vertex and compute programs --------------------------------------------------------------------------------
+def inputs3(seed, count=None):
+    """inputs of a vertex / compute run: the fragment seed's shared registers, vertex inputs vi0..127 of the same
+    kind, the compute ids (local index below the frame's count when the program has one, workgroup ID)"""
+    rnd = random.Random(7919 * seed + 1)
+    kind = seed % 4 if seed < 100 else 4
+    def val():
+        if kind == 4:            # extra seeds (compare_b3's search for inputs that reach a store): per word mixed
+            return rnd.choice([rnd.randint(0, 3), 4 * rnd.randint(1, 256), rnd.getrandbits(32),
+                               f2u(rnd.uniform(-2, 2)), 0])
+        if kind == 0:
+            return f2u(rnd.choice([rnd.uniform(-2, 2), rnd.uniform(0, 1), float(rnd.randint(-3, 3))]))
+        if kind == 1:
+            return rnd.randint(0, 7)
+        if kind == 3:            # buffer-like words: sizes / offsets / counts that let bounds checks and loops pass
+            return rnd.choice([4 * rnd.randint(0, 64), rnd.randint(0, 3)])
+        return rnd.getrandbits(32) if rnd.random() < 0.5 else f2u(rnd.uniform(-8, 8))
+    sh = {k: val() for k in range(256)}
+    vi = {k: val() for k in range(128)}
+    lid = rnd.randrange(min(count, 64)) if count else rnd.randrange(4)
+    wgid = tuple(rnd.randrange(8) if kind != 2 else rnd.randrange(1 << 16) for _ in range(3))
+    if kind == 4 and rnd.random() < 0.5:
+        lid, wgid = 0, (0, 0, 0)
+    return sh, vi, lid, wgid
+
+EXTRA_SEEDS = 48
+
+def mem_mask(seed):
+    """the memory stub's words per seed: full 32-bit (kinds 0, 2), 0..63 (kinds 1, 3: loop counts and array lengths
+    read from buffers end), alternating for the extra seeds"""
+    return 0x3f if (seed % 4 in (1, 3) if seed < 100 else seed % 2) else M32
+
+def vin_keep():
+    for p in ('pco_internal.h', 'pco.h'):
+        f = os.path.join(TOP, 'mesa', 'src', 'imagination', 'pco', p)
+        if os.path.exists(f):
+            m = re.search(r'#define\s+PCO_APPLE_VIN_KEEP\s+(\d+)', open(f).read())
+            if m:
+                return int(m.group(1))
+    return 1 << 30
+
+def frame_count(code):
+    """the compute frame's instance count (`1181 .. acb7`), None without a frame"""
+    for _, ws in seg.split(code):
+        if ws[0] == 0x1181 and len(ws) == 4 and ws[3] == 0xacb7:
+            return ((ws[1] >> 1) & 0x3f) | ((ws[2] >> 1) & 7) << 6 | ((ws[2] >> 4) & 1) << 10
+    return None
+
+def vtx_inputs_used(irtext):
+    """one past the highest vertex input register the IR names (pco_apple.c regs_count: the A8 registers that hold
+    vertex inputs at entry)"""
+    n = 0
+    for m in re.finditer(r'\bvi(\d+)(?:\.\.(\d+))?', irtext.split('shader ir after passes:')[-1]):
+        n = max(n, int(m.group(2) or m.group(1)) + 1)
+    return n
+
+def cmp_vals(want, got):
+    """'ok' / 'ulp' / 'bad' for one output word"""
+    if got == want:
+        return 'ok'
+    if got is not None and want is not None and (f16_close(got, want) or f32_close(got, want)):
+        return 'ulp'
+    return 'bad'
+
+def compare_b3(case, irtext, code, seeds, consts, stage, extra=True):
+    """compare_one for vertex ('vs') and compute ('cs') programs: vertex output slots and stored memory words"""
+    tree = parse_ir(irtext)
+    imms = program_imms(code)
+    nvtx = vtx_inputs_used(irtext) if stage == 'vs' else 0
+    cnt = frame_count(code) if stage == 'cs' else None
+    # pco temporary k is A8 register tbase + k (pco_apple.c: after the vertex inputs, at most PCO_APPLE_VIN_KEEP of
+    # them stay below; compute CS_TEMPS)
+    tbase = min(nvtx, vin_keep()) if stage == 'vs' else 9
+    res = []
+    seeds = list(seeds)
+    extra = iter(range(100, 100 + EXTRA_SEEDS))
+    i = 0
+    while i < len(seeds):
+        sd = seeds[i]
+        i += 1
+        if extra and i == len(seeds) and sum(x[0] != 'no-output' for x in res) < 3:
+            # fewer than 3 seeds reached an output (bounds checks, zero counts): more seeds of mixed words, those
+            # that again write nothing are dropped
+            nx = next(extra, None)
+            if nx is not None:
+                seeds.append(nx)
+        sh, vi, lid, wgid = inputs3(sd, cnt)
+        mm = mem_mask(sd)
+        m_ir, m_a8 = a8emu.Mem(mm), a8emu.Mem(mm)
+        ir = IR(tree, consts, sh, {}, [], (3, 5), imms, max_steps=60000, stage=stage, vi=vi, lid=lid, wgid=wgid,
+                mem=m_ir, immbase=40, immhint=tbase)
+        try:
+            ir.run()
+        except IRError as e:
+            if 'limit' in str(e):
+                res.append(('inconclusive', sd, 'IR: ' + str(e)))
+                continue
+            return [('ir-unsupported', sd, str(e))]
+        emu = a8emu.Bank3Emu(code, stage, shared=sh, inputs={k: vi[k] for k in range(nvtx)}, mem=m_a8, lid=lid,
+                             wgid=wgid, max_steps=400000)
+        try:
+            emu.run()
+        except Unsupported as e:
+            if 'step limit' in str(e):
+                return [('a8-hang', sd, str(e))]
+            return [('a8-unsupported', sd, str(e))]
+        bad, ulp = [], []
+        for k in sorted(set(ir.vout) | set(emu.vout)):
+            c = cmp_vals(ir.vout.get(k), emu.vout.get(k))
+            if c != 'ok':
+                (ulp if c == 'ulp' else bad).append(('o%d' % k, ir.vout.get(k), emu.vout.get(k)))
+        for a in sorted(set(m_ir.w) | set(m_a8.w)):
+            c = cmp_vals(m_ir.w.get(a), m_a8.w.get(a))
+            if c != 'ok':
+                (ulp if c == 'ulp' else bad).append(('[%x]' % a, m_ir.w.get(a), m_a8.w.get(a)))
+        if [x[0] for x in m_ir.log] != [x[0] for x in m_a8.log] and not bad:
+            bad.append(('stores', '%d' % len(m_ir.log), '%d' % len(m_a8.log)))
+        if not ir.vout and not m_ir.w and not emu.vout and not m_a8.w:
+            if sd < 100:
+                res.append(('no-output', sd, ir, emu))
+            continue
+        if bad:
+            # the same seed with the fmads the encoder splits (operands with abs / floor) unfused, then with all of them
+            # (operands past r31 split too): equal outputs then mean a rounding difference (amplified by
+            # cancellation), not a bug
+            rounding = False
+            for how in ('mods', 'all'):
+                ir2 = IR(tree, consts, sh, {}, [], (3, 5), imms, max_steps=60000, stage=stage, vi=vi, lid=lid,
+                         wgid=wgid, mem=a8emu.Mem(mm), immbase=40, immhint=tbase)
+                ir2.unfused = how
+                try:
+                    ir2.run()
+                except IRError:
+                    continue
+                if all(cmp_vals(ir2.vout.get(k), emu.vout.get(k)) != 'bad' for k in set(ir2.vout) | set(emu.vout)) and \
+                        all(cmp_vals(ir2.mem.w.get(a), m_a8.w.get(a)) != 'bad' for a in set(ir2.mem.w) | set(m_a8.w)):
+                    rounding = True
+                    break
+            if rounding:
+                res.append(('ulp', sd, bad, ir, emu))
+                continue
+            loc = localise(ir, emu, 40)
+            near = loc and loc[2] and any(f32_close(x, loc[2][2]) for _, x in loc[2][4])
+            # NaN values make a difference low-confidence, unless the A8 program read a register nothing wrote (that
+            # is never NaN semantics: a dropped instruction or a wrong register)
+            nan = any((v & 0x7f800000) == 0x7f800000 and v & 0x7fffff for _, _, v in ir.trace) and not emu.uninit
+            res.append(('mismatch' if emu.uninit else 'ulp' if near else 'mismatch-nan' if nan else 'mismatch', sd,
+                        bad, ir, emu))
+        elif ulp:
+            res.append(('ulp', sd, ulp, ir, emu))
+        else:
+            res.append(('ok', sd, ir, emu))
+    return res
+
+def run(out, verbose=False, case_filter=None, nseeds=6, stage='fs', shard=None, jsonout=None):
+    """shard (k, n): only the distinct programs whose index is k mod n (the counts of refused / duplicate listings
+    in shard 0); jsonout: the summary as JSON for `merge`"""
     consts = const_table()
-    ps = pairs(os.path.join(out, 'ir.log'))
+    ps = pairs(os.path.join(out, 'ir.log'), stage)
     dump = set()
     cj = os.path.join(out, 'code.jsonl')
     if os.path.exists(cj):
@@ -921,22 +1185,34 @@ def run(out, verbose=False, case_filter=None, nseeds=6):
     lines = []
     import collections
     why = collections.Counter()
+    k0 = not shard or shard[0] == 0
+    def bump(k):
+        if k0:
+            stats[k] = stats.get(k, 0) + 1
+    nidx = 0
     for case, irtext, code in ps:
         if case_filter and case_filter not in case:
             continue
         if not code:
-            stats['refused by the encoder (no binary)'] = stats.get('refused by the encoder (no binary)', 0) + 1
+            bump('refused by the encoder (no binary)')
             continue
         key = (irtext.split('shader ir after passes:')[-1], code)
         if key in seen:
-            stats['duplicate (same IR and binary)'] = stats.get('duplicate (same IR and binary)', 0) + 1
+            bump('duplicate (same IR and binary)')
             continue
         if dump and code.hex() not in dump:
             # the printed binary must be one G4P_CODEDUMP wrote (a broken pairing would compare unrelated programs)
-            stats['binary not in the code dump (pairing unsure)'] = stats.get('binary not in the code dump (pairing unsure)', 0) + 1
+            bump('binary not in the code dump (pairing unsure)')
+            continue
+        nidx += 1
+        if shard and (nidx - 1) % shard[1] != shard[0]:
+            seen[key] = None
             continue
         try:
-            r = compare_one(case, irtext, code, list(range(nseeds)), consts)
+            if stage == 'fs':
+                r = compare_one(case, irtext, code, list(range(nseeds)), consts)
+            else:
+                r = compare_b3(case, irtext, code, list(range(nseeds)), consts, stage)
         except IRError as e:
             r = [('ir-unsupported', 0, str(e))]
         seen[key] = r
@@ -946,7 +1222,7 @@ def run(out, verbose=False, case_filter=None, nseeds=6):
             # every differing seed had a NaN in the IR's values: NaN compares (pco_apple.c writes a >= b as !(b > a),
             # true for NaN where the IR's test is false) and NaN propagation decide there; GLSL leaves NaN undefined
             cls = 'mismatch with NaN values only (low confidence)'
-        elif 'mismatch' in kinds and all(sd % 3 == 1 for sd in mseeds):
+        elif 'mismatch' in kinds and all((sd % 3 == 1) if stage == 'fs' else (sd % 4 in (1, 3)) for sd in mseeds):
             # only with the small-integer inputs, which read as float denormals: flush-to-zero ties (max of two
             # denormals, compares of flushed values) decide there, where the hardware's behaviour is not known
             cls = 'mismatch with denormal inputs only (low confidence)'
@@ -959,25 +1235,92 @@ def run(out, verbose=False, case_filter=None, nseeds=6):
             cls = 'ulp only'
         elif all(k == 'inconclusive' for k in kinds):
             cls = 'inconclusive (loop limit on every input)'
+        elif all(k in ('no-output', 'inconclusive') for k in kinds):
+            cls = 'no observable output (nothing stored / written)'
         else:
             cls = 'match'
+        try:
+            pw = prologue_work(parse_ir(irtext))
+        except IRError:
+            pw = []
+        if pw and cls in ('match', 'ulp only') or pw and cls.startswith('mismatch'):
+            # a static finding: work in an if prologue, which the encoder never emits (the runs above may or may not
+            # have shown its effect: a stale register can hold the right value)
+            cls = 'mismatch: if-prologue work the encoder drops' + (' (outputs differ)' if cls.startswith('mismatch')
+                                                                     else ' (outputs equal on these inputs)')
+            lines.append('\n== %s\n  if-prologue groups not encoded: %s' %
+                         (case, '; '.join('%04d %s' % (g.idx, g.text.strip()[:90]) for g in pw[:3])))
         stats[cls] = stats.get(cls, 0) + 1
         if cls.startswith('mismatch') or (verbose and cls != 'match'):
             lines.append(report(case, irtext, code, r))
-    total = sum(v for k, v in stats.items() if k not in ('duplicate (same IR and binary)',))
-    print('fragment listings %d (%d distinct (IR, binary) pairs compared, seeds per program %d)' %
-          (len(ps), len(seen), nseeds))
+    if jsonout:
+        json.dump({'stage': stage, 'listings': len(ps), 'distinct': len(seen), 'nseeds': nseeds, 'stats': stats,
+                   'why': [[c, w, n] for (c, w), n in why.items()], 'lines': lines}, open(jsonout, 'w'))
+        return
+    summary(stage, len(ps), len(seen), nseeds, stats, why, lines)
+
+def slim(out):
+    """OUT/pairs-{fs,vs,cs}.jsonl from OUT/ir.log (then run / mutate read those, not the log)"""
+    for st in ('fs', 'vs', 'cs'):
+        pj = os.path.join(out, 'pairs-%s.jsonl' % st)
+        if os.path.exists(pj):
+            os.remove(pj)
+        ps = pairs(os.path.join(out, 'ir.log'), st)
+        with open(pj + '.tmp', 'w') as f:
+            for case, ir, code in ps:
+                f.write(json.dumps({'case': case, 'ir': ir, 'code': code.hex() if code is not None else None}) + '\n')
+        os.rename(pj + '.tmp', pj)
+        print('%s: %d listings' % (st, len(ps)))
+
+def merge(files):
+    """the summaries of run --shard ... --json F, merged"""
+    import collections
+    stats, why, lines, st, nl, nd, ns = collections.Counter(), collections.Counter(), [], 'fs', 0, 0, 0
+    for f in files:
+        j = json.load(open(f))
+        st, nl, nd, ns = j['stage'], max(nl, j['listings']), max(nd, j['distinct']), j['nseeds']
+        stats.update(j['stats'])
+        for c, w, n in j['why']:
+            why[(c, w)] += n
+        lines += j['lines']
+    summary(st, nl, nd, ns, dict(stats), why, lines)
+
+def summary(stage, nlist, ndist, nseeds, stats, why, lines):
+    print('%s listings %d (%d distinct (IR, binary) pairs compared, seeds per program %d%s)' %
+          ({'fs': 'fragment', 'vs': 'vertex', 'cs': 'compute'}[stage], nlist, ndist, nseeds,
+           '' if stage == 'fs' else ', plus up to %d extra when fewer than 3 reach an output' % EXTRA_SEEDS))
     for k, v in sorted(stats.items(), key=lambda kv: -kv[1]):
         print('  %5d  %s' % (v, k))
     full = sum(v for k, v in stats.items() if k in ('match', 'ulp only') or k.startswith('mismatch'))
     print('fully emulated on both sides: %d of %d distinct encoded programs (%.1f%%)' %
-          (full, len(seen), 100.0 * full / max(len(seen), 1)))
+          (full, ndist, 100.0 * full / max(ndist, 1)))
     if why:
         print('not run (reason, count):')
         for (c, w), n in why.most_common(30):
             print('  %4d  %s: %s' % (n, c, w))
     for l in lines:
         print(l)
+
+BOOKKEEPING = ('cndst', 'cndef', 'cndend', 'cndlt', 'cndsm', 'br', 'wdf', 'nop')
+
+def prologue_work(nodes, out=None):
+    """groups in if prologues other than Rogue's predicate bookkeeping and the condition's test into p0: pco_apple.c
+    encodes no prologue (enc_if / enc_if_fs: only if_cond_reg reads it), so their writes are lost (pco_ra puts home
+    reloads of the condition there)"""
+    out = [] if out is None else out
+    for n in nodes:
+        if n[0] == 'if':
+            for b in n[1]:
+                for g in (b[1] if b[0] == 'block' else []):
+                    ops = [o[1].split('.')[0] for o in g.ops]
+                    if all(o in BOOKKEEPING for o in ops) or ('tst' in ops and not g.dests):
+                        continue
+                    out.append(g)
+            prologue_work(n[2], out)
+            prologue_work(n[3], out)
+        elif n[0] == 'loop':
+            prologue_work(n[1], out)
+    return out
 
 def report(case, irtext, code, r):
     out = ['', '== %s' % case]
@@ -989,7 +1332,7 @@ def report(case, irtext, code, r):
                 '%s: IR %s A8 %s' % ('po%d' % k if isinstance(k, int) else k,
                                      '%08x' % w if isinstance(w, int) else w,
                                      '%08x' % g if isinstance(g, int) else g) for k, w, g in bad))
-            loc = localise(ir, emu)
+            loc = localise(ir, emu, 40 if isinstance(emu, a8emu.Bank3Emu) else 8)
             if loc and loc[2]:
                 gi, k, v, hw, writes = loc[2]
                 gtxt = [l.strip() for l in irtext.splitlines() if re.match(r'\s*%04d: ' % gi, l)]
@@ -1045,7 +1388,9 @@ def check_pcosim(out):
                       {k: '%08x' % v for k, v in ir.po.items()})
     print('pcosim vs IR: %d listings both ran, %d same outputs, %d differ' % (n, same, differ))
 
-def mutate(out, seed=1):
+def mutate(out, seed=1, stage='fs', shard=None):
+    if stage != 'fs':
+        return mutate_b3(out, seed, stage, shard)
     """the harness's sensitivity: per distinct program one random change (an ALU source register, an ALU op, a move
     source, a select's compare code, an immediate bit); of the changes that alter the A8 program's own outputs (others
     are dead code), how many a8diff reports"""
@@ -1107,19 +1452,138 @@ def mutate(out, seed=1):
         print('%-17s reported %3d of %3d live changes (%d dead / equivalent)' % (k, det[k], tot[k], dead[k]))
     print('total: %d of %d' % (sum(det.values()), sum(tot.values())))
 
+CMP_SWAP = {0x6159: 0x615d, 0x615d: 0x6159, 0x6155: 0x6159, 0x61b6: 0x61be, 0x61be: 0x61b6, 0x4158: 0x415c,
+            0x415c: 0x4158, 0x21b2: 0x21b3, 0x21b3: 0x21b2, 0x21ba: 0x21bb, 0x21bb: 0x21ba}
+
+def b3_outputs(code, stage, sh, vi, lid, wgid, nvtx, max_steps=400000, mm=M32):
+    m = a8emu.Mem(mm)
+    e = a8emu.Bank3Emu(code, stage, shared=sh, inputs={k: vi[k] for k in range(nvtx)}, mem=m, lid=lid, wgid=wgid,
+                       max_steps=max_steps).run()
+    return e.vout, m.w
+
+def mutate_b3(out, seed, stage, shard=None):
+    """mutate for vertex / compute programs: one random change per distinct program among the bank-3 forms (an ALU
+    source register or op, a compare / min / max code, an FMA negate, an immediate bit, a literal's op, a vertex
+    output's slot or source register, a load / store's data register); counted as in mutate"""
+    import collections
+    rnd = random.Random(seed)
+    consts = const_table()
+    det, tot, dead = collections.Counter(), collections.Counter(), collections.Counter()
+    seen = set()
+    missed = []
+    for case, irt, code in pairs(os.path.join(out, 'ir.log'), stage):
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        if shard and (len(seen) - 1) % shard[1] != shard[0]:
+            continue
+        ins = seg.split(code)
+        cand = []
+        for i, (off, ws) in enumerate(ins):
+            n = len(ws)
+            if ws[0] == 0x3199 and n == 4:
+                cand += [('alu2 source', i), ('alu2 op', i)]
+            if ws[0] == 0x3199 and n == 5 and ws[4] == 0x0008 and ws[3] in CMP_SWAP:
+                cand.append(('compare code', i))
+            if ws[0] == 0x399a and n == 5:
+                cand.append(('fma negate', i))
+            if ws[0] & 0xdfff == 0x0198 and n in (6, 7) and ws[2] & 1 and ws[3] & 0x20:
+                cand.append(('immediate bit 14', i))
+            if ws[0] & 0xdfff == 0x1199 and n in (6, 7) and ws[-1] == 0x0070 and (ws[-2] & 0xff) in (0x44, 0x48):
+                cand.append(('literal op', i))
+            if ws[0] in (0x151e, 0x155e) and n == 3:
+                cand += [('output slot', i), ('output source', i)]
+            if ws[0] == 0x2510 and n == 4 and ws[3] in (0x0020, 0x4020):
+                cand.append(('memory data reg', i))
+        if not cand:
+            continue
+        k, i = rnd.choice(cand)
+        off, ws = ins[i]
+        w = list(ws)
+        if k == 'alu2 source':
+            w[2] ^= 0x0004
+        elif k == 'alu2 op':
+            w[3] = {0x0044: 0x0048, 0x0048: 0x0044, 0x00a1: 0x00c6, 0x00c6: 0x00a1, 0x00c8: 0x00ce, 0x00ce: 0x00c8,
+                    0x00a2: 0x00a1}.get(w[3], w[3] ^ 1)
+        elif k == 'compare code':
+            w[3] = CMP_SWAP[w[3]]
+        elif k == 'fma negate':
+            w[4] ^= 0x8000
+        elif k == 'immediate bit 14':
+            w[3] ^= 0x0040
+        elif k == 'literal op':
+            w[-2] ^= 0x0044 ^ 0x0048
+        elif k == 'output slot':
+            w[2] ^= 1
+        elif k in ('output source', 'memory data reg'):
+            w[1] ^= 0x0002
+        b = bytearray(code)
+        b[off:off + 2 * len(w)] = struct.pack('<%dH' % len(w), *w)
+        nvtx = vtx_inputs_used(irt) if stage == 'vs' else 0
+        cnt = frame_count(code) if stage == 'cs' else None
+        live = False
+        try:
+            r0 = compare_b3(case, irt, code, list(range(8)), consts, stage)
+        except IRError:
+            continue
+        good = [x[1] for x in r0 if x[0] in ('ok', 'ulp')]   # inputs both sides finish on, outputs compared
+        if not good:
+            continue
+        for sd in good:
+            sh, vi, lid, wgid = inputs3(sd, cnt)
+            try:
+                o1 = b3_outputs(code, stage, sh, vi, lid, wgid, nvtx, mm=mem_mask(sd))
+            except Unsupported:
+                continue                 # the original does not finish on this input: no evidence either way
+            try:
+                o2 = b3_outputs(bytes(b), stage, sh, vi, lid, wgid, nvtx, mm=mem_mask(sd))
+                live |= o1 != o2
+            except Unsupported:
+                live = True
+        if not live:
+            dead[k] += 1
+            continue
+        tot[k] += 1
+        try:
+            r = compare_b3(case, irt, bytes(b), good, consts, stage, extra=False)
+        except IRError:
+            continue
+        hit = any(x[0] in ('mismatch', 'mismatch-nan', 'a8-unsupported', 'a8-hang') for x in r)
+        det[k] += hit
+        if not hit:
+            missed.append((k, case, '%04x' % off, ' '.join('%04x' % x for x in ws), [x[0] for x in r]))
+    for k in sorted(tot):
+        print('%-17s reported %3d of %3d live changes (%d dead / equivalent)' % (k, det[k], tot[k], dead[k]))
+    print('total: %d of %d' % (sum(det.values()), sum(tot.values())))
+    for m in missed[:20]:
+        print('  missed:', m)
+
 def main():
     a = sys.argv[1:]
     if not a:
         print(__doc__ or open(__file__).read().split('\nimport')[0])
         return
     if a[0] == 'collect':
-        collect(a[1], a[2], a[3] if len(a) > 3 else 'gles3')
+        st = a[a.index('--stages') + 1] if '--stages' in a else 'vs,fs,cs'
+        a = [x for i, x in enumerate(a) if x != '--stages' and (i == 0 or a[i - 1] != '--stages')]
+        collect(a[1], a[2], a[3] if len(a) > 3 else 'gles3', st)
     elif a[0] == 'run':
         cf = a[a.index('--case') + 1] if '--case' in a else None
-        ns = int(a[a.index('--seeds') + 1]) if '--seeds' in a else 6
-        run(a[1], '-v' in a, cf, ns)
+        st = a[a.index('--stage') + 1] if '--stage' in a else 'fs'
+        ns = int(a[a.index('--seeds') + 1]) if '--seeds' in a else 6 if st == 'fs' else 8
+        sh = tuple(int(x) for x in a[a.index('--shard') + 1].split('/')) if '--shard' in a else None
+        js = a[a.index('--json') + 1] if '--json' in a else None
+        run(a[1], '-v' in a, cf, ns, st, sh, js)
+    elif a[0] == 'slim':
+        slim(a[1])
+    elif a[0] == 'merge':
+        merge(a[1:])
     elif a[0] == 'mutate':
-        mutate(a[1], int(a[2]) if len(a) > 2 else 1)
+        st = a[a.index('--stage') + 1] if '--stage' in a else 'fs'
+        sh = tuple(int(x) for x in a[a.index('--shard') + 1].split('/')) if '--shard' in a else None
+        a = [x for i, x in enumerate(a) if x not in ('--stage', '--shard') and
+             (i == 0 or a[i - 1] not in ('--stage', '--shard'))]
+        mutate(a[1], int(a[2]) if len(a) > 2 else 1, st, sh)
     elif a[0] == 'check-pcosim':
         check_pcosim(a[1])
     else:

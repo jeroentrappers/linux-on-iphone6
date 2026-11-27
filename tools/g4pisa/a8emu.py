@@ -2,22 +2,39 @@
 # a8emu.py - a functional emulator of A8 (G4P) USC programs on the CPU, driven by the instruction table a8isa.py.
 #
 # == README ==========================================================================================================
-# Two emulators share this file:
+# Three emulators share this file:
 #  - FragEmu: ONE FRAGMENT INVOCATION of our compiler's programs (pco_apple.c output). Inputs: shared registers
 #    sh0..255, varyings per coefficient index, the tile colour, the pixel position; output: r0..r(N-1) at the emit
 #    (`N11c 0900 8200`) and whether the pixel was kept (`6004`). Used by a8diff.py, which runs the same shader as pco IR
 #    and reports outputs that differ (candidate encoder bugs).
+#  - Bank3Emu (FragEmu's decoder with the bank-3 words of the shared forms): ONE VERTEX or COMPUTE INVOCATION. Inputs:
+#    shared registers, vertex inputs in r0.. (or the compute local index in r0 and the workgroup ID that `1516 0004`
+#    loads), a Mem (64-bit byte addresses, unwritten words = mem_stub(address) & mask); outputs: the vertex output
+#    slots (`141e`, `151e`, `155e` + end) and every word stored (stores and atomics). Used by a8diff.py --stage vs / cs.
 #  - Emu: compute (and a dataflow mode for any stage): lanes, uniforms, memory; checked against the iOS corpus and
 #    test_a8emu.py (g4pasm programs verified on the device).
 #
 # Usage (all on the laptop; nothing here touches the phone):
 #   tools/g4pisa/a8diff.py collect LIST OUT        IR + binaries of a CTS case list (tools/shim, no-op GPU)
 #   tools/g4pisa/a8diff.py run OUT [-v]            IR against A8 bytes for every fragment program; mismatches listed
+#   tools/g4pisa/a8diff.py run OUT --stage vs|cs   the same for vertex / compute programs (Bank3Emu)
 #   tools/g4pisa/a8emu.py --frag CODE.jsonl        which fragment programs FragEmu runs to the emit (G4P_CODEDUMP)
 #   tools/g4pisa/a8emu.py --dataflow CODE.jsonl    reads of registers nothing wrote (any stage)
 #   tools/g4pisa/a8emu.py --coverage [--hyp]       compute: the iOS corpus kernels against their captured results
 #   python3 tools/g4pisa/test_a8emu.py             compute regression tests
 #
+# Bank3Emu forms (vertex and compute, bank 3): moves (immediate, shared; register moves are `3199 d r r 00ce`), the
+# two-source ALU `3199` (and its wide form), literals and the f32 modifier move / conversions / f16 -> f32 `1199`, f32
+# -> f16 `1189`, FMA `399a`, the logical shift right `199a`, one-source ops / floor `219c`, the 5-word compares / min
+# / max `3199 .. 0008`, the select's predicated move `21f8`, mask ops `01c8` (vertex) / `21c8` (compute), skips and
+# back jumps, vertex output writes, vertex-form samples `3d1a` (stubbed; address override words folded in), compute
+# texel fetches in the fragment form `391a`, loads / stores `2510`, compute atomics `2510 .. 6000 / 6100`, the compute
+# frame `1181 .. acb7` (p = count > r0) and group ID load, the end `8000`. A bank-1 form in a vertex / compute program
+# (`0199`, `019c`, a `0198` register move, iterates, the emit, discards) is "unsupported", not run.
+# Bank3Emu limits: one invocation, so compute shared memory (pco's coefficient registers; the encoder maps cf0..2 to
+# the private registers r6..r8, hw_reg) is checked for one invocation's own reads only, barriers are no-ops, atomics
+# see no other invocation; samples are stubs as in FragEmu; the atomic op table is pco's atom_op (the encoder writes
+# it unchanged: add / min / max / and / or / xor / exchange device-verified, sub not).
 # FragEmu coverage (measured 2026-11-27 with a8diff.py, mesa-x86 build of that day, 6 input seeds per program):
 #  - GLES3 smoke list (tools/cts/smoke-gles3.txt): 188 of 188 distinct (IR, binary) fragment pairs emulated to the
 #    emit on both sides (1 more shader refused by the encoder), all outputs equal;
@@ -41,8 +58,8 @@
 # LOD, array layers or address overrides; one lane only (no helper pixels, no divergence between pixels); bank 3 or
 # any word pattern not listed is "unsupported", never guessed; fused vs unfused fmad are not told apart (ulps); flush
 # to zero is assumed for every float op, compares and min / max included (ties of flushed denormals are where the
-# small-integer seeds of a8diff.py disagree: reported as low confidence); vertex and compute programs are not run by
-# FragEmu (Emu covers compute).
+# small-integer seeds of a8diff.py disagree: reported as low confidence); vertex and compute programs are run by
+# Bank3Emu, not FragEmu.
 # ======================================================================================================================
 #
 # Purpose: run our compiler's programs (G4P_CODEDUMP) and Apple's (the iOS corpus) without the GPU, to catch encoder
@@ -785,6 +802,15 @@ class FragEmu:
     """one fragment invocation. Inputs: shared {n: u32}, varyings {coefficient index: u32} (an iterate of coefficient
     c reads varyings[c], its pair the next component varyings[c + 4]), tile [u32] (the colour a tile read loads),
     pixel (x, y) integer position (the prologue's 211c 6800 reads 16 x + 8, 16 y + 8)"""
+    # the program's register bank and the word 0 of each shared form in it (pco_apple.c: fragment programs are bank
+    # 1 throughout, `e->fs ? 0x0199 : 0x3199` etc.; Bank3Emu has the vertex / compute words). alu2: register A and B
+    # (enc_alu2, the 5-word compares / min / max, enc_alu2_wide); alu2b: B only (literal, f32 modifier move,
+    # conversions, f16 -> f32); pack: f32 -> f16 half; alu3: FMA (and the fragment select pair); shr: the logical
+    # shift right; one: one-source float ops / floor; pmov: the predicated move; mask: mask-stack ops
+    BANK = 1
+    FRAG = True
+    H = {'alu2': 0x0199, 'alu2b': 0x0199, 'pack': 0x0189, 'alu3': 0x019a, 'shr': 0x019a, 'one': 0x019c,
+         'pmov': 0x01f8, 'mask': (0x01c8,)}
 
     def __init__(self, code, shared=None, varyings=None, tile=None, pixel=(3, 5), max_steps=200000):
         self.ins = [(off, ws) for off, ws in seg.split(code)]
@@ -838,10 +864,10 @@ class FragEmu:
         self.trace.append((self.cur, r, nv))
 
     def dst(self, ws, w=1, half_ok=False):
-        """a destination word 0x0100 | half index (bank 1); -> half index"""
+        """a destination word 0x0100 | half index (bank 1; Bank3Emu: 0x0300 | half index); -> half index"""
         d = ws[w]
-        if d & 0xfe00:
-            self.bad(ws, 'destination word %04x outside bank 1' % d)
+        if (d & 0xfe00 if self.BANK == 1 else (d & 0xff00) ^ 0x0300):
+            self.bad(ws, 'destination word %04x outside bank %d' % (d, self.BANK))
         h = d & 0xff
         if h & 1 and not half_ok:
             self.bad(ws, 'destination in a high half')
@@ -878,7 +904,7 @@ class FragEmu:
             return self.jump(i, ws, off) if take else nxt
         if (w0 & 0xdfff) == 0x0198:
             return self.move(ws, nxt)
-        if w0 == 0x01f8 and n == 5 and ws[3:] == [0x0154, 0x0038]:        # predicated move: where the compare was false
+        if w0 == self.H['pmov'] and n == 5 and ws[3:] == [0x0154, 0x0038]:  # predicated move: where the compare was false
             d = self.dst(ws)
             s = self.sbyte(ws, ws[2] & 0xff)
             if ws[2] & 0xff00 != 0x0100:
@@ -886,11 +912,11 @@ class FragEmu:
             if not self.pred:
                 self.wr(d >> 1, self.rd(s))
             return nxt
-        if (w0 & 0xdfff) in (0x0199, 0x0189):
+        if (w0 & 0xdfff) in {self.H[k] & 0xdfff for k in ('alu2', 'alu2b', 'pack')}:
             return self.alu2(ws, nxt)
-        if w0 == 0x019a:
+        if w0 in (self.H['alu3'], self.H['shr']):
             return self.alu3(ws, nxt)
-        if w0 == 0x019c and n == 4:                                         # one-source float ops (PCO_OP_FRCP..)
+        if w0 == self.H['one'] and n == 4:                                  # one-source float ops (PCO_OP_FRCP..)
             d = self.dst(ws)
             if ws[2] & 0xff00 != 0x0100:
                 self.bad(ws, 'one-source word')
@@ -900,6 +926,8 @@ class FragEmu:
                 self.bad(ws, 'one-source op %04x' % ws[3])
             self.wr(d >> 1, r)
             return nxt
+        if not self.FRAG:
+            return self.step3(i, off, ws, nxt)
         if w0 == 0x1118 and n == 3 and (ws[1] & 0xff01) == 0x8100:          # iterate a pair (enc_tex FITR / FITRP)
             d = (ws[1] & 0xff) >> 1
             c = ws[2]
@@ -938,7 +966,7 @@ class FragEmu:
             self.notes.add('memory loads stubbed (mem_stub of the address)')
             self.wr(d, mem_stub(self.rd(a) | self.rd(a + 1) << 32))
             return nxt
-        if w0 == 0x01c8 and n in (4, 5):                                     # mask stack (fs_mask_op)
+        if w0 in self.H['mask'] and n in (4, 5):                             # mask stack (fs_mask_op)
             return self.mask(ws, nxt)
         self.bad(ws)
 
@@ -956,6 +984,8 @@ class FragEmu:
                 self.notes.add('shared register sh%d without an input (0)' % k)
             self.wr(d >> 1, self.sh.get(k, 0))
             return nxt
+        if not self.FRAG:
+            self.bad(ws, 'move form (a bank-1 register move / derivative: fragment programs only)')
         if n == 5 and ws[2] & 0xff00 == 0x0100 and ws[3:] == [0x0154, 0x0038]:
             self.wr(d >> 1, self.rd(self.sbyte(ws, ws[2] & 0xff)))          # bank-1 move (enc_move)
             return nxt
@@ -970,11 +1000,17 @@ class FragEmu:
         n, w0 = len(ws), ws[0]
         lit = n in (6, 7) and ws[-1] == 0x0070 and ws[2] & 1 and (ws[3] & 0x21) == (0x21 if n == 7 else 0x20) and \
             not (ws[-2] & 0x0e00)
-        if w0 & 0x2000 and not lit:
-            self.bad(ws, 'word-0 bit 13 outside the literal form')
-        if w0 & 0xdfff == 0x0189 and not (n == 6 and ws[3] == 0x01a0 and ws[4] == 0x0b44 and ws[5] == 0x0070):
-            self.bad(ws, '0189 outside the f16 pack')
+        H = self.H
+        def need(key):
+            if w0 != H[key]:
+                self.bad(ws, 'word 0 %04x: this form is %04x here' % (w0, H[key]))
+        if lit:
+            if w0 & 0xdfff != H['alu2b'] & 0xdfff:
+                self.bad(ws, 'literal word 0 %04x' % w0)
+        elif w0 & 0xdfff == H['pack'] & 0xdfff and not (n == 6 and ws[3] == 0x01a0 and ws[4] == 0x0b44 and ws[5] == 0x0070):
+            self.bad(ws, '%04x outside the f16 pack' % H['pack'])
         if n == 4:                                                           # enc_alu2
+            need('alu2')
             d = self.dst(ws)
             ra, rb = self.sbyte(ws, ws[2] & 0xff), self.sbyte(ws, ws[2] >> 8, ext=True)
             if ws[3] not in FS_ALU2:
@@ -982,6 +1018,7 @@ class FragEmu:
             self.wr(d >> 1, FS_ALU2[ws[3]][0](self.rd(ra), self.rd(rb)))
             return nxt
         if n == 5 and ws[4] == 0x0008:                                       # min / max / compares
+            need('alu2')
             d = self.dst(ws)
             ra, rb = self.sbyte(ws, ws[2] & 0xff), self.sbyte(ws, ws[2] >> 8, ext=True)
             a, b = self.rd(ra), self.rd(rb)
@@ -996,6 +1033,7 @@ class FragEmu:
                 self.bad(ws, 'five-word op %04x' % ws[3])
             return nxt
         if n == 5 and ws[3] == 0x0120 and ws[4] in (0x0468, 0x0460):          # conversions (UNPCK / PCK u32 / s32)
+            need('alu2b')
             d = self.dst(ws)
             sel = ws[2] & 0xff
             s = self.sbyte(ws, (ws[2] >> 8) & 0x7f, ext=True)                # bit 7: the 0x80 flag (pixel position)
@@ -1008,6 +1046,7 @@ class FragEmu:
                 self.bad(ws, 'conversion selector %02x' % sel)
             return nxt
         if n == 5 and (ws[2] & 0x0101) == 0x0101 and (ws[3] & 0xf9f9) == 0x0100 and not (ws[2] & 0x0202):
+            need('alu2')
             d = self.dst(ws)                                                 # enc_alu2_wide / enc_home_read
             ra = ((ws[2] >> 2) & 31) | ((ws[3] >> 1) & 3) << 5
             rb = ((ws[2] >> 10) & 31) | ((ws[3] >> 9) & 3) << 5
@@ -1018,7 +1057,7 @@ class FragEmu:
         if n == 6 and ws[3] == 0x01a0 and (ws[5] & 0x7fff) == 0x0070 and (ws[2] & 0xff) == 0x01:
             sb = ws[2] >> 8
             op = ws[4]
-            if op & 0x7fff == 0x0944 and w0 == 0x0199:                       # f32 modifier move (src_mods_to_reg)
+            if op & 0x7fff == 0x0944 and w0 == H['alu2b']:                   # f32 modifier move (src_mods_to_reg)
                 d = self.dst(ws)
                 x = self.rd(self.sbyte(ws, sb, ext=True))
                 if ws[5] & 0x8000:
@@ -1027,12 +1066,12 @@ class FragEmu:
                     x ^= 0x80000000
                 self.wr(d >> 1, x)
                 return nxt
-            if op == 0x0d44 and ws[5] == 0x0070 and w0 == 0x0199:            # f16 half -> f32 (UNPCK f16f16)
+            if op == 0x0d44 and ws[5] == 0x0070 and w0 == H['alu2b']:        # f16 half -> f32 (UNPCK f16f16)
                 d = self.dst(ws)
                 s = self.sbyte(ws, sb, ext=True, half_ok=True)
                 self.wr(d >> 1, ftz(f2u(h2f_bits(self.rdh(2 * s + ((sb >> 1) & 1))))))
                 return nxt
-            if op == 0x0b44 and ws[5] == 0x0070 and w0 == 0x0189:            # f32 -> f16 into a half (PCK f16f16)
+            if op == 0x0b44 and ws[5] == 0x0070 and w0 == H['pack']:         # f32 -> f16 into a half (PCK f16f16)
                 h = self.dst(ws, half_ok=True)
                 x = self.rd(self.sbyte(ws, sb, ext=True))
                 self.wrh(h, f2h_bits(u2f(ftz(x))))
@@ -1052,8 +1091,9 @@ class FragEmu:
     def alu3(self, ws, nxt):
         n = len(ws)
         d = self.dst(ws)
+        w0 = ws[0]
         if n == 5 and (ws[4] & 0xfe) in (0x4c, 0x4e) and (ws[4] & 0xff) in (0x4c, 0x4e) and not (ws[4] & 0x1e00) \
-                and ws[3] & 0xff00 == 0x0100:                                 # FMA, negate flags 0x80 / 0x40 / 0x20 << 8
+                and ws[3] & 0xff00 == 0x0100 and w0 == self.H['alu3']:      # FMA, negate flags 0x80 / 0x40 / 0x20 << 8
             a = self.rd(self.sbyte(ws, ws[2] & 0xff))
             b = self.rd(self.sbyte(ws, ws[2] >> 8, ext=True))
             c = self.rd(self.sbyte(ws, ws[3] & 0xff))
@@ -1064,7 +1104,7 @@ class FragEmu:
             r = ffma(a, b, c)
             self.wr(d >> 1, fsat(r) if (ws[4] & 0xff) == 0x4e else r)
             return nxt
-        if n == 5 and (ws[4] & 0xff00) == 0x6000 and ws[3] & 0xff00 == 0x0100:  # select pair: compare-write
+        if n == 5 and (ws[4] & 0xff00) == 0x6000 and ws[3] & 0xff00 == 0x0100 and self.FRAG:  # select pair: compare-write
             cc = ws[4] & 0xff
             if cc not in FS_CMPW:
                 self.bad(ws, 'compare-write code %02x' % cc)
@@ -1077,7 +1117,8 @@ class FragEmu:
             if p:
                 self.wr(d >> 1, t)
             return nxt
-        if n == 6 and ws[2] & 0xff == 0x01 and ws[3] == 0x0120 and ws[5] == 0x04f4 and ws[4] & 0xff00 == 0x0100:
+        if n == 6 and ws[2] & 0xff == 0x01 and ws[3] == 0x0120 and ws[5] == 0x04f4 and ws[4] & 0xff00 == 0x0100 \
+                and w0 == self.H['shr']:
             v = self.rd(self.sbyte(ws, ws[2] >> 8, ext=True))                # logical shift right (PCO_OP_SHIFT shr)
             k = self.rd(self.sbyte(ws, ws[4] & 0xff))
             self.wr(d >> 1, (v >> (k & 31)) & M32)
@@ -1136,6 +1177,165 @@ class FragEmu:
                 raise Unsupported('step limit (%d instructions): a loop that does not end' % self.max_steps)
         if self.outputs is None:
             raise Unsupported('no emit (x11c 0900 8200) reached')
+        return self
+
+# --- vertex and compute programs: one invocation ----------------------------------------------------------------
+# Bank3Emu runs one vertex or compute invocation of our compiler's programs with FragEmu's decoder for the forms the
+# stages share, in their bank-3 words (pco_apple.c: `e->fs ? 0x0199 : 0x3199`, reg_word() 0x0300 | 2 r: vertex and
+# compute programs keep everything in bank 3), plus the forms of these stages. Inputs: shared registers, the vertex
+# inputs (registers r0.. at entry: vertex input k is register k, pco_apple.c hw_reg; inputs past PCO_APPLE_VIN_KEEP
+# are copied up by the program's prologue) or the compute ids (r0 = the local index at entry, 8.74; `1516 0004`
+# loads the workgroup ID into r2..r4), and a memory (Mem) for loads, stores and atomics. Outputs: the vertex output
+# slots (`141e` r0 -> slot 0, `151e (0x0100 | 2 r) slot`, `155e (0xc100 | 2 r) slot` with the end: 8.99) and the
+# words stored. Anything else is "unsupported" with its disassembly.
+
+class Mem:
+    """memory both sides share: 32-bit words at 64-bit byte addresses; a word never stored reads mem_stub(address)
+    (the uniform / storage buffers' contents); every store and atomic is logged in order"""
+
+    def __init__(self, mask=M32):
+        self.w = {}
+        self.log = []
+        self.mask = mask         # unwritten words read mem_stub(a) & mask (small masks: counts / lengths that end)
+
+    def load(self, a):
+        a &= 0xffffffffffffffff
+        return self.w[a] if a in self.w else mem_stub(a) & self.mask
+
+    def store(self, a, v, kind='st'):
+        a &= 0xffffffffffffffff
+        self.w[a] = v & M32
+        self.log.append((kind, a, v & M32))
+
+# 32-bit device atomics by pco's atom_op, which pco_apple.c writes into the extension word unchanged (`(0x6000 |
+# 0x0100) (aop << 9)`, add without one; device: add / min / max / and / or / xor / exchange pass the CTS, 9.69):
+# new memory value from (old, operand); the instruction returns the old value
+ATOMIC = {0: lambda o, v: (o + v) & M32, 1: lambda o, v: (o - v) & M32, 2: lambda o, v: v,
+          4: min, 5: lambda o, v: o if s32(o) <= s32(v) else v, 6: max,
+          7: lambda o, v: o if s32(o) >= s32(v) else v, 8: lambda o, v: o & v, 9: lambda o, v: o | v,
+          10: lambda o, v: o ^ v}
+
+class Bank3Emu(FragEmu):
+    """one vertex (stage 'vs') or compute ('cs') invocation. inputs: {register: u32} at entry (vertex inputs);
+    lid / wgid: the compute ids; mem: a Mem (shared with the IR side's run on equal inputs)"""
+    BANK = 3
+    FRAG = False
+    H = {'alu2': 0x3199, 'alu2b': 0x1199, 'pack': 0x1189, 'alu3': 0x399a, 'shr': 0x199a, 'one': 0x219c,
+         'pmov': 0x21f8, 'mask': (0x01c8, 0x21c8)}
+
+    def __init__(self, code, stage, shared=None, inputs=None, mem=None, lid=0, wgid=(0, 0, 0), max_steps=200000):
+        super().__init__(code, shared=shared, max_steps=max_steps)
+        self.stage = stage
+        self.mem = mem if mem is not None else Mem()
+        self.vout = {}                   # vertex output slot -> value written (the last write)
+        self.vout_src = []               # (slot, register, value) per output write, in order
+        self.vout_n = 0
+        self.ended = False
+        self.wgid = tuple(wgid)
+        self.frame_count = None          # compute: the frame's instance count (`1181 .. acb7`)
+        if stage == 'cs':
+            inputs = {0: lid}
+        for k, v in (inputs or {}).items():
+            self.r[k] = v & M32
+            self.written.add(k)
+
+    def vwrite(self, slot, r):
+        if not self.active:
+            return
+        v = self.rd(r)
+        self.vout[slot] = v
+        self.vout_src.append((slot, r, v))
+        self.vout_n += 1
+
+    def step3(self, i, off, ws, nxt):
+        w0, n = ws[0], len(ws)
+        vs, cs = self.stage == 'vs', self.stage == 'cs'
+        if w0 in self.H['mask'] and n in (4, 5):                             # fs_mask_op / compute 21c8
+            return self.mask(ws, nxt)
+        if vs and ws == [0x141e]:                                            # r0 -> output 0 (8.99)
+            self.vwrite(0, 0)
+            return nxt
+        if vs and w0 == 0x151e and n == 3 and ws[1] & 0xff01 == 0x0100:      # r -> output slot
+            self.vwrite(ws[2], (ws[1] & 0xff) >> 1)
+            return nxt
+        if vs and w0 == 0x155e and n == 3 and ws[1] & 0xff01 == 0xc100:      # r -> output slot, end of program
+            self.vwrite(ws[2], (ws[1] & 0xff) >> 1)
+            self.ended = True
+            return None
+        if w0 == 0x2510 and n == 4 and ws[1] & 0xff81 == 0x0500 and ws[2] & 0xff81 == 0x0100 and ws[3] == 0x0020:
+            d, a = (ws[1] & 0x7f) >> 1, (ws[2] & 0x7f) >> 1                  # load (enc_int PCO_OP_LD)
+            addr = self.rd(a) | self.rd(a + 1) << 32
+            if self.active:
+                self.wr(d, self.mem.load(addr))
+            return nxt
+        if w0 == 0x2510 and n == 4 and ws[1] & 0xff81 == 0x0500 and ws[2] & 0xff81 == 0x8100 and ws[3] == 0x4020:
+            d, a = (ws[1] & 0x7f) >> 1, (ws[2] & 0x7f) >> 1                  # store (PCO_OP_ST; compute r2 -> [r0:r1])
+            addr, v = self.rd(a) | self.rd(a + 1) << 32, self.rd(d)
+            if self.active:
+                self.mem.store(addr, v)
+            return nxt
+        if cs and w0 == 0x2510 and ws[1] & 0xff81 == 0x0500 and (ws[2:] == [0x6000] or
+                                                                (n == 4 and ws[2] == 0x6100 and not ws[3] & 0x1ff)):
+            aop = ws[3] >> 9 if n == 4 else 0                                 # atomic (PCO_OP_ATOMIC): [r0:r1] op= r2
+            if aop not in ATOMIC:
+                self.bad(ws, 'atomic op %d' % aop)
+            d = (ws[1] & 0x7f) >> 1
+            addr, v = self.rd(0) | self.rd(1) << 32, self.rd(2)
+            if self.active:
+                old = self.mem.load(addr)
+                self.mem.store(addr, ATOMIC[aop](old, v), 'atomic')
+                self.wr(d, old)
+            return nxt
+        if (w0 & 0x3fff) == 0x3d1a and n == 6:                               # vertex-form sample (vertex, compute)
+            return self.sample3(ws, nxt)
+        if cs and (w0 & 0x3fff) == 0x391a and n == 6:                        # compute texel fetch: the fragment form
+            return self.sample(ws, nxt)
+        if cs and ws == [0x1516, 0x0004]:                                    # workgroup ID -> r2..r4 (8.74)
+            for k in range(3):
+                self.wr(2 + k, self.wgid[k])
+            return nxt
+        if cs and w0 == 0x1181 and n == 4 and ws[3] == 0xacb7 and ws[1] & 1 and (ws[2] & 0x21) == 0x20:
+            # the compute frame (pco_apple.c, g4pframe 9.30): p = count > r (unsigned), count in the literal layout
+            c = ((ws[1] >> 1) & 0x3f) | ((ws[2] >> 1) & 7) << 6 | ((w0 >> 13) & 1) << 9 | ((ws[2] >> 4) & 1) << 10 | \
+                ((ws[2] >> 12) & 7) << 11 | ((ws[2] >> 6) & 3) << 14
+            r = self.sbyte(ws, ws[1] >> 8, ext=True)
+            self.frame_count = c
+            if self.active:
+                self.pred = c > self.rd(r)
+            return nxt
+        self.bad(ws, '%s form' % ('vertex' if vs else 'compute'))
+
+    def sample3(self, ws, nxt):
+        """`3d1a|slot << 14 (0x4100 | 2 d) (0x0100 | slot >> 2 << 9 | 2 tex) 05a8 (0x0100 | 2 c) 801c` (W1 0xc100: the
+        address override, address in c + 2, c + 3): smp_stub of the texture / sampler bases and u, v (c, c + 1), the
+        address words folded in with the override"""
+        if ws[1] & 0x7f01 != 0x4100 or ws[2] & 0xf901 != 0x0100 or ws[3] != 0x05a8 or ws[4] & 0xff01 != 0x0100 or \
+                ws[5] != 0x801c:
+            self.bad(ws, 'vertex sample words')
+        sd, tex = (ws[1] & 0xff) >> 1, (ws[2] & 0xff) >> 1
+        slot = (ws[0] >> 14) | ((ws[2] >> 9) & 3) << 2
+        cr = (ws[4] & 0xff) >> 1
+        u, v = self.rd(cr), self.rd(cr + 1)
+        if ws[1] & 0x8000:
+            u ^= self.rd(cr + 2) * 0x9e3779b1 & M32
+            v ^= self.rd(cr + 3) * 0x85ebca77 & M32
+        self.notes.add('samples stubbed (smp_stub of texture / sampler base and u, v)')
+        for c in range(4):
+            self.wr(sd + c, smp_stub(tex, 4 * slot, u, v, c))
+        return nxt
+
+    def run(self):
+        i = 0
+        self.cur = 0
+        while i is not None and i < len(self.ins):
+            if self.ins[i][1] == [0x8000]:
+                self.ended = True
+            i = self.step(i)
+            self.steps += 1
+            if self.steps > self.max_steps:
+                raise Unsupported('step limit (%d instructions): a loop that does not end' % self.max_steps)
+        if not self.ended:
+            raise Unsupported('no end reached (%s)' % ('155e end write' if self.stage == 'vs' else '8000'))
         return self
 
 def frag_coverage(path):
