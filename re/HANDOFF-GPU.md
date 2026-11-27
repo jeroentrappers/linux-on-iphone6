@@ -44,6 +44,24 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Latest (2026-11-27, late evening): measured limits, uniform buffers, multi-target formats
+
+- Measured, not assumed (re/A8-GPU-MODEL.md section 12, tools/limits/): 256 shared registers per program (past
+  sh255 the register file's power-on pattern, no fault) and 4 output registers (128 bits) stored per pixel (probe P4:
+  the end of tile's source field is 2 bits, +0x3cc selects 2 / 4). Both probes poison or repeat first: stale
+  registers of the previous run passed for right answers twice today.
+- Uniform buffers in fragment programs (which cannot load from memory): constant array elements each DMA'd
+  (Mesa d4c16e71b35, GLSL moves block-array reads into the fragment shader), fragment buffers up to 256 dwords
+  (219da54dfc3), dynamic offsets as a select over at most 32 constant offsets (2c94062c738). ubo +75, dynamic
+  uniform_array fragment cases all pass.
+- Multi-target renders take every single-target format whose set fits 4 registers (47873aa0847, one rule in
+  common/pvr_apple_mrt.h): fragment_out.array +18. Open: 47 cases need more than 128 bits per pixel (the shader
+  executor's matrix outputs, 2..4 x RGBA32UI / RG32UI): only a split render (one draw per group of targets that
+  fits) can pass them.
+- compute_interop.large ..._1200x1200 Skip: the kernel caps one buffer object at 64 MB (g4p_drm.c, SZ_64M) and the
+  case needs 92 MB; dEQP then aborts the run on GL_OUT_OF_MEMORY (deqp-runner reruns the group). A kernel change
+  (and CMA for the contiguous separate buffers) for later.
+
 ## Latest (2026-11-27, evening): the GLES shader executor's vertex cases (zero background at every size)
 
 - Renders without a clear or load under one tile row high and wider than one tile ran the previous job's
@@ -55,7 +73,7 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   not reproduced by g4pglpts at 8192 x 2).
 - /data on the phone (487 MB) fills up with run logs: a GLES3 sample stopped at 'No space left on device'. Old
   out-*/ dirs were cut to their results.csv.
-- Open: RGBA32UI samples return the right R and wrong G / B / A (g4pglpts PTS_SAMPLE=rgba32ui prints them).
+- RGBA32UI G / B / A were the same stale-background bug: right now (g4pglpts PTS_SAMPLE=rgba32ui).
 
 ## Latest (2026-11-27, afternoon): copy_image, compute samples, texel buffers, self-dependencies
 
