@@ -961,8 +961,11 @@ class FragEmu:
             return nxt
         if (w0 & 0x3fff) == 0x391a and n == 6:                               # fragment sample (enc_tex PCO_OP_SMP)
             return self.sample(ws, nxt)
-        if ws[0] == 0x2510 and n == 4 and ws[1] & 0xff81 == 0x0500 and ws[2] & 0xff81 == 0x0100 and ws[3] == 0x0020:
-            d, a = (ws[1] & 0x7f) >> 1, (ws[2] & 0x7f) >> 1                  # load (enc_int PCO_OP_LD)
+        # load (enc_int PCO_OP_LD): the vertex / compute bank-3 words, or the fragment bank-1 form `2110 (0100 | 2 d)
+        # (0100 | 2 pair) 0020` (2026-11-27 iOS capture: Apple's fragment load 8110 0100 0100 0020)
+        if ws[0] in (0x2510, 0x2110) and n == 4 and ws[1] & 0xff81 == (0x0500 if ws[0] == 0x2510 else 0x0100) and \
+                ws[2] & 0xff81 == 0x0100 and ws[3] == 0x0020:
+            d, a = (ws[1] & 0x7f) >> 1, (ws[2] & 0x7f) >> 1
             self.notes.add('memory loads stubbed (mem_stub of the address)')
             self.wr(d, mem_stub(self.rd(a) | self.rd(a + 1) << 32))
             return nxt
