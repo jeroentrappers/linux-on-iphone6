@@ -1235,6 +1235,7 @@ class Bank3Emu(FragEmu):
         self.vout_n = 0
         self.ended = False
         self.wgid = tuple(wgid)
+        self.tg = {}                    # threadgroup memory: byte offset -> u32
         self.frame_count = None          # compute: the frame's instance count (`1181 .. acb7`)
         if stage == 'cs':
             inputs = {0: lid}
@@ -1293,6 +1294,22 @@ class Bank3Emu(FragEmu):
             return self.sample3(ws, nxt)
         if cs and (w0 & 0x3fff) == 0x391a and n == 6:                        # compute texel fetch: the fragment form
             return self.sample(ws, nxt)
+        if cs and w0 in (0x1514, 0x1515) and n == 3 and ws[1] & 0xff01 == 0x0500 and \
+                ws[2] & 0x7f00 == (0 if w0 == 0x1514 else 0) and bool(ws[2] & 0x8000) == (w0 == 0x1514):
+            # threadgroup memory (2026-11-27 iOS capture xtra-cs-tgaddr): store `1514 (0500 | 2 d) (8000 | 2 a | hi)`,
+            # load `1515 (0500 | 2 d) (2 a | hi)`; the byte offset a 16-bit register (bit 0: the high half). One
+            # invocation's view, as the IR side's coefficient registers.
+            d, a, hi = (ws[1] & 0xff) >> 1, (ws[2] & 0xfe) >> 1, ws[2] & 1
+            off = (self.rd(a) >> 16 if hi else self.rd(a)) & 0xffff
+            if off & 3:
+                self.bad(ws, 'threadgroup offset %#x not word aligned' % off)
+            if self.active:
+                if w0 == 0x1514:
+                    self.tg[off] = self.rd(d)
+                else:
+                    self.wr(d, self.tg.get(off, 0))
+            self.notes.add('threadgroup memory: one invocation')
+            return nxt
         if cs and ws == [0x1516, 0x0004]:                                    # workgroup ID -> r2..r4 (8.74)
             for k in range(3):
                 self.wr(2 + k, self.wgid[k])

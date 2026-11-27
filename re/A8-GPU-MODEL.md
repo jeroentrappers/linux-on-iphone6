@@ -246,7 +246,8 @@ are in the phase-B snapshots. Decode status per item.
 | Per-lane level, vertex / compute samples | W3 `0da8` (3D `0de8`, read `0dac`), tail `8000`, level after u, v | **decoded, in the encoder** (Mesa: vlod) |
 | Fragment memory load | `8110 0100 0100 0020` (16 bytes, destination r0, address r0:r1): the bank-1 form, W0 / W1 bit 10 clear, where ours used the vertex / compute `2510 (0500 \| 2 d)` | **decoded, in the encoder** (Mesa 5b77212a5ec: +31 CTS cases) |
 | Compare-and-swap (compute) | `2510 0502 0106 0020` (load), `2530 0504 8106 0020` (W0 bit 5 over the 2510 form), store `2510 0504 8100 4020` | the 2530 word to decode (operand registers) |
-| Threadgroup memory, computed address | store `1514 0504 800b`, load `1515 0504 000a`, barrier-like `0d16 8106 0008` / `0d16 0106 0001` and a short loop | to decode: the address operand of 1514 / 1515 (G4P_SHM's fixed words were wrong) |
+| Threadgroup memory, computed address | store `1514 0504 800b`, load `1515 0504 000a` | **decoded, in the encoder**: the address operand is a 16-bit register, bit 0 the high half (store offset in r5.hi = `800b`, load offset in r5 = `000a`); ours named the high half of a 32-bit offset (always 0) |
+| Threadgroup barrier (workgroups over one SIMD group) | `0d16 8106 0008` + wait after the store, then a loop reading `1516 0104 4000` / `1516 0104 c000` with back jumps, `0d16 0106 0001` before the load | to decode (pco's usclib barrier needs mutexes, refused) |
 | Gather | `411a 4106 0100 01a8 0100 8210` (W0 411a, W3 01a8, tail 8210) | to decode: the component in the tail |
 | Explicit gradients (fragment) | `591a 4100 0100 01b8 0100 8000` (W3 01b8) | to decode: where the gradients go |
 | Mipmapped 3D / cube with linear filtering | programs in the heap dumps, texture / sampler states in B-xtra-fs-3dmip / -cubemip | to decode (states) |

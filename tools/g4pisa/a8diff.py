@@ -280,8 +280,9 @@ def fl(x):
 
 class IR:
     def __init__(self, tree, consts, shared, varyings, tile, pixel, imms=(), max_steps=200000, stage='fs', vi=None,
-                 lid=0, wgid=(0, 0, 0), mem=None, immbase=8, immhint=None):
+                 lid=0, wgid=(0, 0, 0), mem=None, immbase=8, immhint=None, layout=None):
         self.stage, self.vi, self.lid, self.wgid = stage, vi or {}, lid, tuple(wgid)
+        self.layout = layout           # compute: {'shmem': [start, count], 'wgid': [start, count]} (G4P_CODEDUMP)
         self.mem = mem                 # a8emu.Mem (vertex / compute): loads, stores, atomics
         self.vout = {}                 # vertex output slot -> value (uvsw.write)
         self.vout_n = 0
@@ -328,7 +329,18 @@ class IR:
                 if k in self.cfw:              # shared memory pco keeps in coefficient registers, written before
                     out.append(self.cfw[k])
                     continue
-                if k >= 3:     # cf3..: shared memory in coefficient registers (pco_apple.c: only with G4P_SHM=1)
+                if self.layout:                # the dumped layout (pco_apple.c hw_reg / the mbyp shared path)
+                    s0, sn = self.layout['shmem']
+                    w0, wn = self.layout['wgid']
+                    if s0 <= k < s0 + sn:
+                        out.append(0)          # shared memory nothing wrote: 0 (a8emu's threadgroup memory too)
+                        continue
+                    w0, wn = (w0, min(wn, 3)) if wn else (0, 3)
+                    if not w0 <= k < w0 + wn:
+                        raise IRError('compute coefficient register cf%d (neither shared memory nor group id)' % k)
+                    out.append(self.wgid[k - w0])
+                    continue
+                if k >= 3:     # cf3..: shared memory in coefficient registers (no layout in the dump)
                     raise IRError('compute coefficient register cf%d (shared memory)' % k)
                 out.append(self.wgid[k])       # cf0..2: the workgroup ID (pco_apple.c hw_reg)
             elif cls == 'cf':
@@ -1077,7 +1089,7 @@ def cmp_vals(want, got):
         return 'ulp'
     return 'bad'
 
-def compare_b3(case, irtext, code, seeds, consts, stage, extra=True):
+def compare_b3(case, irtext, code, seeds, consts, stage, extra=True, layout=None):
     """compare_one for vertex ('vs') and compute ('cs') programs: vertex output slots and stored memory words"""
     tree = parse_ir(irtext)
     imms = program_imms(code)
@@ -1103,7 +1115,7 @@ def compare_b3(case, irtext, code, seeds, consts, stage, extra=True):
         mm = mem_mask(sd)
         m_ir, m_a8 = a8emu.Mem(mm), a8emu.Mem(mm)
         ir = IR(tree, consts, sh, {}, [], (3, 5), imms, max_steps=60000, stage=stage, vi=vi, lid=lid, wgid=wgid,
-                mem=m_ir, immbase=40, immhint=tbase)
+                mem=m_ir, immbase=40, immhint=tbase, layout=layout)
         try:
             ir.run()
         except IRError as e:
@@ -1141,7 +1153,7 @@ def compare_b3(case, irtext, code, seeds, consts, stage, extra=True):
             rounding = False
             for how in ('mods', 'all'):
                 ir2 = IR(tree, consts, sh, {}, [], (3, 5), imms, max_steps=60000, stage=stage, vi=vi, lid=lid,
-                         wgid=wgid, mem=a8emu.Mem(mm), immbase=40, immhint=tbase)
+                         wgid=wgid, mem=a8emu.Mem(mm), immbase=40, immhint=tbase, layout=layout)
                 ir2.unfused = how
                 try:
                     ir2.run()
@@ -1172,14 +1184,17 @@ def run(out, verbose=False, case_filter=None, nseeds=6, stage='fs', shard=None, 
     in shard 0); jsonout: the summary as JSON for `merge`"""
     consts = const_table()
     ps = pairs(os.path.join(out, 'ir.log'), stage)
-    dump = set()
+    dump, layouts = set(), {}
     cj = os.path.join(out, 'code.jsonl')
     if os.path.exists(cj):
         for l in open(cj):
             try:
-                dump.add(json.loads(l)['usc'])
+                j = json.loads(l)
             except ValueError:
-                pass
+                continue
+            dump.add(j['usc'])
+            if 'shmem' in j:
+                layouts[j['usc']] = {'shmem': j['shmem'], 'wgid': j['wgid']}
     stats = {}
     seen = {}
     lines = []
@@ -1212,7 +1227,7 @@ def run(out, verbose=False, case_filter=None, nseeds=6, stage='fs', shard=None, 
             if stage == 'fs':
                 r = compare_one(case, irtext, code, list(range(nseeds)), consts)
             else:
-                r = compare_b3(case, irtext, code, list(range(nseeds)), consts, stage)
+                r = compare_b3(case, irtext, code, list(range(nseeds)), consts, stage, layout=layouts.get(code.hex()))
         except IRError as e:
             r = [('ir-unsupported', 0, str(e))]
         seen[key] = r
@@ -1243,9 +1258,10 @@ def run(out, verbose=False, case_filter=None, nseeds=6, stage='fs', shard=None, 
             pw = prologue_work(parse_ir(irtext))
         except IRError:
             pw = []
-        if pw and cls in ('match', 'ulp only') or pw and cls.startswith('mismatch'):
-            # a static finding: work in an if prologue, which the encoder never emits (the runs above may or may not
-            # have shown its effect: a stale register can hold the right value)
+        if os.environ.get('A8DIFF_PROLOGUE_STATIC') and (pw and cls in ('match', 'ulp only') or
+                                                         pw and cls.startswith('mismatch')):
+            # a static finding for encoders before Mesa's enc_if_prologue (2026-11-27), which never emitted work in an
+            # if prologue (a stale register can hold the right value): A8DIFF_PROLOGUE_STATIC=1
             cls = 'mismatch: if-prologue work the encoder drops' + (' (outputs differ)' if cls.startswith('mismatch')
                                                                      else ' (outputs equal on these inputs)')
             lines.append('\n== %s\n  if-prologue groups not encoded: %s' %
