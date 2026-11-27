@@ -1,10 +1,54 @@
 #!/usr/bin/env python3
 # a8emu.py - a functional emulator of A8 (G4P) USC programs on the CPU, driven by the instruction table a8isa.py.
 #
+# == README ==========================================================================================================
+# Two emulators share this file:
+#  - FragEmu: ONE FRAGMENT INVOCATION of our compiler's programs (pco_apple.c output). Inputs: shared registers
+#    sh0..255, varyings per coefficient index, the tile colour, the pixel position; output: r0..r(N-1) at the emit
+#    (`N11c 0900 8200`) and whether the pixel was kept (`6004`). Used by a8diff.py, which runs the same shader as pco IR
+#    and reports outputs that differ (candidate encoder bugs).
+#  - Emu: compute (and a dataflow mode for any stage): lanes, uniforms, memory; checked against the iOS corpus and
+#    test_a8emu.py (g4pasm programs verified on the device).
+#
+# Usage (all on the laptop; nothing here touches the phone):
+#   tools/g4pisa/a8diff.py collect LIST OUT        IR + binaries of a CTS case list (tools/shim, no-op GPU)
+#   tools/g4pisa/a8diff.py run OUT [-v]            IR against A8 bytes for every fragment program; mismatches listed
+#   tools/g4pisa/a8emu.py --frag CODE.jsonl        which fragment programs FragEmu runs to the emit (G4P_CODEDUMP)
+#   tools/g4pisa/a8emu.py --dataflow CODE.jsonl    reads of registers nothing wrote (any stage)
+#   tools/g4pisa/a8emu.py --coverage [--hyp]       compute: the iOS corpus kernels against their captured results
+#   python3 tools/g4pisa/test_a8emu.py             compute regression tests
+#
+# FragEmu coverage (measured 2026-11-27 with a8diff.py, mesa-x86 build of that day, 6 input seeds per program):
+#  - GLES3 smoke list (tools/cts/smoke-gles3.txt): 188 of 188 distinct (IR, binary) fragment pairs emulated to the
+#    emit on both sides (1 more shader refused by the encoder), all outputs equal;
+#  - 508 device-failing GLES3 cases: 96 of 96 emulated, 1 mismatch;
+#  - GLES3 functional.shaders fragment-side cases (11454 from the 2020 mustpass list): 3338 of 3338 distinct pairs
+#    emulated (seeds whose loops run past the step limits count as inconclusive), 22 mismatches (three encoder bugs:
+#    the vec4 varying passthrough ignoring swizzles, two-move groups writing w0 twice, a constant discard condition
+#    kept), 20 more only with NaN values (a >= b encoded as !(b > a)).
+#  Sensitivity (a8diff.py mutate, one random change per program): of the changes that alter the A8 program's own
+#  output, 105 / 108 are reported on the smoke list, 1703 / 1902 (90%) on the shaders set (immediate-bit changes
+#  79%: most stay below f16 output precision; move-source / ALU / select changes 93-96%).
+# Forms run: moves (register, immediate, shared `0198 d (0x0181 | (n & 31) << 2) (0x4100 | n >> 5 << 1) 0154 0038`,
+# f32 modifier move, f16 <-> f32), two-source ALU (fadd / fmul (.sat), iadd, imul, and / or / xor, asr), the wide form
+# for r32+, literals, FMA with negates, min / max, five-word compares, the fragment select pair (019a ... 60cc +
+# 01f8), the logical shift right, u32 / s32 <-> f32 conversions, one-source float ops (floor, rcp, rsqrt, log2,
+# exp2), iterates (pair and the vec4 passthrough), samples (391a, stubbed), tile reads, the pixel position,
+# derivatives (stubbed), the discard (6004), loads (2510, stubbed), the mask stack (push / else / pop / loop /
+# break), skips and back jumps, the emit. NaN semantics follow Python's float compares (a >= b false for NaN).
+# Known gaps: samples, derivatives and memory are stubs (a8emu.smp_stub / deriv_stub / mem_stub, identical on the IR
+# side), so they check operand plumbing (texture / sampler slots, coordinate registers, destinations), not filtering,
+# LOD, array layers or address overrides; one lane only (no helper pixels, no divergence between pixels); bank 3 or
+# any word pattern not listed is "unsupported", never guessed; fused vs unfused fmad are not told apart (ulps); flush
+# to zero is assumed for every float op, compares and min / max included (ties of flushed denormals are where the
+# small-integer seeds of a8diff.py disagree: reported as low confidence); vertex and compute programs are not run by
+# FragEmu (Emu covers compute).
+# ======================================================================================================================
+#
 # Purpose: run our compiler's programs (G4P_CODEDUMP) and Apple's (the iOS corpus) without the GPU, to catch encoder
 # bugs (register clobbering, wrong banks, scratch misuse) and to check op semantics against captured results.
 #
-# Model (what is assumed, and where it comes from):
+# Model of Emu (what is assumed, and where it comes from):
 #  - A program runs as LANES lanes (one threadgroup), each with 128 32-bit registers. Operand fields are half-register
 #    indices (a8isa.py): register = half / 2; an odd half is the upper 16 bits. 32-bit ops read / write whole
 #    registers for even halves; an odd half reads / writes the upper 16 bits (zero-extended on read).
@@ -18,8 +62,8 @@
 #  - Op semantics: OPS below. Each entry says whether it is a fact (documented / verified) or a hypothesis (checked
 #    only by corpus matches). Anything else stops the run with "unsupported: <disassembly>": nothing is guessed.
 #
-# Limits: graphics instructions (iterates, samples, outputs) are not modelled; 16-bit ops on halves only as far as
-# OPS says; no timing, no caches, waits are no-ops.
+# Limits of Emu: graphics instructions (iterates, samples, outputs) are not modelled (FragEmu does, for fragment
+# programs); 16-bit ops on halves only as far as OPS says; no timing, no caches, waits are no-ops.
 import json, os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import seg, a8isa
@@ -623,9 +667,506 @@ def dataflow(path):
     for k, c in stop.most_common(25):
         print('  %5d  %s' % (c, k))
 
+# --- fragment programs: one pixel ---------------------------------------------------------------------------------
+# FragEmu runs one fragment invocation of our compiler's programs (G4P_CODEDUMP / PCO_DEBUG_PRINT=binary). Its decoder
+# is keyed on the exact word patterns pco_apple.c emits (the encoder's meaning of each form is the reference: its
+# enc_* helpers and PCO_OP_* cases are cited per form); anything else raises Unsupported naming the instruction.
+# Register model: bank 1 only (every fragment operand word 0x01xx, re/A8-GPU-MODEL.md, pco_apple.c FS_TEMPS); a
+# destination byte is a half-register index (r = byte >> 1, odd = high 16 bits); a source byte is 0x01 (extension) |
+# half << 1 | r << 2 | last-use 0x80 (r0..r31; above r31 through the extension word, enc_alu2_wide / enc_home_read).
+# Registers start as a poison pattern (0xbad0_0000 | r << 8); reads of registers nothing wrote are listed.
+
+def h2f_bits(h):
+    return struct.unpack('<e', struct.pack('<H', h & 0xffff))[0]
+
+def f2h_bits(x):
+    """f32 value -> f16 bits, round to nearest even (numpy-free); out of range -> infinity"""
+    try:
+        return struct.unpack('<H', struct.pack('<e', x))[0]
+    except (OverflowError, struct.error):
+        if x != x:
+            return 0x7e00
+        return 0x7c00 if x > 0 else 0xfc00
+
+def ffma(a, b, c):
+    return ftz(f2u(u2f(ftz(a)) * u2f(ftz(b)) + u2f(ftz(c))))
+
+def fsat(x):
+    v = u2f(x)
+    if v != v:
+        return 0
+    return f2u(min(max(v, 0.0), 1.0))
+
+def fmin_(a, b):
+    return a if u2f(ftz(a)) <= u2f(ftz(b)) else b
+
+def fmax_(a, b):
+    return a if u2f(ftz(a)) >= u2f(ftz(b)) else b
+
+def f2int(x, signed):
+    """f32 bits -> u32 / s32, truncating, out of range clamped, NaN 0 (pco_apple.c 0460; Rogue pck.roundzero)"""
+    f = u2f(ftz(x))
+    if f != f:
+        return 0
+    if signed:
+        return (-0x80000000 if f <= -2147483648.0 else 0x7fffffff if f >= 2147483647.0 else int(f)) & M32
+    return 0 if f <= 0 else M32 if f >= 4294967296.0 else int(f)
+
+def one_src(op, x):
+    import math
+    v = u2f(ftz(x))
+    if op == 0x0040:
+        r = math.floor(v) if v == v and abs(v) != float('inf') else v
+    elif op == 0x0080:
+        r = (1.0 / v) if v else math.copysign(float('inf'), v)
+    elif op == 0x0081:
+        r = 1.0 / math.sqrt(v) if v > 0 else float('inf') if v == 0 else float('nan')
+    elif op == 0x0084:
+        r = float('-inf') if v == 0 else float('nan') if v < 0 or v != v else math.log2(v)
+    elif op == 0x0085:
+        try:
+            r = 2.0 ** v
+        except OverflowError:
+            r = float('inf')
+    else:
+        return None
+    return ftz(f2u(r))
+
+def smp_stub(tex, smp, u, v, ch):
+    """the texture stub both sides share: a value in [0, 1) from the texture / sampler shared-register bases, the
+    u / v bit patterns (rounded to 11 mantissa bits) and the channel (the image itself is not modelled)"""
+    u, v = (u + 0x800) & ~0xfff, (v + 0x800) & ~0xfff     # 11 mantissa bits: an ulp of difference rarely matters
+    h = (tex * 0x9e3779b1 ^ smp * 0x85ebca77 ^ u * 0xc2b2ae3d ^ ((v * 0x27d4eb2f) << 1) ^ ch * 0x165667b1) & M32
+    h ^= h >> 15
+    h = (h * 0x2c1b3c6d) & M32
+    h ^= h >> 12
+    return f2u((h & 0xffff) / 65536.0)
+
+def mem_stub(addr):
+    """the memory stub both sides share: a 32-bit word per 64-bit byte address (uniform-buffer loads)"""
+    h = (addr * 0x9e3779b97f4a7c15) & 0xffffffffffffffff
+    h ^= h >> 29
+    return (h * 0xbf58476d1ce4e5b9 >> 32) & M32
+
+def deriv_stub(x, y):
+    """screen-space derivative stub (both sides): d/dx x = x / 4, d/dy x = -x / 8 (no neighbouring pixels)"""
+    return ftz(f2u(u2f(ftz(x)) * (-0.125 if y else 0.25)))
+
+FS_ALU2 = {
+    0x0044: (fop(lambda a, b: a + b), 'fadd'), 0x0046: (lambda a, b: fsat(fop(lambda a, b: a + b)(a, b)), 'fadd.sat'),
+    0x0048: (fop(lambda a, b: a * b), 'fmul'), 0x004a: (lambda a, b: fsat(fop(lambda a, b: a * b)(a, b)), 'fmul.sat'),
+    0x00a1: (lambda a, b: (a + b) & M32, 'iadd'), 0x00a2: (lambda a, b: (a * b) & M32, 'imul'),
+    0x00c8: (lambda a, b: a & b, 'and'), 0x00ce: (lambda a, b: a | b, 'or'), 0x00c6: (lambda a, b: a ^ b, 'xor'),
+    0x00fc: (lambda a, b: (s32(a) >> (b & 31)) & M32, 'asr'),
+}
+# five-word x199 d ab OP 0008: min / max, and the compares (predicate; the destination gets a where true, else 0: 9.41)
+FS_MINMAX = {0x4158: fmin_, 0x415c: fmax_, 0x21b2: min, 0x21b3: max,
+             0x21ba: lambda a, b: a if s32(a) <= s32(b) else b, 0x21bb: lambda a, b: a if s32(a) >= s32(b) else b}
+def uf(x):
+    return u2f(ftz(x))
+
+FS_CMP5 = {0x6159: lambda a, b: uf(a) < uf(b), 0x615d: lambda a, b: uf(a) >= uf(b),
+           0x6155: lambda a, b: uf(a) == uf(b), 0x61b6: lambda a, b: a < b, 0x61be: lambda a, b: s32(a) < s32(b)}
+# the fragment select pair's compare-write codes (019a ... 60cc): 5d is strict a > b in this form (pco_apple.c 9.63)
+FS_CMPW = {0x59: lambda a, b: uf(a) < uf(b), 0x5d: lambda a, b: uf(a) > uf(b), 0x55: lambda a, b: uf(a) == uf(b),
+           0xb6: lambda a, b: a < b, 0xbe: lambda a, b: s32(a) < s32(b)}
+
+def imm_split(ws, w0bit=True):
+    """the move-immediate split layout (enc_mov_imm / enc_alu_lit): value from W2 bits 1-6, W3, W0 bit 13, W4"""
+    w0, w2, w3 = ws[0], ws[2], ws[3]
+    v = ((w2 >> 1) & 0x3f) | ((w3 >> 1) & 7) << 6 | ((w0 >> 13) & 1) << 9 | ((w3 >> 4) & 1) << 10 | \
+        ((w3 >> 12) & 7) << 11 | ((w3 >> 6) & 3) << 14
+    if w3 & 1:
+        w4 = ws[4]
+        v |= (w4 & 0xff) << 16 | ((w3 >> 15) & 1) << 24 | ((w4 >> 9) & 0x7f) << 25
+    return v
+
+class FragEmu:
+    """one fragment invocation. Inputs: shared {n: u32}, varyings {coefficient index: u32} (an iterate of coefficient
+    c reads varyings[c], its pair the next component varyings[c + 4]), tile [u32] (the colour a tile read loads),
+    pixel (x, y) integer position (the prologue's 211c 6800 reads 16 x + 8, 16 y + 8)"""
+
+    def __init__(self, code, shared=None, varyings=None, tile=None, pixel=(3, 5), max_steps=200000):
+        self.ins = [(off, ws) for off, ws in seg.split(code)]
+        self.at = {off: i for i, (off, _) in enumerate(self.ins)}
+        self.sh = dict(shared or {})
+        self.var = dict(varyings or {})
+        self.tile = list(tile or [])
+        self.pixel = pixel
+        self.max_steps = max_steps
+        self.r = [0xbad00000 | k << 8 for k in range(128)]
+        self.written = set()
+        self.uninit = []                 # (offset, register) read before any write
+        self.pred = False
+        self.active = True
+        self.stack = []
+        self.trace = []                  # (offset, register, value after the write)
+        self.outputs = None              # r0..r(N-1) at the emit
+        self.kept = True                 # discard (6004): r0 bit 0 at that point
+        self.notes = set()               # forms run on an assumption (reported, not errors)
+        self.steps = 0
+
+    def bad(self, ws, why=''):
+        raise Unsupported('unsupported%s: %s' % (' (' + why + ')' if why else '', a8isa.fmt_one(ws)))
+
+    # register file
+    def rd(self, r):
+        if r not in self.written and (self.cur, r) not in self.uninit:
+            self.uninit.append((self.cur, r))
+        return self.r[r]
+
+    def rdh(self, h):
+        """a 16-bit half (half index h)"""
+        v = self.rd(h >> 1)
+        return (v >> 16) & 0xffff if h & 1 else v & 0xffff
+
+    def wr(self, r, v):
+        if not self.active:
+            return
+        self.r[r] = v & M32
+        self.written.add(r)
+        self.trace.append((self.cur, r, v & M32))
+
+    def wrh(self, h, v):
+        if not self.active:
+            return
+        r = h >> 1
+        old = self.r[r]
+        nv = (old & 0xffff) | (v & 0xffff) << 16 if h & 1 else (old & 0xffff0000) | (v & 0xffff)
+        self.r[r] = nv
+        self.written.add(r)     # half-written: the other half keeps its (possibly poison) bits
+        self.trace.append((self.cur, r, nv))
+
+    def dst(self, ws, w=1, half_ok=False):
+        """a destination word 0x0100 | half index (bank 1); -> half index"""
+        d = ws[w]
+        if d & 0xfe00:
+            self.bad(ws, 'destination word %04x outside bank 1' % d)
+        h = d & 0xff
+        if h & 1 and not half_ok:
+            self.bad(ws, 'destination in a high half')
+        return h
+
+    def sbyte(self, ws, b, ext=False, half_ok=False):
+        """a register source byte -> register number (bits 2-6); bit 0 must be `ext`, bit 1 (half) only if half_ok"""
+        if (b & 1) != int(ext):
+            self.bad(ws, 'source byte %02x' % b)
+        if b & 2 and not half_ok:
+            self.bad(ws, 'high-half source %02x in a 32-bit operation' % b)
+        return (b >> 2) & 31
+
+    def jump(self, i, ws, off):
+        o = 2 * a8isa.sext(a8isa.get(ws, a8isa.JUMP_OFF), 30)
+        t = off + o
+        if t not in self.at:
+            if t > self.ins[-1][0]:
+                return None
+            self.bad(ws, 'jump target %#x' % t)
+        return self.at[t]
+
+    def step(self, i):
+        off, ws = self.ins[i]
+        self.cur = off
+        w0, n = ws[0], len(ws)
+        nxt = i + 1
+        if ws in ([0x0000], [0xc000]) or (n == 1 and (w0 & 0xf1ff) == 0x004d):
+            return nxt                                                     # nop / pad / wait
+        if ws == [0x8000]:
+            return None
+        if n == 3 and w0 in (0x0900, 0x0100, 0x0101):                      # enc_skip / enc_jump_back / block end
+            take = w0 == 0x0100 or (w0 == 0x0900 and not self.active) or (w0 == 0x0101 and self.active)
+            return self.jump(i, ws, off) if take else nxt
+        if (w0 & 0xdfff) == 0x0198:
+            return self.move(ws, nxt)
+        if w0 == 0x01f8 and n == 5 and ws[3:] == [0x0154, 0x0038]:        # predicated move: where the compare was false
+            d = self.dst(ws)
+            s = self.sbyte(ws, ws[2] & 0xff)
+            if ws[2] & 0xff00 != 0x0100:
+                self.bad(ws, 'move source word')
+            if not self.pred:
+                self.wr(d >> 1, self.rd(s))
+            return nxt
+        if (w0 & 0xdfff) in (0x0199, 0x0189):
+            return self.alu2(ws, nxt)
+        if w0 == 0x019a:
+            return self.alu3(ws, nxt)
+        if w0 == 0x019c and n == 4:                                         # one-source float ops (PCO_OP_FRCP..)
+            d = self.dst(ws)
+            if ws[2] & 0xff00 != 0x0100:
+                self.bad(ws, 'one-source word')
+            s = self.sbyte(ws, ws[2] & 0xff)
+            r = one_src(ws[3], self.rd(s))
+            if r is None:
+                self.bad(ws, 'one-source op %04x' % ws[3])
+            self.wr(d >> 1, r)
+            return nxt
+        if w0 == 0x1118 and n == 3 and (ws[1] & 0xff01) == 0x8100:          # iterate a pair (enc_tex FITR / FITRP)
+            d = (ws[1] & 0xff) >> 1
+            c = ws[2]
+            for k in range(2):
+                if c + 4 * k not in self.var:
+                    self.notes.add('iterate of coefficient %d without an input (0)' % (c + 4 * k))
+                self.wr(d + k, self.var.get(c + 4 * k, 0))
+            return nxt
+        if ws == [0x0118, 0xa100, 0x0104, 0x0004]:                          # enc_varying_passthrough: vec4 -> r0, r1 f16
+            v = [u2f(self.var.get(4 + 4 * k, 0)) for k in range(4)]
+            self.wr(0, f2h_bits(v[0]) | f2h_bits(v[1]) << 16)
+            self.wr(1, f2h_bits(v[2]) | f2h_bits(v[3]) << 16)
+            return nxt
+        if (w0 & 0x0fff) == 0x011c:
+            cnt = w0 >> 12
+            if n == 3 and ws[1:] == [0x0900, 0x8200]:                       # emit the pixel (9.08), end follows
+                self.outputs = [self.rd(k) for k in range(cnt)]
+                return nxt
+            if n == 3 and ws[1:] == [0x2900, 0x0200]:                       # tile read into r0.. (enc_move PIXOUT)
+                for k in range(cnt):
+                    self.wr(k, self.tile[k] if k < len(self.tile) else 0)
+                return nxt
+            if ws == [0x211c, 0x6800]:                                      # pixel position (prologue)
+                self.wr(0, 16 * self.pixel[0] + 8)
+                self.wr(1, 16 * self.pixel[1] + 8)
+                return nxt
+            self.bad(ws, 'x11c form')
+        if ws == [0x6004]:                                                   # discard: keep where r0 bit 0
+            if self.active:
+                self.kept = bool(self.rd(0) & 1)
+            return nxt
+        if (w0 & 0x3fff) == 0x391a and n == 6:                               # fragment sample (enc_tex PCO_OP_SMP)
+            return self.sample(ws, nxt)
+        if ws[0] == 0x2510 and n == 4 and ws[1] & 0xff81 == 0x0500 and ws[2] & 0xff81 == 0x0100 and ws[3] == 0x0020:
+            d, a = (ws[1] & 0x7f) >> 1, (ws[2] & 0x7f) >> 1                  # load (enc_int PCO_OP_LD)
+            self.notes.add('memory loads stubbed (mem_stub of the address)')
+            self.wr(d, mem_stub(self.rd(a) | self.rd(a + 1) << 32))
+            return nxt
+        if w0 == 0x01c8 and n in (4, 5):                                     # mask stack (fs_mask_op)
+            return self.mask(ws, nxt)
+        self.bad(ws)
+
+    def move(self, ws, nxt):
+        n = len(ws)
+        d = self.dst(ws)
+        if n in (6, 7) and ws[-2:] == [0x0154, 0x0038] and ws[2] & 1 and ws[3] & 0x20 and (ws[3] & 1) == (n == 7):
+            self.wr(d >> 1, imm_split(ws))                                   # enc_mov_imm
+            return nxt
+        if ws[0] & 0x2000:
+            self.bad(ws, 'move with word-0 bit 13 outside the immediate form')
+        if n == 6 and ws[4:] == [0x0154, 0x0038] and (ws[2] & 0xff83) == 0x0181 and (ws[3] & 0xffe1) == 0x4100:
+            k = ((ws[2] >> 2) & 31) | ((ws[3] >> 1) & 15) << 5               # enc_shared_move
+            if k not in self.sh:
+                self.notes.add('shared register sh%d without an input (0)' % k)
+            self.wr(d >> 1, self.sh.get(k, 0))
+            return nxt
+        if n == 5 and ws[2] & 0xff00 == 0x0100 and ws[3:] == [0x0154, 0x0038]:
+            self.wr(d >> 1, self.rd(self.sbyte(ws, ws[2] & 0xff)))          # bank-1 move (enc_move)
+            return nxt
+        if n == 5 and ws[2] & 0xff00 == 0x0100 and ws[3] == 0x0144 and ws[4] in (0x0200, 0x0400):
+            s = self.sbyte(ws, ws[2] & 0xff)                                 # derivative (PCO_OP_FDSX / FDSY)
+            self.notes.add('derivatives stubbed (deriv_stub)')
+            self.wr(d >> 1, deriv_stub(self.rd(s), ws[4] == 0x0400))
+            return nxt
+        self.bad(ws, 'move form')
+
+    def alu2(self, ws, nxt):
+        n, w0 = len(ws), ws[0]
+        lit = n in (6, 7) and ws[-1] == 0x0070 and ws[2] & 1 and (ws[3] & 0x21) == (0x21 if n == 7 else 0x20) and \
+            not (ws[-2] & 0x0e00)
+        if w0 & 0x2000 and not lit:
+            self.bad(ws, 'word-0 bit 13 outside the literal form')
+        if w0 & 0xdfff == 0x0189 and not (n == 6 and ws[3] == 0x01a0 and ws[4] == 0x0b44 and ws[5] == 0x0070):
+            self.bad(ws, '0189 outside the f16 pack')
+        if n == 4:                                                           # enc_alu2
+            d = self.dst(ws)
+            ra, rb = self.sbyte(ws, ws[2] & 0xff), self.sbyte(ws, ws[2] >> 8, ext=True)
+            if ws[3] not in FS_ALU2:
+                self.bad(ws, 'alu2 op %04x' % ws[3])
+            self.wr(d >> 1, FS_ALU2[ws[3]][0](self.rd(ra), self.rd(rb)))
+            return nxt
+        if n == 5 and ws[4] == 0x0008:                                       # min / max / compares
+            d = self.dst(ws)
+            ra, rb = self.sbyte(ws, ws[2] & 0xff), self.sbyte(ws, ws[2] >> 8, ext=True)
+            a, b = self.rd(ra), self.rd(rb)
+            if ws[3] in FS_MINMAX:
+                self.wr(d >> 1, FS_MINMAX[ws[3]](a, b))
+            elif ws[3] in FS_CMP5:
+                p = bool(FS_CMP5[ws[3]](a, b))
+                if self.active:
+                    self.pred = p
+                self.wr(d >> 1, a if p else 0)
+            else:
+                self.bad(ws, 'five-word op %04x' % ws[3])
+            return nxt
+        if n == 5 and ws[3] == 0x0120 and ws[4] in (0x0468, 0x0460):          # conversions (UNPCK / PCK u32 / s32)
+            d = self.dst(ws)
+            sel = ws[2] & 0xff
+            s = self.sbyte(ws, (ws[2] >> 8) & 0x7f, ext=True)                # bit 7: the 0x80 flag (pixel position)
+            x = self.rd(s)
+            if ws[4] == 0x0468 and sel in (0x15, 0x17):
+                self.wr(d >> 1, f2u(float(x if sel == 0x15 else s32(x))))
+            elif ws[4] == 0x0460 and sel in (0x11, 0x13):
+                self.wr(d >> 1, f2int(x, sel == 0x13))
+            else:
+                self.bad(ws, 'conversion selector %02x' % sel)
+            return nxt
+        if n == 5 and (ws[2] & 0x0101) == 0x0101 and (ws[3] & 0xf9f9) == 0x0100 and not (ws[2] & 0x0202):
+            d = self.dst(ws)                                                 # enc_alu2_wide / enc_home_read
+            ra = ((ws[2] >> 2) & 31) | ((ws[3] >> 1) & 3) << 5
+            rb = ((ws[2] >> 10) & 31) | ((ws[3] >> 9) & 3) << 5
+            if ws[4] not in FS_ALU2:
+                self.bad(ws, 'wide alu2 op %04x' % ws[4])
+            self.wr(d >> 1, FS_ALU2[ws[4]][0](self.rd(ra), self.rd(rb)))
+            return nxt
+        if n == 6 and ws[3] == 0x01a0 and (ws[5] & 0x7fff) == 0x0070 and (ws[2] & 0xff) == 0x01:
+            sb = ws[2] >> 8
+            op = ws[4]
+            if op & 0x7fff == 0x0944 and w0 == 0x0199:                       # f32 modifier move (src_mods_to_reg)
+                d = self.dst(ws)
+                x = self.rd(self.sbyte(ws, sb, ext=True))
+                if ws[5] & 0x8000:
+                    x &= 0x7fffffff
+                if op & 0x8000:
+                    x ^= 0x80000000
+                self.wr(d >> 1, x)
+                return nxt
+            if op == 0x0d44 and ws[5] == 0x0070 and w0 == 0x0199:            # f16 half -> f32 (UNPCK f16f16)
+                d = self.dst(ws)
+                s = self.sbyte(ws, sb, ext=True, half_ok=True)
+                self.wr(d >> 1, ftz(f2u(h2f_bits(self.rdh(2 * s + ((sb >> 1) & 1))))))
+                return nxt
+            if op == 0x0b44 and ws[5] == 0x0070 and w0 == 0x0189:            # f32 -> f16 into a half (PCK f16f16)
+                h = self.dst(ws, half_ok=True)
+                x = self.rd(self.sbyte(ws, sb, ext=True))
+                self.wrh(h, f2h_bits(u2f(ftz(x))))
+                return nxt
+            self.bad(ws, 'f32 move family %04x' % op)
+        if lit:                                                              # enc_alu_lit: imm op b
+            d = self.dst(ws)
+            code = ws[-2]
+            if code & 0x7e00 or (code & 0xff) not in (0x44, 0x46, 0x48, 0x4a):
+                self.bad(ws, 'literal op word %04x' % code)
+            rb = self.sbyte(ws, ws[2] >> 8, ext=True)
+            b = self.rd(rb) ^ (0x80000000 if code & 0x8000 else 0)
+            self.wr(d >> 1, FS_ALU2[code & 0xff][0](imm_split(ws), b))
+            return nxt
+        self.bad(ws, 'alu2 form')
+
+    def alu3(self, ws, nxt):
+        n = len(ws)
+        d = self.dst(ws)
+        if n == 5 and (ws[4] & 0xfe) in (0x4c, 0x4e) and (ws[4] & 0xff) in (0x4c, 0x4e) and not (ws[4] & 0x1e00) \
+                and ws[3] & 0xff00 == 0x0100:                                 # FMA, negate flags 0x80 / 0x40 / 0x20 << 8
+            a = self.rd(self.sbyte(ws, ws[2] & 0xff))
+            b = self.rd(self.sbyte(ws, ws[2] >> 8, ext=True))
+            c = self.rd(self.sbyte(ws, ws[3] & 0xff))
+            neg = ws[4] >> 8
+            a ^= 0x80000000 if neg & 0x80 else 0
+            b ^= 0x80000000 if neg & 0x40 else 0
+            c ^= 0x80000000 if neg & 0x20 else 0
+            r = ffma(a, b, c)
+            self.wr(d >> 1, fsat(r) if (ws[4] & 0xff) == 0x4e else r)
+            return nxt
+        if n == 5 and (ws[4] & 0xff00) == 0x6000 and ws[3] & 0xff00 == 0x0100:  # select pair: compare-write
+            cc = ws[4] & 0xff
+            if cc not in FS_CMPW:
+                self.bad(ws, 'compare-write code %02x' % cc)
+            a = self.rd(self.sbyte(ws, ws[2] & 0xff))
+            b = self.rd(self.sbyte(ws, ws[2] >> 8, ext=True))
+            t = self.rd(self.sbyte(ws, ws[3] & 0xff))
+            p = bool(FS_CMPW[cc](a, b))
+            if self.active:
+                self.pred = p
+            if p:
+                self.wr(d >> 1, t)
+            return nxt
+        if n == 6 and ws[2] & 0xff == 0x01 and ws[3] == 0x0120 and ws[5] == 0x04f4 and ws[4] & 0xff00 == 0x0100:
+            v = self.rd(self.sbyte(ws, ws[2] >> 8, ext=True))                # logical shift right (PCO_OP_SHIFT shr)
+            k = self.rd(self.sbyte(ws, ws[4] & 0xff))
+            self.wr(d >> 1, (v >> (k & 31)) & M32)
+            return nxt
+        self.bad(ws, 'three-source form')
+
+    def sample(self, ws, nxt):
+        if ws[1] & 0x7f01 != 0x4100 or ws[2] & 0xf901 != 0x0100 or ws[4] & 0xff01 != 0x0100 or ws[5] != 0x8000:
+            self.bad(ws, 'sample words')
+        mode = ws[3]
+        if mode not in (0x0188, 0x09a8, 0x0998):
+            self.bad(ws, 'sample mode %04x' % mode)
+        sd = (ws[1] & 0xff) >> 1
+        tex = (ws[2] & 0xff) >> 1
+        slot = (ws[0] >> 14) | ((ws[2] >> 9) & 3) << 2
+        cr = (ws[4] & 0xff) >> 1
+        u, v = self.rd(cr), self.rd(cr + 1)
+        self.notes.add('samples stubbed (smp_stub of texture / sampler base and u, v)')
+        for c in range(4):
+            self.wr(sd + c, smp_stub(tex, 4 * slot, u, v, c))
+        return nxt
+
+    def mask(self, ws, nxt):
+        op = ws[-1]
+        if op == 0x46d1:                                  # push: the predicate lanes stay active
+            self.stack.append(self.active)
+            self.active = self.active and self.pred
+        elif op == 0x46d2:
+            if not self.stack:
+                self.bad(ws, 'pop of an empty mask stack')
+            self.active = self.stack.pop()
+        elif op == 0x46d4:                                # else: the other lanes of the saved mask
+            if not self.stack:
+                self.bad(ws, 'else without a push')
+            self.active = self.stack[-1] and not self.active
+        elif op == 0x86d0:                                # loop open: two levels
+            self.stack += [self.active, self.active]
+        elif op == 0x86d2:
+            if len(self.stack) < 2:
+                self.bad(ws, 'loop pop without its push')
+            self.stack.pop()
+            self.active = self.stack.pop()
+        elif op == 0xa6d7:                                # break: the predicate lanes leave the loop
+            self.active = self.active and not self.pred
+        else:
+            self.bad(ws, 'mask op %04x' % op)
+        return nxt
+
+    def run(self):
+        i = 0
+        self.cur = 0
+        while i is not None and i < len(self.ins):
+            i = self.step(i)
+            self.steps += 1
+            if self.steps > self.max_steps:
+                raise Unsupported('step limit (%d instructions): a loop that does not end' % self.max_steps)
+        if self.outputs is None:
+            raise Unsupported('no emit (x11c 0900 8200) reached')
+        return self
+
+def frag_coverage(path):
+    """our fragment programs (G4P_CODEDUMP, stage 4): how many run to the end, and the first unsupported forms"""
+    import collections
+    n = done = 0
+    stop, seen = collections.Counter(), set()
+    for ln in open(path):
+        try:
+            j = json.loads(ln)
+        except ValueError:
+            continue
+        if j.get('stage') != 4 or j['usc'] in seen:
+            continue
+        seen.add(j['usc'])
+        n += 1
+        try:
+            FragEmu(bytes.fromhex(j['usc']), shared={k: f2u(0.25 * k) for k in range(256)},
+                    varyings={c: f2u(0.1 * c) for c in range(0, 256, 4)}, tile=[0x3c003c00] * 4, max_steps=50000).run()
+            done += 1
+        except Unsupported as ex:
+            stop[str(ex)[:110]] += 1
+    print('distinct fragment programs %d: ran to the emit %d (%.1f%%)' % (n, done, 100.0 * done / max(n, 1)))
+    for k, c in stop.most_common(20):
+        print('  %4d  %s' % (c, k))
+
 def main():
     a = sys.argv[1:]
-    if a and a[0] == '--dataflow':      # a8emu.py --dataflow OURS.jsonl (G4P_CODEDUMP)
+    if a and a[0] == '--frag':          # a8emu.py --frag OURS.jsonl: fragment programs run to the emit, gaps
+        frag_coverage(a[1])
+    elif a and a[0] == '--dataflow':      # a8emu.py --dataflow OURS.jsonl (G4P_CODEDUMP)
         dataflow(a[1])
     elif a and a[0] == '--coverage':      # a8emu.py --coverage [--hyp] [kernels.jsonl corpus.jsonl]
         hyp = '--hyp' in a
