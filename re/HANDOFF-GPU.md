@@ -44,6 +44,21 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Latest (2026-11-27, night): RGB10A2UI targets, depth / stencil uploads, encoder fixes, hang recovery
+
+- Hang recovery works on the device (re/GPU-RECOVERY.md section 7): 5 / 5 deliberate render hangs recovered with the
+  next render correct; the module is var/batch/apple-g4p.ko. Load it with experimental=1, then raw_jobs=1.
+- Fixed and verified: RGB10A2UI render targets (stored as R32 raw, GLES3.1 +25), depth / stencil aspect uploads
+  into the combined format (+11), narrow integer render targets on (+19, two PBO uploads open), 3D R wrap (+12),
+  three encoder bugs from the fragment emulator (tools/g4pisa/a8diff.py: 22 mismatches -> 0 over the GLES3 shaders
+  groups; no real mismatch in 5665 programs of the other GLES3 groups and GLES3.1).
+- fragment_ops.depth_stencil (62): reproduced in GL with tools/gl/g4pglds: a draw with all colour writes masked
+  (depth ALWAYS, writes on) leaves its depth nondeterministically unwritten in part of the area (1..1600 of 4096
+  pixels, varying run to run; 0 with colour writes on). Not the pass-through fragment shader being skipped
+  (G4P_NOSKIPFS=1: the same), not a split render (one render either way). Its fragment program is empty and emits
+  two unwritten registers (no colour mask in the shader). Next: the same in Vulkan (g4pvk TRI=7 with the first
+  triangle's colorWriteMask 0) to separate Zink, then the PBE / ISP state of a zero-mask draw.
+
 ## Latest (2026-11-27, late evening): measured limits, uniform buffers, multi-target formats
 
 - Measured, not assumed (re/A8-GPU-MODEL.md section 12, tools/limits/): 256 shared registers per program (past
