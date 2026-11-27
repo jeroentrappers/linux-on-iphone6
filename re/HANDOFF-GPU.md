@@ -55,11 +55,13 @@ register via save / restore. Same-binary before / after (G4P_NOFLATINT / NOFLATW
 | List (var/batch) | Before | After |
 |---|---|---|
 | GLES3 linkage / flatshading / fragment_out int (flin3, 374) | 146 pass | 287 pass (all 136 fragment_out int / uint now pass) |
-| GLES3.1 separate_shader (fsep, 263) | 170 pass | 207 pass |
+| GLES3.1 separate_shader (fsep, 263) | 170 pass | 210 pass (after the mixed-shader rule) |
 | Vulkan glsl linkage / interpolation (vflat, 223) | 123 pass | 160 pass |
 
-Smoke 516/516. Open: separate_shader.random.65 (Pass -> Fail: a partially split mixed shader); random.11 / 12 / 88 /
-124 pass only with G4P_FLATFLOATALL=1, which breaks flat colours on strips / fans / wide lines; shaders that mix
+Smoke 516/516, no regressions against the old behaviour. Mixed fragment shaders split every flat float (fixed
+random.11 / 12 / 65 / 124). Open: random.88 (flat-only, needs every float split, which breaks flat colours on strips /
+fans / wide lines); a layout variant gave a flaky result (random.12), so something in these layouts is
+nondeterministic; shaders that mix
 perspective and flat inputs keep the real W (flat values right only where w = 1). The earlier "stub-vs-stub" note:
 separate_shader cases whose programs are both refused still pass falsely (17, 87, 107: scratch pressure).
 
