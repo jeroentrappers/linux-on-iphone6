@@ -44,6 +44,42 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Latest (2026-11-28, night): the iOS capture applied; twiddled images, native cube / 3D, shared memory
+
+Measured on the A8 (quick samples, tools/cts/gles3-quick.txt / gles31-quick.txt): GLES3 736 -> **750 / 792**,
+GLES3.1 404 -> **416 / 582** (141 not supported), Vulkan 800-case sample 91 -> 94 / 95 supported. No regressions
+in any committed step (smoke 516 / 516 each time).
+
+What landed (Mesa 9a8b91362d6 .. ce0f7d3edd9 and after):
+- From the 2026-11-27 iOS capture: the per-lane level vertex / compute sample (0da8), fragment memory loads in the
+  bank-1 form (+31), threadgroup memory (the address operand is a 16-bit register, bit 0 the high half: shared
+  memory on by default), Apple's texture states (re/IOS-TEXSTATE-3D-CUBE.md), 4x MSAA words (re/MSAA-A8.md).
+- **Twiddled images by default**, render targets and depth included (the PBE / ISP store twiddled; the old "PBE
+  stores linear" note was stale).
+- **Native cube textures** (Apple's three-coordinate sample on a CUBE state): GLES3 cube set 60 -> 112 / 112.
+- **Native 3D textures** with the A8's 3D twiddle, *measured on Linux* (tools/gl/g4pgl3d.c + G4P_TEX3DPROBE):
+  index bits y0 x0 y1 x1 z0 z1 y2 x2 z2 ...; 3D sets fragment 88 / 88, vertex 69 / 80. The samples left native
+  are marked in NIR (APPLE_NATIVE): keyed on the dimension alone, a fragment explicit-level 3D sample was refused
+  and broke ~80 GLES3 cases.
+- Compute miscompiles found by the emulator (tools/g4pisa/a8diff.py): if-prologue reloads dropped, spill batching
+  aliasing two definitions in one reload register (pco_ra.c reload-register fit check).
+- Vertex samples short of scratch (registers saved above the homes), selects using the destination, loop
+  breaks (cndsm.if(1)), interleave / bitfield_insert lowered (image atomics), 16 sampler slots, uniform buffers
+  past the shared budget left in memory, refused shaders compiled again with fewer temporaries, descriptor-array
+  ladders in every stage, constant index registers folded.
+
+Open (priority order):
+1. **Outputs over 128 bits per pixel** (shader executor multi-output / matrix cases: hundreds): G4P_TILEBUF=1 path
+   built (four output registers, tile-buffer stores from the pixel position, CPU copy-out after the render);
+   untested on the A8.
+2. **4x MSAA** (GLES3 requires MAX_SAMPLES >= 4): winsys words written (G4P_MSAA=1), untested; the multisampled
+   surface's sample order is unknown (measure on Linux as for 3D, or one iOS capture with a stored MSAA surface).
+3. **Threadgroup barrier** for workgroups over one SIMD group (mutex refusals, 75 in the census): Apple's loop
+   is captured (re/A8-GPU-MODEL.md 11b) but not decoded; an iOS capture with 64- / 128-thread groups would help.
+4. Compute programs needing more than 256 shared registers (descriptor sets + sampler copies): keep descriptor
+   data past sh255 in memory.
+5. Fragment atomics (G4P_FSATOM=1 guess, untested), the remaining smp CS / tst / scratch refusals.
+
 ## Cube filtering (2026-11-27, analysis, no phone time yet)
 
 texture.filtering.cube fails 16 of 22 (13 of 15 mipmapped, 3 of 7 without mipmaps) while filtering.2d_array passes
