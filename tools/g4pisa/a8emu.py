@@ -1116,7 +1116,7 @@ class FragEmu:
             r = ffma(a, b, c)
             self.wr(d >> 1, fsat(r) if (ws[4] & 0xff) == 0x4e else r)
             return nxt
-        if n == 5 and (ws[4] & 0xff00) == 0x6000 and ws[3] & 0xff00 == 0x0100 and self.FRAG:  # select pair: compare-write
+        if n == 5 and (ws[4] & 0xff00) == 0x6000 and ws[3] & 0xff00 == 0x0100 and (self.FRAG or w0 == 0x199a):  # select pair: compare-write (vertex / compute: 199a, G4P_CSPAIR)
             cc = ws[4] & 0xff
             if cc not in FS_CMPW:
                 self.bad(ws, 'compare-write code %02x' % cc)
