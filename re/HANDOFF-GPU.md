@@ -707,3 +707,24 @@ primitive (needs brkosebay's staging copy), and the cases still to be grouped.
   G4P_MSAA. GLES3 MSAA sample (79 cases): 24 pass without MSAA, 35 with G4P_MSAA=1 (+9 skip->pass, +4 fail->pass,
   2 regressions: fbo_max_samples.depth, rbo_multisample_max.fill_rules.clipped_full; 2-sample formats fail as
   expected: only 4x exists). MSAA stays opt-in.
+
+## 2026-11-28 day: reload fix, samplers past sh60, census4, capture list
+
+- Mesa d2f09b18ed8: background task word 1 = 0x10 | ceil(temps / 32) << 6 (bit 4 runs the task, bits 6+ give
+  temporaries; 0x110 hung after MRT + compute). Mesa's multi-target load program never ran before. g4pdemo 9/9.
+- Mesa cbd1a4c80fa: samplers past sh60 reach the low copies (binding field 16 bits, point / IA samplers in low
+  slots, image overflow no longer cancels), dynamic separate samplers laddered; uaddCarry / usubBorrow lowered;
+  multi-word loads use scratch_pair; borrowing skips live group scratch and whole vectors. Vulkan sampler list
+  (var/batch/vksmp.txt): 0 -> 24 pass. GLES3.1 carry + ubo list: +15. Quick samples unchanged.
+- Open, found today:
+  - compute uniform texel buffer reads hang the GPU once they compile (descriptor_copy.compute.uniform_texel_buffer_array2,
+    shader_access ... uniform_texel_buffer.compute ... offset_nonzero);
+  - G4P_CSBORROW=1 (compute borrowing) removes ~170 ssbo.layout refusals but a8diff shows a wrong select in
+    synchronization.in_invocation.ssbo_write_read: the first wrong value is before any borrow (alu2.a1 r9 = r1, r0 at
+    0x16f4): a compute select / reload-scratch bug exposed by the higher temporary count;
+  - a fragment program refused for > 128-bit outputs (2 x uvec4) makes Zink assert (zink_wait_on_batch) instead of
+    failing the draw.
+- census4 (laptop, /tmp/claude-1000/census4, current encoder; ryzen lacks glslang now): GLES top refusals mutex 164 CS,
+  scratch registers ~230 CS (G4P_CSBORROW), tst VS 100 (carry, fixed), ld FS 60 (fixed), mbyp form (spills past the
+  register file, needs scratch memory: capture A7). Capture list: re/IOS-CAPTURE-NEXT.md.
+- Tools: a8diff collect MODULE vk; a8emu native cube mode 01c8; census.sh chunk timeout; g4pdemo.
