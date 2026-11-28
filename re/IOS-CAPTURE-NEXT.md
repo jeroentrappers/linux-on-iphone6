@@ -1,0 +1,51 @@
+# Next iOS GPU capture: the list (draft 2026-11-28)
+
+Built from data, not from current work (rule: memory `ios-capture-list-from-census`):
+1. every refusal category of the latest census (Vulkan census3 on ryzen, 2026-11-28, current encoder; GLES
+   census2 is older and must be re-run before the session) that has no captured Apple form;
+2. every encoding we emit or derived but never saw Apple produce;
+3. scale variants of each (one SIMD group is not the general case).
+
+Each item: what to capture (Metal kernel / fragment function, tools/gpuios/gpucorpus.py names) and why.
+
+## A. Refusals that need Apple's encoding
+
+| # | Item | Census evidence | Capture |
+|---|------|-----------------|---------|
+| A1 | Fragment memory stores | tile buffers (outputs > 128 bits) off by default; FS image / buffer stores: bank-3 compute form writes nothing from a fragment program, bank-1 guess hangs 3D | fragment function writing `device float*` (1, 2, 4 components), `texture2d.write` from a fragment function, with and without `discard_fragment()` before the store |
+| A2 | Fragment and vertex atomics | `atomic` VS 30, FS 8 (census3) | `atomic_fetch_add_explicit` on a device buffer from a fragment function and from a vertex function; image atomics if Metal on A8 allows them |
+| A3 | Threadgroup barrier, large groups | blocked: barrier at 16 threads only captured | compute with `threadgroup_barrier(mem_flags::mem_threadgroup)` at 64, 128, 256 threads per group; shared-memory write / barrier / read across SIMD groups |
+| A4 | Threadgroup atomics (`mutex`) | `mutex` CS 54 (census3), 75 (census2) | `atomic_fetch_add` / `min` / `max` / `exchange` / `compare_exchange` on `threadgroup atomic_uint` at 32, 64, 128 threads |
+| A5 | Dynamically indexed sampler / texture | descriptorset_random `dynindexed` / `unifindexed`: samplers not movable to the low slots | `array<texture2d<float>, 8>` + `array<sampler, 8>` indexed by a buffer value (uniform) and by `thread_position` (non-uniform), fragment and compute |
+| A6 | Subgroup shuffle | `shuffle` CS 139 (census2, GLES 3.1 compute; re-check) | `simd_shuffle`, `simd_shuffle_xor`, `simd_broadcast` in compute (if the A8's Metal exposes them; else quad shuffles) |
+
+## B. Encodings in use but never captured
+
+| # | Item | Status | Capture |
+|---|------|--------|---------|
+| B1 | Multisample texel fetch | W3 bit 0 (0188 -> 0189), derived from the 4x end of tile | `texture2d_ms.read(coord, sample)` in fragment and compute, samples 0..3 |
+| B2 | Vertex-stage 3D sample with explicit level | `05e8` inferred (0de8 measured) | vertex function sampling a `texture3d` with `level(n)` |
+| B3 | Fragment 3D / cube sample with explicit level or bias | native form captured with implicit level only | `texture3d` / `texturecube` sample with `level()`, `bias()`, `gradient3d()` in a fragment function |
+| B4 | Sample at sampler slots past 60 | refused: the 4-bit slot field; is there a wider form? | fragment function using 17+ samplers (if Metal on A8 allows 16 max, skip) |
+| B5 | Background task word 1 | 0x10 / 0x50 / 0x90 measured, field meaning inferred (bit 4 runs, bits 6+ temporaries in units of 32?) | a load-action-load render pass whose load program needs more than 8 registers (2+ attachments, wide formats) |
+
+## C. Scale variants (with each of A/B)
+
+- Workgroup sizes 16, 32, 64, 128, 256 for every compute item.
+- 1, 2, 4 components for stores and loads; 32-bit and 16-bit.
+- Two and four colour attachments for B5 / A1.
+
+## D. Census refusals that do NOT need iOS (encoder / compiler work)
+
+- `smp` past sh60 with constant indices: the low-slot copy (Mesa d2f09b18ed8 + next commit: binding field width,
+  internal samplers, image overflow no longer cancel it).
+- `mbyp form` (230): register-allocator spills through the index register (`idx0 = 256; r0[idx0]`): route through
+  the A8 spill path.
+- `imadd32`, `add64_32`, `ld`, `movwm form`, `scratch registers`: operand combinations of known forms.
+
+## Before the session
+
+1. Re-run the GLES3 / GLES3.1 census with the current encoder (census2 predates many fixes) and merge.
+2. Re-run this list against it; show it to the user.
+EOF
+cd /home/jeroentrappers/Developer/iphone6-linux/linux-on-iphone6 && echo written
