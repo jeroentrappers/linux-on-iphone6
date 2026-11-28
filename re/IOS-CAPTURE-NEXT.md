@@ -17,6 +17,7 @@ Each item: what to capture (Metal kernel / fragment function, tools/gpuios/gpuco
 | A3 | Threadgroup barrier, large groups | blocked: barrier at 16 threads only captured | compute with `threadgroup_barrier(mem_flags::mem_threadgroup)` at 64, 128, 256 threads per group; shared-memory write / barrier / read across SIMD groups |
 | A4 | Threadgroup atomics (`mutex`) | `mutex` CS 54 (census3), 75 (census2) | `atomic_fetch_add` / `min` / `max` / `exchange` / `compare_exchange` on `threadgroup atomic_uint` at 32, 64, 128 threads |
 | A5 | Dynamically indexed sampler / texture | descriptorset_random `dynindexed` / `unifindexed`: samplers not movable to the low slots | `array<texture2d<float>, 8>` + `array<sampler, 8>` indexed by a buffer value (uniform) and by `thread_position` (non-uniform), fragment and compute |
+| A7 | Spilling to memory (per-thread scratch / stack) | `mbyp form` 230 (census3): programs whose spill homes pass the register file (homes at r256+ become index-register accesses); the A8 path has no scratch memory (LOCAL_ADDR_INST_NUM unknown) | a compute kernel and a fragment function with very high register pressure (e.g. 64 live float4 values, a large local array indexed dynamically) so Apple's compiler spills: its scratch address / per-thread base form |
 | A6 | Subgroup shuffle | `shuffle` CS 139 (census2, GLES 3.1 compute; re-check) | `simd_shuffle`, `simd_shuffle_xor`, `simd_broadcast` in compute (if the A8's Metal exposes them; else quad shuffles) |
 
 ## B. Encodings in use but never captured
@@ -39,8 +40,7 @@ Each item: what to capture (Metal kernel / fragment function, tools/gpuios/gpuco
 
 - `smp` past sh60 with constant indices: the low-slot copy (Mesa d2f09b18ed8 + next commit: binding field width,
   internal samplers, image overflow no longer cancel it).
-- `mbyp form` (230): register-allocator spills through the index register (`idx0 = 256; r0[idx0]`): route through
-  the A8 spill path.
+- (`mbyp form` moved to A7: its spills need memory, not just the encoder.)
 - `imadd32`, `add64_32`, `ld`, `movwm form`, `scratch registers`: operand combinations of known forms.
 
 ## Before the session
