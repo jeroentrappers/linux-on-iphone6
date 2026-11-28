@@ -3,6 +3,8 @@
 # (re/GPU-BRINGUP.md 9.03): one colour target, no depth/stencil, BGRA8 PBE words by default. Field layout and the
 # size formulas from 9.01 (gfxcmdclass.py over the 91 captured passes); `check` compares against every capture.
 #   g4prender.py check DIR       generated vs captured words, per case
+# MSAA (re/MSAA-A8.md): p['samples'] (1 / 4 measured; 2 / 8 from Mesa's Rogue tables for an ISP with 2 samples per
+# pixel, as the A8's TE_AA value shows) and p['resolve'] (the end of tile resolves through the PBE's box filter).
 import struct, sys, os
 
 def clog2(n):
@@ -12,6 +14,21 @@ def te(w, h):
     tx, ty = (w + 31) // 32, (h + 31) // 32
     mx, my = max(16, (tx + 15) & ~15), max(16, (ty + 15) & ~15)
     return tx, ty, mx, my
+
+# Mesa's Rogue sample grid (pvrsrvkm pvr_rogue_get_cr_multisamplectl_val, unflipped): x, y in 1/16 pixel
+SAMPLE_POS = {1: ((8, 8),), 2: ((12, 12), (4, 4)), 4: ((6, 2), (14, 6), (2, 10), (10, 14)),
+              8: ((9, 5), (7, 11), (13, 9), (5, 3), (3, 13), (1, 7), (11, 15), (15, 1))}
+
+def msaa(samples):
+    """the sample-count-dependent words (re/MSAA-A8.md 2; ISP samples per pixel = 2): TE_AA (TA +0x040), the 64-bit
+    MULTISAMPLECTL (TA +0x048, 3D +0x028 / +0x060), ISP_AA mode (3D +0x030 / +0x0d0), the ISP_MTILE_SIZE factors,
+    the samples per tile in x / y (region header size), the ZLS y-extent factor"""
+    ctl = 0
+    for i, (x, y) in enumerate(SAMPLE_POS[samples]):
+        ctl |= (x | y << 4) << (8 * i)
+    return dict(te_aa={1: 0, 2: 1, 4: 5, 8: 7}[samples], msctl=ctl, isp_aa=samples.bit_length() - 1,
+                mt=(2 if samples >= 8 else 1, 2 if samples >= 4 else 1), sxy={1: (1, 1), 2: (1, 2), 4: (2, 2), 8: (2, 4)}[samples],
+                zy=2 if samples >= 4 else 1)
 
 def gen_ta(p):
     """p: dict with w, h, stream, tilebuf, scr38, scr50, scr58, scr470, pmhdr, pmentry, node, chan3d, shobj, stamp_fw,
@@ -23,7 +40,9 @@ def gen_ta(p):
     tx, ty, mx, my = te(w, h)
     W(0x004, 2); W(0x00c, p['shobj']); W(0x010, 3); W(0x014, p['pmhdr']); W(0x018, p['pmentry'])
     W(0x028, 0x1e3ce508); W(0x02c, 0x1e3ce508)
-    Q(0x030, p['tilebuf']); Q(0x038, p['scr38']); W(0x048, 0x88); Q(0x050, p['scr50']); Q(0x058, p['scr58'])
+    ms = msaa(p.get('samples', 1))
+    Q(0x030, p['tilebuf']); Q(0x038, p['scr38']); W(0x040, ms['te_aa']); Q(0x048, ms['msctl'])	# TE_AA, PPP_MULTISAMPLECTL
+    Q(0x050, p['scr50']); Q(0x058, p['scr58'])
     for o, v in ((0x060, 0x22000802), (0x064, 0x14005), (0x068, 0x680), (0x070, 0x410), (0x074, 0x690),
                  (0x078, 0x20800802), (0x07c, 0x14021), (0x080, 0x280), (0x088, 0x410), (0x08c, 0x290), (0x090, 0x440)):
         W(o, v)
@@ -49,24 +68,32 @@ def gen_3d(p):
     Q = lambda o, v: struct.pack_into('<Q', c, o, v)
     w, h = p['w'], p['h']
     tx, ty, mx, my = te(w, h)
+    S = p.get('samples', 1)
+    ms = msaa(S)
+    mtile = (mx // 4 * ms['mt'][0]) << 16 | my // 4 * ms['mt'][1]	# ISP_MTILE_SIZE (tiles of samples)
+    rgn = 5 * (mx // 4 * ms['sxy'][0]) * (my // 4 * ms['sxy'][1])	# region headers per macrotile: 5 bytes each
     W(0x000, 1); W(0x004, 2); W(0x00c, p['node3d']); W(0x010, 0x140); W(0x014, p['shobj'])
-    W(0x018, p['pmhdr']); W(0x01c, p['pmentry']); Q(0x020, p['tilebuf']); W(0x028, 0x88)
-    W(0x034, (mx // 4) << 16 | my // 4); W(0x038, 5 * mx * my // 16); W(0x060, 0x88)
-    Q(0x068, p['scr68']); Q(0x070, p['scr70']); W(0x0a8, 5 * mx * my // 64)
+    W(0x018, p['pmhdr']); W(0x01c, p['pmentry']); Q(0x020, p['tilebuf']); Q(0x028, ms['msctl']); W(0x030, ms['isp_aa'])
+    W(0x034, mtile); W(0x038, rgn); Q(0x060, ms['msctl'])
+    Q(0x068, p['scr68']); Q(0x070, p['scr70']); W(0x0a8, (rgn + 3) // 4)	# ISP_RGN size (dwords)
     W(0x0b0, p['bg'][0]); W(0x0b4, p['bg'][1]); W(0x0c0, 0x20030); W(0x0c8, 0x800000); W(0x0cc, 0x800000)
+    W(0x0d0, ms['isp_aa'])
     pbe = p.get('pbe', (0x60a00000, 0x2000001))
     size = (clog2(h) << 28 | (h - 1), clog2(w) << 28 | (w - 1))
     if pbe[1] & 0xffffff != 1:	# linear target (word 1 low field = pitch / 2 - 4, pitch 64-byte aligned): plain sizes (9.05)
         size = (h - 1, w - 1)
     rts = [(pbe[0], pbe[1])] + list(p.get('more_rts', []))	# 9.05: MRT, slots 1.. {format words, same size}
     for base in (0x118, 0x4c0, 0x540):	# render targets, then empty slots {0x40, 0, 0, 0x4000}
+        # MSAA resolve: PBE_WORD0 bit 56 (downscale, box filter) in the first two slot sets; the third (+0x540,
+        # whose target program gets the multisampled surface's address) stores without it
+        ds = 0x1000000 if p.get('resolve') and base != 0x540 else 0
         for k in range(8):
             if k < len(rts):
-                W(base + 0x10 * k, rts[k][0]); W(base + 0x10 * k + 4, rts[k][1])
+                W(base + 0x10 * k, rts[k][0]); W(base + 0x10 * k + 4, rts[k][1] | ds)
                 W(base + 0x10 * k + 8, size[0]); W(base + 0x10 * k + 12, size[1])
             else:
                 W(base + 0x10 * k, 0x40); W(base + 0x10 * k + 12, 0x4000)
-    W(0x3a8, (mx // 4) << 16 | my // 4); W(0x3ac, 0x3f800000); W(0x3b0, 0x300); W(0x3b8, 0x1f); W(0x3bc, 0x2000)
+    W(0x3a8, mtile); W(0x3ac, 0x3f800000); W(0x3b0, 0x300); W(0x3b8, 0x1f); W(0x3bc, 0x2000)
     W(0x3c0, 0x20040); W(0x3c4, 0x202); W(0x3c8, 0x1700f); W(0x3cc, 0x1fc); W(0x3d4, 0x1200)
     Q(0x498, p['scr70']); Q(0x4a8, p['scr68'])
     W(0x5b0, 0x40)
@@ -77,7 +104,8 @@ def gen_3d(p):
     # 9.04 depth / stencil (ZLS): p['zls'] = {depth: VA, stencil: VA, store: bool, clear_depth: float, clear_stencil}
     z = p.get('zls')
     if z:
-        zc = ((tx - 1) << 3) << 24 | 0x22000 | (tx - 1) << 3
+        # ISP_ZLSCTL zlsextent_y_z (bits 27..) / _x_z (bits 3..) in ISP tiles: y doubled at 4x (re/MSAA-A8.md)
+        zc = (ty * ms['zy'] - 1) << 27 | 0x22000 | (tx - 1) << 3
         if z.get('store'):
             zc |= 0x80004
         Q(0x080, zc); Q(0x620, zc)
@@ -93,6 +121,13 @@ def gen_3d(p):
     if p.get('occlusion'):
         Q(0x078, p['occlusion']); Q(0x4b8, p['occlusion'])
     # 9.05: tile buffer / pixel output configuration (defaults: one 32-bit-per-channel-pair target) and load action
+    if S > 1:	# 4x, measured: ISP_CTL {upass_start 7, pipe_enable 5, process_empty_tiles}, +0x3d4, firmware flags
+        for o, v in ((0x3c8, 0x35007), (0x3d4, 0xe00), (0x854, 1), (0x85c, 1), (0x868, 1)):
+            W(o, v)
+        # the target programs (code / DMA table offsets in the code heap, as bg / eot): the tables of the first two
+        # sets DMA the resolve target's address, the third's the multisampled surface's
+        for o, v in p.get('tgt', {}).items():
+            W(o, v)
     tb = p.get('tb', {})
     for o, v in tb.items():
         W(o, v)
@@ -146,17 +181,18 @@ def gen_3dnode(p):
 TA_CTR = (0x468, 0x51c, 0x54c, 0x550, 0x558)
 TD_CTR = (0x850, 0x888, 0x88c, 0x8a0, 0x8ac)
 
-def params_from_capture(ta, td, w, h):
-    """the parameters (pointers, counters) of a captured pass, for the comparison"""
+def params_from_capture(ta, td, w, h, samples=1):
+    """the parameters (pointers, counters) of a captured pass, for the comparison; samples from the case's spec"""
     R = lambda b, o: struct.unpack_from('<I', b, o)[0]
     RQ = lambda b, o: struct.unpack_from('<Q', b, o)[0]
-    return dict(w=w, h=h, shobj=R(ta, 0xc), pmhdr=R(ta, 0x14), pmentry=R(ta, 0x18), tilebuf=RQ(ta, 0x30),
+    return dict(w=w, h=h, samples=samples, resolve=samples > 1,
+                tgt={o: R(td, o) for o in (0x3bc, 0x3c0, 0x670, 0x674, 0x684, 0x688)} if samples > 1 else {}, shobj=R(ta, 0xc), pmhdr=R(ta, 0x14), pmentry=R(ta, 0x18), tilebuf=RQ(ta, 0x30),
                 scr38=RQ(ta, 0x38), scr50=RQ(ta, 0x50), scr58=RQ(ta, 0x58), stream=RQ(ta, 0xa0), node=R(ta, 0x45c),
                 chan3d=R(ta, 0x464), scr470=RQ(ta, 0x470), stamp_cfw=R(ta, 0x534), stamp_fw=R(ta, 0x538),
                 seq=R(ta, 0x53c), ta454=R(ta, 0x454), ctr={o: R(ta, o) for o in TA_CTR},
                 node3d=R(td, 0xc), scr68=RQ(td, 0x68), scr70=RQ(td, 0x70), bg=(R(td, 0xb0), R(td, 0xb4)),
                 eot=(R(td, 0x5f0), R(td, 0x5f4)), stamp3d_cfw=R(td, 0x870), stamp3d_fw=R(td, 0x874),
-                pbe=(R(td, 0x118), R(td, 0x11c)), ctr3d={o: R(td, o) for o in TD_CTR}, seq3d=R(td, 0x878),
+                pbe=(R(td, 0x118), R(td, 0x11c) & ~0x1000000), ctr3d={o: R(td, o) for o in TD_CTR}, seq3d=R(td, 0x878),
                 zls=dict(depth=RQ(td, 0x88), stencil=RQ(td, 0x98) & ~1, store=bool(R(td, 0x80) & 4),
                          clear_depth=struct.unpack('<f', td[0x3ac:0x3b0])[0], clear_stencil=R(td, 0x3b0) & 0xff)
                 if R(td, 0x80) else None, occlusion=RQ(td, 0x78))
@@ -165,6 +201,11 @@ if __name__ == '__main__' and sys.argv[1] == 'check':
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import json, gfxsnap, gfxring
     S = gfxsnap.Session(sys.argv[2])
+    try:	# sample counts of the cases (gpucorpus specs; B-<name> = gfx case <name>)
+        import gpucorpus
+        SAMPLES = {'B-' + n: max([q.get('samples') or 1 for q in s.get('passes', [])] or [1]) for n, s in gpucorpus.gfx_cases()}
+    except Exception:
+        SAMPLES = {}
     for c in S.order:
         if not c.startswith('B-') or c.startswith('B-compute') or c in ('B-idle', 'B-final'):
             continue
@@ -178,7 +219,7 @@ if __name__ == '__main__' and sys.argv[1] == 'check':
         # target size: from the 3D PBE size words
         R = lambda b, o: struct.unpack_from('<I', b, o)[0]
         h = (R(td, 0x120) & 0xffffff) + 1; w = (R(td, 0x124) & 0xffffff) + 1
-        p = params_from_capture(ta, td, w, h)
+        p = params_from_capture(ta, td, w, h, SAMPLES.get(c, 1))
         out = []
         for name, gen, cap in (('TA', gen_ta(p), ta), ('3D', gen_3d(p), td)):
             d = [o for o in range(0, len(cap), 4) if gen[o:o + 4] != cap[o:o + 4]]
