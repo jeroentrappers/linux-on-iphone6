@@ -983,7 +983,8 @@ def compare_one(case, irtext, code, seeds, consts):
     res = []
     for sd in seeds:
         sh, var, tile = inputs(sd)
-        ir = IR(tree, consts, sh, var, tile, (3, 5), imms, max_steps=200000)
+        m_ir, m_a8 = a8emu.Mem(), a8emu.Mem()
+        ir = IR(tree, consts, sh, var, tile, (3, 5), imms, max_steps=200000, mem=m_ir)
         try:
             ir.run()
         except IRError as e:
@@ -991,7 +992,7 @@ def compare_one(case, irtext, code, seeds, consts):
                 res.append(('inconclusive', sd, 'IR: ' + str(e)))
                 continue
             return [('ir-unsupported', sd, str(e))]
-        emu = a8emu.FragEmu(code, sh, var, tile, (3, 5), max_steps=400000)
+        emu = a8emu.FragEmu(code, sh, var, tile, (3, 5), max_steps=400000, mem=m_a8)
         try:
             emu.run()
         except Unsupported as e:
@@ -1012,6 +1013,10 @@ def compare_one(case, irtext, code, seeds, consts):
                 bad.append((k, want, got))
         if ir.kept != emu.kept:
             bad.append(('discard', 'kept' if ir.kept else 'discarded', 'kept' if emu.kept else 'discarded'))
+        # memory the program stored (tile-buffer outputs, image stores): every word on both sides
+        for a in sorted(set(m_ir.w) | set(m_a8.w)):
+            if m_ir.w.get(a) != m_a8.w.get(a) and not f32_close(m_ir.w.get(a) or 0, m_a8.w.get(a) or 0):
+                bad.append(('[%x]' % a, m_ir.w.get(a), m_a8.w.get(a)))
         if bad:
             # an output that differs only through an ulp-level difference upstream (fmad fused here, fmul + fadd in
             # the encoder's fallback) amplified by a stub or a compare: classified 'ulp', with the place

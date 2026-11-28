@@ -812,7 +812,8 @@ class FragEmu:
     H = {'alu2': 0x0199, 'alu2b': 0x0199, 'pack': 0x0189, 'alu3': 0x019a, 'shr': 0x019a, 'one': 0x019c,
          'pmov': 0x01f8, 'mask': (0x01c8,)}
 
-    def __init__(self, code, shared=None, varyings=None, tile=None, pixel=(3, 5), max_steps=200000):
+    def __init__(self, code, shared=None, varyings=None, tile=None, pixel=(3, 5), max_steps=200000, mem=None):
+        self.mem = mem                   # 2026-11-28: fragment stores (tile buffers, image stores) into a Mem
         self.ins = [(off, ws) for off, ws in seg.split(code)]
         self.at = {off: i for i, (off, _) in enumerate(self.ins)}
         self.sh = dict(shared or {})
@@ -968,6 +969,14 @@ class FragEmu:
             d, a = (ws[1] & 0x7f) >> 1, (ws[2] & 0x7f) >> 1
             self.notes.add('memory loads stubbed (mem_stub of the address)')
             self.wr(d, mem_stub(self.rd(a) | self.rd(a + 1) << 32))
+            return nxt
+        # store (enc_int PCO_OP_ST, vertex / fragment form): `2510 (0500 | 2 d) (8100 | 2 pair) 4020`, [pair] = d
+        if ws[0] == 0x2510 and n == 4 and ws[1] & 0xff01 == 0x0500 and ws[2] & 0xff01 == 0x8100 and ws[3] == 0x4020:
+            d, a = (ws[1] & 0xfe) >> 1, (ws[2] & 0xfe) >> 1
+            if self.mem is None:
+                self.bad(ws, 'store without a memory')
+            if self.active:
+                self.mem.store(self.rd(a) | self.rd(a + 1) << 32, self.rd(d))
             return nxt
         if w0 in self.H['mask'] and n in (4, 5):                             # mask stack (fs_mask_op)
             return self.mask(ws, nxt)
