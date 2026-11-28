@@ -718,6 +718,12 @@ function gfx(spec) {
 					const f = Memory.alloc(d.fbytes.length / 2); f.writeByteArray(unhex(d.fbytes));
 					msg(enc, 'setFragmentBytes:length:atIndex:', 'void', ['pointer', 'uint64', 'uint64'], f, U(d.fbytes.length / 2), U(0));
 				}
+				/* 2026-11-28: a device buffer the fragment function writes (fragment stores / atomics), read back by name */
+				if (d.fbuf) {
+					const fb = newbuf(d.fbuf.len, d.fbuf.init || '00'.repeat(d.fbuf.len));
+					msg(enc, 'setFragmentBuffer:offset:atIndex:', 'void', ['pointer', 'uint64', 'uint64'], fb, U(0), U(d.fbuf.idx || 1));
+					named[d.fbuf.name || 'fbuf'] = { buf: fb, len: d.fbuf.len };
+				}
 				const prim = U(d.prim === undefined ? 3 : d.prim);
 				if (d.indices) {
 					const ib = newbuf(d.indices.length / 2, d.indices);

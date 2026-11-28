@@ -552,6 +552,28 @@ def vtxlod_cases():
     d = gdraw('vs_q', 'fs_k', QUAD, 6)
     d['fbytes'] = f4(*cvals)
     out.append(('xtra-fs-cbuf-dyn', 'gfx', gspec([gpass([gcol('rgba8', (0, 0, 0, 0))], draws=[d])], 16, 16, src=fsrc, readback='full')))
+    # 2026-11-28: forms the encoder guesses or lacks (re/HANDOFF-GPU.md, 2026-11-28 open list)
+    # a fragment function storing to a device buffer at the pixel index (our bank-1 guess hung the GPU)
+    fst = VHEAD + ('vertex VL vs_q(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]]) { VL o; o.pos = v[vid]; o.col = 0; o.ps = 1; return o; }\n'
+                   'fragment float4 fs_st(VL in [[stage_in]], device uint *o [[buffer(1)]]) {\n'
+                   '    uint i = uint(in.pos.y) * 16u + uint(in.pos.x); o[i] = 0x1000u + i; o[256u + i] = i * 3u; return float4(0.5); }\n')
+    d = gdraw('vs_q', 'fs_st', QUAD, 6)
+    d['fbuf'] = {'name': 'fbuf', 'len': 2048, 'idx': 1}
+    out.append(('xtra-fs-store', 'gfx', gspec([gpass([gcol('rgba8', (0, 0, 0, 0))], draws=[d])], 16, 16, src=fst, readback='full')))
+    # a fragment atomic add (GLES3.1 early_fragment_tests / atomic counters in fragment shaders)
+    fat = VHEAD + ('vertex VL vs_q(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]]) { VL o; o.pos = v[vid]; o.col = 0; o.ps = 1; return o; }\n'
+                   'fragment float4 fs_at(VL in [[stage_in]], device atomic_uint *o [[buffer(1)]]) {\n'
+                   '    uint old = atomic_fetch_add_explicit(&o[uint(in.pos.x) & 7u], 1u, memory_order_relaxed);\n'
+                   '    return float4(float(old & 255u) / 255.0, 0, 0, 1); }\n')
+    d = gdraw('vs_q', 'fs_at', QUAD, 6)
+    d['fbuf'] = {'name': 'fbuf', 'len': 64, 'idx': 1}
+    out.append(('xtra-fs-atomic', 'gfx', gspec([gpass([gcol('rgba8', (0, 0, 0, 0))], draws=[d])], 16, 16, src=fat, readback='full')))
+    # threadgroup barriers past one SIMD group (pco's usclib barrier needs mutexes: refused): 64 and 128 threads
+    for n in (64, 128):
+        bar = ('kernel void k(device uint *o [[buffer(0)]], threadgroup uint *t [[threadgroup(0)]], uint l [[thread_index_in_threadgroup]]) {\n'
+               '    t[l] = l * 5u + 1u; threadgroup_barrier(mem_flags::mem_threadgroup); o[l] = t[(l + %du) %% %du]; }' % (n // 2 + 3, n))
+        out.append(('xtra-cs-barrier%d' % n, 'compute', {'src': bar, 'bufs': [{'len': 4 * n}], 'tgmem': [{'idx': 0, 'len': 4 * n}],
+                                                       'passes': [[{'fn': 'k', 'grid': [1, 1, 1], 'tg': [n, 1, 1]}]]}))
     # texture forms for native 3D / cube / gather / gradients / depth compare, and a vertex constant buffer read at a
     # per-vertex index (phase B adds their texture and sampler states)
     QH = ('struct QV { float4 pos [[position]]; float2 uv; };\n'
