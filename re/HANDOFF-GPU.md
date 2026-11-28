@@ -750,3 +750,26 @@ primitive (needs brkosebay's staging copy), and the cases still to be grouped.
   (G4P_NOCEIL=1: pco's forms, +0 for ceil(-0.25)); its earlier compute failures were the r0 bug. Probe 14 / 14.
 - Open: 4 descriptorset_random cases Fail -> Timeout with 3e7ee7526ea (no pass lost); Zink asserts
   (zink_wait_on_batch) after a device loss instead of failing the draw.
+
+## 2026-11-28 evening: laptop-first triage, transform feedback, framebuffer bits, blits, layers
+
+- Way of working (user, 2026-11-28): the phone is the bottleneck. Every failing case goes through the laptop first
+  (shim census for refusals, a8diff for emulator mismatches, the shim's own CPU paths); the phone gets batches of fixes
+  with only the cases they touch. Ryzen takes a share (sync mesa/, mesa-x86/, tools/ with rsync, results in /tmp/tri).
+- Rule learnt: an encoding the emulator accepts is not proven. The vertex / compute select pair (G4P_CSPAIR: 199a 60xx
+  compare-write + 21f8) matched a8emu everywhere and broke every compute kernel on the phone. Only forms seen in
+  Apple's corpus for that stage, or confirmed on the phone, become defaults. Capture item A9.
+- Mesa 8c77adaa724: vertex inputs past r31 relocated top-down (inputs 32.. read 12..): GLES3 transform_feedback 18 -> 4.
+- Mesa 14a3ac5ab60: GL framebuffers over 128 colour bits a pixel are GL_FRAMEBUFFER_UNSUPPORTED (pipe cap
+  max_color_target_bits, Zink sets it on pvr 'apple-g4p'): fragment_out 17 Fail -> NotSupported. The phone's
+  libgallium in var/batch is this build (11-27 one kept as .1127). Open: 3 x RGBA8 (96 bits) still refused, our RGBA8
+  target takes 2 registers (f16 pairs); packing it into one (as the integer formats) needs the blend path too.
+- Mesa 62dfbc1a63a: blits for every uncompressed format (CPU): Vulkan copy_and_blit 140 -> 209 of 212.
+- Layered framebuffers (G4P_LAYERS was needed): the deferred RTA clears already do layers >= 1 on the CPU; on: 24 of 79
+  layer cases Fail -> Pass, no GPU recovery; 9 in-pass clear_color_attachment cases end in 'render did not finish'.
+- Native cubes cost 3 GLES3 cases (shadow cube, fragment textureGrad cube, random.texture.fragment.126): face-layer
+  samples on a CUBE state. The state cannot be patched in the shader (smp takes the state straight from its load).
+  G4P_FSCUBELOD=1 tries the inferred fragment explicit-level cube form (09e8); shadow needs capture A8.
+- Vulkan robustness2 (53 failing, all null_descriptor): few refusals; the null-descriptor lowering exists upstream
+  (pco_nir_lower_null_descriptors), so the A8 side of is_null_descriptor / the zero descriptor is the suspect.
+- tools/g4pisa/codestats.py: our VS / CS code is ~27% mov.imm (Apple 0.3%), selects 7 instructions each.
