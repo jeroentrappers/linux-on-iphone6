@@ -728,3 +728,12 @@ primitive (needs brkosebay's staging copy), and the cases still to be grouped.
   scratch registers ~230 CS (G4P_CSBORROW), tst VS 100 (carry, fixed), ld FS 60 (fixed), mbyp form (spills past the
   register file, needs scratch memory: capture A7). Capture list: re/IOS-CAPTURE-NEXT.md.
 - Tools: a8diff collect MODULE vk; a8emu native cube mode 01c8; census.sh chunk timeout; g4pdemo.
+- Mesa e30e805680d: packUnorm4x8 / packSnorm4x8 lowered (GLES3.1 pack_unpack +18, no regressions); compute store
+  address pairs from free scratch. ceil / trunc lowering only with G4P_CEIL=1: with it trunc.vec4_*_compute and
+  round.float_lowp_compute go Pass -> Fail / Crash with every form tried (select; floor(|x|) | sign bit; integer abs /
+  neg), while a8diff says the A8 program equals the IR and the program is smaller (max r30 vs r46). Only vec4 fails
+  (float / vec2 / vec3 pass): an emulator / hardware difference in some instruction these forms use (sign-bit
+  masks?). Same family as the compute select bug (G4P_CSBORROW): a compute program whose emulation matches but whose
+  register use differs from the passing variant. Next: a minimal compute kernel per instruction form on the phone.
+- Texel buffers: robustness rba_texel_buffer_uniform_* (32-bit formats) pass; shader_access uniform_texel_buffer
+  vertex / fragment (RGBA8 UNORM) read 1.0 everywhere (image: all white), compute ones hang the GPU.
