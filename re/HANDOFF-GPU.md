@@ -13,9 +13,9 @@ Where it stands (last complete runs):
 
 | Suite | Pass | Fail | Crash | Not supported | Run |
 |---|---|---|---|---|---|
-| GLES3 sample | 3951 / 4477 (90.1% of supported) | 393 | 7 | 92 | gles3-11, 2026-11-27 (Mesa 2c94062c738: uniform buffers, multi-target formats, dynamic uniform selects); gles3-10 was 3877 / 462 / 7 |
-| GLES3.1 sample | 2650 / 3781 (91.8% of supported) | 217 | 9 | 894 | gles31-11, 2026-11-27 (Mesa 2c94062c738); gles31-10 was 2589 / 274 / 9 |
-| Vulkan sample | 676 / 1019 (68.3% of supported) | 271 | 40 | 29 | vkf-3, 2026-11-27 (Mesa ca0bb88f614); vkf-2 was 581 / 365 / 41; self-dependency renders fixed after (14 more) |
+| GLES3 sample | 4243 / 4426 (95.9% of supported) | 148 | 6 | 51 | gles3-12, 2026-11-28 (Mesa 3e7ee7526ea: compute r0, texel buffers, ceil -0, MRT load program, samplers past sh60); gles3-11 was 3951 / 393 / 7 |
+| GLES3.1 sample | 2778 / 2887 (96.2% of supported) | 87 | 7 | 894 | gles31-12, 2026-11-28 (Mesa 3e7ee7526ea); gles31-11 was 2650 / 217 / 9 |
+| Vulkan sample | 746 / 990 (75.4% of supported) | 213 | 23 | 29 | vkf-4, 2026-11-28 (Mesa 3e7ee7526ea); vkf-3 was 676 / 271 / 40 |
 
 Full unfiltered Vulkan run vk-5 (2026-11-26): 520 pass / 361 fail / 102 crash / 7483 not supported; the filtered
 run that followed (secondary command buffers fixed) is the row above.
