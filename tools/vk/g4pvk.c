@@ -914,6 +914,14 @@ int main(void)
 						first = i;
 				}
 			printf("msaa store: %u texels written, first at %u\n", cnt, first);
+			/* the first written texels: index, pixel (x, y) */
+			unsigned shown = 0;
+			for (unsigned i = first; first != ~0u && i < 64 * 64 * 4 && shown < 24; i++)
+				if ((m[i] >> 16 & 0xff) == 0xff) {
+					printf(" %u:%u,%u", i, m[i] & 0xff, m[i] >> 8 & 0xff);
+					shown++;
+				}
+			printf("\n");
 		}
 		if (nmrt == 4) { /* per target: 10 (t + 1) where drawn, t + 1 elsewhere; the drawn pixels the same in all */
 			const float *p0 = (const float *)((const char *)map + lay.offset);

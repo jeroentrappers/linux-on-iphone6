@@ -680,3 +680,30 @@ primitive records, in-order query results and fewer scratch registers per store:
 79 / 220, default on (`G4P_NOSWXFB=1` off). Remaining failures: shaders the encoder refuses for other reasons
 ("alu source not encodable" with many outputs: register pressure), multi-instance draws with an incomplete last
 primitive (needs brkosebay's staging copy), and the cases still to be grouped.
+
+## 2026-11-28 morning: visual check (tools/gl/g4pdemo), multisample transfers
+
+- **tools/gl/g4pdemo.c + g4pdemo-cmp.py**: a 3x3 grid of 128 px panels, one feature each (shading with discard,
+  2D trilinear mips, cube map, 3D texture, MRT + blit, compute imageStore, instancing with a uniform array, integer
+  texelFetch + bit ops, 4x MSAA resolve), rendered offscreen (ES 3.1 surfaceless) and written as PPM. The laptop's
+  llvmpipe (`LIBGL_ALWAYS_SOFTWARE=1`) renders the reference; g4pdemo-cmp.py gives PASS / FAIL per panel and a
+  diff image. `G4PDEMO_ONLY=mask` draws a subset, `G4PDEMO_FRAMES=n` times n frames (A8: 34 ms per frame at 384x384,
+  4x MSAA on), `G4PDEMO_NOBLIT=1` skips the MRT copy.
+- A8 result: **every panel matches drawn alone** (9/9; MSAA with G4P_MSAA=1). Full frame 3/9: after the MRT pass
+  (a render with two colour attachments) the earlier content of target 0 is lost.
+- **Bug found: multi-target render-pass load.** When a render pass reloads with two attachments (mrtn), the
+  winsys uses Mesa's load-op program (Apple's own load program covers one target only). On the A8 its output
+  never appears: even `G4P_DEBUG=mesaload,loadred` (a constant red background) shows no red; tiles hold noise,
+  the clear colour, or flat colours of the pass's draw. Ruled out: the coordinates (pixel vs normalised,
+  emulator-verified maths), the sample form (f16 / f32), the sampler slot (sh4 vs sh8), the shared count / bgsize
+  (G4P_BGCLAMP), task word 1 (G4P_BGT1), r24 vs r9, the DMA source (G4P_BGSTATICDMA). Single-target reloads with
+  Apple's program work (`G4P_DEBUG=noload` proves the load is real). Next: find what replaces the background
+  task in the Mesa-program branch (compare the whole render command, ST_BG_* and the cover draw, between
+  Apple-program and mesaload runs with G4P_DEBUG=dumpcmd); fallback: a multi-target Apple-form load program
+  (W2 = 0x0100 | slot_hi << 9 | 2 tex per target).
+- llvmpipe note: integer ops in a fragment shader without `precision highp int` may be computed at lower precision
+  (the reference was wrong, the A8 right).
+- Mesa 3ff0e0f2e5f: multisample CPU transfers (resolve average / sample copies / uploads), 1|4 sample limits under
+  G4P_MSAA. GLES3 MSAA sample (79 cases): 24 pass without MSAA, 35 with G4P_MSAA=1 (+9 skip->pass, +4 fail->pass,
+  2 regressions: fbo_max_samples.depth, rbo_multisample_max.fill_rules.clipped_full; 2-sample formats fail as
+  expected: only 4x exists). MSAA stays opt-in.
