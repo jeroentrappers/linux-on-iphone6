@@ -21,7 +21,8 @@ extra="--deqp-surface-width=256 --deqp-surface-height=256 --deqp-surface-type=pb
 rm -f "$out/run.log" "$out"/chunk.*
 split -l 300 "$list" "$out/chunk."
 for c in "$out"/chunk.*; do
-	HOME=/tmp G4P_WSIDBG=1 G4P_CODEDUMP="$out/code.jsonl" G4P_CODEDUMP_MARK=1 stdbuf -oL -eL "$here/shim-run.sh" "$bin" --deqp-caselist-file="$c" \
+	# a chunk is capped (CENSUS_CHUNK_TIMEOUT seconds, default 1200): one hung case stalled a census for hours
+	HOME=/tmp G4P_WSIDBG=1 G4P_CODEDUMP="$out/code.jsonl" G4P_CODEDUMP_MARK=1 timeout "${CENSUS_CHUNK_TIMEOUT:-1200}" stdbuf -oL -eL "$here/shim-run.sh" "$bin" --deqp-caselist-file="$c" \
 		--deqp-visibility=hidden --deqp-log-images=disable --deqp-log-shader-sources=disable \
 		--deqp-log-filename="$out/run.qpa" $extra >> "$out/run.log" 2>&1 || true
 done
