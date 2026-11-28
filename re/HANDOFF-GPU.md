@@ -737,3 +737,16 @@ primitive (needs brkosebay's staging copy), and the cases still to be grouped.
   register use differs from the passing variant. Next: a minimal compute kernel per instruction form on the phone.
 - Texel buffers: robustness rba_texel_buffer_uniform_* (32-bit formats) pass; shader_access uniform_texel_buffer
   vertex / fragment (RGBA8 UNORM) read 1.0 everywhere (image: all white), compute ones hang the GPU.
+- Mesa 852f82c6a9f: compute r0 is not scratch. tools/gl/g4pcsprobe (14 vec4 compute kernels checked against the
+  CPU) on the phone: with r0 among compute's low scratch (r0..r4) fract hung the GPU and the sign-bit kernels wrote
+  garbage; G4P_CSLOWMASK=0x1e (r1..r4) made every kernel right. r0 is the invocation index at entry (the prologue
+  copies it to r5); why a later write breaks is unknown. Groups whose store / atomic owns r0..r2 get no low scratch.
+  Compute borrowing stays opt-in (G4P_CSBORROW=1; with low scratch off it cost 5 ssbo.layout cases). GLES3.1
+  enc31 list 37 -> 45 pass, 9 -> 0 crash; quick samples unchanged.
+- Mesa 3e7ee7526ea: texel buffer fetches as level-0 samples at texel centres ((i % 8192 + 0.5) / 8192,
+  (i / 8192 + 0.5) / rows), the buffer state without index lookup (G4P_NOBUFTXF=1: as before). The A8 sample takes
+  no integer coordinates (as 2D txf, 9.69); index lookup itself was not the cause (tested). Vulkan texel list
+  13 / 13 (was 6), compute texel buffers no longer hang (sampler list 24 -> 28). ceil / trunc keep -0 by default
+  (G4P_NOCEIL=1: pco's forms, +0 for ceil(-0.25)); its earlier compute failures were the r0 bug. Probe 14 / 14.
+- Open: 4 descriptorset_random cases Fail -> Timeout with 3e7ee7526ea (no pass lost); Zink asserts
+  (zink_wait_on_batch) after a device loss instead of failing the draw.
