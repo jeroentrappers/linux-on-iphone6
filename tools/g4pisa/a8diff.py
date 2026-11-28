@@ -4,7 +4,7 @@
 # the outputs that differ: each one is a candidate encoder bug (pco_apple.c emitting a sequence that does not compute
 # what the IR says).
 #
-#   a8diff.py collect LIST OUT [MODULE] [--stages vs,fs,cs]
+#   a8diff.py collect LIST OUT [MODULE] [--stages vs,fs,cs]   (MODULE gles3 | gles31 | vk)
 #                                         run a CTS case list (gles3 default, gles31) against our driver with the
 #                                         no-op GPU (tools/shim/shim-run.sh): OUT/ir.log (IR + binary of the stages
 #                                         printed, PCO_DEBUG_PRINT=STAGES,binary), OUT/err.log, OUT/code.jsonl.
@@ -79,7 +79,10 @@ def collect(listfile, out, module='gles3', stages='vs,fs,cs'):
     for f in ('ir.log', 'err.log', 'code.jsonl'):
         if os.path.exists(os.path.join(out, f)):
             os.remove(os.path.join(out, f))
-    d = os.path.join(TOP, 'cts', 'build-gles-x86', 'modules', module)
+    # module vk: the Vulkan CTS (deqp-vk), no GL surface options
+    vk = module == 'vk'
+    d = (os.path.join(TOP, 'cts', 'build-vk-x86', 'external', 'vulkancts', 'modules', 'vulkan') if vk
+         else os.path.join(TOP, 'cts', 'build-gles-x86', 'modules', module))
     cases = [l.strip() for l in open(listfile) if l.strip()]
     env = dict(os.environ, HOME='/tmp', PCO_DEBUG_PRINT=stages + ',binary', G4P_CODEDUMP=os.path.join(out, 'code.jsonl'),
                ZINK_DEBUG='nobgc')
@@ -90,9 +93,10 @@ def collect(listfile, out, module='gles3', stages='vs,fs,cs'):
             subprocess.call([os.path.join(TOP, 'linux-on-iphone6', 'tools', 'shim', 'shim-run.sh'),
                              os.path.join(d, 'deqp-' + module), '--deqp-caselist-file=' + chunk,
                              '--deqp-visibility=hidden', '--deqp-log-images=disable',
-                             '--deqp-log-shader-sources=disable', '--deqp-log-filename=' + os.path.join(out, 'run.qpa'),
-                             '--deqp-surface-width=256', '--deqp-surface-height=256', '--deqp-surface-type=pbuffer',
-                             '--deqp-gl-config-name=rgba8888d24s8ms0'], cwd=d, env=env, stdout=so, stderr=se)
+                             '--deqp-log-shader-sources=disable', '--deqp-log-filename=' + os.path.join(out, 'run.qpa')] +
+                            ([] if vk else ['--deqp-surface-width=256', '--deqp-surface-height=256',
+                                            '--deqp-surface-type=pbuffer', '--deqp-gl-config-name=rgba8888d24s8ms0']),
+                            cwd=d, env=env, stdout=so, stderr=se)
         os.remove(chunk)
     print('collected: %d cases -> %s' % (len(cases), out))
 
@@ -148,7 +152,7 @@ def pairs(path, stage='fs'):
         elif k == 'bin' and cur is not None and cur[2] is None:
             body = t[p:end].splitlines()
             if any(sname in l for l in body[:4]):
-                cur[2] = parse_hexdump(body[4:])
+                cur[2] = parse_hexdump(body[1:])  # header lines vary (3 or 4): non-hex lines are skipped
             cur = None
     return out
 

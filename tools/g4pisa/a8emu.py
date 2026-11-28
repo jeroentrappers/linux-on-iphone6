@@ -1141,7 +1141,7 @@ class FragEmu:
         if ws[1] & 0x7f01 != 0x4100 or ws[2] & 0xf901 != 0x0100 or ws[4] & 0xff01 != 0x0100 or ws[5] != 0x8000:
             self.bad(ws, 'sample words')
         mode = ws[3]
-        if mode not in (0x0188, 0x09a8, 0x0998):
+        if mode not in (0x0188, 0x09a8, 0x0998, 0x01c8):  # 01c8: the native cube / 3D sample (3 coordinates; the stub hashes u, v)
             self.bad(ws, 'sample mode %04x' % mode)
         sd = (ws[1] & 0xff) >> 1
         tex = (ws[2] & 0xff) >> 1
