@@ -272,6 +272,31 @@ int main(void)
 	/* G4PVK_TRI=7: a D32 depth attachment (cleared to 1.0, not stored) */
 	const int depth = getenv("G4PVK_TRI") && getenv("G4PVK_TRI")[0] == '7';
 	VkImageView views[4] = { view, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
+	/*
+	 * G4PVK_MSAA=1 (2026-11-28, re/MSAA-A8.md): a 4-sample colour attachment resolved into the linear target in the
+	 * same subpass (the PBE's box filter); TRI=1's edge pixels then read as "other" (partial coverage)
+	 */
+	const int msaa = getenv("G4PVK_MSAA") != NULL;
+	VkImageView msview = VK_NULL_HANDLE;
+	if (msaa) {
+		VkImageCreateInfo mi = ii;
+		mi.samples = VK_SAMPLE_COUNT_4_BIT;
+		mi.tiling = VK_IMAGE_TILING_OPTIMAL;
+		mi.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+		VkImage mimg;
+		CHECK(vkCreateImage(dev, &mi, NULL, &mimg));
+		VkMemoryRequirements mmr;
+		vkGetImageMemoryRequirements(dev, mimg, &mmr);
+		VkMemoryAllocateInfo mmai = mai;
+		mmai.allocationSize = mmr.size;
+		VkDeviceMemory mmem;
+		CHECK(vkAllocateMemory(dev, &mmai, NULL, &mmem));
+		CHECK(vkBindImageMemory(dev, mimg, mmem, 0));
+		VkImageViewCreateInfo mvi = vci;
+		mvi.image = mimg;
+		CHECK(vkCreateImageView(dev, &mvi, NULL, &msview));
+		printf("msaa: 4-sample attachment of %llu bytes\n", (unsigned long long)mmr.size);
+	}
 	if (depth) {
 		VkImageCreateInfo di = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
 					 .format = getenv("G4PVK_ZS8") ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_D32_SFLOAT,
@@ -314,6 +339,22 @@ int main(void)
 				    .pColorAttachments = mrt ? ars : &ar, .pDepthStencilAttachment = depth && !mrt ? &dr : NULL };
 	VkRenderPassCreateInfo rpi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = mrt ? nmrt : depth ? 2 : 1,
 				       .pAttachments = mrt ? mads : ads, .subpassCount = 1, .pSubpasses = &sd };
+	VkAttachmentDescription msads[2] = { ad, ad };
+	VkAttachmentReference msref = { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL }, rsref = { 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+	if (msaa) {
+		msads[0].samples = VK_SAMPLE_COUNT_4_BIT;
+		msads[0].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+		msads[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+		msads[1].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+		sd.colorAttachmentCount = 1;
+		sd.pColorAttachments = &msref;
+		sd.pResolveAttachments = &rsref;
+		sd.pDepthStencilAttachment = NULL;
+		rpi.attachmentCount = 2;
+		rpi.pAttachments = msads;
+		views[0] = msview;
+		views[1] = view;
+	}
 	VkRenderPass rp, rp2 = VK_NULL_HANDLE;
 	CHECK(vkCreateRenderPass(dev, &rpi, NULL, &rp));
 	if (zsplit) {
@@ -326,7 +367,7 @@ int main(void)
 		CHECK(vkCreateRenderPass(dev, &rpi2, NULL, &rp2));
 	}
 	VkFramebufferCreateInfo fci = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp,
-					.attachmentCount = mrt ? nmrt : depth ? 2 : 1, .pAttachments = views, .width = 64, .height = 64,
+					.attachmentCount = msaa ? 2 : mrt ? nmrt : depth ? 2 : 1, .pAttachments = views, .width = 64, .height = 64,
 					.layers = 1 };
 	VkFramebuffer fb;
 	CHECK(vkCreateFramebuffer(dev, &fci, NULL, &fb));
@@ -558,7 +599,7 @@ int main(void)
 			.polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE, .frontFace = VK_FRONT_FACE_CLOCKWISE,
 			.lineWidth = 1 };
 		VkPipelineMultisampleStateCreateInfo ms = { .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-			.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT };
+			.rasterizationSamples = msaa ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT };
 		VkPipelineDepthStencilStateCreateInfo dss = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
 			.depthTestEnable = VK_TRUE, .depthWriteEnable = VK_TRUE, .depthCompareOp = VK_COMPARE_OP_LESS };
 		VkPipelineColorBlendAttachmentState cba = { .colorWriteMask = 0xf }, cbas[4] = { cba, cba, cba, cba };
