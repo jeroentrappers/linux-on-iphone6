@@ -1,0 +1,41 @@
+# iPhone 6s cellular: plan (2026-11-29)
+
+Goal: mobile data, calls, SMS on the 6s under Linux (OrchardLinux base). No SIM in the phone now: until there is
+one, the targets are the modem itself (power, firmware, control channel, network scan) and emergency-only mode
+(memory `no-sim-emergency-only`). Never place calls or send SMS unless asked at that moment (memory
+`no-unrequested-calls`).
+
+## What the 6s has (ADT, kernelcache, IPSW 15.8.8)
+
+| | iPhone 6s (N71m) | iPhone 6 (N61, working under Linux) |
+|---|---|---|
+| Modem | **Mav13** (Qualcomm MDM9635 class), firmware `Mav13-12.00.00` | Mav10 (MDM9625), 13.00.00 |
+| Link | **PCIe**, apcie port 2 (`baseband-pcie`, ASPM L1 defaults in ADT) | HSIC (USB) on usb-ehci2 |
+| iOS driver | `AppleBasebandN71` (power) + `AppleBasebandPCI` with **MAV** transport: `...PCIMAVControl`, `...PCIMAVPDPManager`, `...PCIQMAPControl`, `...PCIPDPQMAPSkywalk` | `AppleBasebandN61` + `AppleUSBHSICQMAP` |
+| Control / data | QMI over MAV control, QMAP data (same upper layers as N61) | QMI on cdc-wdm, QMAP |
+| Power GPIOs (ADT `baseband`) | `bb_on` (PMU), `pmu_exton(_config)`, `bb_ldo`, `bb_rst`, `radio_on`, `coredump`, `bb_ap_time_sync`, `bb_usb_mux`, `bb_uart_mux`, `pcie_port_control` | bb_ldo, bb_on, radio_on, bb_rst, reset_det |
+| Firmware images | sbl1, tz, rpm, apps, qdsp6sw, mba, dsp3, acdb, wdt, bbcfg, restoresbl1 (`ipsw/n71m-15.8.8/bb/`) | same set |
+
+Under Orchard today PCIe port 2 has no device (`hardware-check`: only NVMe + Wi-Fi): the modem is off.
+
+## Stages
+
+1. **Power on + PCIe link** (no iOS needed): drive the ADT power sequence (as `tools/bbup` did on N61), let apcie
+   port 2 train, see the modem's boot-ROM PCIe function (Qualcomm vendor 0x17cb expected). Orchard's apple-h9p
+   PCIe driver already trains ports 0/1 and has per-port power ("Power on devices before the ports train").
+2. **Firmware load**: the boot ROM's protocol over PCIe. Qualcomm PCIe parts usually boot over MHI (BHI/Sahara);
+   Apple's MAV layer may wrap it. Static RE of `AppleBasebandPCI` / `...MAV*` in the kernelcache first.
+3. **Per-device data**, needed before the modem registers: remote EFS (`efs1.bin`), the personalized `sbl1.mbn`
+   and `bbticket.der`, from the 6s's own iOS (N61 got them on jailbroken iOS 12: `bin/bbcollect`). On iOS 15
+   that needs palera1n (Tier 3 of re/IOS-CAPTURE-6S.md): **decision pending**. Never commit, upload or share.
+4. **QMI control over MAV**: then reuse the N61 stack (bbact activation ticket, DMS/NAS, celld, qmicli).
+5. **Data (QMAP)**, **SMS (WMS)**, **voice** (IMS + MCA3 baseband PCM) as on N61; emergency-only without a SIM.
+
+## iOS captures for this (add to re/IOS-CAPTURE-6S.md)
+
+- Tier 0: kernelcache RE of AppleBasebandN71 (power sequence, GPIO order and timing) and AppleBasebandPCI/MAV
+  (ring layout, doorbells, message types, firmware-load handshake).
+- Tier 2 (stock iOS, no DFU): ioreg of the baseband nodes (PCI config, BARs, link state), syslog of a modem boot
+  (airplane mode off/on).
+- Tier 3 (jailbroken, if agreed): `bin/bbcollect`-style pull of EFS / sbl1 / bbticket; MMIO trace of the MAV
+  rings during boot and a network scan.
