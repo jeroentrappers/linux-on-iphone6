@@ -40,3 +40,26 @@ Linux boot, or the Pongo `dt` dump in `bin/boot-n71m`), and compare with the iPa
   Added to `bin/ios6s-collect base`.
 - Jailbroken, user processes only (memory `no-frida-pid0`): Metal captures of Apple-compiled shaders if Orchard's
   census shows A9 encoder gaps; their witness tooling is not public, so coordinate with them first.
+
+## Conformance: the same suites as the iPhone 6 (user, 2026-11-29)
+
+Measure Orchard's A9 driver on the 6s with exactly the iPhone 6's tests, so the numbers compare (re/HANDOFF-GPU.md
+"Conformance tests", tools/cts/):
+
+- **Binaries: reuse as built.** VK-GL-CTS 1.4.7.1 (`cts/build-vk`, `cts/build-gles`) and deqp-runner 0.24.0
+  (aarch64-musl static) all have 64K-aligned LOAD segments, so they run on the 6s's 16K-page kernel unchanged.
+  deqp-gles* need musl libz/libstdc++/libgcc_s + EGL/GLESv2 (Zink); the Mesa Vulkan driver is 64K-aligned too.
+- **Mesa: OrchardLinux/mesa `main`** (`pvr/g5p`, the A9 backend), cross-built for aarch64-musl with the iPhone 6's
+  options: `mesa-arm` (vulkan-drivers=imagination, no GL) and `mesa-arm-zink` (Zink for GLES/EGL). Separate clone
+  `~/Developer/iphone6-linux/mesa-orchard` (the iPhone 6 GPU agent owns `mesa/`; don't touch it). Build on the
+  thinkpad (ryzen lacks the expat/libdrm headers), as for the iPhone 6.
+- **Kernel: Orchard's** (`drm/imagination` with `pvr_apple_s8003`), GPU firmware `gfx-s8003.bin` from their recipe.
+- **Storage: RAM.** The 6s has no writable /data yet: CTS archives and results in tmpfs (2 GB RAM; GLES3 data is a
+  few hundred MB, logs are deleted per case as `phone-run.sh` does); results pulled after each list.
+- **Lists, in order** (same files as the iPhone 6): `tools/cts/smoke-gles3.txt` (+ g4pvk equivalent for g5p if one
+  exists upstream), `gles3-quick.txt`, `gles31-quick.txt`, `vk-sample200.txt`, then the full GLES2/GLES3/GLES3.1
+  mustpass and the Vulkan sample. Compare with `ctsdiff.sh` against the iPhone 6's latest runs and Orchard's iPad 5
+  numbers (GLES2 ~96 %, GLES3 ~91 %, a9/docs/gpu/STATUS.md).
+- One GPU process at a time (memory `one-gpu-test-at-a-time`); stop above 40 C battery, as `phone-run.sh` does.
+- `phone-run.sh` assumes the iPhone 6 (`bin/ph`, 172.16.43.1, /data): a 6s variant runs it over `orchard exec`
+  (172.16.42.1) with /tmp in place of /data.
