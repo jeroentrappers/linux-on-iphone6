@@ -33,6 +33,27 @@ Status 2026-11-29 20:55: **OrchardLinux runs on the 6s, hardware-check all PASS*
   anywhere; never commit var/, re/dis/ or Apple binaries.
 - Don't install system packages without asking. Only call/SMS the user when asked.
 
+## Taking over on ryzen (set up 2026-11-29)
+
+An agent on **ryzen** can continue the 6s track at any time; the 6s is plugged into ryzen.
+- Work in **`~/Developer/iphone6-linux/linux-on-iphone6-6s`** (git worktree, branch `n71m-work`). Ryzen's
+  `~/Developer/iphone6-linux/linux-on-iphone6` main checkout is the iPhone 6 GPU mirror with uncommitted work:
+  don't commit or switch branches there.
+- The thinkpad runs `bin/sync-6s-ryzen`: pushes its main to ryzen as `thinkpad-main`, fast-forwards `n71m-work`,
+  fetches ryzen's own `n71m-work` commits back (fast-forward into main when possible), and rsyncs (additive):
+  `ipsw/n71m-15.8.8` (ADT, kernelcache, firmware, baseband; not the rootfs DMG), `ipsw/j71t-16.7.10`,
+  `var/ios6s` (private: per-device modem data, captures, live ADT), `var/n71m-orchard`, `re/dis`, the built 6s Mesa
+  (`mesa-orchard-arm-zink`), the memory notes (to `~/.claude/projects/.../memory`, backup in `~/.claude/`).
+- On ryzen already: `orchard` CLI (`~/.local/bin`), podman, Orchard udev rule, the `hardware-check` payload
+  (`~/Developer/iphone6-linux/var/hardware-check`), the iOS venv (`~/.local/share/ios6s-venv`: frida 17.28.1,
+  pymobiledevice3), `~/.ios6s-ssh` (jailbroken iOS root over usbmux 2222->22), the battery watchdog
+  (`~/Developer/iphone6-linux/var/6s-watchdog.sh`), `ext/orchard` (+ remote `mine`, PR branch), `orchard-linux`
+  (OrchardLinux/linux main, partial clone).
+- Mesa for the 6s is built on the **thinkpad** (ryzen lacks the expat/libdrm headers): `mesa-orchard`
+  (OrchardLinux/mesa main), host tools `mesa-orchard-native`, cross build `mesa-orchard-arm-zink`.
+- ryzen state to restore after a 6s session: `sudo systemctl start ModemManager` (stopped for the payload's
+  ttyACM0); the extra 172.16.42.2 address goes away on replug.
+
 ## Current base: OrchardLinux (since 2026-11-29 20:45)
 
 The 6s track now runs on **OrchardLinux** (github.com/OrchardLinux: `orchard` data + tools, `linux` main, `m1n1`,

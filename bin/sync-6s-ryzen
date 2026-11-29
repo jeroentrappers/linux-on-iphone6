@@ -1,0 +1,62 @@
+#!/bin/bash
+# sync-6s-ryzen - keep ryzen ready to take over the iPhone 6s track at any time (run on the thinkpad).
+#
+# Git (never GitHub): pushes this repo's main to ryzen as branch `thinkpad-main` (not checked out there), and keeps a
+# worktree for the 6s track on ryzen, ~/Developer/iphone6-linux/linux-on-iphone6-6s, on branch `n71m-work`,
+# fast-forwarded to thinkpad-main. Commits a ryzen agent makes on n71m-work are fetched back here as
+# `ryzen-n71m-work` and fast-forwarded into main when that is possible; otherwise the script says so and stops.
+# Ryzen's own main checkout (the iPhone 6 GPU mirror, with uncommitted work) is never touched.
+#
+# Data (additive rsync, newer wins, nothing deleted): the 6s IPSW extracts (not the 5 GB rootfs DMG), the iPad 5
+# GPU firmware extract, private 6s captures (var/ios6s, mode 700), Orchard results (var/n71m-orchard), RE notes
+# (re/dis), the Orchard n71m PR worktree's branch (via GitHub fork `mine`), and the Claude memory notes (ryzen's
+# copy is backed up first). Built Mesa for the 6s (mesa-orchard-arm-zink: *.so, *.json) when present.
+set -eu
+cd "$(dirname "$(readlink -f "$0")")/.."
+H=ryzen
+TOP=Developer/iphone6-linux
+LOCAL_TOP=$HOME/$TOP
+
+echo "== git: main -> $H:thinkpad-main"
+git push -q "$H:$TOP/linux-on-iphone6" main:refs/heads/thinkpad-main
+ssh $H "cd ~/$TOP/linux-on-iphone6 && \
+	{ [ -d ~/$TOP/linux-on-iphone6-6s ] || git worktree add -q -b n71m-work ~/$TOP/linux-on-iphone6-6s thinkpad-main; }"
+# ryzen agent commits back first
+ahead=$(ssh $H "cd ~/$TOP/linux-on-iphone6 && git rev-list --count thinkpad-main..n71m-work")
+if [ "$ahead" != 0 ]; then
+	echo "   ryzen n71m-work has $ahead commit(s) of its own: fetching as ryzen-n71m-work"
+	git fetch -q "$H:$TOP/linux-on-iphone6" n71m-work:refs/heads/ryzen-n71m-work
+	if git merge-base --is-ancestor main ryzen-n71m-work; then
+		git merge -q --ff-only ryzen-n71m-work && echo "   main fast-forwarded to ryzen's work"
+		git push -q "$H:$TOP/linux-on-iphone6" main:refs/heads/thinkpad-main
+	else
+		echo "!! main and ryzen-n71m-work diverged: rebase ryzen-n71m-work onto main by hand, then rerun" >&2; exit 1
+	fi
+fi
+ssh $H "cd ~/$TOP/linux-on-iphone6-6s && \
+	if [ -n \"\$(git status --porcelain --untracked-files=no)\" ]; then echo '!! ryzen worktree has uncommitted changes: not updated'; \
+	else git merge -q --ff-only thinkpad-main && echo \"   ryzen worktree at \$(git log --oneline -1)\"; fi"
+
+echo "== data"
+R() { rsync -a --update "$@"; }
+ssh $H "mkdir -p ~/$TOP/ipsw ~/$TOP/linux-on-iphone6/var/ios6s ~/$TOP/linux-on-iphone6/var/n71m-orchard ~/$TOP/linux-on-iphone6/re/dis && chmod 700 ~/$TOP/linux-on-iphone6/var/ios6s"
+R --exclude '*.dmg' --exclude 'fw/usr/sbin' $LOCAL_TOP/ipsw/n71m-15.8.8 $H:$TOP/ipsw/
+R $LOCAL_TOP/ipsw/j71t-16.7.10 $H:$TOP/ipsw/
+R var/ios6s/ $H:$TOP/linux-on-iphone6/var/ios6s/
+R var/n71m-orchard/ $H:$TOP/linux-on-iphone6/var/n71m-orchard/
+R re/dis/ $H:$TOP/linux-on-iphone6/re/dis/
+if [ -d $LOCAL_TOP/mesa-orchard-arm-zink ]; then
+	R --include='*/' --include='*.so*' --include='*.json' --exclude='*' $LOCAL_TOP/mesa-orchard-arm-zink $H:$TOP/
+fi
+
+echo "== Orchard PR branch (n71m-hardware-check) via GitHub fork"
+ssh $H "mkdir -p ~/$TOP/ext && cd ~/$TOP/ext && { [ -d orchard ] || git clone -q https://github.com/OrchardLinux/orchard orchard; } && cd orchard && \
+	{ git remote get-url mine >/dev/null 2>&1 || git remote add mine https://github.com/jeroentrappers/orchard.git; } && \
+	git fetch -q origin && git fetch -q mine n71m-hardware-check && echo \"   ext/orchard: origin/main \$(git rev-parse --short origin/main), mine/n71m-hardware-check \$(git rev-parse --short mine/n71m-hardware-check)\""
+
+echo "== memory"
+M=.claude-appmire/projects/-home-jeroentrappers-Developer-iphone6-linux/memory
+RM=.claude/projects/-home-jeroentrappers-Developer-iphone6-linux/memory
+ssh $H "mkdir -p ~/$RM && tar -czf ~/.claude/memory-backup-\$(date +%Y%m%d-%H%M%S).tgz -C ~/$RM ."
+R ~/$M/ $H:$RM/
+echo "done $(date +%T)"
