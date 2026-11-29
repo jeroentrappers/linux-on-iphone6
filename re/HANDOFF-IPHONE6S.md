@@ -42,6 +42,14 @@ NVMe 64 GB read 1 GiB/2 s (read-only), PCIe (NVMe + BCM4350), Wi-Fi scan (24 net
 credentials), BT BCM4350C5 + `BCM.apple,n71m-MUR.hcd`, AOP accelerometer + gyroscope, battery charging, display +
 backlight, clean kernel log.
 
+Interactive checks, same boot:
+- **Touch PASS**: `apple-z2` on SPI2 ("iPhone8,1 Touchscreen", event1); taps at the 4 corners + centre, a
+  corner-to-corner drag (14,32)->(724,1325) and two fingers tracked at once, in 750x1334 screen coordinates
+  (`var/n71m-orchard/touch-n71m.bin`).
+- **Wi-Fi PASS**: associated to the 2.4 GHz WPA2 network in 6 s, DHCP, gateway ping, 0% loss to 1.1.1.1, 130 Mbit/s tx.
+  SSIDs are case-sensitive (the first try used the wrong case). The config lives only in the RAM payload's
+  /etc/wpa_supplicant.conf; the password is not stored in the repo.
+
 How (on ryzen, the 6s on its USB):
 
 ```sh
