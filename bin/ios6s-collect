@@ -1,0 +1,88 @@
+#!/bin/bash
+# ios6s-collect - iPhone 6s (N71m), jailbroken iOS 15 (palera1n rootless): READ-ONLY collection, one session.
+# Runs on the host the 6s is plugged into (ryzen). Needs ~/.local/share/ios6s-venv (pymobiledevice3, frida).
+#   bin/ios6s-collect start    background: syslog + pcap for the whole session (stop with `bin/ios6s-collect stop`)
+#   bin/ios6s-collect base     stock-iOS reads (lockdown): device info, IORegistry planes, battery, crash logs
+#   bin/ios6s-collect files    root reads over SSH (port 44): baseband data + firmware, hardware/factory data,
+#                              wireless prefs and logs, dmesg-style logs, the live device tree via ioreg
+#   bin/ios6s-collect check    every output non-empty; sizes
+#   bin/ios6s-collect stop     end syslog + pcap
+# Output: var/ios6s/<session>/ (mode 700). Per-device data (IMEI, calibration, tickets): never commit, upload or
+# share. Nothing on the phone is written except the SSH key the first `files` run installs for user mobile.
+set -u
+cd "$(dirname "$(readlink -f "$0")")/.."
+umask 077
+V=${IOS6S_VENV:-$HOME/.local/share/ios6s-venv}/bin
+PMD="$V/pymobiledevice3"
+S=var/ios6s/${IOS6S_SESSION:-$(date +%Y%m%d)}; mkdir -p $S; chmod 700 var/ios6s $S
+PORT=${IOS6S_PORT:-2244}
+
+fwd() {	# usbmux forward of the phone's SSH (palera1n: port 44) to localhost:$PORT
+	pgrep -f "usbmux forward $PORT 44" >/dev/null || { nohup $PMD usbmux forward $PORT 44 > $S/.fwd.log 2>&1 & sleep 3; }
+}
+ios() {	# ssh as mobile; sudo for root reads (password from IOS6S_PASS once, then the key)
+	ssh -p $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+		-o ConnectTimeout=10 mobile@127.0.0.1 "$@"
+}
+step() { echo "== $*"; }
+
+case "${1:-}" in
+start)
+	step "syslog + pcap -> $S"
+	nohup $PMD syslog live > $S/syslog.txt 2>&1 & echo $! > $S/.syslog.pid
+	nohup $PMD pcap --out $S/all.pcapng > /dev/null 2> $S/pcap.log 2>&1 & echo $! > $S/.pcap.pid
+	sleep 3; ls -la $S/syslog.txt $S/all.pcapng 2>&1; true
+	;;
+stop)
+	for p in syslog pcap; do [ -f $S/.$p.pid ] && kill $(cat $S/.$p.pid) 2>/dev/null; rm -f $S/.$p.pid; done
+	pkill -f "usbmux forward $PORT 44" 2>/dev/null; echo stopped
+	;;
+base)
+	step "device info"; ideviceinfo > $S/ideviceinfo.txt 2>&1
+	for d in com.apple.disk_usage com.apple.mobile.battery com.apple.mobile.wireless_lockdown \
+		com.apple.PurpleBuddy com.apple.mobile.internal com.apple.international; do
+		ideviceinfo -q $d >> $S/ideviceinfo-domains.txt 2>&1; done
+	step "IORegistry (IODeviceTree = live ADT, IOService, IOPower)"
+	for p in IODeviceTree IOService IOPower; do idevicediagnostics ioreg $p > $S/ioreg-$p.plist 2>&1; done
+	for c in AppleSmartBattery AppleARMPMUCharger AppleSN2400Charger AppleD2255PMU AppleBasebandPCI AppleS8003PCIe \
+		AppleMultitouchN1SPI AppleCS42L71Audio AppleCS35L19Amp AppleMobileADBE0 IOAccessoryManager; do
+		idevicediagnostics ioregentry $c > $S/ioregentry-$c.plist 2>&1; done
+	step "diagnostics"; idevicediagnostics diagnostics All > $S/diagnostics-all.plist 2>&1
+	step "crash logs (incl. baseband)"; mkdir -p $S/crash; idevicecrashreport -k -e $S/crash > $S/crash.log 2>&1
+	;;
+files)
+	fwd
+	if ! ios -o BatchMode=yes true 2>/dev/null; then
+		step "install the host key for mobile (asks the palera1n password once)"
+		[ -f ~/.ssh/id_ed25519.pub ] || ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+		ios 'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys' \
+			< ~/.ssh/id_ed25519.pub
+	fi
+	[ -n "${IOS6S_PASS:-}" ] || { read -rsp "palera1n (mobile/sudo) password: " IOS6S_PASS; echo; }
+	SUDO="echo '$IOS6S_PASS' | sudo -S -p ''"
+	step "system + jailbreak info"
+	ios "$SUDO sh -c 'sw_vers; uname -a; id; ls -la /var/jb 2>&1 | head; df -h'" > $S/sys.txt 2>&1
+	step "listings"
+	ios "$SUDO sh -c 'ls -laR /private/var/wireless /var/hardware /private/preboot 2>&1 | head -5000'" > $S/listings.txt 2>&1
+	for t in "baseband_data:/private/var/wireless/baseband_data" \
+		"standalone-baseband:/usr/local/standalone/firmware/Baseband" \
+		"wireless-library:/private/var/wireless/Library" \
+		"hardware:/var/hardware" \
+		"preferences-sysconfig:/private/var/preferences" \
+		"mobile-logs:/private/var/mobile/Library/Logs" \
+		"var-logs:/private/var/log"; do
+		n=${t%%:*}; p=${t#*:}
+		step "tar $p"
+		ios "$SUDO tar -cf - '$p' 2>/dev/null" > $S/$n.tar
+		echo "  $(tar -tf $S/$n.tar 2>/dev/null | wc -l) entries, $(stat -c %s $S/$n.tar) bytes"
+	done
+	step "hashes of the on-device baseband firmware"
+	ios "$SUDO sh -c 'find /usr/local/standalone/firmware/Baseband /private/var/wireless/baseband_data -type f -exec shasum -a 256 {} +'" > $S/bb-hashes.txt 2>&1
+	;;
+check)
+	step "outputs in $S"
+	find $S -maxdepth 2 -type f ! -name '.*' -printf '%s\t%p\n' | sort -k2 | awk -F'\t' \
+		'{ printf "%10d  %s%s\n", $1, $2, ($1 < 64 ? "   <-- EMPTY?" : "") }'
+	;;
+*)	sed -n '2,12p' "$0"; exit 2 ;;
+esac
