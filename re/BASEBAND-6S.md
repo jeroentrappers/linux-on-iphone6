@@ -18,6 +18,22 @@ one, the targets are the modem itself (power, firmware, control channel, network
 
 Under Orchard today PCIe port 2 has no device (`hardware-check`: only NVMe + Wi-Fi): the modem is off.
 
+## Measured on iOS (2026-11-29, stock lockdown reads, session var/ios6s/20261129-jb1)
+
+- The modem enumerates on apcie port 2 as **`17cb:0300`** (Qualcomm; `IOName pci17cb,300`, compatible
+  `pci17cb,300` / `pciclass,ff0000` / `baseband-pcie`), class `ff00`, two 4 KiB memory BARs
+  (assigned-addresses: BAR0 + BAR2), **MSI** (`ApplePCIEMSIController-apcie`), DART mapper page 4 KiB,
+  LinkStatus 0x1011 = **2.5 GT/s x1**; ASPM default 2 (L1), L1 PM substates set from the ADT.
+- 17cb:0300 is the PCIe function of Qualcomm's MDM9x35 generation. Qualcomm PCIe modems boot and talk over
+  **MHI** (BHI firmware download, then channels for QMI control, QMAP data, diag). Hypothesis to test: Apple's
+  "MAV" transport is MHI (or a close variant) for this chip, so Linux's MHI host (`drivers/bus/mhi`,
+  `mhi_pci_generic`) plus a 17cb:0300 entry may get the modem booting. Check in the kernelcache: MHI register
+  offsets (MHICFG/MHIVER/CHDB/ERDB/BHI at BAR0) and channel numbers in AppleBasebandPCI.
+- The running modem answers QMI on iOS ("radio module ready", "Baseband time"); no SIM: WMS broadcast
+  activation returns QMI_ERR_DEVICE_NOT_READY.
+- The modem's boot (power-on, firmware load) happened before the syslog started: capture it on purpose in the
+  trace session (CommCenter / BBBooter / AppleBasebandPCI around a baseband reset).
+
 ## Stages
 
 1. **Power on + PCIe link** (no iOS needed): drive the ADT power sequence (as `tools/bbup` did on N61), let apcie
