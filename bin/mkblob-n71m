@@ -1,0 +1,36 @@
+#!/bin/bash
+# iPhone 6s (N71m) blob: m1n1 + bootargs + s8003-n71m.dtb + 16K Image.gz + HoolockRD (+ a 6s-only overlay).
+# Nothing from the iPhone 6 (var/extra-rd, rd/ hooks, modules, firmware) goes in.
+#   KB=<kernel tree>      default hoolock-n71m (16K pages, branch n71m)
+#   OUT=<file>            default var/m1n1-n71m.bin
+#   NO_ORCHARD=1          plain HoolockRD shell (no overlay)
+#   BOOTARGS_EXTRA="..."  appended to the kernel command line
+# Overlay (in a second cpio in the same gzip stream, like bin/mkblob):
+#   /init            stock HoolockRD init + `run_hooks /etc/hl-rd.d` after debug_shell (USB net stays 172.16.42.1)
+#   /etc/hl-rd.d/    rd-n71m/etc/hl-rd.d/*.sh (6s hooks only)
+#   /usr/bin/orchard ui/build/phone/orchard.stripped (static, 64K-aligned segments: fine on 16K pages)
+set -e
+cd "$(dirname "$0")/.."
+KB=${KB:-hoolock-n71m}
+K=$KB/arch/arm64/boot
+OUT=${OUT:-var/m1n1-n71m.bin}
+X=var/rd-stage-n71m
+RD=var/initramfs-n71m.gz
+if [ -z "$NO_ORCHARD" ]; then
+	rm -rf $X && mkdir -p $X/usr/bin $X/etc/hl-rd.d
+	gzip -dc dl/initramfs.gz | (cd $X && cpio -i --quiet init)
+	grep -q 'run_hooks /etc/hl-rd.d' $X/init || sed -i '/^    debug_shell$/a\    run_hooks /etc/hl-rd.d  # iphone6-linux (6s): 6s hooks only' $X/init
+	grep -q 'run_hooks /etc/hl-rd.d' $X/init || { echo "could not patch /init" >&2; exit 1; }
+	cp rd-n71m/etc/hl-rd.d/*.sh $X/etc/hl-rd.d/
+	cp ui/build/phone/orchard.stripped $X/usr/bin/orchard
+	[ -d ui/build/theme ] && mkdir -p $X/etc/orchard && cp ui/build/theme/* $X/etc/orchard/
+	{ gzip -dc dl/initramfs.gz; (cd $X && find . -mindepth 1 | sort | cpio -o -H newc -R 0:0 --quiet); } | gzip -9 > $RD
+else
+	RD=dl/initramfs.gz
+fi
+{
+	cat m1n1-src/build/m1n1.bin
+	printf 'chosen.bootargs=console=tty0 earlycon%s\n' "${BOOTARGS_EXTRA:+ $BOOTARGS_EXTRA}"
+	cat $K/dts/apple/s8003-n71m.dtb $K/Image.gz $RD
+} > $OUT
+ls -l $OUT

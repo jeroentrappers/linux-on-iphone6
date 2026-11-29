@@ -1,0 +1,43 @@
+#!/bin/bash
+# iPhone 6s (N71m) only boot: refuses unless exactly one DFU device is present and it is CPID:8003.
+# Own logs (var/n71m-*.log); never touches the iPhone 6 (CPID 7000, ttyACM0, 172.16.43.1, var/pongo.log).
+cd "$(dirname "$(readlink -f "$0")")/.."
+BLOB=${BLOB:-$PWD/var/m1n1-n71m.bin}
+TS=$(date +%H%M%S)
+echo "waiting for 6s DFU..."
+until lsusb -d 05ac:1227 >/dev/null 2>&1; do sleep 1; done
+sleep 1
+N=$(lsusb -d 05ac:1227 | wc -l)
+SER=$(for d in /sys/bus/usb/devices/*; do [ "$(cat $d/idProduct 2>/dev/null)" = 1227 ] && cat $d/serial; done)
+echo "DFU devices: $N  serial: $SER"
+[ "$N" = 1 ] && echo "$SER" | grep -q 'CPID:8003' || { echo "REFUSE: not exactly one CPID:8003 DFU device"; exit 1; }
+# A9 checkm8 + Pongo upload is flaky (STAGE_YOLODFU failed -> back in DFU): retry at once while the 6s is still in DFU
+for try in 1 2 3 4 5; do
+	sudo RA1N_EARLY_EXIT=1 RA1N_OVERRIDE_PONGO=$PWD/dl/Pongo.bin RA1N_NO_COLORS=1 timeout 120 stdbuf -oL -eL dl/palera1n/bin/palera1n \
+		> var/n71m-palera1n-$TS-$try.log 2>&1
+	sed 's/\x1b\[[0-9;]*m//g' var/n71m-palera1n-$TS-$try.log | grep -aE "Checkmate|Sending|Booting|rror" | sed "s/^/[try $try] /"
+	sleep 2
+	lsusb | grep -q 'PongoOS\|05ac:4141' && break
+	for d in /sys/bus/usb/devices/*; do [ "$(cat $d/idProduct 2>/dev/null)" = 4141 ] && break 2; done
+	S=$(for d in /sys/bus/usb/devices/*; do [ "$(cat $d/idProduct 2>/dev/null)" = 1227 ] && cat $d/serial; done)
+	echo "$S" | grep -q 'CPID:8003' || { echo "6s left DFU after try $try; stop"; exit 1; }
+	[ "$(echo "$S" | grep -c CPID)" = 1 ] || { echo "REFUSE: more than one DFU device"; exit 1; }
+done
+sleep 2
+# live ADT (iBoot fills per-device data: touch / prox calibration, MACs, ...); NODT=1 skips it
+if [ -z "$NODT" ]; then
+	(printf 'dt\n'; sleep 45) | sudo timeout 60 dl/pongoterm > var/n71m-live-adt-$TS.txt 2>&1
+	echo "live ADT: $(wc -l < var/n71m-live-adt-$TS.txt) lines -> var/n71m-live-adt-$TS.txt"
+fi
+printf '/send %s\nbootm\n' "$BLOB" | sudo timeout 120 dl/pongoterm > var/n71m-pongo-$TS.log 2>&1
+grep -aiE "upload|error|fail" var/n71m-pongo-$TS.log
+echo "blob size: $(stat -c %s "$BLOB")"
+# m1n1 console (6s m1n1 by-id only)
+for i in $(seq 1 60); do
+	C=$(ls /dev/serial/by-id/*m1n1*if02 2>/dev/null | head -1)
+	[ -n "$C" ] && break; sleep 1
+done
+[ -n "$C" ] && { echo "console: $C"; sudo timeout 40 cat "$C" > var/n71m-console-$TS.log 2>&1; } || echo "no m1n1 console appeared"
+P=$(pgrep -x 'palera1n|checkra1n'); [ -n "$P" ] && sudo kill $P
+lsusb | grep -iE '1209:316d|05ac:4142|05ac:1227'
+echo "logs: var/n71m-*-$TS.log"
