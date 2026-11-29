@@ -44,6 +44,25 @@ Under Orchard today PCIe port 2 has no device (`hardware-check`: only NVMe + Wi-
 - The modem's boot (power-on, firmware load) happened before the syslog started: capture it on purpose in the
   trace session (CommCenter / BBBooter / AppleBasebandPCI around a baseband reset).
 
+## Power GPIOs (ADT `baseband`, decoded; phandle 0x1e = SoC GPIO, 0x4d = D2255 PMU GPIO)
+
+| Function | 6s | iPhone 6 (`tools/bbup`) |
+|---|---|---|
+| bb_ldo | PMU 14, flags 0x101 (active-high) | PMU 14 |
+| bb_on | PMU 2, 0x101 | PMU 2 |
+| pmu_exton | PMU 1, 0x100; `pmu_exton_config` = PMU GPIO config 1: 0x107 / 0x407 | (none) |
+| radio_on | SoC 140, 0x0 (power-key style low pulse on N61) | SoC 128 |
+| bb_rst | SoC 72, 0x0 | SoC 114 |
+| reset_det | SoC 121, 0x0 (low = in reset on N61) | SoC 126 |
+| coredump | SoC 147, 0x101 | |
+| bb_ap_time_sync | SoC 119, 0x100 | |
+| bb_usb_mux / bb_uart_mux | dock (Tristar) mux 0 / 1 | |
+| pcie_port_control | apcie port control function `CtrP` | (HSIC host) |
+
+Expected Linux sequence (to confirm against AppleBasebandN71 before driving it): bb_ldo + bb_on high, pmu_exton per
+its config, apcie port 2 enabled and its PERST released, radio_on low pulse (N61: 500 ms), link up, then
+17cb:0300 in PBL (MHI EE PBL) waiting for the BHI image.
+
 ## Stages
 
 1. **Power on + PCIe link** (no iOS needed): drive the ADT power sequence (as `tools/bbup` did on N61), let apcie
