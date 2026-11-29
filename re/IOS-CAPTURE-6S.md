@@ -19,13 +19,13 @@ Sources, cheapest first:
 | # | Item | For | Notes |
 |---|---|---|---|
 | 0.1 | Kernelcache: decompress (LZSS), list kexts + IOKit personalities (Info.plist) for every ADT compatible | all | **done 2026-11-29**: `ipsw/n71m-15.8.8/kc.macho`, `prelink.xml`, `compat-to-class.txt`; summary in re/A9-SUBSYSTEMS.md |
-| 0.2 | Multitouch personality for `multi-touch,n71,2` + `/usr/share/firmware/multitouch/N71*.mtprops` (rootfs) | touch | personality **done**: `AppleMultitouchN1SPI`, the same class as N61; mtprops still needs the rootfs |
-| 0.3 | Wi-Fi firmware for BCM4350 (`/usr/share/firmware/wifi/...`: .trx, .clmb, .txcb, NVRAM .txt per module vendor) | Wi-Fi | iPhone 6: re/wififw (BCM4345 "tempranillo") |
-| 0.4 | Bluetooth patchram (.hcd) for the 6s BT (rootfs `/etc/bluetool/` or `/usr/share/firmware/bluetooth/`) | BT | iPhone 6: `BCM.apple,n61.hcd` |
+| 0.2 | Multitouch personality for `multi-touch,n71,2` + `/usr/share/firmware/multitouch/N71*.mtprops` (rootfs) | touch | **done**: `AppleMultitouchN1SPI` (same class as N61); `N71.mtprops` extracted to `ipsw/n71m-15.8.8/fw/` |
+| 0.3 | Wi-Fi firmware for BCM4350 (`/usr/share/firmware/wifi/...`: .trx, .clmb, .txcb, NVRAM .txt per module vendor) | Wi-Fi | **done**: `fw/usr/share/firmware/wifi/C-4350__s-C2` and `-C5` ("albarossa" .trx/.clmb/.txcb + NVRAM per module vendor STBL / BLMA); the 6s's chip rev and vendor pick one (live ADT / ioreg) |
+| 0.4 | Bluetooth patchram (.hcd) for the 6s BT (rootfs `/etc/bluetool/` or `/usr/share/firmware/bluetooth/`) | BT | **open**: not a separate file in the 15.8.8 rootfs; `/usr/sbin/BlueTool` names .hcd files only. Look for it in the other DMGs / BlueTool resources, or take it in Tier 2/3; BT runs on its ROM firmware without it |
 | 0.5 | AOP firmware (motion sensors) and its loader / RTKit endpoints from the kernelcache | sensors | 6s has no M8; AOP does accel/gyro/compass/pressure |
 | 0.6 | ISP firmware + camera setfiles | camera | iPhone 6: isp-t7000.bin, isp_*.dat |
 | 0.7 | GPU firmware/microcode for `gpu,s8003` (AGX kext) | GPU | iPhone 6: agx-g4p-b0.ldr |
-| 0.8 | Audio: CS42L71 / CS35L19 register sequences and per-device config properties (kernelcache `AppleCS42L71Audio`, `AppleCS35L19Audio`, ADT `*-config` props) | audio, Taptic | the iPhone 6 needed MCA formulas (re/MCA-V1.md) |
+| 0.8 | Audio (tunings **extracted**: `fw/Library/Audio/Tunings/N71`, incl. VibeEngine for the Taptic Engine): CS42L71 / CS35L19 register sequences and per-device config properties (kernelcache `AppleCS42L71Audio`, `AppleCS35L19Audio`, ADT `*-config` props) | audio, Taptic | the iPhone 6 needed MCA formulas (re/MCA-V1.md) |
 | 0.9 | Apple PCIe (`apcie,s8003`) + `s3e` NVMe + `nvme-mmu` driver flow (AppleS8000PCIe / AppleS3ENVMe or similar) | storage, Wi-Fi, modem | PCIe tunables are in the ADT |
 | 0.10 | D2255 PMU register map use (AppleDialogSPMIPMU / AppleD2255PMU): IRQ, GPIO, regulators, VBUS detect | battery, power | the charger IRQ is PMU event 48 |
 
