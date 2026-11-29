@@ -15,13 +15,13 @@ umask 077
 V=${IOS6S_VENV:-$HOME/.local/share/ios6s-venv}/bin
 PMD="$V/pymobiledevice3"
 S=var/ios6s/${IOS6S_SESSION:-$(date +%Y%m%d)}; mkdir -p $S; chmod 700 var/ios6s $S
-PORT=${IOS6S_PORT:-2244}
+PORT=${IOS6S_PORT:-2222}; RPORT=${IOS6S_RPORT:-22}
 
 fwd() {	# usbmux forward of the phone's SSH (palera1n: port 44) to localhost:$PORT
-	pgrep -f "usbmux forward $PORT 44" >/dev/null || { nohup $PMD usbmux forward $PORT 44 > $S/.fwd.log 2>&1 & sleep 3; }
+	pgrep -f "usbmux forward $PORT $RPORT" >/dev/null || { nohup $PMD usbmux forward $PORT $RPORT > $S/.fwd.log 2>&1 & sleep 3; }
 }
 ios() {	# ssh as mobile; sudo for root reads (password from IOS6S_PASS once, then the key)
-	ssh -p $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+	${IOS6S_PASS:+env SSH_ASKPASS=$HOME/.ios6s-askpass SSH_ASKPASS_REQUIRE=force} ssh -p $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
 		-o ConnectTimeout=10 mobile@127.0.0.1 "$@"
 }
 step() { echo "== $*"; }
@@ -35,7 +35,7 @@ start)
 	;;
 stop)
 	for p in syslog pcap; do [ -f $S/.$p.pid ] && kill $(cat $S/.$p.pid) 2>/dev/null; rm -f $S/.$p.pid; done
-	pkill -f "usbmux forward $PORT 44" 2>/dev/null; echo stopped
+	pkill -f "usbmux forward $PORT $RPORT" 2>/dev/null; echo stopped
 	;;
 base)
 	step "device info"; ideviceinfo > $S/ideviceinfo.txt 2>&1
@@ -45,7 +45,7 @@ base)
 	step "IORegistry (IODeviceTree = live ADT, IOService, IOPower)"
 	for p in IODeviceTree IOService IOPower; do idevicediagnostics ioreg $p > $S/ioreg-$p.plist 2>&1; done
 	for c in AppleSmartBattery AppleARMPMUCharger AppleSN2400Charger AppleD2255PMU AppleBasebandPCI AppleS8003PCIe \
-		AppleMultitouchN1SPI AppleCS42L71Audio AppleCS35L19Amp AppleMobileADBE0 IOAccessoryManager; do
+		AppleMultitouchN1SPI AppleCS42L71Audio AppleCS35L19Amp AppleMobileADBE0 IOAccessoryManager AGXAcceleratorG5P_C0 AGXFirmwareKextG5P; do
 		idevicediagnostics ioregentry $c > $S/ioregentry-$c.plist 2>&1; done
 	step "diagnostics"; idevicediagnostics diagnostics All > $S/diagnostics-all.plist 2>&1
 	step "crash logs (incl. baseband)"; mkdir -p $S/crash; idevicecrashreport -k -e $S/crash > $S/crash.log 2>&1
