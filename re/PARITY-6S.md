@@ -9,7 +9,7 @@ Update this table with every result.
 | Display (simpledrm / display pipe) | ✅ adp-t7000, 60 Hz flips | ✅ console + DRM card1-eDP-1 (Orchard drm/adbe) | screen off/on, page flips at 60 Hz |
 | Backlight | ✅ | ✅ | |
 | Touchscreen | ✅ N1 z2 | ✅ apple-z2, 2 fingers | report rate, calibration check |
-| Buttons | ✅ | untested | `hardware-check keys` |
+| Buttons | ✅ | ✅ Power, Volume up/down, Home (KEY_HOMEPAGE), mute switch (KEY_MUTE 1/0) | |
 | Speaker | ✅ CS35L19 + MCA | untested (Orchard: speaker on, capped -12 dB) | play test tone (desktop payload) |
 | Microphones | ✅ CS42L67 | ❌ CS42L71 driver landed upstream 11-27, input untested | CS42L71 capture; iOS register capture |
 | Headphones | 🚧 | ❌ | CS42L71 playback + jack detect |
@@ -20,8 +20,8 @@ Update this table with every result.
 | Wi-Fi | ✅ | ✅ WPA2 + DHCP + internet | 5 GHz, throughput |
 | Internal storage read | ✅ | ✅ NVMe 1 GiB/2 s | |
 | Internal storage write (/data) | ✅ fenced file | ❌ | fenced writable area as on N61, on NVMe (decision needed) |
-| Motion sensors | ✅ M8 (oscard) | ✅ AOP accel + gyro | compass, pressure (AOP) |
-| Light sensor | ❌ | untested (CT821) | read under light/dark |
+| Motion sensors | ✅ M8 (oscard) | ✅ AOP accel + gyro; ✅ barometer (1016.9 hPa); accel "factory calibration incomplete" | compass; accel calibration |
+| Light sensor | ❌ | 🚧 CT821 (tsl2583 driver) reacts (raw ch0 32 / ch1 5 in room light, 30 lux under a lamp) but the lux formula gives ~0 | ALS coefficients from the ADT / AppleCT821 |
 | Rear / front camera | 🚧 ISP | ❌ isp,s8000 | ISP firmware + setfiles from the 6s |
 | Suspend / resume | 🚧 s2idle | untested | s2idle test (Orchard says N66 works) |
 | GPU | ❌ (research) | untested (Orchard pvr_apple_s8003 + mesa pvr/g5p: desktop on the iPad 5 / N66, GLES2 ~96 %) | desktop payload + live ADT perf-states, re/GPU-6S.md |

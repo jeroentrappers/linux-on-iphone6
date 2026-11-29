@@ -63,3 +63,8 @@ Measure Orchard's A9 driver on the 6s with exactly the iPhone 6's tests, so the 
 - One GPU process at a time (memory `one-gpu-test-at-a-time`); stop above 40 C battery, as `phone-run.sh` does.
 - `phone-run.sh` assumes the iPhone 6 (`bin/ph`, 172.16.43.1, /data): a 6s variant runs it over `orchard exec`
   (172.16.42.1) with /tmp in place of /data.
+
+## Live ADT (captured 2026-11-29, `orchard capture-adt`, var/ios6s/live-adt-n71m.bin, private)
+
+`gpu-num-perf-states = 4`, `perf-states` (frequency Hz, voltage mV): off/500, **340 MHz / 675, 474 MHz / 781,
+550 MHz / 815, 723 MHz / 881** (top state = iOS's 723 MHz in Orchard's iPad notes).
