@@ -84,9 +84,15 @@ its config, apcie port 2 enabled and its PERST released, radio_on low pulse (N61
    PCIe driver already trains ports 0/1 and has per-port power ("Power on devices before the ports train").
 2. **Firmware load**: the boot ROM's protocol over PCIe. Qualcomm PCIe parts usually boot over MHI (BHI/Sahara);
    Apple's MAV layer may wrap it. Static RE of `AppleBasebandPCI` / `...MAV*` in the kernelcache first.
+**Per-device data collected 2026-11-29** (jailbroken iOS, read-only; `var/ios6s/20261129-jb1/`, git-ignored, never
+share): `/private/var/wireless/baseband_data/bbfs/efs1.bin` (1 MiB remote EFS), and the personalized firmware in
+the **preboot volume** on iOS 15: `/private/preboot/<hash>/usr/local/standalone/firmware/Baseband/Mav13/`
+(sbl1, tz, rpm, apps, qdsp6sw, mba, dsp3, acdb, wdt, bbcfg, **bbticket.der**), plus `/usr/standalone/update/
+Mav13.Release.bbfw`. As on N61, only `sbl1.mbn` differs from the IPSW (personalized); all other images match.
+
 3. **Per-device data**, needed before the modem registers: remote EFS (`efs1.bin`), the personalized `sbl1.mbn`
    and `bbticket.der`, from the 6s's own iOS (N61 got them on jailbroken iOS 12: `bin/bbcollect`). On iOS 15
-   that needs palera1n (Tier 3 of re/IOS-CAPTURE-6S.md): **decision pending**. Never commit, upload or share.
+   that needs palera1n (Tier 3 of re/IOS-CAPTURE-6S.md): **done**, see above. Never commit, upload or share.
 4. **QMI control over MAV**: then reuse the N61 stack (bbact activation ticket, DMS/NAS, celld, qmicli).
 5. **Data (QMAP)**, **SMS (WMS)**, **voice** (IMS + MCA3 baseband PCM) as on N61; emergency-only without a SIM.
 
