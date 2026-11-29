@@ -1,6 +1,6 @@
 # Handoff: Linux on the iPhone 6s (N71m, A9 / S8003)
 
-Status 2026-11-29 16:05: **Linux boots on the 6s** (16K-page kernel, HoolockRD, USB net). Earlier status 13:40. Parallel track to the A8 GPU work (re/HANDOFF-GPU.md), which owns the iPhone 6. Read the
+Status 2026-11-29 20:55: **OrchardLinux runs on the 6s, hardware-check all PASS** (see the next section). Earlier 16:05: Linux boots (16K kernel, HoolockRD). Earlier status 13:40. Parallel track to the A8 GPU work (re/HANDOFF-GPU.md), which owns the iPhone 6. Read the
 "Rules" section first: the two phones share one laptop and one boot tool.
 
 ## Device
@@ -32,6 +32,42 @@ Status 2026-11-29 16:05: **Linux boots on the 6s** (16K-page kernel, HoolockRD, 
 - Commits: as Jeroen Trappers <jeroen.trappers@gmail.com> with `-s`; push only to `mine`; no AI attribution
   anywhere; never commit var/, re/dis/ or Apple binaries.
 - Don't install system packages without asking. Only call/SMS the user when asked.
+
+## Current base: OrchardLinux (since 2026-11-29 20:45)
+
+The 6s track now runs on **OrchardLinux** (github.com/OrchardLinux: `orchard` data + tools, `linux` main, `m1n1`,
+`mesa`), which had the A9 port done on the 6s Plus (N66) and an untested `n71m` profile. First Orchard boot on an
+iPhone 6s: 2026-11-29, `hardware-check` all PASS (`var/n71m-orchard/hwcheck-n71m.txt`, `dmesg-n71m.txt`):
+NVMe 64 GB read 1 GiB/2 s (read-only), PCIe (NVMe + BCM4350), Wi-Fi scan (24 networks; association not run, no
+credentials), BT BCM4350C5 + `BCM.apple,n71m-MUR.hcd`, AOP accelerometer + gyroscope, battery charging, display +
+backlight, clean kernel log.
+
+How (on ryzen, the 6s on its USB):
+
+```sh
+export PATH=$HOME/.local/bin:$PATH          # orchard 0.3.0 (OrchardLinux/tools), podman installed
+cd ~/Developer/iphone6-linux/var/hardware-check   # copy of orchard examples/hardware-check
+orchard build --device n71m                 # published nightly kernel/m1n1/Pongo; firmware from the 15.8.8 IPSW
+# 6s in DFU (the person does it), one attempt; run needs a TTY for its y/N prompt (no --yes in 0.3.0):
+orchard run --device n71m --ecid 001c602c00d26c26 --busy-cpu
+orchard exec --ecid 001c602c00d26c26 -- hardware-check
+```
+
+- **`--busy-cpu` is required on ryzen.** Without it palera1n's Pongo upload fails every time ("Sending pongo image"
+  -> STAGE_YOLODFU failed / the 6s reboots to iOS), root or not; with it the first try reached Pongo and Linux.
+- Orchard's udev rule is installed (`orchard setup usb`, /etc/udev/rules.d/70-orchard-installer.rules).
+- ryzen's **ModemManager** grabs the payload's `/dev/ttyACM0`: stopped for the session (`sudo systemctl stop
+  ModemManager`; start it again when done).
+- ryzen's NM profile `iphone6-usb` puts the 6s's enx on 172.16.43.2; Orchard expects the host at **172.16.42.2**
+  (phone 172.16.42.1): `sudo ip addr add 172.16.42.2/24 dev enx<...>` after each (re)plug. `orchard exec` uses SSH
+  over that link.
+- **Charging depends on the USB port.** The SN2400 driver probes the input in 25 mA steps and stops at 0.4 V VBUS
+  droop: on port 7-1 it stopped at 270 mA (break-even, drains with the screen on); on port 3-2 it runs at the USB 2.0
+  500 mA grant, VBUS 4.875 V, battery +275 mA. Use port 3-2 (or another that holds VBUS).
+
+Our own branch `n71m` (worktree `hoolock-n71m`, battery cherry-picks) and `bin/mkblob-n71m` are superseded; keep them
+only as reference. Orchard rules apply to work in its repos (re/ docs there: AGENTS.md); its commit style asks for an
+`Assisted-by: LLM` trailer, which conflicts with our no-AI-attribution rule: decide before any PR there.
 
 ## Boot chain (working, 2026-11-29)
 
