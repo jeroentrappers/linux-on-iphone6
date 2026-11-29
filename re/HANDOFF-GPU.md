@@ -73,7 +73,11 @@ Open, ranked by measured cases:
    of tile stores 4 registers a pixel (Metal's family-2 limit). Fix: split such a render into passes, each storing
    the targets that fit (pvr render pass / Zink level).
 2. **MSAA**: 4x on by default since Mesa 318a93af870 (GLES3 multisample list 16 -> 31, GLES3.1 87 -> 120, Vulkan
-   no regressions). Open: fbo.msaa image comparisons fail for most formats (resolve / sample order), fbo_max_samples
+   no regressions). Open: fbo.msaa image comparisons fail for most formats: the 4_samples.rgba8 result (119x131,
+   GL resolve blit, which Zink turns into a render-pass resolve attachment: the end-of-tile downscale) is noise in
+   blocks the size of a 4x ISP tile (32x16), against a clean reference; the captures are all 64x64 (sizes over it
+   unmeasured, re/MSAA-A8.md): check the 4x tile / region-header / ZLS words at other sizes. Making multisampled
+   images linear changed nothing (tried, reverted). fbo_max_samples
    coverage, interpolateAtOffset / AtSample (no per-sample interpolation), one-channel / RG8 targets at 4x (lost
    the device; G4P_MSAAALL=1). G4P_TILEBUF=1 (outputs over 128 bits) was tested: no gain, 29 crashes.
 3. **Native-Vulkan 3D-texture fragment shaders lose the device** (binding_model.shader_access.*fragment*.3d*,
