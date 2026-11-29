@@ -73,6 +73,38 @@ N71-specific, still to read in the kernelcache: `pmuExtOnConfig(1)` (live here: 
 bb_ldo is needed for PCIe (on N61 only userspace turned it on, for the USB side), and when `pcie_port_control` (CtrP)
 enables port 2 relative to radio_on.
 
+### From the 6s kernelcache (static RE 2026-11-29, details re/dis/bb-power-n71.md, local)
+
+- Classes: AppleBaseband → AppleBasebandPlatform → **AppleBasebandPCIEDevice** → AppleBasebandN71; the PCIe-side
+  driver is AppleBasebandPCIMAVControl (subclass of AppleBasebandPCIControl) with N71 as provider. [V]
+- Init: pmuExtOnConfig(1) at Platform init; **bb_on := 1** at N71 init; **bb_ldo is never raised by the kernel**
+  (user-client selector 8 only). [V]
+- Cold on, `radioOnGated(1)`: waits for the PCI control driver (PCIDriverIsUp); coredump + bb_rst to input, 10 ms,
+  100 ms; **radio_on (SoC 140) low 500 ms**, release; 10 ms; bb_rst released, coredump low; **poll bb_rst every
+  10 ms up to 100 ms (cfg5) until high**, then 100 ms (cfg9); message 0xe3ff8005 "radio on". [V]
+- pmuExtOnConfig: read-modify-write of the D2255 GPIO1 config, `reg = (reg & ~b0) | b1`: 0x407 = bits[2:0] := 4
+  ("wake not active, pull-down enabled": init, every power cycle), 0x107 = bits[2:0] := 1 ("wake active,
+  pull-down disabled": when reset_det reports "radio alive"). [V; bit meaning from Apple's log strings, A]
+- Power cycle / radio off: 0xe3ff8004 (PCI side takes the link down), pmuExtOnConfig(1), **bb_on low 250 ms, high**
+  (no radio_on, no bb_ldo, unlike N61); off until the next radioOn(1). Reset: 0xe3ff8004, bb_ldo off + 1000 ms if
+  on, **bb_rst low 100 ms**, input, bb_rst readback wait, 0xe3ff8005; on failure power cycle + radioOn, then panic. [V]
+- PCIe: the ADT marks pci-bridge2 **`manual-enable`**: apcie never trains port 2 on its own. On 0xe3ff8005 the PCI
+  control driver unlocks the port and N71 calls the ADT function `PrtC` on apcie (phandle 0x79) with 0x7e
+  (pci-bridge2). Port enable: power-up, 100 us + t-refclk-to-perst 100 us, optional CLKREQ# wait, **PERST# (SoC
+  162) released**, LTSSM, link-up timeout 100 ms. Enable failure: power cycle + radioOn + retry; first failure
+  marks the baseband missing. reset_det only drives messages and the wake config; nothing waits on it. [V]
+- **MHI channels** (mav13, `MHIDeviceLegacy`, from the kext plist): Sahara 2/3 (EE SBL); QMI 14/15 and 16/17,
+  QMAP 100/101, diag 4/5, AT 32/33 (EE AMSS). Expected in EE PBL after link-up. [V plist; flow A]
+- Firmware load: no image loader in the kernel kexts; the BHI / MHI interfaces are nubs with user clients
+  (`kABPSendImageFailed`): userspace (BBBooter) pushes sbl1 over BHI and the rest over Sahara. [A]
+
+Linux bring-up order (A): port 2 off (PERST# low); bb_on high, bb_ldo low, coredump low, bb_rst / radio_on /
+reset_det inputs; PMU GPIO1 config (r & ~7) | 4; 100 ms; radio_on low 500 ms, release; wait <= 100 ms for bb_rst
+high, 100 ms; enable apcie port 2 (Gen1), release PERST#; link <= 100 ms, 17cb:0300 in EE PBL; BHI sbl1, Sahara on
+ch 2/3 for the rest; reset_det high -> PMU GPIO1 (r & ~7) | 1. Retry with bb_ldo high if no bb_rst rise or link.
+Open: the PCI control driver's exact wait before the port enable; whether BBBooter raises bb_ldo first; the D2255
+GPIO1 config register address.
+
 Expected Linux sequence (to confirm against AppleBasebandN71 before driving it): bb_ldo + bb_on high, pmu_exton per
 its config, apcie port 2 enabled and its PERST released, radio_on low pulse (N61: 500 ms), link up, then
 17cb:0300 in PBL (MHI EE PBL) waiting for the BHI image.
