@@ -72,8 +72,10 @@ Open, ranked by measured cases:
    hundred in the full suites) fail on that check, and the multi-target refusals ('N colour targets'). The A8 end
    of tile stores 4 registers a pixel (Metal's family-2 limit). Fix: split such a render into passes, each storing
    the targets that fit (pvr render pass / Zink level).
-2. **MSAA**: derivate.* fbo_msaa / texture.msaa (13 of the 14 derivate failures in the GLES3 sample), plus the
-   multisample groups; the A8 path renders single-sampled.
+2. **MSAA**: 4x on by default since Mesa 318a93af870 (GLES3 multisample list 16 -> 31, GLES3.1 87 -> 120, Vulkan
+   no regressions). Open: fbo.msaa image comparisons fail for most formats (resolve / sample order), fbo_max_samples
+   coverage, interpolateAtOffset / AtSample (no per-sample interpolation), one-channel / RG8 targets at 4x (lost
+   the device; G4P_MSAAALL=1). G4P_TILEBUF=1 (outputs over 128 bits) was tested: no gain, 29 crashes.
 3. **Native-Vulkan 3D-texture fragment shaders lose the device** (binding_model.shader_access.*fragment*.3d*,
    since 11-28; the homes let more of them encode). GLES 3D (Zink) passes 132 / 141. a8diff finds the program
    right: look at the 3D texture state / sample words of the native path.
