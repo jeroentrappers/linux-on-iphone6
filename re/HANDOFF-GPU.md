@@ -44,6 +44,45 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
+
+Mesa `g4p` 301de531df8..fa2a5670184, kernel `n61` fd6e92759b1c (all on `mine`). Measured on the iPhone 6:
+
+- **fge / fle** (301de531df8, OrchardLinux 3c323a553): vertex / compute `615d` is not `a >= b` at equality;
+  `!(a < b)` now. +37 (conditionals.if.*_vertex, step precision, implicit-conversion comparisons).
+- **gl_FragCoord.z / .w** (22b52f7ac00, OrchardLinux 80aea79a2): read with Apple's screen-linear single iterate
+  `0918 2d` (the perspective pair divided Z by itself). +2.
+- **Spill homes past r255** (4b6035a3d19) and **descriptor sets in memory past 256 shareds** (8000b992e94): the
+  'mbyp form' refusals; GLES3 +5, GLES3.1 +27, Vulkan +27 on their lists. G4P_DESCMEM=1 (every set in memory)
+  gives the default's results.
+- **Retry gates** (0dcf8813bc9): no recompile after 40 spill rounds; opaque_type_indexing compute no longer times
+  out (the compute list: 36 min, was ~7 h). Census compare: `FINAL=1 python3 /tmp/census/cmp.py OLD NEW` on ryzen
+  counts stand-ins (the plain compare counts a refusal a retry later fixed as refused: it misled me twice).
+- **Timeline syncobjs** (kernel fd6e92759b1c + winsys fa2a5670184): 142 sync cases 72 -> 88; the 29 external
+  timeline cases run. The kernel module can be swapped in a running boot: `tools/cts/swap-ko.sh` (served from var/batch; keeps the running
+  module's parameters, the old one back on failure); `var/batch/apple-g4p.ko` is what phone-setup serves (the
+  11-27 one: `apple-g4p-1127.ko`).
+- Wide R8 / R16 storage images (91ef7b9640e) are **opt-in** (G4P_WIDE=1): no gain, and a render into a wide R8
+  target lost the device.
+
+Open, ranked by measured cases:
+
+1. **Colour bits a pixel > 128** (14a3ac5ab60 reports them GL_FRAMEBUFFER_UNSUPPORTED): the shader executor's
+   matrix outputs (precision transpose / outerproduct / matrixcompmult, every stage: 17 in the GLES3 sample, a few
+   hundred in the full suites) fail on that check, and the multi-target refusals ('N colour targets'). The A8 end
+   of tile stores 4 registers a pixel (Metal's family-2 limit). Fix: split such a render into passes, each storing
+   the targets that fit (pvr render pass / Zink level).
+2. **MSAA**: derivate.* fbo_msaa / texture.msaa (13 of the 14 derivate failures in the GLES3 sample), plus the
+   multisample groups; the A8 path renders single-sampled.
+3. **Native-Vulkan 3D-texture fragment shaders lose the device** (binding_model.shader_access.*fragment*.3d*,
+   since 11-28; the homes let more of them encode). GLES 3D (Zink) passes 132 / 141. a8diff finds the program
+   right: look at the 3D texture state / sample words of the native path.
+4. texture.gather (8 + border_clamp gathers), shadow.cube (11, capture-blocked), image atomics on arrays / 3D /
+   cube, compute shared_var atomics, robustness2 (46 in vkf).
+5. Kernel (from the Orchard comparison, re-checked 2026-11-29): Apple's kick (Fender +0x14 = 7, no MTS readback),
+   AIC software-IRQ ack, one gated BIF read instead of the 20 ms poll, PM id per VM, async render through
+   drm_sched. Their code reads PMGR 0x20e023000 and maps the whole PMGR range: never port those parts.
+
 ## Latest (2026-11-28, night): the iOS capture applied; twiddled images, native cube / 3D, shared memory
 
 Measured on the A8 (quick samples, tools/cts/gles3-quick.txt / gles31-quick.txt): GLES3 736 -> **750 / 792**,
