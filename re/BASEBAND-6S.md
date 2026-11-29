@@ -59,6 +59,20 @@ Under Orchard today PCIe port 2 has no device (`hardware-check`: only NVMe + Wi-
 | bb_usb_mux / bb_uart_mux | dock (Tristar) mux 0 / 1 | |
 | pcie_port_control | apcie port control function `CtrP` | (HSIC host) |
 
+ADT `/baseband`: `config` = 0xfa 0x1f4 0x4844 0x3e8 0x64 0x64 0x83 0x25 0x14 0x64, **identical to N61** (cfg0 250 ms
+bb_on low in a power cycle, cfg1 500 ms radio_on assert, cfg3 1000 ms after bb_ldo off); `interrupts` = reset_det
+SoC GPIO 121 (type 4) + PMU event 0x31 (49, wake; pmu_exton is the BB->AP wake input on N61). `compatible`
+"baseband,n41" as on N61. The power logic is the shared `AppleBasebandPlatform` class, already decoded for N61 in
+re/dis/bb-power.md (flags: b1 polarity, b0 default/release; 0x0 = active-low, released = input; 0x101 = output,
+default low, assert high). So the 6s cold power-on, by the same code:
+1. defaults: bb_rst, radio_on, coredump, reset_det = input; bb_on, bb_ldo = low;
+2. `initialize`: bb_on := 1 (N61 V; N71 to confirm);
+3. radioOnGated(1): bb_rst input, 100 ms, **radio_on (SoC 140) low 500 ms**, release (input), 10 ms;
+4. reset_det (SoC 121) high = "radio alive"; the modem's PCIe function then trains on apcie port 2.
+N71-specific, still to read in the kernelcache: `pmuExtOnConfig(1)` (live here: PMU GPIO 1 config 0x107/0x407), whether
+bb_ldo is needed for PCIe (on N61 only userspace turned it on, for the USB side), and when `pcie_port_control` (CtrP)
+enables port 2 relative to radio_on.
+
 Expected Linux sequence (to confirm against AppleBasebandN71 before driving it): bb_ldo + bb_on high, pmu_exton per
 its config, apcie port 2 enabled and its PERST released, radio_on low pulse (N61: 500 ms), link up, then
 17cb:0300 in PBL (MHI EE PBL) waiting for the BHI image.
