@@ -29,6 +29,16 @@ Under Orchard today PCIe port 2 has no device (`hardware-check`: only NVMe + Wi-
   "MAV" transport is MHI (or a close variant) for this chip, so Linux's MHI host (`drivers/bus/mhi`,
   `mhi_pci_generic`) plus a 17cb:0300 entry may get the modem booting. Check in the kernelcache: MHI register
   offsets (MHICFG/MHIVER/CHDB/ERDB/BHI at BAR0) and channel numbers in AppleBasebandPCI.
+- **Confirmed in the kernelcache: MAV = Qualcomm MHI + BHI.** Classes `AppleBasebandPCIMHIDevice`,
+  `AppleBasebandPCIMHIInterface`, `ABPMHIChannel` (`abpMHIChannelParams`), `AppleBasebandPCIBHIDevice`,
+  `AppleBasebandPCIBHIInterface`, `ABPBHIChannel`, `ABPMAVControl` (sources under
+  `AppleBasebandPCI/{AppleBasebandPCIControl,Core}/MAV/`); MHI execution environments
+  `kABPMAVDeviceExecEnv{PBL,SBL,AMSS,Invalid}`; BHI registers `kABPBHI{MSMHwId,NumSeg,OEMPkHash,SerialNum,
+  SBLAntiRollover,MaxRegisters}` (the standard Qualcomm BHI map). Errors "failed to create MHI interface",
+  "no MHI channel defined"; `sendMapUnmapMessage` (an Apple map/unmap message over MHI, for the DART).
+  So the Linux path is the MHI host stack: BHI image download of sbl1 in PBL, SBL loading the rest (Sahara-style,
+  as N61's `tools/bbload` does over USB, here over an MHI channel), then QMI / QMAP / diag channels in AMSS
+  (WWAN subsystem). Open: channel numbers and the Apple map/unmap message (`abpMHIChannelParams` tables).
 - The running modem answers QMI on iOS ("radio module ready", "Baseband time"); no SIM: WMS broadcast
   activation returns QMI_ERR_DEVICE_NOT_READY.
 - The modem's boot (power-on, firmware load) happened before the syslog started: capture it on purpose in the
