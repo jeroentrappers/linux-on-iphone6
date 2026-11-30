@@ -21,7 +21,7 @@ Update this table with every result.
 | Internal storage read | ✅ | ✅ NVMe 1 GiB/2 s | |
 | Internal storage write (/data) | ✅ fenced file | ❌ | fenced writable area as on N61, on NVMe (decision needed) |
 | Motion sensors | ✅ M8 (oscard) | ✅ AOP accel + gyro; ✅ barometer (1016.9 hPa); accel "factory calibration incomplete" | compass; accel calibration |
-| Light sensor | ❌ | 🚧 CT821 (tsl2583 apple path): fixed driver run 2026-11-30: "LSCI backlight leakage 00 00 01 00 03 00, using the 140 nit point", LSCI v3 record loaded, sensor found. Dark room: lux 0, both 2..7, ir 0..1; lamp test pending. iOS formula in re/ALS-6S.md | lux under a lamp vs a reference |
+| Light sensor | ✅ | ✅ CT821 (tsl2583 apple path) with the LSCI v3 record ("backlight leakage ..., using the 140 nit point"). Lamp test 2026-11-30: covered 0 lux, lamp 55..620, flashlight up close 3600 lux (both 25489, ir 2284); lux linear in counts (~0.14 lux/count). Not checked against a reference meter; iOS formula in re/ALS-6S.md | compare with a lux meter / iOS reading |
 | Rear / front camera | 🚧 ISP | ❌ isp,s8000 | ISP firmware + setfiles from the 6s |
 | Suspend / resume | 🚧 s2idle | untested | s2idle test (Orchard says N66 works) |
 | GPU | ❌ (research) | untested (Orchard pvr_apple_s8003 + mesa pvr/g5p: desktop on the iPad 5 / N66, GLES2 ~96 %) | desktop payload + live ADT perf-states, re/GPU-6S.md |

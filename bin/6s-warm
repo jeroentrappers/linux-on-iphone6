@@ -49,12 +49,15 @@ kexec)
 wait)
 	t0=$(date +%s)
 	sleep 5
-	for i in $(seq 1 90); do
+	WAIT=${WAIT:-60}	# seconds; a good warm restart answers in ~15 s
+	i=0
+	while [ $(( $(date +%s) - t0 )) -lt $WAIT ]; do
+		i=$((i + 1))
 		# the NM profile gives the 6s's enx 172.16.43.2; Orchard talks to the payload from 172.16.42.2
 		for n in $(ip -br link | awk '/^enx/ {print $1}'); do
 			ip -br addr show $n | grep -q 172.16.42.2 || sudo -n ip addr add 172.16.42.2/24 dev $n 2>/dev/null
 		done
-		if r=$(orchard exec --ecid $ECID -- sh -c 'uname -r; cut -d" " -f1 /proc/uptime; cat /proc/cmdline' 2>/dev/null); then
+		if r=$(timeout 8 orchard exec --ecid $ECID -- sh -c 'uname -r; cut -d" " -f1 /proc/uptime; cat /proc/cmdline' 2>/dev/null); then
 			up=$(echo "$r" | sed -n 2p); up=${up%.*}
 			if [ -n "${UP0:-}" ] && [ "${up:-0}" -ge "$UP0" ]; then
 				[ $i = 1 ] && echo "old kernel still answering (up ${up}s)"
