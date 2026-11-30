@@ -21,11 +21,11 @@ Update this table with every result.
 | Internal storage read | ✅ | ✅ NVMe 1 GiB/2 s | |
 | Internal storage write (/data) | ✅ fenced file | ❌ | fenced writable area as on N61, on NVMe (decision needed) |
 | Motion sensors | ✅ M8 (oscard) | ✅ AOP accel + gyro; ✅ barometer (1016.9 hPa); accel "factory calibration incomplete" | compass; accel calibration |
-| Light sensor | ❌ | 🚧 CT821 (tsl2583 driver) reacts (raw ch0 32 / ch1 5 in room light, 30 lux under a lamp) but the lux formula gives ~0 | ALS coefficients from the ADT / AppleCT821 |
+| Light sensor | ❌ | 🚧 CT821 (tsl2583 apple path): dmesg showed the LSCI record rejected ("unsupported LSCI backlight-leakage calibration") -> generic table, ~0 lux. Fix built (accept leakage, 140-nit point as dark counts; orchard-linux-n71m, uncommitted); iOS formula in re/ALS-6S.md | boot: check dmesg "LSCI backlight leakage", lux vs a reference |
 | Rear / front camera | 🚧 ISP | ❌ isp,s8000 | ISP firmware + setfiles from the 6s |
 | Suspend / resume | 🚧 s2idle | untested | s2idle test (Orchard says N66 works) |
 | GPU | ❌ (research) | untested (Orchard pvr_apple_s8003 + mesa pvr/g5p: desktop on the iPad 5 / N66, GLES2 ~96 %) | desktop payload + live ADT perf-states, re/GPU-6S.md |
-| Cellular modem | ✅ MDM9625 HSIC: data, calls, SMS | ❌ Mav13 (17cb:0300) on PCIe port 2, MAV = MHI/BHI; EFS, sbl1, bbticket collected | stage 1 built (pwrctrl + DT, ryzen orchard-linux-n71m): boot to see 17cb:0300; then MHI |
+| Cellular modem | ✅ MDM9625 HSIC: data, calls, SMS | ❌ Mav13 (17cb:0300) on PCIe port 2, MAV = MHI/BHI | stage 1+2 payload built, not run (var/hardware-check-modem, `modem-check`): pwrctrl (+ bb_ldo retry), mhi_pci_generic apple-mav13 (iOS MHIDeviceLegacy channel map, SBL1 over BHI), Sahara/Maverick via `bbload -m /dev/wwan0sahara0` |
 | Calls / SMS | ✅ | ❌ (no SIM; emergency-only first) | after the modem |
 | GPS | 🚧 | ❌ (in the modem) | after the modem |
 | NFC | 🚧 | ❌ (uart3 stockholm) | |

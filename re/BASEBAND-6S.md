@@ -154,3 +154,21 @@ Payload: `~/Developer/iphone6-linux/var/hardware-check-modem` (hardware-check + 
 Expected on success: the pwrctrl log "powered on, reset_det ...", port 2 link up, `17cb:0300` in the PCIe list
 (no driver: CONFIG_MHI_BUS is off). Stage 2: MHI host (`mhi_pci_generic` entry for 17cb:0300 with the Mav13
 channels, BHI sbl1 + Sahara for the rest, the iOS 15 images from var/ios6s/).
+
+## Linux side, stage 2 (2026-11-30): MHI + Sahara, built, not yet run
+
+iOS's own MHI descriptor for Mav13 (AppleBasebandPCIMAVControl personality, `deviceDescriptorMap.MHIDeviceLegacy`,
+`chipsetDeviceMap.mav13`; resolved from prelink.xml, IDREFs expanded): 128 channel / event contexts, 5 event rings
+(1024/4096/8192/16384/32768 bytes; the last two "hardware", intmod 3, for QMAP), command ring 1024 bytes, 4 MSIs,
+DART limit 16 MiB. Channels (index, direction 1 = to modem, exec env 1 = SBL / 2 = AMSS, event ring, protocol,
+ring bytes): 2/3 sahara SBL ev1 2048; 14/15 qmux1 ev1 1024/512; 16/17 qmux2 ev1; 100/101 qmap ev3/ev4 8192/16384
+(hw); 4/5 diag ev2; 10/11 "refs" ev1 256; 32/33 at ev2; 0/1 loopback; 92/93 audio ev1 256.
+
+Kernel (orchard-linux-n71m, working tree, not committed yet): `net: wwan` Sahara port type (/dev/wwanXsaharaY);
+`mhi pci_generic` apple-mav13 entry for 17cb:0300 (fw `apple/mav13/sbl1.mbn` over BHI, the channels above minus
+refs/audio/loopback, no M3); pwrctrl optional `ldo-gpios` (PMU GPIO 14) behind `use_ldo`; defconfig MHI_BUS,
+MHI_BUS_PCI_GENERIC, MHI_WWAN_CTRL, MHI_NET (RMNET needs CONFIG_ETHERNET, not yet). Userspace: `tools/bbload -m`
+(Sahara + Maverick over the char device). Payload `var/hardware-check-modem` carries the personalized images,
+bbticket and efs1.bin (local only) and `modem-check` (log /run/modem-check.txt, /run/bbload.txt).
+Open: SBL1 may ask for FDR objects (PROV/CAL) that were not collected on the 6s; "refs" (remote EFS sync) and the
+Apple DART map/unmap message are not implemented.
