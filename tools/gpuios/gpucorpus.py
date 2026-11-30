@@ -606,3 +606,411 @@ def vtxlod_cases():
     out.append(('xtra-dense-300k', 'gfx', gspec([gpass([gcol('rgba8', (0, 0, 0, 1))], draws=[d])], 256, 256, src=dsrc,
                                                  readback='hash')))
     return out
+
+# ---------------- the 2026-11-30 capture list (re/IOS-CAPTURE-NEXT.md): gpugfx.py --set cap1130 ----------------
+# One Metal source per case (a function the compiler rejects costs only its own case). Compute kernels are all named
+# 'k' (gpugfx.py saves their pipeinfo by that name); buffers bind in list order (runk: bufs[i] at index i).
+# Case names: c30-<list item>-<variant>[-<threads>]. Every output holds one record per thread / pixel, so a capture
+# can be checked against a value computed from the inputs below.
+# NEEDS APP SUPPORT marks cases that use spec keys gpusession.js does not implement yet (see the comment at each one).
+QH30 = ('struct QV { float4 pos [[position]]; float2 uv; };\n'
+        'vertex QV vs_qq(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]]) { QV o; o.pos = v[vid]; o.uv = v[vid].xy * 0.5 + 0.5; return o; }\n')
+VQ30 = VHEAD + 'vertex VL vs_q(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]]) { VL o; o.pos = v[vid]; o.col = 0; o.ps = 1; return o; }\n'
+# two triangles sharing the diagonal (0.6, -0.7) - (-0.6, 0.7), neither covering a whole pixel row: edge coverage
+DIAG_A = f4(-0.7, -0.6, 0, 1, 0.6, -0.7, 0, 1, -0.6, 0.7, 0, 1)
+DIAG_B = f4(0.6, -0.7, 0, 1, 0.7, 0.6, 0, 1, -0.6, 0.7, 0, 1)
+TCOL8 = [0xff000000 | (k * 0x25) << 16 | (0xff - k * 0x20) << 8 | (k * 0x11 + 0x10) for k in range(8)]	# rgba8 u32 per texture
+
+def ccase(src, bufs, tg, grid=(1, 1, 1), **k):
+    """a one-dispatch compute spec (kernel 'k')"""
+    return dict({'src': src, 'bufs': bufs, 'passes': [[{'fn': 'k', 'grid': list(grid), 'tg': list(tg) if isinstance(tg, (list, tuple)) else [tg, 1, 1]}]]}, **k)
+
+def fcase(src, draws, w=16, h=16, colors=None, samples=None, readback='full'):
+    """one render pass of draws into rgba8 (or colors), read back whole"""
+    p = gpass(colors or [gcol('rgba8', (0, 0, 0, 0))], draws=draws)
+    if samples:
+        p['samples'] = samples
+    return gspec([p], w, h, src=src, readback=readback)
+
+def cap1130_cases():
+    """(name, 'gfx' | 'compute', spec) for gpugfx.py --set cap1130 (re/IOS-CAPTURE-NEXT.md, re-derived 2026-11-30)"""
+    out = []
+    G = lambda n, s: out.append(('c30-' + n, 'gfx', s))
+    C = lambda n, s: out.append(('c30-' + n, 'compute', s))
+    # ---- 0. the 2026-11-28 cases no session has run yet (the 11-27 session predates them): original names ----
+    keep = ('xtra-fs-store', 'xtra-fs-atomic', 'xtra-cs-barrier64', 'xtra-cs-barrier128')
+    out += [c for c in vtxlod_cases() if c[0] in keep]
+
+    # ---- A1. fragment memory stores: device buffer (1/2/4 components, 32 and 16 bit), texture write, discard ----
+    FST = {	# name: (pointer type, body; i = the pixel index y * 16 + x, 256 pixels)
+        'buf1': ('uint', 'o[i] = 0x1000u + i;'),
+        'buf2': ('uint2', 'o[i] = uint2(0x1000u + i, i * 3u);'),
+        'buf4': ('uint4', 'o[i] = uint4(i, i * 3u, 0x1000u + i, ~i);'),
+        'buf4f': ('float4', 'o[i] = float4(in.pos.xy, 0.25, 1.0);'),
+        'buf1-u16': ('ushort', 'o[i] = ushort(0x100u + i);'),
+        'buf2-u16': ('ushort2', 'o[i] = ushort2(0x100u + i, i ^ 0x55u);'),
+        'buf1-discard': ('uint', 'if ((i & 3u) == 1u) discard_fragment(); o[i] = 0x2000u + i;'),	# before the store
+        'buf4-discard': ('uint4', 'if (((i >> 4) ^ i) & 1u) discard_fragment(); o[i] = uint4(i, 1u, 2u, 3u);'),
+        'buf1-after-discard': ('uint', 'o[i] = 0x3000u + i; if ((i & 3u) == 2u) discard_fragment();'),	# store, then discard
+    }
+    for n, (pt, body) in FST.items():
+        src = VQ30 + ('fragment float4 fs_st(VL in [[stage_in]], device %s *o [[buffer(1)]]) {\n'
+                      '    uint i = uint(in.pos.y) * 16u + uint(in.pos.x); %s return float4(0.5); }\n' % (pt, body))
+        d = gdraw('vs_q', 'fs_st', QUAD, 6)
+        d['fbuf'] = {'name': 'fbuf', 'len': 256 * 16, 'idx': 1, 'init': 'ee' * (256 * 16)}	# 0xee: not written
+        G('a1-fs-' + n, fcase(src, [d]))
+    # texture2d.write from a fragment function: texel (x, y) = (x / 15, y / 15, 0.5, 1) [, discarded where (x ^ y) & 1]
+    TW = 'fragment float4 fs_tw(QV in [[stage_in]], texture2d<float, access::write> w [[texture(0)]]) {\n    uint2 p = uint2(in.pos.xy); %s\n    w.write(float4(p.x / 15.0, p.y / 15.0, 0.5, 1.0), p); return float4(0.25); }\n'
+    for n, pre in (('texwrite', ''), ('texwrite-discard', 'if ((p.x ^ p.y) & 1u) discard_fragment();')):
+        # read back: pass 0 only clears p0c0 (rgba8 16x16), pass 1 writes into it from the fragment function and
+        # gpusession.js reads every named texture at the end. p0c0 is made with usage 5 (no MTLTextureUsageShaderWrite):
+        # Metal without the validation layer should still run it; if not, the -fresh variant still captures the program.
+        s = gspec([gpass([gcol('rgba8', (0, 0, 0, 0))]),
+                   gpass([gcol('rgba8', (0, 0, 0, 0))], draws=[gdraw('vs_qq', 'fs_tw', QUAD, 6, textures=[{'from': 'p0c0', 'idx': 0}])])],
+                  16, 16, src=QH30 + TW % pre, readback='full')
+        G('a1-fs-' + n, s)
+    G('a1-fs-texwrite-fresh', fcase(QH30 + TW % '', [gdraw('vs_qq', 'fs_tw', QUAD, 6,
+                                                         textures=[{'fmt': 70, 'w': 16, 'h': 16, 'usage': 3, 'idx': 0}])]))	# program only (not read back)
+    # outputs wider than 128 bits per pixel (tile buffers in pco). Metal's A8 (iOS family 2) limit is 256 bits per
+    # pixel, so 2 x RGBA32 is legal; 3 x RGBA32F (384 bits) should be refused by newRenderPipelineState: that case
+    # records Apple's limit. MTLPixelFormat RGBA32Uint 123, RGBA32Float 125, RGBA16Float 115.
+    R32F, R32U, R16F = (lambda: {'fmt': 125, 'bpp': 16, 'clear': [0, 0, 0, 0]}), (lambda: {'fmt': 123, 'bpp': 16, 'clear': [0, 0, 0, 0]}), (lambda: gcol('rgba16f', (0, 0, 0, 0)))
+    WIDE = {
+        '2x32f': ([R32F(), R32F()], 'float4 a [[color(0)]]; float4 b [[color(1)]];', 'm.a = float4(in.pos.xy, in.uv); m.b = float4(in.uv * 3.0, 1.0, 2.0);'),
+        '2x32u': ([R32U(), R32U()], 'uint4 a [[color(0)]]; uint4 b [[color(1)]];', 'uint2 p = uint2(in.pos.xy); m.a = uint4(p, p.x * p.y, 0xa5a5a5a5u); m.b = uint4(~p, p.x ^ p.y, 0x12345678u);'),
+        '32f-32u': ([R32F(), R32U()], 'float4 a [[color(0)]]; uint4 b [[color(1)]];', 'm.a = float4(in.uv, 0.5, 1.0); m.b = uint4(uint2(in.pos.xy), 7u, 9u);'),
+        '4x16f': ([R16F(), R16F(), R16F(), R16F()], 'half4 a [[color(0)]]; half4 b [[color(1)]]; half4 c [[color(2)]]; half4 d [[color(3)]];',
+                  'm.a = half4(half2(in.uv), 0.5h, 1.0h); m.b = m.a.yxwz; m.c = m.a * 2.0h; m.d = half4(1.0h) - m.a;'),
+        '3x32f': ([R32F(), R32F(), R32F()], 'float4 a [[color(0)]]; float4 b [[color(1)]]; float4 c [[color(2)]];',
+                  'm.a = float4(in.pos.xy, in.uv); m.b = m.a.wzyx; m.c = m.a * 2.0;'),	# 384 bits: expected refusal on A8
+    }
+    for n, (cols, mem, body) in WIDE.items():
+        src = QH30 + 'struct MW { %s };\nfragment MW fs_w(QV in [[stage_in]]) { MW m; %s return m; }\n' % (mem, body)
+        G('a1-fs-wide-' + n, fcase(src, [gdraw('vs_qq', 'fs_w', QUAD, 6)], colors=cols))
+
+    # ---- A2. atomics from a vertex function (the fragment form is xtra-fs-atomic) ----
+    # d['vbuf'] = {name, len, idx}: a device buffer bound with setVertexBuffer, read back by name (gpusession.js).
+    # Expected (4 points, one vertex each): c[k] = k + 1 for k < 4, c[4] = 4, each point's red = old c[4] / 255.
+    VAT = {
+        'add': 'uint old = atomic_fetch_add_explicit(&c[4], 1u, memory_order_relaxed); atomic_fetch_add_explicit(&c[vid & 3u], vid + 1u, memory_order_relaxed);',
+        'max': 'uint old = atomic_fetch_max_explicit(&c[4], vid * 10u + 1u, memory_order_relaxed);',
+        'xchg': 'uint old = atomic_exchange_explicit(&c[vid & 3u], vid + 0x100u, memory_order_relaxed);',
+    }
+    for n, body in VAT.items():
+        src = VHEAD + ('vertex VL vs_at(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]], device atomic_uint *c [[buffer(2)]]) {\n'
+                       '    %s\n    VL o; o.pos = float4(v[vid].xy, 0, 1); o.ps = 8.0; o.col = float4(float(old & 255u) / 255.0, 0, 0, 1); return o; }\n' % body)
+        d = gdraw('vs_at', 'fs_vl', VPTS, 4, prim=0)
+        d['vbuf'] = {'name': 'vbuf', 'len': 64, 'idx': 2}
+        G('a2-vs-atomic-' + n, fcase(src, [d]))
+
+    # ---- A3. threadgroup barriers past one SIMD group: 32 and 256 (16 / 64 / 128 exist), and a tree reduction ----
+    for n in (32, 256):
+        bar = ('kernel void k(device uint *o [[buffer(0)]], threadgroup uint *t [[threadgroup(0)]], uint l [[thread_index_in_threadgroup]]) {\n'
+               '    t[l] = l * 5u + 1u; threadgroup_barrier(mem_flags::mem_threadgroup); o[l] = t[(l + %du) %% %du]; }' % (n // 2 + 3, n))
+        C('a3-barrier-%d' % n, ccase(bar, [{'len': 4 * n}], n, tgmem=[{'idx': 0, 'len': 4 * n}]))
+    # sum over the group, a barrier in a loop: o[l] = t[l] after each step's partial sums; o[0] = n (n + 1) / 2
+    red = ('kernel void k(device uint *o [[buffer(0)]], threadgroup uint *t [[threadgroup(0)]], uint l [[thread_index_in_threadgroup]],\n'
+           '              uint n [[threads_per_threadgroup]]) {\n'
+           '    t[l] = l + 1u; threadgroup_barrier(mem_flags::mem_threadgroup);\n'
+           '    for (uint s = n >> 1; s > 0u; s >>= 1) { if (l < s) t[l] += t[l + s]; threadgroup_barrier(mem_flags::mem_threadgroup); }\n'
+           '    o[l] = t[l]; }')
+    for n in (64, 256):
+        C('a3-reduce-%d' % n, ccase(red, [{'len': 4 * n}], n, tgmem=[{'idx': 0, 'len': 4 * n}]))
+
+    # ---- A4. threadgroup atomics (pco 'mutex'): add / min / max / exchange / compare_exchange at 16..256 threads ----
+    # t[0..3] initialised by threads 0..3, barrier, one atomic per thread on t[l & 3], barrier, the finals.
+    # o[l] = the old value thread l saw (order-dependent except for cmpxchg's success bit), o[n + j] = final t[j]:
+    #   add: sum of (l + 1) over l = j mod 4; min / max: min / max of (l * 37 + 11) % 1000 over l = j mod 4;
+    #   xchg: some l = j mod 4 (the old values form one chain per slot); cmpxchg: exactly one success per slot.
+    TGA = {
+        'add': ('0u', 'o[l] = atomic_fetch_add_explicit(&t[l & 3u], l + 1u, memory_order_relaxed);'),
+        'min': ('0xffffffffu', 'o[l] = atomic_fetch_min_explicit(&t[l & 3u], (l * 37u + 11u) % 1000u, memory_order_relaxed);'),
+        'max': ('0u', 'o[l] = atomic_fetch_max_explicit(&t[l & 3u], (l * 37u + 11u) % 1000u, memory_order_relaxed);'),
+        'xchg': ('0x5a5au', 'o[l] = atomic_exchange_explicit(&t[l & 3u], l, memory_order_relaxed);'),
+        'cmpxchg': ('0u', 'uint e = 0u; bool ok = atomic_compare_exchange_weak_explicit(&t[l & 3u], &e, l + 100u, memory_order_relaxed, memory_order_relaxed);\n'
+                          '    o[l] = e | (ok ? 0x80000000u : 0u);'),
+    }
+    for op, (init, body) in TGA.items():
+        src = ('kernel void k(device uint *o [[buffer(0)]], threadgroup atomic_uint *t [[threadgroup(0)]], uint l [[thread_index_in_threadgroup]],\n'
+               '              uint n [[threads_per_threadgroup]]) {\n'
+               '    if (l < 4u) atomic_store_explicit(&t[l], %s, memory_order_relaxed);\n'
+               '    threadgroup_barrier(mem_flags::mem_threadgroup);\n    %s\n'
+               '    threadgroup_barrier(mem_flags::mem_threadgroup);\n'
+               '    if (l < 4u) o[n + l] = atomic_load_explicit(&t[l], memory_order_relaxed); }' % (init, body))
+        for n in ((16, 32, 64, 128, 256) if op == 'add' else (32, 64, 128)):
+            C('a4-tgatomic-%s-%d' % (op, n), ccase(src, [{'len': 4 * (n + 4)}], n, tgmem=[{'idx': 0, 'len': 16}]))
+
+    # ---- A5. array<texture2d<float>, 8> + array<sampler, 8>, indexed uniformly and per thread / pixel ----
+    # texture k is solid TCOL8[k] (one level), so every result names the texture read; samplers alternate nearest /
+    # linear and address modes (no effect on a solid texture, distinct sampler words)
+    t8 = [{'fmt': 70, 'w': 4, 'h': 4, 'usage': 1, 'levels': [TCOL8[k]], 'idx': k} for k in range(8)]
+    s8 = [dict({'idx': k}, **({'linear': 1} if k & 1 else {}), **({'repeat': 1} if k & 2 else {})) for k in range(8)]
+    KA = {	# name: (extra params, texture index, sampler index or None (read))
+        'unif': ('constant uint &u [[buffer(1)]], ', 'u', '(u + 3u) & 7u'),	# u = 5: texture 5, sampler 0
+        'tid': ('', 'i & 7u', '(i >> 3) & 7u'),
+        'buf': ('device const uint *ix [[buffer(1)]], ', 'ix[i] & 7u', '(ix[i] >> 3) & 7u'),
+        'tid-read': ('', 'i & 7u', None),
+    }
+    for n, (extra, ti, si) in KA.items():
+        samp = ', array<sampler, 8> s [[sampler(0)]]' if si else ''
+        expr = 't[%s].sample(s[%s], float2(0.5))' % (ti, si) if si else 't[%s].read(uint2(i & 3u, 0))' % ti
+        src = 'kernel void k(array<texture2d<float>, 8> t [[texture(0)]]%s, device float4 *o [[buffer(0)]], %suint i [[thread_position_in_grid]]) {\n    o[i] = %s; }' % (samp, extra, expr)
+        sp = ccase(src, [{'len': 32 * 16}], 32, textures=[dict(x, noread=True) for x in t8], samplers=s8 if si else [])
+        if n == 'unif':
+            sp['bytes'] = [{'idx': 1, 'data': u32s([5])}]
+        if n == 'buf':
+            sp['bufs'].append({'len': 128, 'init': u32s([(i * 13 + 5) & 63 for i in range(32)])})
+        C('a5-cs-texarr-' + n, sp)
+    FA5 = {	# fragment: uniform from setFragmentBytes(0), per pixel from the position
+        'unif': ('constant uint &u [[buffer(0)]], ', 'u', '(u + 3u) & 7u'),
+        'pix': ('', 'uint(in.pos.x) & 7u', 'uint(in.pos.y) & 7u'),
+        'pix-read': ('', 'uint(in.pos.x + in.pos.y) & 7u', None),
+    }
+    for n, (extra, ti, si) in FA5.items():
+        samp = ', array<sampler, 8> s [[sampler(0)]]' if si else ''
+        expr = 't[%s].sample(s[%s], in.uv)' % (ti, si) if si else 't[%s].read(uint2(1, 2))' % ti
+        src = QH30 + 'fragment float4 fs_x(QV in [[stage_in]], %sarray<texture2d<float>, 8> t [[texture(0)]]%s) { return %s; }\n' % (extra, samp, expr)
+        d = gdraw('vs_qq', 'fs_x', QUAD, 6, textures=[dict(x) for x in t8], samplers=s8)
+        if n == 'unif':
+            d['fbytes'] = u32s([5])
+        G('a5-fs-texarr-' + n, fcase(src, [d]))
+
+    # ---- A7. register pressure past the register file: Apple's spill / scratch form ----
+    # 'live': 64 float4 values live across a data-dependent loop; 'array': float4 r[64] indexed by data (stack).
+    # a[k] = (k, k + 0.5, -k, 1) / 64, ix[i] = (i * 7 + 3) & 63; o[i] = one float4 per thread.
+    nv = 64
+    live = ['    float4 v%d = a[(i + %du) & 63u];' % (k, k) for k in range(nv)]
+    step = ['        v%d = v%d * 0.5 + v%d * 0.25 + float(j & 7u) * 0.001;' % (k, k, (k + 1) % nv) for k in range(nv)]
+    total = ' + '.join('v%d * %d.0' % (k, k + 1) for k in range(nv))
+    LIVE = ('kernel void k(device const float4 *a [[buffer(0)]], device const uint *ix [[buffer(1)]], device float4 *o [[buffer(2)]], uint i [[thread_position_in_grid]]) {\n'
+            + '\n'.join(live) + '\n    uint j = ix[i & 63u];\n    for (uint s = 0u; s < (j & 3u) + 2u; s++) {\n' + '\n'.join(step)
+            + '\n        j = j * 5u + 1u;\n    }\n    o[i] = ' + total + '; }')
+    ARR = ('kernel void k(device const float4 *a [[buffer(0)]], device const uint *ix [[buffer(1)]], device float4 *o [[buffer(2)]], uint i [[thread_position_in_grid]]) {\n'
+           '    float4 r[64]; for (uint k = 0u; k < 64u; k++) r[k] = a[(i + k) & 63u];\n'
+           '    uint j = ix[i & 63u];\n'
+           '    for (uint s = 0u; s < 16u; s++) { j = (j * 5u + 1u) & 63u; r[j] = r[j] * 0.5 + r[(j + 7u) & 63u]; }\n'
+           '    float4 t = float4(0.0); for (uint k = 0u; k < 64u; k++) t += r[k] * float(k + 1u); o[i] = t + r[j]; }')
+    abuf = f4(*[x for k in range(64) for x in (k / 64.0, (k + 0.5) / 64.0, -k / 64.0, 1 / 64.0)])
+    ibuf = u32s([(i * 7 + 3) & 63 for i in range(64)])
+    for n, src in (('live', LIVE), ('array', ARR)):
+        for th in (1, 64):
+            C('a7-spill-%s-%d' % (n, th), ccase(src, [{'len': 1024, 'init': abuf}, {'len': 256, 'init': ibuf}, {'len': 16 * 64}], th))
+    # the same pressure in a fragment function (a from setFragmentBytes, 1 KiB; ix from the pixel): rgba32f target
+    FLIVE = (QH30 + 'fragment float4 fs_sp(QV in [[stage_in]], constant float4 *a [[buffer(0)]]) {\n    uint i = uint(in.pos.y) * 16u + uint(in.pos.x);\n'
+             + '\n'.join(live) + '\n    uint j = (i * 7u + 3u) & 63u;\n    for (uint s = 0u; s < (j & 3u) + 2u; s++) {\n' + '\n'.join(step)
+             + '\n        j = j * 5u + 1u;\n    }\n    return ' + total + '; }\n')
+    d = gdraw('vs_qq', 'fs_sp', QUAD, 6)
+    d['fbytes'] = abuf
+    G('a7-fs-spill-live', fcase(FLIVE, [d], colors=[{'fmt': 125, 'bpp': 16, 'clear': [0, 0, 0, 0]}]))
+
+    # ---- A8. cube shadow compare (depthcube<float>). Cube arrays (texturecube_array / depthcube_array) need iOS
+    # GPU family 4 (A11): not on the A8, not captured. texturecube has no sample_compare in MSL (only depthcube).
+    # The depth cube is not initialised (no depth upload path in gpusession.js): the program is what counts. The
+    # direction points at the +X face (face 0).
+    dcube = {'fmt': 252, 'w': 16, 'h': 16, 'usage': 1, 'type': 5, 'idx': 0}
+    CMP = {
+        'cube': ('depthcube<float>', 't.sample_compare(s, float3(1.0, in.uv * 2.0 - 1.0), 0.5)', dcube),
+        'cube-lod0': ('depthcube<float>', 't.sample_compare(s, float3(1.0, in.uv * 2.0 - 1.0), 0.5, level(0))', dcube),
+        'cube-dref': ('depthcube<float>', 't.sample_compare(s, float3(1.0, in.uv * 2.0 - 1.0), in.uv.x)', dcube),	# per-pixel reference
+        '2d-lod0': ('depth2d<float>', 't.sample_compare(s, in.uv, 0.5, level(0))', {'fmt': 252, 'w': 16, 'h': 16, 'usage': 1, 'idx': 0}),	# the 2D reference of the level form
+    }
+    for n, (tt, expr, tx) in CMP.items():
+        src = QH30 + 'fragment float4 fs_x(QV in [[stage_in]], %s t [[texture(0)]], sampler s [[sampler(0)]]) { return float4(%s); }\n' % (tt, expr)
+        G('a8-fs-cmp-' + n, fcase(src, [gdraw('vs_qq', 'fs_x', QUAD, 6, textures=[tx], sampler={'cmp': 1, 'linear': 1})]))
+
+    # ---- A9. select in compute (and vertex): o[i] = (a[i] OP b[i]) ? x[i] : y[i] ----
+    # a[k] = (k * 7) % 11 - 5, b[k] = (k * 3) % 11 - 5 (equal for k = 0, 11, 22, ...; unsigned: without the -5),
+    # x[k] = 100 + k, y[k] = 200 + k
+    def tv(t, which):
+        fmt, bits, signed, flt = TYPES[t]
+        if which == 'a':
+            v = [(k * 7) % 11 - (5 if signed else 0) for k in range(64)]
+        elif which == 'b':
+            v = [(k * 3) % 11 - (5 if signed else 0) for k in range(64)]
+        else:
+            v = [(100 if which == 'x' else 200) + k for k in range(64)]
+        if flt:
+            v = [float(e) for e in v]
+        return struct.pack('<64' + fmt, *v).hex()
+    SELT = [('float', 'float'), ('int', 'int'), ('uint', 'uint'), ('half', 'half'), ('short', 'short'), ('ushort', 'ushort'),
+            ('float', 'int'), ('int', 'float'), ('uint', 'float')]
+    for t, r in SELT:
+        for opn, op in (('lt', '<'), ('ge', '>='), ('eq', '==')):
+            src = ('#define T %s\n#define R %s\nkernel void k(device const T *a [[buffer(0)]], device const T *b [[buffer(1)]], device const R *x [[buffer(2)]],\n'
+                   '    device const R *y [[buffer(3)]], device R *o [[buffer(4)]], uint i [[thread_position_in_grid]]) { o[i] = (a[i] %s b[i]) ? x[i] : y[i]; }' % (t, r, op))
+            sizes = (32, 64) if t == r and t in ('float', 'int', 'uint') else (32,)
+            for th in sizes:
+                bufs = [{'len': 256, 'init': tv(t, 'a').ljust(512, '0')}, {'len': 256, 'init': tv(t, 'b').ljust(512, '0')},
+                        {'len': 256, 'init': tv(r, 'x').ljust(512, '0')}, {'len': 256, 'init': tv(r, 'y').ljust(512, '0')}, {'len': 256}]
+                C('a9-sel-%s-%s%s-%d' % (opn, t, '' if t == r else '-' + r, th), ccase(src, bufs, th))
+    for t in ('float', 'int'):	# the select() builtin: o[i] = select(y, x, a < b) (same values as lt)
+        src = ('#define T %s\nkernel void k(device const T *a [[buffer(0)]], device const T *b [[buffer(1)]], device const T *x [[buffer(2)]],\n'
+               '    device const T *y [[buffer(3)]], device T *o [[buffer(4)]], uint i [[thread_position_in_grid]]) { o[i] = select(y[i], x[i], a[i] < b[i]); }' % t)
+        bufs = [{'len': 256, 'init': tv(t, w).ljust(512, '0')} for w in 'abxy'] + [{'len': 256}]
+        C('a9-selbuiltin-%s-32' % t, ccase(src, bufs, 32))
+    # vertex select: 4 points (VPTS, z = vid), colour = cond ? red : green; float: only vid 2 red, int: only vid 3 red
+    for n, cond in (('float', 'v[vid].x < v[vid].y'), ('int', 'int(vid) * 3 - 4 >= int(v[vid].z) + 1')):
+        src = VHEAD + ('vertex VL vs_s(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]]) {\n'
+                       '    VL o; o.pos = float4(v[vid].xy, 0, 1); o.ps = 8.0; o.col = (%s) ? float4(1, 0, 0, 1) : float4(0, 1, 0, 1); return o; }\n' % cond)
+        G('a9-vs-sel-' + n, fcase(src, [gdraw('vs_s', 'fs_vl', VPTS, 4, prim=0)]))
+
+    # ---- census 2026-11-30 (a) 'ld': device / constant loads at computed addresses, 1/2/4 components, 8/16/32 bit ----
+    # a = 4 KiB, u32 word k = 0xa5000000 | k (bytes / halves follow from that); o: one record per thread
+    LD = {	# name: (a type, a address space, out type, body)
+        'u32': ('uint', 'device', 'uint', 'o[i] = a[(i * 7u + 3u) & 1023u];'),
+        'u32x2': ('uint2', 'device', 'uint2', 'o[i] = a[(i * 5u + 1u) & 511u];'),
+        'u32x4': ('uint4', 'device', 'uint4', 'o[i] = a[(i * 3u + 2u) & 255u];'),
+        'u16': ('ushort', 'device', 'uint', 'o[i] = uint(a[(i * 3u + 1u) & 2047u]);'),
+        'u16x2': ('ushort2', 'device', 'uint2', 'o[i] = uint2(a[(i * 5u + 3u) & 1023u]);'),
+        'u16x4': ('ushort4', 'device', 'uint4', 'o[i] = uint4(a[(i * 9u + 1u) & 511u]);'),
+        'u8': ('uchar', 'device', 'uint', 'o[i] = uint(a[(i * 5u + 2u) & 4095u]);'),
+        'u8x4': ('uchar4', 'device', 'uint4', 'o[i] = uint4(a[(i * 7u + 1u) & 1023u]);'),
+        'h4': ('half4', 'device', 'float4', 'o[i] = float4(a[(i * 3u) & 511u]);'),
+        'const-u32x4': ('uint4', 'constant', 'uint4', 'o[i] = a[(i * 11u + 5u) & 255u];'),
+        'const-u32': ('uint', 'constant', 'uint', 'o[i] = a[(i * 13u) & 1023u];'),
+    }
+    apat = u32s([0xa5000000 | k for k in range(1024)])
+    for n, (at, sp, ot, body) in LD.items():
+        src = 'kernel void k(%s const %s *a [[buffer(0)]], device %s *o [[buffer(1)]], uint i [[thread_position_in_grid]]) { %s }' % (sp, at, ot, body)
+        for th in (32, 256):
+            C('ld-%s-%d' % (n, th), ccase(src, [{'len': 4096, 'init': apat}, {'len': 256 * 16}], th))
+    # a base offset from a uniform plus the thread id (setBytes 2 = 100): o[i] = a[100 + i]
+    src = 'kernel void k(device const uint *a [[buffer(0)]], device uint *o [[buffer(1)]], constant uint &b [[buffer(2)]], uint i [[thread_position_in_grid]]) { o[i] = a[b + i]; }'
+    C('ld-u32-unifoff-32', ccase(src, [{'len': 4096, 'init': apat}, {'len': 128}], 32, bytes=[{'idx': 2, 'data': u32s([100])}]))
+
+    # ---- census (b) 'logical' in compute: uint4 / bool4 / ushort4 bit and logic ops, bit counts ----
+    # a[k] = IA-like words, b[k] = IB-like words (u32, 4 per thread); p = x > y, q = (x & 1) != 0
+    LG = {
+        'and': 'x & y', 'or': 'x | y', 'xor': 'x ^ y', 'not': '~x',
+        'band': 'uint4(p && q)', 'bor': 'uint4(p || q)', 'bxor': 'uint4(p != q)', 'bnot': 'uint4(!p)',
+        'any-all': 'uint4(any(p), all(q), any(p && q), all(p || q))',
+        'popcount': 'popcount(x)', 'reverse_bits': 'reverse_bits(x)', 'clz': 'clz(x)', 'ctz': 'ctz(x)',
+    }
+    la = u32s([(IA[k % 16] * 0x01010101 + k * 0x9e3779b9) for k in range(128)])
+    lb = u32s([(IB[k % 16] * 0x00ff00ff ^ k * 0x7f4a7c15) for k in range(128)])
+    for n, e in LG.items():
+        src = ('kernel void k(device const uint4 *a [[buffer(0)]], device const uint4 *b [[buffer(1)]], device uint4 *o [[buffer(2)]], uint i [[thread_position_in_grid]]) {\n'
+               '    uint4 x = a[i], y = b[i]; bool4 p = x > y, q = (x & 1u) != 0u; o[i] = %s; }' % e)
+        C('logic-%s-32' % n, ccase(src, [{'len': 512, 'init': la}, {'len': 512, 'init': lb}, {'len': 512}], 32))
+    for n, e in (('and', 'x & y'), ('xor', 'x ^ ~y'), ('popcount', 'popcount(x)'), ('clz', 'clz(x)')):	# 16-bit lanes
+        src = ('kernel void k(device const ushort4 *a [[buffer(0)]], device const ushort4 *b [[buffer(1)]], device ushort4 *o [[buffer(2)]], uint i [[thread_position_in_grid]]) {\n'
+               '    ushort4 x = a[i], y = b[i]; o[i] = %s; }' % e)
+        C('logic-u16-%s-32' % n, ccase(src, [{'len': 512, 'init': la}, {'len': 512, 'init': lb}, {'len': 256}], 32))
+
+    # ---- census (c) vertex 'pck.prog': vertex outputs packed to half / unorm8 / snorm8 / unorm16 ----
+    # a full-screen quad, c = per-vertex colour from vid; the fragment unpacks and writes it (rgba8)
+    PK = {	# name: (output members, vertex body, fragment expression)
+        'half4': ('half4 h;', 'o.h = half4(c);', 'float4(in.h)'),
+        'half2-float2': ('half2 h; float2 f;', 'o.h = half2(c.xy); o.f = c.zw;', 'float4(float2(in.h), in.f)'),
+        'unorm4x8': ('uint p [[flat]];', 'o.p = pack_float_to_unorm4x8(c);', 'unpack_unorm4x8_to_float(in.p)'),
+        'snorm4x8': ('uint p [[flat]];', 'o.p = pack_float_to_snorm4x8(c * 2.0 - 1.0);', 'unpack_snorm4x8_to_float(in.p) * 0.5 + 0.5'),
+        'unorm2x16': ('uint p [[flat]]; uint q [[flat]];', 'o.p = pack_float_to_unorm2x16(c.xy); o.q = pack_float_to_unorm2x16(c.zw);',
+                      'float4(unpack_unorm2x16_to_float(in.p), unpack_unorm2x16_to_float(in.q))'),
+        'half4-flat': ('half4 h [[flat]];', 'o.h = half4(c);', 'float4(in.h)'),
+    }
+    for n, (mem, vb, fe) in PK.items():
+        src = ('struct VPK { float4 pos [[position]]; %s };\n'
+               'vertex VPK vs_pk(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]]) {\n'
+               '    VPK o; o.pos = v[vid]; float4 c = float4(vid / 5.0, (5u - vid) / 5.0, (vid & 1u) ? 0.75 : 0.25, 1.0); %s return o; }\n'
+               'fragment float4 fs_pk(VPK in [[stage_in]]) { return %s; }\n' % (mem, vb, fe))
+        G('pck-vs-' + n, fcase(src, [gdraw('vs_pk', 'fs_pk', QUAD, 6)]))
+
+    # ---- census (d) fragment control flow (exact r32u results: x = pixel x, y = pixel y) ----
+    CF = {
+        'ifelse-live': 'uint a = x * 3u + y, b = (y * 5u) ^ x; uint r; if ((x ^ y) & 1u) { r = a * b; } else { r = a + b * 7u; } return r + a - b;',
+        'nested-if': 'uint r; if (x < 8u) { if (y < 8u) r = x + 1u; else r = y * 3u; } else { if ((x + y) & 1u) r = x * y; else r = 0x77u; } return r | (x << 16);',
+        'loop-break': 'uint s = 0u, k = 0u; for (; k < 32u; k++) { s += k * (x + 1u); if (s > y * 40u + 7u) break; } return s | (k << 24);',
+        'loop-continue': 'uint s = 0u; for (uint k = 0u; k < x + 4u; k++) { if ((k ^ y) & 1u) continue; s += k * k; } return s;',
+        'while-dyn': 'uint v = (x << 4) | y, n = 0u; while (v > 1u) { v = (v & 1u) ? v * 3u + 1u : v >> 1; n++; if (n > 200u) break; } return n;',
+        'switch': 'switch ((x + y) & 3u) { case 0u: return x; case 1u: return y * 2u; case 2u: return x * y; default: return 0xffu; }',
+    }
+    for n, body in CF.items():
+        src = QH30 + 'fragment uint fs_cf(QV in [[stage_in]]) { uint x = uint(in.pos.x), y = uint(in.pos.y); %s }\n' % body
+        G('cf-fs-' + n, fcase(src, [gdraw('vs_qq', 'fs_cf', QUAD, 6)], colors=[gcol('r32u', (0, 0, 0, 0))]))
+    # float values live across a branch (rgba32f)
+    src = QH30 + ('fragment float4 fs_cf(QV in [[stage_in]]) { float4 a = float4(in.uv, in.uv.x * in.uv.y, 1.0), b = a.wzyx * 2.0;\n'
+                  '    if (in.pos.x < in.pos.y) { a = a * b + 0.5; } else { b = b - a; a = a.yxwz; } return a + b * 0.25; }\n')
+    G('cf-fs-ifelse-float', fcase(src, [gdraw('vs_qq', 'fs_cf', QUAD, 6)], colors=[{'fmt': 125, 'bpp': 16, 'clear': [0, 0, 0, 0]}]))
+
+    # ---- B1. texture2d_ms.read(coord, sample), samples 0..3 ----
+    # Runs today on an uninitialised 4x texture (newtex: type 4, samples 4, private storage): the program is
+    # captured, the values are undefined. The B6 cases below read a rendered 4x surface (values checkable).
+    ms4 = {'fmt': 70, 'w': 16, 'h': 16, 'usage': 1, 'type': 4, 'samples': 4, 'storage': 2, 'idx': 0}
+    MSR = ('struct M4 { float4 a [[color(0)]]; float4 b [[color(1)]]; float4 c [[color(2)]]; float4 d [[color(3)]]; };\n'
+           'fragment M4 fs_msr(QV in [[stage_in]], texture2d_ms<float> t [[texture(0)]]) { uint2 p = uint2(in.pos.xy); M4 m;\n'
+           '    m.a = t.read(p, 0); m.b = t.read(p, 1); m.c = t.read(p, 2); m.d = t.read(p, 3); return m; }\n')
+    rgba4 = lambda: [gcol('rgba8', (0, 0, 0, 0)) for _ in range(4)]
+    G('b1-fs-msread-uninit', fcase(QH30 + MSR, [gdraw('vs_qq', 'fs_msr', QUAD, 6, textures=[ms4])], colors=rgba4()))
+    src = QH30 + ('fragment float4 fs_msd(QV in [[stage_in]], texture2d_ms<float> t [[texture(0)]]) {\n'
+                  '    uint2 p = uint2(in.pos.xy); return t.read(p, (p.x + p.y) & 3u) + float4(float(t.get_num_samples()) / 8.0); }\n')
+    G('b1-fs-msread-dyn-uninit', fcase(src, [gdraw('vs_qq', 'fs_msd', QUAD, 6, textures=[ms4])]))
+    src = ('kernel void k(texture2d_ms<float> t [[texture(0)]], device float4 *o [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {\n'
+           '    uint b = (g.y * 4u + g.x) * 4u; for (uint s = 0u; s < 4u; s++) o[b + s] = t.read(g, s); }')
+    C('b1-cs-msread-uninit', ccase(src, [{'len': 16 * 4 * 16}], (4, 4, 1), textures=[dict(ms4, noread=True)]))
+    # NEEDS APP SUPPORT (compute on a rendered 4x surface): runk has no render pass and gfx has no compute dispatch,
+    # so the compute read of a rendered multisampled texture is not expressible yet (b1-cs-msread-uninit is the program).
+
+    # ---- B2. vertex texture3d sample with an explicit level (the per-lane form is vtxlod-vs-3d-lod) ----
+    t3 = {'fmt': 70, 'w': 16, 'h': 16, 'usage': 1, 'mips': True, 'levels': LVCOL, 'type': 7, 'depth3d': 16}
+    tc = {'fmt': 70, 'w': 16, 'h': 16, 'usage': 1, 'mips': True, 'levels': LVCOL, 'type': 5}	# filllevels fills face 0 (+X) only
+    VB2 = {	# expected point colours (LVCOL): vid: L0..L3 / L2 x 4 / L2 x 4 / cube: L0..L3
+        '3d-lodvid': ('texture3d<float>', 't.sample(s, float3(v[vid].xy * 0.5 + 0.5, 0.5), level(float(vid)))', t3, None),
+        '3d-lodconst': ('texture3d<float>', 't.sample(s, float3(v[vid].xy * 0.5 + 0.5, 0.5), level(2.0))', t3, None),
+        '3d-lodunif': ('texture3d<float>', 't.sample(s, float3(v[vid].xy * 0.5 + 0.5, 0.5), level(lv))', t3, f4(2.0)),
+        'cube-lodvid': ('texturecube<float>', 't.sample(s, float3(1.0, v[vid].xy), level(float(vid)))', tc, None),
+    }
+    for n, (tt, expr, tx, lv) in VB2.items():
+        src = VHEAD + ('vertex VL vs_k(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]], %s%s t [[texture(0)]], sampler s [[sampler(0)]]) {\n'
+                       '    VL o; o.pos = float4(v[vid].xy, 0, 1); o.ps = 8.0; o.col = %s; return o; }\n'
+                       % ('constant float &lv [[buffer(2)]], ' if lv else '', tt, expr))
+        d = gdraw('vs_k', 'fs_vl', VPTS, 4, prim=0, vtextures=[tx], vsampler={'mip': 1})
+        if lv:
+            d['vconst'] = [{'idx': 2, 'data': lv}]
+        G('b2-vs-' + n, fcase(src, [d]))
+
+    # ---- B3. fragment texture3d / texturecube sample with level(), bias(), gradient3d() / gradientcube() ----
+    # 16^3 / 16^2 textures with one colour per level, a 16x16 target over them (base lod 0), nearest mip:
+    # level(2) -> L2, bias(1) -> L1, gradient 0.25 (x 16 texels = 4) -> L2
+    B3 = {
+        '3d-level': ('texture3d<float>', 't.sample(s, float3(in.uv, 0.5), level(2.0))', t3),
+        '3d-bias': ('texture3d<float>', 't.sample(s, float3(in.uv, 0.5), bias(1.0))', t3),
+        '3d-grad': ('texture3d<float>', 't.sample(s, float3(in.uv, 0.5), gradient3d(float3(0.25, 0, 0), float3(0, 0.25, 0)))', t3),
+        '3d-level-pix': ('texture3d<float>', 't.sample(s, float3(in.uv, 0.5), level(float(uint(in.pos.x) & 3u)))', t3),
+        'cube-level': ('texturecube<float>', 't.sample(s, float3(1.0, in.uv * 2.0 - 1.0), level(2.0))', tc),
+        'cube-bias': ('texturecube<float>', 't.sample(s, float3(1.0, in.uv * 2.0 - 1.0), bias(1.0))', tc),
+        'cube-grad': ('texturecube<float>', 't.sample(s, float3(1.0, in.uv * 2.0 - 1.0), gradientcube(float3(0, 0.5, 0), float3(0, 0, 0.5)))', tc),
+    }
+    for n, (tt, expr, tx) in B3.items():
+        src = QH30 + 'fragment float4 fs_x(QV in [[stage_in]], %s t [[texture(0)]], sampler s [[sampler(0)]]) { return %s; }\n' % (tt, expr)
+        G('b3-fs-' + n, fcase(src, [gdraw('vs_qq', 'fs_x', QUAD, 6, textures=[dict(tx, idx=0)], sampler={'mip': 1})]))
+
+    # ---- B6. a 4x surface stored (store / storeAndMultisampleResolve), then read per sample (B1 with values) ----
+    # gpusession.js honours colors[j]['store'] on a 4x attachment (1 = store, 3 = storeAndMultisampleResolve) and names
+    # the 4x texture 'p<i>c<j>ms' so a later pass can bind it ({'from': 'p0c0ms'}). Getting at the samples needs a shader
+    # (getBytes / blits cannot read a multisampled texture), so pass 1 reads samples 0..3 into four rgba8 targets.
+    # Pass 0: red triangle DIAG_A, green DIAG_B over a blue clear; p0c0 is the resolve (store 3) / unused (store 1).
+    for w, h in ((64, 64), (119, 131)):
+        for sn, st in (('store', 1), ('storeresolve', 3)):
+            p0 = gpass([gcol('rgba8', (0, 0, 1, 1), store=st)], draws=[gdraw(verts=DIAG_A, col=(1, 0, 0, 1)), gdraw(verts=DIAG_B, col=(0, 1, 0, 1))])
+            p0['samples'] = 4
+            p1 = gpass(rgba4(), draws=[gdraw('vs_qq', 'fs_msr', QUAD, 6, textures=[{'from': 'p0c0ms', 'idx': 0}])])
+            G('b6-ms4-%s-%dx%d' % (sn, w, h), gspec([p0, p1], w, h, src=GSRC + QH30 + MSR, readback='full'))
+
+    # ---- B7. per-sample shading at 4x: [[sample_id]], [[sample_mask]] in / out, sample / centroid interpolation ----
+    # interpolate_at_offset / interpolate_at_sample (interpolant<T, P>) are MSL 2.3 (iOS 14): not in iOS 12's Metal,
+    # skipped. The closest iOS 12 forms are the [[sample_perspective]] / [[centroid_perspective]] qualifiers (GLES
+    # 'sample in' / 'centroid in'), captured instead. Two triangles sharing a diagonal over a 16x16 4x target, resolved.
+    QS = ('struct QV { float4 pos [[position]]; float2 uv; };\n'
+          'vertex QV vs_qq(uint vid [[vertex_id]], constant float4 *v [[buffer(0)]]) { QV o; o.pos = v[vid]; o.uv = v[vid].xy * 0.5 + 0.5; return o; }\n')
+    B7 = {
+        'sampleid': 'fragment float4 fs_x(QV in [[stage_in]], uint sid [[sample_id]]) { return float4(sid == 0u, sid == 1u, sid == 2u, sid == 3u ? 1.0 : 0.5); }',
+        'sampleid-pos': 'fragment float4 fs_x(QV in [[stage_in]], uint sid [[sample_id]]) { return float4(fract(in.pos.xy), float(sid) / 4.0, 1.0); }',
+        'maskout-const': 'struct FM { float4 c [[color(0)]]; uint m [[sample_mask]]; };\nfragment FM fs_x(QV in [[stage_in]]) { FM f; f.c = float4(1, 0, 0, 1); f.m = 0x5u; return f; }',
+        'maskout-pix': 'struct FM { float4 c [[color(0)]]; uint m [[sample_mask]]; };\nfragment FM fs_x(QV in [[stage_in]]) { FM f; f.c = float4(0, 1, 0, 1); f.m = uint(in.pos.x) & 15u; return f; }',
+        'maskin': 'fragment float4 fs_x(QV in [[stage_in]], uint m [[sample_mask]]) { return float4(float(popcount(m)) / 4.0, float(m & 1u), float((m >> 3) & 1u), 1.0); }',
+        'interp-sample': 'struct QI { float4 pos [[position]]; float2 uv [[sample_perspective]]; };\nfragment float4 fs_x(QI in [[stage_in]]) { return float4(in.uv, 0, 1); }',
+        'interp-centroid': 'struct QI { float4 pos [[position]]; float2 uv [[centroid_perspective]]; };\nfragment float4 fs_x(QI in [[stage_in]]) { return float4(in.uv, 0, 1); }',
+    }
+    for n, fs in B7.items():
+        G('b7-ms4-' + n, fcase(QS + fs + '\n', [gdraw('vs_qq', 'fs_x', DIAG_A), gdraw('vs_qq', 'fs_x', DIAG_B)], samples=4))
+    return out

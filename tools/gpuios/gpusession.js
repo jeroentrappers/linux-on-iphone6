@@ -636,12 +636,15 @@ function gfx(spec) {
 					named['p' + pi + 'c' + i + 'buf'] = { buf, len: pitch * h };
 				} else t = newtex({ fmt: c.fmt, w, h, usage: 5, storage: 0 });
 				named['p' + pi + 'c' + i] = { tex: t, w, h, bpp: c.bpp || 4 };
-				const ms = pass.samples ? newtex({ fmt: c.fmt, w, h, usage: 4, storage: 2, type: 4, samples: pass.samples }) : null;
+				/* 2026-11-30: a stored multisampled attachment can be read later (usage ShaderRead | RenderTarget), by name p<i>c<j>ms */
+				const ms = pass.samples ? newtex({ fmt: c.fmt, w, h, usage: c.store !== undefined ? 5 : 4, storage: 2, type: 4, samples: pass.samples }) : null;
+				if (ms) named['p' + pi + 'c' + i + 'ms'] = { tex: ms, w, h, bpp: c.bpp || 4 };
 				const a = msg(ca, 'objectAtIndexedSubscript:', 'pointer', ['uint64'], U(i));
 				msg(a, 'setTexture:', 'void', ['pointer'], ms || t);
 				if (ms) msg(a, 'setResolveTexture:', 'void', ['pointer'], t);
 				msg(a, 'setLoadAction:', 'void', ['uint64'], U(c.load === undefined ? 2 : c.load));
-				msg(a, 'setStoreAction:', 'void', ['uint64'], U(ms ? 2 : (c.store === undefined ? 1 : c.store)));
+				/* multisampled: c.store when given (1 store, 3 store and resolve), else 2 (resolve only, as before) */
+				msg(a, 'setStoreAction:', 'void', ['uint64'], U(ms ? (c.store === undefined ? 2 : c.store) : (c.store === undefined ? 1 : c.store)));
 				msg(a, 'setClearColor:', 'void', [['double', 'double', 'double', 'double']], c.clear || [0, 0, 0, 1]);
 				if (c.init) {	/* initial contents for a load action of 1 */
 					const data = Memory.alloc(w * h * (c.bpp || 4)); data.writeByteArray(unhex(c.init));
@@ -723,6 +726,12 @@ function gfx(spec) {
 					const fb = newbuf(d.fbuf.len, d.fbuf.init || '00'.repeat(d.fbuf.len));
 					msg(enc, 'setFragmentBuffer:offset:atIndex:', 'void', ['pointer', 'uint64', 'uint64'], fb, U(0), U(d.fbuf.idx || 1));
 					named[d.fbuf.name || 'fbuf'] = { buf: fb, len: d.fbuf.len };
+				}
+				/* 2026-11-30: a device buffer the vertex function writes (vertex atomics / stores), read back by name */
+				if (d.vbuf) {
+					const vb2 = newbuf(d.vbuf.len, d.vbuf.init || '00'.repeat(d.vbuf.len));
+					msg(enc, 'setVertexBuffer:offset:atIndex:', 'void', ['pointer', 'uint64', 'uint64'], vb2, U(0), U(d.vbuf.idx || 2));
+					named[d.vbuf.name || 'vbuf'] = { buf: vb2, len: d.vbuf.len };
 				}
 				const prim = U(d.prim === undefined ? 3 : d.prim);
 				if (d.indices) {

@@ -15,6 +15,8 @@
 #   pipes.jsonl, SpringBoard's code-heap regions after each case (A-<name>/heap-*.bin: the newly compiled programs
 #   are the ones not in the previous case's dump) and at the end (heap/*.bin, for gpupipes.py). Phase B snapshots
 #   the graphics cases only.
+# --set cap1130 (re/IOS-CAPTURE-NEXT.md, 2026-11-30): gpucorpus.cap1130_cases(), run exactly as --set vtxlod (same
+#   phase A / B layout; the code-heap base dump is A-cap1130-base/).
 import argparse, json, os, struct, sys, time, traceback, frida
 here = os.path.dirname(os.path.abspath(__file__)); repo = os.path.dirname(os.path.dirname(here))
 sys.path.insert(0, here)
@@ -28,7 +30,8 @@ ap.add_argument('--survey', action='store_true', help='phase B: physinit + one w
 ap.add_argument('--ctx', default='', help='contexts whose pages are dumped (default: all with a page catalogue)')
 ap.add_argument('--budget-s', type=float, default=180, help='per snapshot and context: stop hashing after this')
 ap.add_argument('--no-epilogue', action='store_true')
-ap.add_argument('--set', default='all', choices=('all', 'vtxlod'), help='all: the 8.85 corpus; vtxlod: gpucorpus.vtxlod_cases()')
+ap.add_argument('--set', default='all', choices=('all', 'vtxlod', 'cap1130'),
+                help='all: the 8.85 corpus; vtxlod: gpucorpus.vtxlod_cases(); cap1130: gpucorpus.cap1130_cases()')
 a = ap.parse_args()
 out = a.resume or os.path.join(repo, 'var', 'gpu-cap', 'gfx-' + time.strftime('%Y%m%d-%H%M%S'))
 os.makedirs(out, exist_ok=True)
@@ -223,18 +226,19 @@ def vtxlod_compute(spec):
 
 phases = a.phase.split(',')
 cases = gpucorpus.gfx_cases()
-if a.set == 'vtxlod':
-    vcases = gpucorpus.vtxlod_cases()
+if a.set in ('vtxlod', 'cap1130'):
+    vcases = {'vtxlod': gpucorpus.vtxlod_cases, 'cap1130': gpucorpus.cap1130_cases}[a.set]()
+    base_name = 'A-%s-base' % a.set
     if 'A' in phases:
-        say('### phase A (vtxlod): user space only')
-        if not done('A-vtxlod-base.json'):	# the code heap before the first case: what SpringBoard had already
+        say('### phase A (%s): user space only' % a.set)
+        if not done(base_name + '.json'):	# the code heap before the first case: what SpringBoard had already
             try:
-                d = os.path.join(out, 'A-vtxlod-base'); os.makedirs(d, exist_ok=True)
+                d = os.path.join(out, base_name); os.makedirs(d, exist_ok=True)
                 hr = heapregions(ml())
                 for base, b in hr:
                     open(os.path.join(d, 'heap-%s-%x.bin' % (base, len(b))), 'wb').write(b)
-                jsave('A-vtxlod-base.json', {'name': 'A-vtxlod-base', 't': time.time(), 'heap': [(x, len(b)) for x, b in hr]})
-                say('A-vtxlod-base: code-heap regions', len(hr))
+                jsave(base_name + '.json', {'name': base_name, 't': time.time(), 'heap': [(x, len(b)) for x, b in hr]})
+                say(base_name + ': code-heap regions', len(hr))
             except Exception:
                 say(traceback.format_exc())
         for name, kind, spec in vcases:
@@ -252,7 +256,7 @@ if a.set == 'vtxlod':
         except Exception:
             say(traceback.format_exc())
     if 'B' in phases:
-        say('### phase B (vtxlod): kernel snapshots of the graphics cases')
+        say('### phase B (%s): kernel snapshots of the graphics cases' % a.set)
         try:
             kl()
             if a.survey or not done('survey.json'):
@@ -269,7 +273,7 @@ if a.set == 'vtxlod':
                 snapshot('B-final')
         except Exception:
             say(traceback.format_exc())
-    phases = []	# the 8.85 corpus below is not run with --set vtxlod
+    phases = []	# the 8.85 corpus below is not run with --set vtxlod / cap1130
 if 'A' in phases:
     say('### phase A: user space only')
     for name, spec in cases:
