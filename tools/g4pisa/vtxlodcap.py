@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Output is Apple-made data: print to the terminal or write under var/ only.
-# vtxlodcap.py DIR [--out FILE.jsonl] [--case SUBSTR] [--quiet] - the compiled USC programs of a
+# vtxlodcap.py DIR [--set vtxlod|cap1130] [--out FILE.jsonl] [--case SUBSTR] [--quiet] - the compiled USC programs of a
 # `gpugfx.py --set vtxlod` session (re/IOS-CAPTURE-VTXLOD.md), disassembled with a8isa, sample instructions marked.
 #   compute (phase A, user space): each A-vtxlod-cs-*.json result's pipeinfo USC (pipes[0].usc, read by
 #            gpusession.js from SpringBoard's code heap), cut at the end word
@@ -43,9 +43,15 @@ def show(name, kind, code, quiet):
             o = int(ln.split()[0], 16)
             print(('>> ' if any(o == so for so, _ in smps) else '   ') + ln)
 
+SET = 'vtxlod'	# --set NAME: the case-name prefix (2026-11-30: cap1130's cases are c30-*)
+
+def pre():
+    return 'c30' if SET == 'cap1130' else SET
+
 def compute(D, want):
     out = []
-    for p in sorted(glob.glob(os.path.join(D, 'A-vtxlod-cs-*.json'))):
+    pat = 'A-vtxlod-cs-*.json' if SET == 'vtxlod' else 'A-%s-*.json' % pre()
+    for p in sorted(glob.glob(os.path.join(D, pat))):
         name = os.path.basename(p)[2:-5]
         if want and want not in name:
             continue
@@ -65,7 +71,7 @@ def vertex(D, want):
         return []
     out = []
     for c in S.order:
-        if not c.startswith('B-vtxlod-vs-') or (want and want not in c):
+        if not c.startswith('B-vtxlod-vs-' if SET == 'vtxlod' else 'B-%s-' % pre()) or (want and want not in c):
             continue
         b = open(os.path.join(D, c, 'pages.bin'), 'rb').read()
         changed, o = set(), 0
@@ -135,14 +141,14 @@ def dumps(d):
 def heap(D, want, skip):
     """sample-holding programs new in each phase-A case's code-heap dump (user space)"""
     cases = []
-    for p in glob.glob(os.path.join(D, 'A-vtxlod-*.json')):
+    for p in glob.glob(os.path.join(D, 'A-%s-*.json' % pre())):
         j = json.load(open(p))
         if os.path.isdir(p[:-5]):
             cases.append((j.get('t', 0), os.path.basename(p)[:-5]))
     out, prev = [], {}
     for _, c in sorted(cases):
         cur = dumps(os.path.join(D, c))
-        if c.startswith('A-vtxlod-vs-') and (not want or want in c):
+        if c.startswith('A-vtxlod-vs-' if SET == 'vtxlod' else 'A-%s-' % pre()) and (not want or want in c):
             for base, b in sorted(cur.items()):
                 old = prev.get(base, b'')
                 for st, code in programs_with_smp(b):
@@ -169,7 +175,27 @@ def level_of(u):
             return 'L%d' % l + ('' if u >> 24 == 0xff else '/layer%g' % ((0xff - (u >> 24)) / 0x20))
     return '%08x' % u
 
+def results_generic(D):
+    """per case: status, error, and the first words of each read-back buffer / target (cap1130 and other sets)"""
+    for p in sorted(glob.glob(os.path.join(D, 'A-%s-*.json' % pre()))):
+        j = json.load(open(p)); r = j.get('result') or {}
+        name = os.path.basename(p)[2:-5]
+        if not r:
+            print('%-40s no result: %s' % (name, (j.get('exception') or '').strip().splitlines()[-1:]))
+            continue
+        parts = []
+        for i, b in enumerate(r.get('bufs') or []):
+            w = struct.unpack('<%dI' % min(8, len(b) // 8), bytes.fromhex(b)[:min(32, len(b) // 2)])
+            parts.append('buf%d %s' % (i, ' '.join('%08x' % x for x in w)))
+        for k, v in r.items():
+            if isinstance(v, dict) and v.get('data') and k != 'bufs':
+                t = bytes.fromhex(v['data'])[:16]
+                parts.append('%s %s' % (k, ' '.join('%08x' % x for x in struct.unpack('<%dI' % (len(t) // 4), t))))
+        print('%-40s status %s  %s' % (name, r.get('status'), '; '.join(parts) or r.get('error', 'no data')))
+
 def results(D):
+    if SET != 'vtxlod':
+        return results_generic(D)
     """per case the level each lane read: compute o[0..15], vertex the four points' pixels (v0..v3). Expected: per-lane
     cases L0 L1 L2 L3 by lane (see re/IOS-CAPTURE-VTXLOD.md), lod-const / lod-uniform all L2, nolod all L0"""
     for p in sorted(glob.glob(os.path.join(D, 'A-vtxlod-*.json'))):
@@ -197,6 +223,8 @@ if __name__ == '__main__':
     D = args[0]
     opt = lambda k: args[args.index(k) + 1] if k in args else None
     want, quiet, outp = opt('--case'), '--quiet' in args, opt('--out')
+    if opt('--set'):
+        SET = opt('--set')
     if D == '--heapscan':
         progs = heapscan([x for x in args[1:] if not x.startswith('--') and x not in (want, outp)])
     else:
