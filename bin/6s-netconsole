@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+# 6s-netconsole [PORT] - print the 6s kernel's netconsole (UDP, default 6666) as it arrives.
+# Reads raw frames (AF_PACKET, needs root: run through sudo), so ryzen's ufw default-deny does not hide
+# them and no firewall rule is needed. Any interface; the 6s's enx name changes per boot.
+import socket, struct, sys
+port = int(sys.argv[1]) if len(sys.argv) > 1 else 6666
+s = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0800))	# IPv4, link header stripped
+while True:
+	pkt = s.recv(65535)
+	if len(pkt) < 28 or pkt[9] != 17:
+		continue
+	ihl = (pkt[0] & 15) * 4
+	sport, dport, ulen = struct.unpack("!HHH", pkt[ihl:ihl + 6])
+	if dport != port or pkt[12:15] != bytes([172, 16, 42]):	# only the 6s's USB subnet
+		continue
+	sys.stdout.write(pkt[ihl + 8:ihl + ulen].decode("utf-8", "replace"))
+	sys.stdout.flush()
