@@ -86,6 +86,7 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   Fragment atomics still open: G4P_FSATOM's 2110 form runs but does not operate (old value = the operand, memory
   unchanged); the compute form with r0..r2 saved hangs the 3D. Needs Apple's fragment atomic (Metal refused
   xtra-fs-atomic in phase A; the reason is logged next session).
+- vkf-7 (mesa cf065b45ec7, fragment stores): **834 / 1019 pass** (vkf-6 796): 38 Fail -> Pass, no regression; Crash 16, Timeout 6.
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
