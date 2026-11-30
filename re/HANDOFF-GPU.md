@@ -71,7 +71,11 @@ Open, ranked by measured cases:
    matrix outputs (precision transpose / outerproduct / matrixcompmult, every stage: 17 in the GLES3 sample, a few
    hundred in the full suites) fail on that check, and the multi-target refusals ('N colour targets'). The A8 end
    of tile stores 4 registers a pixel (Metal's family-2 limit). Fix: split such a render into passes, each storing
-   the targets that fit (pvr render pass / Zink level).
+   the targets that fit (pvr render pass / Zink level). G4P_TILEBUF=1 (2026-11-28) was debugged on 2026-11-30:
+   the shareds are right (meta sh0, tile-buffer addresses sh1..4, the PDS DMA and the command buffer's upload
+   present), yet the render faults writing VA 0 (BIF bank0 0x1001 / 0x8e0000000000) and loses the device: the A8
+   fragment memory store as we encode it reads its address wrongly (Orchard avoids fragment stores too). Needs the
+   fragment store form from an iOS capture or a g4pvk probe before tile buffers can work.
 2. **MSAA**: 4x on by default since Mesa 318a93af870 (GLES3 multisample list 16 -> 31, GLES3.1 87 -> 120, Vulkan
    no regressions). Open: fbo.msaa image comparisons fail for most formats: the 4_samples.rgba8 result (119x131,
    GL resolve blit, which Zink turns into a render-pass resolve attachment: the end-of-tile downscale) is noise in
