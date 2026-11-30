@@ -1,0 +1,57 @@
+#!/bin/bash
+# 6s-warm - iPhone 6s RAM payloads with warm restarts (kexec) instead of one DFU per kernel iteration.
+#   bin/6s-warm cold [DIR]    DFU boot of DIR's last build with the warm profile (nr_cpus=1 + module_blacklist);
+#                             the person puts the 6s in DFU first, one attempt
+#   bin/6s-warm kexec [DIR]   push DIR's last build (Image + initramfs) to the running 6s and kexec into it
+#   bin/6s-warm wait          wait for the 6s's USB network to come back, then print uname / uptime
+# DIR: an orchard payload directory after `orchard build` (default ~/Developer/iphone6-linux/var/hardware-check-modem).
+# Warm profile: one CPU, and no NVMe / AOP sensors / VXD / GPU (none of them has a kexec handover yet; see
+# re/PARITY-6S.md "Warm restart"). Use a plain `orchard run` for work on those.
+set -euo pipefail
+export PATH=$HOME/.local/bin:$PATH
+ECID=${ECID:-001c602c00d26c26}
+DIR=${2:-$HOME/Developer/iphone6-linux/var/hardware-check-modem}
+OUT=$DIR/out/apple-16k
+WARM_ARGS="nr_cpus=1 module_blacklist=nvme,nvme_apple,apple_aop,apple_vxd,powervr"
+BOOTARGS="console=tty0 loglevel=7 rdinit=/init $WARM_ARGS"
+
+kernel_gz() {	# the Image.gz the last build assembled
+	grep -o -- "--kernel [^ ]*" $OUT/commands.sh | tail -1 | cut -d' ' -f2
+}
+board_dtb() { echo "$(dirname "$(kernel_gz)")/dtbs/s8003-n71m.dtb"; }
+
+case "${1:-}" in
+cold)
+	K=$(kernel_gz); D=$(board_dtb)
+	[ -f "$K" ] && [ -f "$D" ] && [ -f $OUT/initramfs.cpio.gz ] || { echo "no build in $OUT (orchard build first)"; exit 1; }
+	lsusb -d 05ac:1227 >/dev/null || { echo "no device in DFU (05ac:1227)"; exit 1; }
+	echo "booting $K with: $BOOTARGS"
+	# orchard asks y/N on a TTY: give it one
+	script -qec "orchard run --device n71m --ecid $ECID --busy-cpu --kernel '$K' --dtb '$D' \
+		--initramfs '$OUT/initramfs.cpio.gz' --bootargs '$BOOTARGS'" /dev/null
+	;;
+kexec)
+	K=$(kernel_gz)
+	T=$(mktemp -d); trap 'rm -rf $T' EXIT
+	gzip -dc "$K" > $T/Image
+	echo "pushing Image ($(stat -c %s $T/Image) bytes) + initramfs ($(stat -c %s $OUT/initramfs.cpio.gz) bytes)"
+	orchard push --ecid $ECID $T/Image /run/kexec-Image
+	orchard push --ecid $ECID $OUT/initramfs.cpio.gz /run/kexec-initramfs.cpio.gz
+	orchard exec --ecid $ECID -- sh -c "nohup warm-restart /run/kexec-Image /run/kexec-initramfs.cpio.gz '$BOOTARGS' > /run/warm-restart.out 2>&1 &" || true
+	echo "kexec started; waiting for the 6s"
+	exec "$0" wait
+	;;
+wait)
+	t0=$(date +%s)
+	sleep 5
+	for i in $(seq 1 90); do
+		if orchard exec --ecid $ECID -- sh -c 'uname -r; cut -d" " -f1 /proc/uptime; cat /proc/cmdline' 2>/dev/null; then
+			echo "back after $(( $(date +%s) - t0 )) s"; exit 0
+		fi
+		sleep 2
+	done
+	echo "no answer after $(( $(date +%s) - t0 )) s (USB net address: sudo ip addr add 172.16.42.2/24 dev enx<6s> after a re-plug)"
+	exit 1
+	;;
+*) sed -n '2,10p' "$0"; exit 2 ;;
+esac
