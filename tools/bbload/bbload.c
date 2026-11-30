@@ -19,6 +19,8 @@
 // device across re-enumerations until then, or until it shows up with a different product id.
 //
 // usage: bbload [options] [ID=FILE]...
+//   -m DEV        MHI transport (iPhone 6s Mav13 on PCIe): Sahara channel char device, e.g. /dev/wwan0sahara0;
+//                 the kernel (mhi_pci_generic apple-mav13) already sent SBL1 over BHI
 //   -n            probe: HELLO + first request, then exit without sending anything
 //   -k            keep going after END_IMAGE_TX with an error status
 //   -d DIR        firmware dir (default /data/baseband/Baseband/Mav10)
@@ -37,6 +39,7 @@
 #include <errno.h>
 #include <dirent.h>
 #include <sys/ioctl.h>
+#include <poll.h>
 #include <linux/usbdevice_fs.h>
 
 enum {
@@ -105,10 +108,27 @@ static double t0;
 struct usb {
 	int fd;
 	unsigned ep_out, ep_in;
+	int mhi; // fd is an MHI Sahara channel (WWAN port, e.g. /dev/wwan0sahara0), not usbfs
 };
 
 static int xfer(struct usb *u, unsigned ep, void *buf, int len, int timeout_ms)
 {
+	if (u->mhi) {
+		if (ep == u->ep_out) {
+			int r = write(u->fd, buf, len);
+			return r < 0 ? -errno : r;
+		}
+		struct pollfd pf = { .fd = u->fd, .events = POLLIN };
+		int p = poll(&pf, 1, timeout_ms);
+		if (p == 0)
+			return -ETIMEDOUT;
+		if (p < 0)
+			return -errno;
+		if (pf.revents & (POLLHUP | POLLERR) && !(pf.revents & POLLIN))
+			return -ENODEV;
+		int r = read(u->fd, buf, len);
+		return r < 0 ? -errno : r == 0 ? -ENODEV : r;
+	}
 	struct usbdevfs_bulktransfer t = {
 		.ep = ep, .len = len, .timeout = timeout_ms, .data = buf,
 	};
@@ -384,10 +404,19 @@ static int open_dev(struct usb *u, int wait_s, char *pid)
 
 // one Sahara session. returns: 0 = transfer complete, 1 = pending (next stage will re-enumerate),
 // 2 = device left / no hello, <0 = error
+static unsigned char stashed[4096]; // a HELLO that arrived inside the previous session (MHI: same channel)
+static int nstashed;
+
 static int session(struct usb *u, int probe, int keep)
 {
 	static unsigned char buf[1 << 20];
-	int r = rd_pkt(u, buf, 4096, 15000);
+	int r;
+	if (nstashed) {
+		memcpy(buf, stashed, nstashed);
+		r = nstashed;
+		nstashed = 0;
+	} else
+		r = rd_pkt(u, buf, 4096, 15000);
 	if (r < 0) {
 		log("bbload: hello read: %s\n", strerror(-r));
 		return 2;
@@ -487,6 +516,10 @@ static int session(struct usb *u, int probe, int keep)
 			log("bbload: Maverick end -> DONE sent\n");
 		} else if (cmd == SAHARA_HELLO) {
 			log("bbload: HELLO again in-session - target restarted the protocol\n");
+			if (u->mhi && r <= (int)sizeof stashed) {
+				memcpy(stashed, buf, r);
+				nstashed = r;
+			}
 			return 2;
 		} else if (cmd == SAHARA_MEMORY_DEBUG || cmd == SAHARA_MEMORY_DEBUG64) {
 			log("bbload: MEMORY_DEBUG - target crashed and offers a RAM dump; not collecting\n");
@@ -503,12 +536,14 @@ static int session(struct usb *u, int probe, int keep)
 int main(int argc, char **argv)
 {
 	int probe = 0, keep = 0, wait_s = 30;
+	const char *mhidev = NULL;
 	t0 = now();
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-n")) probe = 1;
 		else if (!strcmp(argv[i], "-k")) keep = 1;
 		else if (!strcmp(argv[i], "-d") && i + 1 < argc) fwdir = argv[++i];
 		else if (!strcmp(argv[i], "-w") && i + 1 < argc) wait_s = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "-m") && i + 1 < argc) mhidev = argv[++i];
 		else if (!strcmp(argv[i], "-s") && i + 1 < argc) {
 			if (!(logf = fopen(argv[++i], "a")))
 				perror(argv[i]);
@@ -532,6 +567,42 @@ int main(int argc, char **argv)
 			else
 				log("bbload: image %2d -> %s MISSING\n", id, imgpath[id]);
 		}
+
+	if (mhidev) {
+		// one channel for all sessions (SBL1's Maverick session, then the image session); it goes away
+		// when the modem leaves SBL for mission mode
+		struct usb u = { .fd = -1, .ep_out = 1, .ep_in = 2, .mhi = 1 };
+		double end = now() + wait_s;
+		while ((u.fd = open(mhidev, O_RDWR)) < 0) {
+			if (now() > end) {
+				log("bbload: open %s: %s\n", mhidev, strerror(errno));
+				return 2;
+			}
+			usleep(100000);
+		}
+		log("bbload: [%7.3f] %s (MHI Sahara channel)\n", now() - t0, mhidev);
+		for (int s = 0; s < 8; s++) {
+			log("bbload: session %d\n", s);
+			int r = session(&u, probe, keep);
+			if (probe || r == 0) {
+				log("bbload: [%7.3f] %s\n", now() - t0, probe ? "probe done" : "transfer complete");
+				close(u.fd);
+				return 0;
+			}
+			if (r < 0) {
+				close(u.fd);
+				return -r;
+			}
+			if (r == 2 && !nstashed) {
+				log("bbload: channel closed / no HELLO\n");
+				close(u.fd);
+				return 3;
+			}
+		}
+		close(u.fd);
+		log("bbload: too many sessions\n");
+		return 10;
+	}
 
 	char firstpid[16] = "";
 	for (int s = 0; s < 32; s++) {
