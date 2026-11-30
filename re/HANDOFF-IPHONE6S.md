@@ -26,6 +26,16 @@ choice): use its tools and kernel; contribute results upstream (PR OrchardLinux/
 
 ## Next steps (in order)
 
+**Update 2026-11-30 11:20 (offline work, nothing run on the phone yet).** One payload, `var/hardware-check-modem`
+(kernel `orchard-linux-n71m` branch `n71m-warm` = `n71m-modem` + 3 uncommitted kexec patches), tests everything:
+1. `bin/6s-warm cold` (the person does DFU; warm profile: 1 CPU, no NVMe/AOP/VXD/GPU), check temperature.
+2. On the phone: `modem-check` (stage 1+2: link, BHI SBL1, `bbload -m` Sahara/Maverick with PROV/CAL/EFS/ticket;
+   logs /run/modem-check.txt, /run/bbload.txt), dmesg for `LSCI backlight leakage` + lux in room light.
+3. `bin/6s-warm kexec` (same build): first warm restart; if it comes back, every later kernel test is a kexec.
+Kernel commits on `n71m-modem` carry `Assisted-by: LLM` (user's choice for Orchard). The 3 `n71m-warm` patches
+(2 ported from brkosebay's #106) are uncommitted: attribution to settle with the user.
+
+
 1. **Modem stage 1** (no SIM in the phone): boot `~/Developer/iphone6-linux/var/hardware-check-modem` (our kernel
    with the baseband pwrctrl + port-2 DT, `re/BASEBAND-6S.md` "Linux side, stage 1") and look for the pwrctrl log and
    `17cb:0300` on PCIe bus 3. If the link does not come up: retry with bb_ldo (PMU GPIO 14) high, compare with the
