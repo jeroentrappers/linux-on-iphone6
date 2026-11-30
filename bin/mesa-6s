@@ -1,0 +1,39 @@
+#!/bin/bash
+# mesa-6s - build the 6s Mesa: OrchardLinux/mesa (pvr/g5p Vulkan + Zink EGL/GLES) for aarch64-musl.
+# Source ~/Developer/iphone6-linux/mesa-orchard (branch 6s-build = OrchardLinux main + 2 musl/clang fixes),
+# host tools mesa-orchard-native (mesa_clc, vtn_bindgen2, pdsc_precomp, pco_clc from the same source),
+# output mesa-orchard-arm-zink. Works on ryzen and the thinkpad (needs clang/lld, var/mesa-sysroot, .venv-mesa).
+#   bin/mesa-6s            incremental build (configures once)
+#   bin/mesa-6s tools      (re)build the host tools (needs LLVM 19 + SPIRV-LLVM-Translator dev files)
+#   bin/mesa-6s update     fetch OrchardLinux main, rebase 6s-build on it, rebuild tools + Mesa
+set -eu
+TOP=$HOME/Developer/iphone6-linux
+SRC=$TOP/mesa-orchard NAT=$TOP/mesa-orchard-native OUT=$TOP/mesa-orchard-arm-zink
+export PATH=$NAT/src/compiler/clc:$NAT/src/compiler/spirv:$NAT/src/imagination/pdsc:$NAT/src/imagination/pco/uscgen:$TOP/.venv-mesa/bin:$PATH
+J=${J:-8}
+
+tools() {
+	[ -f $NAT/build.ninja ] || (cd $SRC && meson setup $NAT -Dbuildtype=release -Dplatforms= -Dgallium-drivers= \
+		-Dvulkan-drivers=imagination -Dgles2=disabled -Dopengl=false -Dglx=disabled -Degl=disabled -Dllvm=enabled \
+		-Dmesa-clc=enabled -Dprecomp-compiler=enabled -Dbuild-tests=false)
+	nice -n 10 ninja -C $NAT -j$J src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 \
+		src/imagination/pdsc/pdsc_precomp src/imagination/pco/uscgen/pco_clc
+}
+
+case "${1:-build}" in
+tools) tools ;;
+update)
+	cd $SRC && git fetch -q https://github.com/OrchardLinux/mesa main && git rebase -q FETCH_HEAD 6s-build
+	git log --oneline -3 | cat
+	tools; exec "$0" build ;;
+build)
+	[ -f $OUT/build.ninja ] || (cd $SRC && meson setup $OUT --cross-file $TOP/mesa-aarch64-musl.ini \
+		-Dbuildtype=debugoptimized -Dprefix=/usr -Dlibdir=lib -Dplatforms= -Dgallium-drivers=zink \
+		-Dvulkan-drivers=imagination -Dgles1=disabled -Dgles2=enabled -Dopengl=true -Dgbm=enabled -Dglx=disabled \
+		-Degl=enabled -Dllvm=disabled -Dmesa-clc=system -Dprecomp-compiler=system -Dvalgrind=disabled \
+		-Dlibunwind=disabled -Dzstd=disabled -Dexpat=enabled -Dvulkan-layers= \
+		'-Dc_args=["-Wno-error=incompatible-pointer-types-discards-qualifiers"]')
+	nice -n 10 ninja -C $OUT -j$J
+	ls -la $OUT/src/imagination/vulkan/libvulkan_powervr_mesa.so ;;
+*) sed -n '2,9p' "$0"; exit 2 ;;
+esac
