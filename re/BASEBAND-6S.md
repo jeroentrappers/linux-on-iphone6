@@ -170,5 +170,8 @@ refs/audio/loopback, no M3); pwrctrl optional `ldo-gpios` (PMU GPIO 14) behind `
 MHI_BUS_PCI_GENERIC, MHI_WWAN_CTRL, MHI_NET (RMNET needs CONFIG_ETHERNET, not yet). Userspace: `tools/bbload -m`
 (Sahara + Maverick over the char device). Payload `var/hardware-check-modem` carries the personalized images,
 bbticket and efs1.bin (local only) and `modem-check` (log /run/modem-check.txt, /run/bbload.txt).
-Open: SBL1 may ask for FDR objects (PROV/CAL) that were not collected on the 6s; "refs" (remote EFS sync) and the
+FDR: the 6s SBL1 loads PROV and CAL (strings "PROV/CAL Image Loaded", FourCCs in the image); the 6s
+objects were already in the 2026-11-29 collection (hardware.tar, var/hardware/FactoryData/.../com.apple.factorydata/
+bbpv-*, bbcl-*), converted with tools/bbload/fdr2mbn.py into the payload's /data/baseband/fdr (local only).
+Open: "refs" (remote EFS sync) and the
 Apple DART map/unmap message are not implemented.
