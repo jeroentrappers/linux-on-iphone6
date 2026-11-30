@@ -61,7 +61,7 @@ push)
 	;;
 vk|gles)
 	if [ "$1" = vk ]; then MOD=vk; LIST=$2; NAME=$3; else MOD=$2; LIST=$3; NAME=$4; fi
-	X 'pgrep -f deqp-runner >/dev/null && { echo "a deqp run is active: one GPU process at a time"; exit 1; }; true'
+	X 'ps | grep -q "[d]eqp-runner" && { echo "a deqp run is active: one GPU process at a time"; exit 1; }; true'
 	T=60 orchard push --ecid "$ECID" "$LIST" /run/cts6s/list-$NAME.txt | tail -1
 	ENV='HOME=/tmp MESA_SHADER_CACHE_DISABLE=true VK_DRIVER_FILES=/run/cts6s/vk/powervr_icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 LD_LIBRARY_PATH=/run/cts6s/vk:/run/cts6s/usr/lib'
 	if [ $MOD = vk ]; then
@@ -73,13 +73,13 @@ vk|gles)
 		CD=/run/cts6s/cts/$MOD
 	fi
 	# run detached; a guard stops it above 40 C battery
-	X "cd $CD && rm -rf /run/cts6s/out-$NAME && env $ENV setsid nohup /run/cts6s/cts/deqp-runner run --caselist /run/cts6s/list-$NAME.txt \
+	X "cd $CD && rm -rf /run/cts6s/out-$NAME && env $ENV setsid /run/cts6s/cts/deqp-runner run --caselist /run/cts6s/list-$NAME.txt \
 	   --output /run/cts6s/out-$NAME --jobs 1 --timeout 120 $ARGS > /run/cts6s/run-$NAME.log 2>&1 < /dev/null &
-	   setsid nohup sh -c 'while pgrep -f deqp-runner >/dev/null; do t=\$(cat /sys/class/power_supply/battery/temp); [ \$t -gt 400 ] && { pkill -f deqp-runner; echo \"stopped: battery \$t\" >> /run/cts6s/run-$NAME.log; }; sleep 20; done' >/dev/null 2>&1 < /dev/null &
+	   setsid sh -c 'while ps | grep -q "[d]eqp-runner"; do t=\$(cat /sys/class/power_supply/battery/temp); [ \$t -gt 400 ] && { killall deqp-runner; echo \"stopped: battery \$t\" >> /run/cts6s/run-$NAME.log; }; sleep 20; done' >/dev/null 2>&1 < /dev/null &
 	   sleep 3; tail -3 /run/cts6s/run-$NAME.log"
 	;;
 status)
-	X "tail -c 400 /run/cts6s/run-$2.log; echo; [ -f /run/cts6s/out-$2/results.csv ] && cut -d, -f2 /run/cts6s/out-$2/results.csv | sort | uniq -c; pgrep -f deqp-runner >/dev/null && echo RUNNING || echo DONE"
+	X "tail -c 400 /run/cts6s/run-$2.log; echo; [ -f /run/cts6s/out-$2/results.csv ] && cut -d, -f2 /run/cts6s/out-$2/results.csv | sort | uniq -c; ps | grep -q "[d]eqp-runner" && echo RUNNING || echo DONE"
 	;;
 pull)
 	mkdir -p var/cts-results-6s/$2
