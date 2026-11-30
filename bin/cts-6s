@@ -13,7 +13,9 @@
 #   bin/cts-6s pull NAME         results.csv + failures.csv back to the host
 # Same deqp settings as tools/cts/run-vk.sh / run-gles.sh: 1 job, 120 s timeout, no shader cache, no images or
 # shader sources in the logs, OOM-first test process. One GPU process at a time: refuses while a run is active.
-# The battery watchdog (var/6s-watchdog.sh) runs alongside; a run stops itself above 40 C battery.
+# Thermal guard (2026-11-30: an unguarded Vulkan sample took the SoC to 79 C, the 6s drew -400 mA from the battery on a
+# 500 mA USB port and dropped off USB): the test process is paused (SIGSTOP) above 65 C SoC or 40 C battery until the
+# SoC is below 55 C, and the run stops below 40 % battery. Pull results often (`bin/cts-6s pull NAME`): they are in RAM.
 set -eu
 cd "$(dirname "$(readlink -f "$0")")/.."
 TOP=$(cd .. && pwd)
@@ -75,7 +77,7 @@ vk|gles)
 	# run detached; a guard stops it above 40 C battery
 	X "cd $CD && rm -rf /run/cts6s/out-$NAME && env $ENV setsid /run/cts6s/cts/deqp-runner run --caselist /run/cts6s/list-$NAME.txt \
 	   --output /run/cts6s/out-$NAME --jobs 1 --timeout 120 $ARGS > /run/cts6s/run-$NAME.log 2>&1 < /dev/null &
-	   setsid sh -c 'while pidof deqp-runner >/dev/null; do t=\$(cat /sys/class/power_supply/battery/temp); [ \$t -gt 400 ] && { killall deqp-runner; echo \"stopped: battery \$t\" >> /run/cts6s/run-$NAME.log; }; sleep 20; done' >/dev/null 2>&1 < /dev/null &
+	   setsid sh -c 'while pidof deqp-runner >/dev/null; do t=\$(cat /sys/class/power_supply/battery/temp); s0=\$(cat /sys/class/thermal/thermal_zone0/temp); s1=\$(cat /sys/class/thermal/thermal_zone1/temp); c=\$(cat /sys/class/power_supply/battery/current_now); if [ \$t -gt 400 ] || [ \$s0 -gt 65000 ] || [ \$s1 -gt 65000 ]; then killall -STOP deqp-vk deqp-gles2 deqp-gles3 deqp-gles31 2>/dev/null; echo \"paused: battery \$t soc \$s0/\$s1\" >> /run/cts6s/run-$NAME.log; while [ \$(cat /sys/class/thermal/thermal_zone0/temp) -gt 55000 ] || [ \$(cat /sys/class/thermal/thermal_zone1/temp) -gt 55000 ]; do sleep 10; done; killall -CONT deqp-vk deqp-gles2 deqp-gles3 deqp-gles31 2>/dev/null; echo resumed >> /run/cts6s/run-$NAME.log; fi; [ \$(cat /sys/class/power_supply/battery/capacity) -lt 40 ] && { killall deqp-runner; echo \"stopped: battery below 40%\" >> /run/cts6s/run-$NAME.log; }; sleep 5; done' >/dev/null 2>&1 < /dev/null &
 	   sleep 3; tail -3 /run/cts6s/run-$NAME.log"
 	;;
 status)

@@ -68,3 +68,17 @@ Measure Orchard's A9 driver on the 6s with exactly the iPhone 6's tests, so the 
 
 `gpu-num-perf-states = 4`, `perf-states` (frequency Hz, voltage mV): off/500, **340 MHz / 675, 474 MHz / 781,
 550 MHz / 815, 723 MHz / 881** (top state = iOS's 723 MHz in Orchard's iPad notes).
+
+## First Vulkan run (2026-11-30 03:28, OrchardLinux/mesa main + 2 local build fixes, branch `6s-build`)
+
+- Sanity list: 6 / 13 Pass (smoke create_sampler / create_shader / triangle / asm_triangle, compute empty_shader,
+  ubo_to_ssbo); 7 "Missing" = case names not in this CTS build (renamed api.info cases), not driver failures.
+- `vk-sample200` (8468 cases) started 03:29: **the 6s overheated**. SoC 43 -> 79 C in 13 min, battery
+  discharging ~400 mA (USB 2.0 port gives 500 mA in), then the 6s stopped answering (03:43) and left USB. The run
+  had no SoC guard; its results were in RAM and were lost. Fixed in `bin/cts-6s` (pause the test process above
+  65 C SoC or 40 C battery until < 55 C; stop below 40 % battery) and `bin/6s-watchdog` (pauses GPU tests on any
+  temperature alarm). Next run: pull results every few minutes, and try a GPU perf-state cap (live ADT: 340 / 474 /
+  550 / 723 MHz) for long runs; compare temperatures with iOS under GPU load.
+- Local build fixes for musl + clang (not upstream): const-atomic cast in pvr_arch_g5p_compute.c, execinfo.h guard
+  in pvr_drm_bo.c, `-Wno-error=incompatible-pointer-types-discards-qualifiers` in c_args. Worth reporting to
+  OrchardLinux/mesa (they build with GCC + glibc).

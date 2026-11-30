@@ -1,0 +1,24 @@
+#!/bin/bash
+# 6s battery / charging / temperature watchdog (runs on ryzen). Alarm: battery > 40 C, SoC > 70 C, USB offline,
+# not charging; on alarm the backlight is forced off, and on a temperature alarm the GPU tests are paused (SIGSTOP). Prints ok every 5 min, alarms at once.
+export PATH=$HOME/.local/bin:$PATH
+n=0
+while true; do
+	r=$(timeout -k 3 25 orchard exec --ecid 001c602c00d26c26 -- sh -c 'B=/sys/class/power_supply/battery; echo $(cat $B/status) $(cat $B/capacity) $(cat $B/current_now) $(cat $B/temp) $(cat /sys/class/thermal/thermal_zone0/temp) $(cat /sys/class/thermal/thermal_zone1/temp) $(cat /sys/class/power_supply/usb/online)' 2>/dev/null | tail -1)
+	read -r st pct cur bt s0 s1 on <<< "$r"
+	if [ -z "$r" ] || [ -z "$on" ]; then echo "$(date +%T) WARN: no answer from the 6s"
+	else
+		alarm=""
+		[ "$bt" -gt 400 ] && alarm="$alarm battery>40C"
+		{ [ "$s0" -gt 70000 ] || [ "$s1" -gt 70000 ]; } && alarm="$alarm SoC>70C"
+		[ "$on" != 1 ] && alarm="$alarm USB-offline"
+		[ "$st" != Charging ] && [ "$st" != Full ] && alarm="$alarm not-charging($st)"
+		line="$st $pct% ${cur}uA bat=$((bt/10)).$((bt%10))C soc=$((s0/1000))/$((s1/1000))C"
+		if [ -n "$alarm" ]; then
+			timeout -k 3 20 orchard exec --ecid 001c602c00d26c26 -- sh -c 'echo 0 > /sys/class/backlight/20e200080.backlight/brightness' >/dev/null 2>&1
+			case "$alarm" in *C*) timeout -k 3 20 orchard exec --ecid 001c602c00d26c26 -- sh -c 'killall -STOP deqp-vk deqp-gles2 deqp-gles3 deqp-gles31 glmark2 2>/dev/null' >/dev/null 2>&1; alarm="$alarm (GPU tests paused)";; esac
+			echo "$(date +%T) ALARM:$alarm | $line (backlight forced off)"
+		elif [ $((n % 10)) = 0 ]; then echo "$(date +%T) ok: $line"; fi
+	fi
+	n=$((n+1)); sleep 30
+done
