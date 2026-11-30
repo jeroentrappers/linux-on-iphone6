@@ -45,6 +45,8 @@ R $LOCAL_TOP/ipsw/j71t-16.7.10 $H:$TOP/ipsw/
 R var/ios6s/ $H:$TOP/linux-on-iphone6/var/ios6s/
 R var/n71m-orchard/ $H:$TOP/linux-on-iphone6/var/n71m-orchard/
 R re/dis/ $H:$TOP/linux-on-iphone6/re/dis/
+ssh $H "mkdir -p ~/$TOP/linux-on-iphone6-6s/var/cts6s"
+[ -f var/cts6s/bundle.tgz ] && R var/cts6s/bundle.tgz $H:$TOP/linux-on-iphone6-6s/var/cts6s/
 if [ -d $LOCAL_TOP/mesa-orchard-arm-zink ]; then
 	R --include='*/' --include='*.so*' --include='*.json' --exclude='*' $LOCAL_TOP/mesa-orchard-arm-zink $H:$TOP/
 fi
