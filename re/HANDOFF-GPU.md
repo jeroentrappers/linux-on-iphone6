@@ -76,6 +76,11 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   2D-array attachment with a LOAD background hangs the TA ("render did not finish"); the clear code is not involved
   (G4P_NOLAYERCLEAR=1 hangs too). A single-layer load texture state was tried: no effect, and it broke 4 self_dep_draw
   cases (reverted).
+- robustness2: all fragment cases fail (0 / 23), compute about half. G4P_NOFRAGSTORES=1 (fragmentStoresAndAtomics
+  off) on the 165 'frag' cases of vkf: 57 Fail -> Skip but also 19 Pass -> Skip (binding_model storage_image
+  fragment, synchronization write_image_fragment: fragment image writes work there). So fragment stores partly work;
+  find what robustness2 / glsl.atomic_operations *_fragment do differently (atomics? R32 / RGBA32 formats at
+  gl_FragCoord? null-descriptor guards in the fragment stage?) before switching the feature off.
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
