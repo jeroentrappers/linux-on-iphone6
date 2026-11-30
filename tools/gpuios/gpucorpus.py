@@ -989,12 +989,14 @@ def cap1130_cases():
     # the 4x texture 'p<i>c<j>ms' so a later pass can bind it ({'from': 'p0c0ms'}). Getting at the samples needs a shader
     # (getBytes / blits cannot read a multisampled texture), so pass 1 reads samples 0..3 into four rgba8 targets.
     # Pass 0: red triangle DIAG_A, green DIAG_B over a blue clear; p0c0 is the resolve (store 3) / unused (store 1).
-    for w, h in ((64, 64), (119, 131)):
+    # 119x131 runs last (after B7): on 2026-11-30 the 4x store at 119x131 hung iOS's GPU (backboardd watchdog, reboot)
+    def b6(w, h):
         for sn, st in (('store', 1), ('storeresolve', 3)):
             p0 = gpass([gcol('rgba8', (0, 0, 1, 1), store=st)], draws=[gdraw(verts=DIAG_A, col=(1, 0, 0, 1)), gdraw(verts=DIAG_B, col=(0, 1, 0, 1))])
             p0['samples'] = 4
             p1 = gpass(rgba4(), draws=[gdraw('vs_qq', 'fs_msr', QUAD, 6, textures=[{'from': 'p0c0ms', 'idx': 0}])])
             G('b6-ms4-%s-%dx%d' % (sn, w, h), gspec([p0, p1], w, h, src=GSRC + QH30 + MSR, readback='full'))
+    b6(64, 64)
 
     # ---- B7. per-sample shading at 4x: [[sample_id]], [[sample_mask]] in / out, sample / centroid interpolation ----
     # interpolate_at_offset / interpolate_at_sample (interpolant<T, P>) are MSL 2.3 (iOS 14): not in iOS 12's Metal,
@@ -1013,4 +1015,5 @@ def cap1130_cases():
     }
     for n, fs in B7.items():
         G('b7-ms4-' + n, fcase(QS + fs + '\n', [gdraw('vs_qq', 'fs_x', DIAG_A), gdraw('vs_qq', 'fs_x', DIAG_B)], samples=4))
+    b6(119, 131)
     return out

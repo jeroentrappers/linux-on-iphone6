@@ -38,6 +38,16 @@ const REGION = [['uint64', 'uint64', 'uint64', 'uint64', 'uint64', 'uint64']];
 const memcmp = new NativeFunction(ex('memcmp'), 'int', ['pointer', 'pointer', 'size_t']);
 const hex = (ab) => Array.from(new Uint8Array(ab)).map(b => ('0' + b.toString(16)).slice(-2)).join('');
 function unhex(h) { const b = new Uint8Array(h.length / 2); for (let i = 0; i < b.length; i++) b[i] = parseInt(h.substr(2 * i, 2), 16); return b.buffer; }
+// Metal's API checks end in MTLReportFailure(type, func, line, NSString *fmt, ...) and then abort(): record the
+// reason first. arm64 Darwin passes the variadic arguments on the stack, so sp at entry is the va_list.
+try {
+	const rf = Process.getModuleByName('Metal').findExportByName('MTLReportFailure');
+	if (rf) Interceptor.attach(rf, { onEnter(a) {
+		let txt = null;
+		try { txt = cstr(msg(msg(cls('NSString'), 'alloc'), 'initWithFormat:arguments:', 'pointer', ['pointer', 'pointer'], a[3], this.context.sp)); } catch (e) { txt = 'fmt? ' + e; }
+		send({ mtlfail: { func: a[1].isNull() ? null : a[1].readUtf8String(), line: a[2].toInt32(), text: txt } });
+	} });
+} catch (e) { send({ mtlfail_hook: String(e) }); }
 
 let dev = null, q = null;
 const keep = [];	/* objects kept alive until the next snapshot is done */
