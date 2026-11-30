@@ -33,4 +33,4 @@ Update this table with every result.
 | USB host | ❌ | ❌ (Tristar VBUS path) | |
 | Video decode (HEVC, VXD) | – | untested | |
 | UI (Orchard shell / desktop) | ✅ | 🚧 hardware-check payload only | boot omarchy-a / Orchard desktop |
-| Warm restart (no DFU) | ❌ | ❌ kexec built in (CONFIG_KEXEC/KEXEC_FILE=y); brkosebay's warm-restart PRs (orchard #102 #105 #106 #107 #116 #125, omarchy-a #38) unmerged, tested on the iPad 5 J71t (same S8003): 20+ restarts, 7-30 s | **first**: plain `kexec -s` of a RAM payload, then rebase the PRs for n71m; cuts DFUs for every later kernel / Mesa iteration |
+| Warm restart (no DFU) | ❌ | ❌ kexec built in (CONFIG_KEXEC/KEXEC_FILE=y). brkosebay's warm-restart PRs (orchard #102 #105 #106 #107 #116 #125, omarchy-a #38) were **closed by Orchard on 2026-11-15** ("not adding fast restart for now"); kept as docs/bring-up/fast-restart.md + tags contrib/brkosebay-j71t-* | own port would be a large out-of-tree stack: parked, user to decide; meanwhile one DFU per kernel test |
