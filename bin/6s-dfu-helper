@@ -1,0 +1,74 @@
+#!/bin/bash
+# 6s-dfu-helper - audio-paced DFU entry for the iPhone 6s (Home-button models), run on ryzen with the 6s cabled.
+#   bin/6s-dfu-helper [ROUNDS]   (default 5 rounds)
+# Cues (from the computer's speakers):
+#   3 soft ticks .......... get ready, fingers on Power + Home
+#   rising "go" tone ...... press and HOLD Power + Home
+#   8 low ticks ........... keep holding both
+#   long high tone ........ RELEASE POWER, keep holding Home
+#   up to 10 mid ticks .... keep holding Home (the screen must stay black)
+#   chime ................. DFU detected: let go, done
+#   low buzz .............. missed; the next round starts after a pause (the phone's state is printed)
+# Works from a phone that is on (the 8 s hold forces the restart) or off.
+set -u
+ROUNDS=${1:-5}
+HOLD_BOTH=${HOLD_BOTH:-8}	# seconds on Power + Home
+HOLD_HOME=${HOLD_HOME:-10}	# max seconds on Home alone
+T=$(mktemp -d); trap 'rm -rf $T' EXIT
+python3 -I - "$T" <<'EOF'
+import math, struct, sys, wave
+d = sys.argv[1]
+def tone(name, parts, vol=0.5):
+	fr = 44100; data = b""
+	for f0, f1, dur in parts:
+		n = int(fr * dur)
+		for i in range(n):
+			f = f0 + (f1 - f0) * i / n
+			env = min(1, i / 400, (n - i) / 400)
+			data += struct.pack("<h", int(32767 * vol * env * math.sin(2 * math.pi * f * i / fr)))
+	w = wave.open(f"{d}/{name}.wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(fr)
+	w.writeframes(data); w.close()
+tone("soft", [(660, 660, 0.06)], 0.25)
+tone("go", [(440, 880, 0.35)])
+tone("low", [(440, 440, 0.09)])
+tone("release", [(1320, 1320, 0.7)], 0.6)
+tone("mid", [(880, 880, 0.07)], 0.4)
+tone("buzz", [(150, 150, 0.6)], 0.6)
+EOF
+play() { paplay "$T/$1.wav" & }
+mode() {	# DFU / recovery / iOS / none
+	for f in $(grep -lx 05ac /sys/bus/usb/devices/*/idVendor 2>/dev/null); do
+		case $(cat ${f%/idVendor}/idProduct) in 1227) echo DFU; return;; 1281) echo recovery; return;; 12a8|12aa|12ab) echo iOS; return;; esac
+	done
+	echo none
+}
+tick() {	# tick SOUND: wait out the rest of the current second, checking for DFU
+	play $1
+	for _ in 1 2 3 4 5; do sleep 0.2; [ "$(mode)" = DFU ] && return 0; done
+	return 1
+}
+done_dfu() {
+	paplay /usr/share/sounds/freedesktop/stereo/complete.oga
+	for f in $(grep -lx 1227 /sys/bus/usb/devices/*/idProduct); do echo "DFU: $(basename ${f%/idProduct}) $(cat ${f%/idProduct}/serial)"; done
+	echo ">>> In DFU. Let go of Home. Leave the phone alone (black screen is right)."
+	exit 0
+}
+[ "$(mode)" = DFU ] && done_dfu
+for r in $(seq 1 $ROUNDS); do
+	echo "== round $r/$ROUNDS (phone now: $(mode)). Fingers on Power + Home..."
+	sleep 2
+	for _ in 1 2 3; do play soft; sleep 1; done
+	echo "   GO: hold Power + Home"; play go; sleep 0.4
+	for s in $(seq 1 $HOLD_BOTH); do echo -n " $s"; tick low && done_dfu; done
+	echo; echo "   RELEASE POWER, keep holding Home"; play release; sleep 0.8
+	for s in $(seq 1 $HOLD_HOME); do echo -n " $s"; tick mid && done_dfu; done
+	m=$(mode); echo; play buzz
+	case $m in
+	recovery) echo "   missed: recovery mode (cable screen) - Power was held too long; let go of everything." ;;
+	iOS) echo "   missed: iOS booted (Apple logo) - Power was released too late, or Home let go early." ;;
+	*) echo "   missed: nothing on USB (if the screen is black and stays black, wait: it may still show up)" ;;
+	esac
+	echo "   let go of everything; next round in 8 s"
+	for _ in $(seq 1 8); do sleep 1; [ "$(mode)" = DFU ] && done_dfu; done
+done
+echo "no DFU after $ROUNDS rounds"; exit 1

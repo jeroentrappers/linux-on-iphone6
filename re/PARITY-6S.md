@@ -21,11 +21,11 @@ Update this table with every result.
 | Internal storage read | ✅ | ✅ NVMe 1 GiB/2 s | |
 | Internal storage write (/data) | ✅ fenced file | ❌ | fenced writable area as on N61, on NVMe (decision needed) |
 | Motion sensors | ✅ M8 (oscard) | ✅ AOP accel + gyro; ✅ barometer (1016.9 hPa); accel "factory calibration incomplete" | compass; accel calibration |
-| Light sensor | ❌ | 🚧 CT821 (tsl2583 apple path): dmesg showed the LSCI record rejected ("unsupported LSCI backlight-leakage calibration") -> generic table, ~0 lux. Fix built (accept leakage, 140-nit point as dark counts; orchard-linux-n71m, uncommitted); iOS formula in re/ALS-6S.md | boot: check dmesg "LSCI backlight leakage", lux vs a reference |
+| Light sensor | ❌ | 🚧 CT821 (tsl2583 apple path): fixed driver run 2026-11-30: "LSCI backlight leakage 00 00 01 00 03 00, using the 140 nit point", LSCI v3 record loaded, sensor found. Dark room: lux 0, both 2..7, ir 0..1; lamp test pending. iOS formula in re/ALS-6S.md | lux under a lamp vs a reference |
 | Rear / front camera | 🚧 ISP | ❌ isp,s8000 | ISP firmware + setfiles from the 6s |
 | Suspend / resume | 🚧 s2idle | untested | s2idle test (Orchard says N66 works) |
 | GPU | ❌ (research) | untested (Orchard pvr_apple_s8003 + mesa pvr/g5p: desktop on the iPad 5 / N66, GLES2 ~96 %) | desktop payload + live ADT perf-states, re/GPU-6S.md |
-| Cellular modem | ✅ MDM9625 HSIC: data, calls, SMS | ❌ Mav13 (17cb:0300) on PCIe port 2, MAV = MHI/BHI | stage 1+2 payload built, not run (var/hardware-check-modem, `modem-check`): pwrctrl (+ bb_ldo retry), mhi_pci_generic apple-mav13 (iOS MHIDeviceLegacy channel map, SBL1 over BHI), Sahara/Maverick via `bbload -m /dev/wwan0sahara0` |
+| Cellular modem | ✅ MDM9625 HSIC: data, calls, SMS | ❌ Mav13 (17cb:0300) on PCIe port 2, MAV = MHI/BHI | run 1 (2026-11-30): no pwrctrl device (pci_pwrctrl_is_required wants a `*-supply`): fixed with `vbat-supply`; run 2: probe -EINVAL on bb-on (PMU GPIOs 2/14 inside the 6s gpio-reserved-ranges): freed, built, not run. Then BHI SBL1, Sahara/Maverick via `bbload -m /dev/wwan0sahara0` |
 | Calls / SMS | ✅ | ❌ (no SIM; emergency-only first) | after the modem |
 | GPS | 🚧 | ❌ (in the modem) | after the modem |
 | NFC | 🚧 | ❌ (uart3 stockholm) | |
@@ -33,4 +33,4 @@ Update this table with every result.
 | USB host | ❌ | ❌ (Tristar VBUS path) | |
 | Video decode (HEVC, VXD) | – | untested | |
 | UI (Orchard shell / desktop) | ✅ | 🚧 hardware-check payload only | boot omarchy-a / Orchard desktop |
-| Warm restart (no DFU) | ❌ | 🚧 built, not run (user: port it, 2026-11-30). Dev profile: `nr_cpus=1` (spin-table: arm64 refuses kexec with >1 possible CPU; PSCI from orchard #102 later) + `module_blacklist=nvme,nvme_apple,apple_aop,apple_vxd,powervr` (no handover needed); kernel branch `n71m-warm` (uncommitted): brkosebay's GPIO IRQ baseline + S8000 SPI idle (#106, ported), z2 stop on restart; `tools/kexecf` (kexec_file_load), payload `warm-restart`, host `bin/6s-warm cold / kexec / wait` | first run: `bin/6s-warm cold`, then `bin/6s-warm kexec` of the same build; then NVMe (#105), AOP (#107), GPU (#125) handovers |
+| Warm restart (no DFU) | ❌ | 🚧 run 1 (2026-11-30): kexec_file_load accepted, old kernel went down, new kernel never came back on USB (screen not yet read). Dev profile `nr_cpus=1` + `module_blacklist=nvme,nvme_apple,apple_aop,apple_vxd,powervr`; kernel branch `n71m-warm` (uncommitted): brkosebay GPIO IRQ baseline + S8000 SPI idle (#106), z2 stop on restart; `tools/kexecf`, payload `warm-restart` (now with netconsole to 172.16.42.2:6666), host `bin/6s-warm` | read the outgoing netconsole and the screen; then NVMe (#105), AOP (#107), GPU (#125) handovers |

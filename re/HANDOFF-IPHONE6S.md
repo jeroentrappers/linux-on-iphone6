@@ -26,6 +26,21 @@ choice): use its tools and kernel; contribute results upstream (PR OrchardLinux/
 
 ## Next steps (in order)
 
+**Update 2026-11-30 21:40 (two cold boots run).**
+- **DFU:** `bin/6s-dfu-helper` paces the button timing with tones from ryzen's speakers and watches USB (chime =
+  DFU); first round both times. palera1n's Pongo upload is flaky (2 of 4 runs drop off USB at "checkm8 setup" or
+  "Sending pongo image"): just DFU again.
+- **USB net:** NM gives the enx 172.16.43.2; Orchard needs ryzen at **172.16.42.2** (`sudo -n ip addr add`, now
+  automatic in `bin/6s-warm wait`). ModemManager was already stopped.
+- **Light sensor:** LSCI record now accepted ("backlight leakage ... using the 140 nit point"); dark room lux 0.
+- **Modem:** run 1 had no pwrctrl device at all (the pwrctrl core only creates one for a node with a `*-supply`):
+  `vbat-supply` added (always-on fixed `vbat`). Run 2: device created, probe -EINVAL on `bb-on`: PMU GPIOs 2 and 14
+  were inside the 6s `gpio-reserved-ranges`; freed (`<0 2>, <3 5>, <9 1>, <11 1>, <13 1>, <15 6>`), built, **not
+  run**. Both DT fixes are uncommitted in `orchard-linux-n71m` (branch n71m-warm, s800x-6s.dtsi).
+- **Warm restart:** kexec_file_load accepted, old kernel went down, the new one never came back on USB. Busybox has
+  no `nohup` (fixed: setsid). Next run logs the outgoing kernel over netconsole (UDP 6666 -> /tmp/6s-netconsole.log).
+  A kexec reuses the running DT, so DT fixes always need a cold boot.
+
 **Update 2026-11-30 11:20 (offline work, nothing run on the phone yet).** One payload, `var/hardware-check-modem`
 (kernel `orchard-linux-n71m` branch `n71m-warm` = `n71m-modem` + 3 uncommitted kexec patches), tests everything:
 1. `bin/6s-warm cold` (the person does DFU; warm profile: 1 CPU, no NVMe/AOP/VXD/GPU), check temperature.
