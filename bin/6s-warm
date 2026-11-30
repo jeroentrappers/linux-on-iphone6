@@ -14,7 +14,7 @@ DIR=${2:-$HOME/Developer/iphone6-linux/var/hardware-check-modem}
 OUT=$DIR/out/apple-16k
 WARM_ARGS="nr_cpus=1 module_blacklist=nvme,nvme_apple,apple_aop,apple_vxd,powervr"
 NC=${NC_LOG:-/tmp/6s-netconsole.log}	# outgoing kernel's netconsole (UDP 6666) during a kexec
-BOOTARGS="console=tty0 loglevel=7 rdinit=/init $WARM_ARGS"
+BOOTARGS="console=tty0 loglevel=7 rdinit=/init $WARM_ARGS${EXTRA_ARGS:+ $EXTRA_ARGS}"	# e.g. EXTRA_ARGS=pci_pwrctrl_apple_baseband.use_ldo=1
 
 kernel_gz() {	# the Image.gz the last build assembled
 	grep -o -- "--kernel [^ ]*" $OUT/commands.sh | tail -1 | cut -d' ' -f2

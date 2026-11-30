@@ -26,6 +26,25 @@ choice): use its tools and kernel; contribute results upstream (PR OrchardLinux/
 
 ## Next steps (in order)
 
+**Update 2026-11-30 22:40 (four cold boots; the person is asleep, no DFU until morning).**
+- **Light sensor works** (lamp test 0..3600 lux, PARITY-6S).
+- **Modem:** with the DT fixes (committed, kernel 5c2f2bd3a3a1) the Mav13 enumerates (17cb:0300, 2.5 GT/s x1),
+  BHI loads SBL1 (BHI_STATUS success, EE = SBL), **MSI works** (vector 16, interrupts counted). SBL then sits in
+  MHI READY: the host requests M0 (MHICTRL 0x200) and later RESET; the modem acks neither, no Sahara channel.
+  Context tables are inside the port 2 DART window, no DART faults, no BHI error code. Raising bb_ldo live did not
+  change it (but SBL was already running). Leading hypothesis: device wake. Linux asks for M0 before it asserts
+  device wake; iOS (ABPMAVControl) logs "initializing and set device wake doorbell (asserted)" and port 2 has no
+  device-wake GPIO in the ADT (in-band only). `modem-check` now rings the wake doorbell (BAR0 + CHDBOFF + 8*127)
+  by hand when SBL stays in READY. Second hypothesis: bb_ldo before power-on:
+  `EXTRA_ARGS=pci_pwrctrl_apple_baseband.use_ldo=1 bin/6s-warm cold`.
+  MHI now powers up a device found in SBL (committed cb8ec49f365a): a driver rebind no longer needs a power cycle.
+  Do not power-cycle the modem by hand (gpioline): port 2 does not retrain afterwards and only a reboot recovers.
+- **Warm restart:** the new kernel boots (screen photo) and hangs in pcie-apple-h9p host setup right after
+  "host bridge ranges": the old kernel left the ports trained and powered. A kexec `.shutdown` for S8000/S8003
+  (every port down as for suspend, endpoints powered off) is built, uncommitted, not run. A failed kexec costs a DFU.
+- Next boot plan: `bin/6s-warm cold` (optionally with the use_ldo EXTRA_ARGS), `modem-check` (wake doorbell test),
+  then `bin/6s-warm kexec` (60 s wait, netconsole via `bin/6s-netconsole`, ufw-proof).
+
 **Update 2026-11-30 21:40 (two cold boots run).**
 - **DFU:** `bin/6s-dfu-helper` paces the button timing with tones from ryzen's speakers and watches USB (chime =
   DFU); first round both times. palera1n's Pongo upload is flaky (2 of 4 runs drop off USB at "checkm8 setup" or
