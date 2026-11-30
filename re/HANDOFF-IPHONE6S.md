@@ -1,58 +1,88 @@
 # Handoff: Linux on the iPhone 6s (N71m, A9 / S8003)
 
-Status 2026-11-29 20:55: **OrchardLinux runs on the 6s, hardware-check all PASS** (see the next section). Earlier 16:05: Linux boots (16K kernel, HoolockRD). Earlier status 13:40. Parallel track to the A8 GPU work (re/HANDOFF-GPU.md), which owns the iPhone 6. Read the
-"Rules" section first: the two phones share one laptop and one boot tool.
+**Status 2026-11-30 10:40. Owner: an agent on ryzen.** The 6s is plugged into ryzen and everything needed to work on it
+is on ryzen. The thinkpad session handed over; the thinkpad's iPhone 6 GPU agent owns the iPhone 6 (CPID 7000, on the
+thinkpad): never touch it. Read in this order: this section, `re/PARITY-6S.md` (the goal and every gap),
+`re/BASEBAND-6S.md` (modem, the next big item), `re/GPU-6S.md` (GPU + conformance), `re/A9-SUBSYSTEMS.md`
+(hardware map, iOS driver classes), `re/IOS-CAPTURE-6S.md` (what was taken from iOS).
 
-## Device
+## Goal (user, 2026-11-29)
 
-- iPhone8,1, board **N71mAP** (Samsung A9, CPID **8003**, BDID 04), ECID `001C602C00D26C26`, iOS 15.8.8 (19H422),
-  device name "Android 14beta", UDID 05bab7c7dd65b78eaaeeda5ab83da94492b94031. The user owns two 6s, both stock iOS.
-- Kernel device tree: `hoolock-linux/arch/arm64/boot/dts/apple/s8003-n71m.dts` (built: `s8003-n71m.dtb`).
-- m1n1 confirms the board: `Devicetree compatible value: apple,n71m`.
-- USB: since 2026-11-29 14:22 plugged into **ryzen** (port `7-1`), not the thinkpad's USB-C hub: through the hub
-  checkm8 worked but the Pongo upload failed every time (`STAGE_YOLODFU failed`, the 6s then boots iOS). The iPhone 6
-  stays on the thinkpad (port `1-2`).
-  DFU = `05ac:1227` with `CPID:8003` in the serial; m1n1 proxy = `1209:316d` on `/dev/ttyACM1` (proxy, iface 00) and
-  `/dev/ttyACM2` (console, iface 02), both root:dialout: use `sudo`.
+Feature parity with the iPhone 6 under Linux (which has cellular data, calls and SMS, Bluetooth audio, camera beta,
+GPU research), then complete hardware support, as good as or better than iOS. Base: **OrchardLinux** (user's
+choice): use its tools and kernel; contribute results upstream (PR OrchardLinux/orchard#341, n71m test results).
 
-## Rules (from the user, all still in force)
+## Where it stands
 
-- **Only one phone in DFU at a time.** palera1n cannot select by ECID; with both in DFU it exploited the wrong one.
-  The iPhone 6 (CPID 7000) runs the GPU CTS queue; never put it in DFU or reboot it. Before any `bin/boot`, check
-  that the only `05ac:1227` device has `CPID:8003`.
-- The user puts the phone in DFU by hand (Home + Power 8 s, release Power, keep Home ~5 s). Ask; do not assume.
-  Ask before any step that may need a new DFU.
-- Separate USB subnet: the 6s's HoolockRD answers on **172.16.42.1** (the iPhone 6 is 172.16.43.1). Pass
-  `PHONE_IP=172.16.42.1` to `bin/boot`.
-- Never let n61 (iPhone 6) boot hooks run on the 6s (modem firmware, flash writes, Orchard autostart): build its
-  blob with `NO_ORCHARD=1` and its own stage dir (below).
-- Kill checkra1n / palera1n leftovers after any boot (`pgrep -af 'palera1n|checkra1n'`); a waiting one hijacks the
-  next DFU boot of either phone.
-- Screen: keep the backlight off when nothing needs to be shown (`echo 0 > /sys/class/backlight/*/brightness`).
-- Commits: as Jeroen Trappers <jeroen.trappers@gmail.com> with `-s`; push only to `mine`; no AI attribution
-  anywhere; never commit var/, re/dis/ or Apple binaries.
-- Don't install system packages without asking. Only call/SMS the user when asked.
+- **Working under Orchard's RAM payload** (tested on this 6s): display, backlight, touch (2 fingers), buttons (Power,
+  Volume, Home, mute switch), accelerometer, gyroscope, barometer, NVMe read (read-only), Wi-Fi (WPA2 + DHCP +
+  internet), BT controller + Patchram, battery gauge, charging at the USB 2.0 500 mA grant (charged to 100 %),
+  USB serial + network, GPU Vulkan smoke (triangle, compute). Live ADT captured.
+- **Partly:** light sensor (reacts, lux formula wrong), speaker (ALSA card present, mono only, not heard yet).
+- **Not yet:** modem/cellular/calls/SMS (stage 1 built, not run), BT pairing/audio, mics/headphones (CS42L71),
+  Taptic, camera, suspend/resume, warm restart (kexec), GPU conformance (first run overheated), USB host, Touch ID.
+- **Last event:** 2026-11-30 03:43 the 6s overheated in the first Vulkan CTS sample (SoC 79 C) and left USB; it was
+  off USB at 10:03. When it is back: check temperature first.
 
-## Taking over on ryzen (set up 2026-11-29)
+## Next steps (in order)
 
-An agent on **ryzen** can continue the 6s track at any time; the 6s is plugged into ryzen.
-- Work in **`~/Developer/iphone6-linux/linux-on-iphone6-6s`** (git worktree, branch `n71m-work`). Ryzen's
-  `~/Developer/iphone6-linux/linux-on-iphone6` main checkout is the iPhone 6 GPU mirror with uncommitted work:
-  don't commit or switch branches there.
-- The thinkpad runs `bin/sync-6s-ryzen`: pushes its main to ryzen as `thinkpad-main`, fast-forwards `n71m-work`,
-  fetches ryzen's own `n71m-work` commits back (fast-forward into main when possible), and rsyncs (additive):
-  `ipsw/n71m-15.8.8` (ADT, kernelcache, firmware, baseband; not the rootfs DMG), `ipsw/j71t-16.7.10`,
-  `var/ios6s` (private: per-device modem data, captures, live ADT), `var/n71m-orchard`, `re/dis`, the built 6s Mesa
-  (`mesa-orchard-arm-zink`), the memory notes (to `~/.claude/projects/.../memory`, backup in `~/.claude/`).
-- On ryzen already: `orchard` CLI (`~/.local/bin`), podman, Orchard udev rule, the `hardware-check` payload
-  (`~/Developer/iphone6-linux/var/hardware-check`), the iOS venv (`~/.local/share/ios6s-venv`: frida 17.28.1,
-  pymobiledevice3), `~/.ios6s-ssh` (jailbroken iOS root over usbmux 2222->22), the battery watchdog
-  (`~/Developer/iphone6-linux/var/6s-watchdog.sh`), `ext/orchard` (+ remote `mine`, PR branch), `orchard-linux`
-  (OrchardLinux/linux main, partial clone).
-- Mesa for the 6s is built on the **thinkpad** (ryzen lacks the expat/libdrm headers): `mesa-orchard`
-  (OrchardLinux/mesa main), host tools `mesa-orchard-native`, cross build `mesa-orchard-arm-zink`.
-- ryzen state to restore after a 6s session: `sudo systemctl start ModemManager` (stopped for the payload's
-  ttyACM0); the extra 172.16.42.2 address goes away on replug.
+1. **Modem stage 1** (no SIM in the phone): boot `~/Developer/iphone6-linux/var/hardware-check-modem` (our kernel
+   with the baseband pwrctrl + port-2 DT, `re/BASEBAND-6S.md` "Linux side, stage 1") and look for the pwrctrl log and
+   `17cb:0300` on PCIe bus 3. If the link does not come up: retry with bb_ldo (PMU GPIO 14) high, compare with the
+   iOS order in `re/dis/bb-power-n71.md`.
+2. **Modem stage 2:** MHI host (`CONFIG_MHI_BUS`, `mhi_pci_generic` entry for 17cb:0300, `MHIDeviceLegacy`, channels
+   Sahara 2/3, QMI 14/15 + 16/17, QMAP 100/101, diag 4/5, AT 32/33), BHI sbl1 (personalized, var/ios6s/.../preboot
+   tar) + Sahara for the rest, remote EFS from `efs1.bin` (copy only), then the iPhone 6's QMI stack (bbact, celld,
+   qmicli; `re/HANDOFF-BASEBAND.md`). Emergency-only without SIM (memory `no-sim-emergency-only`).
+3. **GPU conformance, guarded:** `bin/cts-6s` (thermal pause at 65 C, pull results often), lists in the iPhone 6
+   order (`re/GPU-6S.md`); consider capping the GPU perf state for long runs. Compare with the iPhone 6 and Orchard's
+   iPad 5 numbers.
+4. **Warm restart** (kexec; brkosebay's unmerged PRs, `re/PARITY-6S.md`) to cut DFU boots for every iteration.
+5. Audio (CS42L71 capture, speaker volume, headphones), BT pairing + A2DP, Taptic, light-sensor coefficients,
+   suspend, camera: one at a time, iOS values first.
+
+## How to work on ryzen
+
+- **Repo:** `~/Developer/iphone6-linux/linux-on-iphone6-6s` (worktree, branch `n71m-work`). Commit there (as Jeroen
+  Trappers <jeroen.trappers@gmail.com>, `-s`). Never commit or switch branches in `~/Developer/iphone6-linux/linux-on-iphone6`
+  (the iPhone 6 GPU mirror, uncommitted work). The thinkpad's `bin/sync-6s-ryzen` fetches `n71m-work` back into its main.
+- **Kernel:** `~/Developer/iphone6-linux/orchard-linux-n71m` (OrchardLinux/linux worktree, branch `n71m-modem`, 4 local
+  commits, not pushed). Build a payload: `cd ~/Developer/iphone6-linux/var/hardware-check-modem &&
+  ORCHARD_KERNEL_JOBS=8 ~/Developer/iphone6-linux/ext/orchard/bin/orchard build --device n71m --kernel-tree
+  ~/Developer/iphone6-linux/orchard-linux-n71m` (config = the tree's `orchard_apple16k_defconfig`; keep -j8: ryzen
+  once hard-hung at -j16). Orchard's commit style: one topic, `Assisted-by: LLM`, no Signed-off-by (user allowed the
+  trailer for Orchard).
+- **Mesa:** `bin/mesa-6s` (build / tools / update) in `~/Developer/iphone6-linux/mesa-orchard` (branch `6s-build` =
+  OrchardLinux main + 2 musl/clang fixes), output `mesa-orchard-arm-zink`. **CTS:** `bin/cts-6s bundle | push | vk |
+  gles | status | pull` (bundle built on ryzen; `var/mesa-sysroot` links to the GPU mirror's sysroot).
+- **Boot the 6s** (the user puts it in DFU; ask, one attempt per DFU): `export PATH=$HOME/.local/bin:$PATH`, in the
+  payload directory `orchard run --device n71m --ecid 001c602c00d26c26 --busy-cpu` (**--busy-cpu is required on
+  ryzen**; it asks y/N on a TTY: wrap with `script`). Then `sudo systemctl stop ModemManager` (grabs ttyACM0) and
+  `sudo ip addr add 172.16.42.2/24 dev enx<6s>` (ryzen's NM profile gives 172.16.43.2). `orchard exec / push / pull /
+  capture-adt --ecid ...`. USB port 3-2 holds VBUS (charges at 500 mA); 7-1 sagged to 270 mA.
+- **Always run the watchdog** during a 6s session: `bin/6s-watchdog` (battery / SoC / charging; pauses GPU tests on
+  heat). Backlight off unless something must be shown.
+- **iOS side:** the 6s has palera1n's rootless jailbreak installed (bootstrap, OpenSSH on port 22, frida-server
+  17.28.1). A jailbroken session = DFU + palera1n (`var/jb-6s.sh` pattern: root, exploit on one core, others busy),
+  then `~/.ios6s-ssh "cmd"` (root over usbmux 2222->22; it holds the bootstrap password, keep private),
+  `bin/ios6s-collect`, Frida from `~/.local/share/ios6s-venv`. **Never attach Frida to pid 0** (memory `no-frida-pid0`).
+- **Data:** `~/Developer/iphone6-linux/ipsw/n71m-15.8.8` (ADT, kernelcache `kc.macho`, prelink.xml, compat-to-class,
+  firmware, `bb/` modem firmware, GPU firmware), `ipsw/n66m-15.8.8`, `ipsw/j71t-16.7.10`; private captures in
+  `linux-on-iphone6/var/ios6s` (per-device modem data, live ADT: never commit, upload or share); RE notes `re/dis`
+  (git-ignored). Tools: `re/tools/ipsw_pick.py` (range-download IPSW members), `lzss_kc.py`, `adt.py`;
+  `ext/orchard-gpu/tools/a9` (GPU firmware extractor). Memory notes: `~/.claude/projects/-home-jeroentrappers-Developer-iphone6-linux/memory`.
+- After a session: `sudo systemctl start ModemManager`; kill leftover palera1n.
+
+## Rules (from the user, all in force)
+
+- Only one phone in DFU at a time; before any boot check the DFU device is CPID:8003 / our ECID. The user does DFU by
+  hand: ask, don't assume; one attempt per DFU, no retry loops.
+- **No noise** (speaker, vibration) without asking, never at night (memory `no-noise-at-night`). No calls/SMS unless
+  asked at that moment. Make sure the phone charges and does not overheat.
+- Derive values from iOS (ADT, kernelcache, captures) before trying on the device; batch tests per DFU boot.
+- RAM boots only; no writes to the phone's storage without the user asking. No system packages without asking.
+- Commits: as Jeroen, no AI attribution in this repo (Orchard repos: `Assisted-by: LLM` allowed); never commit var/,
+  re/dis/ or Apple binaries; nothing posted on GitHub without the user asking.
 
 ## Current base: OrchardLinux (since 2026-11-29 20:45)
 

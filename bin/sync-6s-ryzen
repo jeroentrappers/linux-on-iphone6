@@ -10,7 +10,7 @@
 # Data (additive rsync, newer wins, nothing deleted): the 6s IPSW extracts (not the 5 GB rootfs DMG), the iPad 5
 # GPU firmware extract, private 6s captures (var/ios6s, mode 700), Orchard results (var/n71m-orchard), RE notes
 # (re/dis), the Orchard n71m PR worktree's branch (via GitHub fork `mine`), and the Claude memory notes (ryzen's
-# copy is backed up first). Built Mesa for the 6s (mesa-orchard-arm-zink: *.so, *.json) when present.
+# copy is backed up first). Mesa and the CTS bundle are built on ryzen (bin/mesa-6s, bin/cts-6s bundle).
 set -eu
 cd "$(dirname "$(readlink -f "$0")")/.."
 H=ryzen
@@ -46,11 +46,7 @@ R var/ios6s/ $H:$TOP/linux-on-iphone6/var/ios6s/
 R var/n71m-orchard/ $H:$TOP/linux-on-iphone6/var/n71m-orchard/
 R re/dis/ $H:$TOP/linux-on-iphone6/re/dis/
 ssh $H "mkdir -p ~/$TOP/cts/lists"; R $LOCAL_TOP/cts/lists/ $H:$TOP/cts/lists/
-ssh $H "mkdir -p ~/$TOP/linux-on-iphone6-6s/var/cts6s"
-[ -f var/cts6s/bundle.tgz ] && R var/cts6s/bundle.tgz $H:$TOP/linux-on-iphone6-6s/var/cts6s/
-if [ -d $LOCAL_TOP/mesa-orchard-arm-zink ]; then
-	R --include='*/' --include='*.so*' --include='*.json' --exclude='*' $LOCAL_TOP/mesa-orchard-arm-zink $H:$TOP/
-fi
+# Mesa (bin/mesa-6s) and the CTS bundle (bin/cts-6s bundle) are built on ryzen since 2026-11-30: not synced.
 
 echo "== Orchard PR branch (n71m-hardware-check) via GitHub fork"
 ssh $H "mkdir -p ~/$TOP/ext && cd ~/$TOP/ext && { [ -d orchard ] || git clone -q https://github.com/OrchardLinux/orchard orchard; } && cd orchard && \
