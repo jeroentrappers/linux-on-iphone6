@@ -13,7 +13,7 @@ Update this table with every result.
 | Speaker | ✅ CS35L19 + MCA | untested (Orchard: speaker on, capped -12 dB) | play test tone (desktop payload) |
 | Microphones | ✅ CS42L67 | ❌ CS42L71 driver landed upstream 11-27, input untested | CS42L71 capture; iOS register capture |
 | Headphones | 🚧 | ❌ | CS42L71 playback + jack detect |
-| Haptics | ✅ DRV2604 | ❌ Taptic = CS35L19 actuator on MCA1 | amp-driven waveform (VibeEngine tunings) |
+| Haptics | ✅ DRV2604 | ❌ Taptic = 2nd CS35L19 (i2c1 @0x41, reset GPIO 116) fed 48 kHz PCM on slot 0 of the pad-2 TDM bus; no amp waveform mode; TCal is userspace-only (re/TAPTIC-6S.md) | s8000-mca 2-slot TX (mask 0x3), cs35l19 haptic node + diag write, uinput FF daemon; first pulse only when the user allows vibration |
 | Charger | ✅ SN2400 | ✅ 500 mA grant | wake-on-plug, charging control (writable limit) |
 | Battery | ✅ | ✅ bq27540 | cycle count / health fields |
 | Bluetooth | ✅ pair + audio | 🚧 controller + patchram OK | pair, A2DP (BlueZ/BlueALSA) |
