@@ -44,6 +44,23 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Latest (2026-11-30): iOS capture cap1130, phase A (re/IOS-CAPTURE-NEXT.md)
+
+- Phase A, `var/gpu-cap/gfx-20261130-105349`: 143 of 179 cases captured (all compute, texture LOD, wide colour up to
+  2x RGBA32, vertex atomics, threadgroup barriers / atomics, B1 and B6 at 64x64). Decode: `vtxlodcap.py DIR --set cap1130`.
+- 36 failed, records in `DIR/failed-a1/`:
+  - Metal aborted (MTLReportFailure, reason not yet recorded): A1 fragment buffer / texture stores, 3x RGBA32F, A5
+    texture arrays, A8 shadow sampling with an explicit level. Possibly not on iOS 12 / A8. If fragment stores are
+    refused, report fragmentStoresAndAtomics off rather than look for the form. gpusession.js now logs the reason.
+  - The 4x store at 119x131 hung iOS's GPU (backboardd 120 s watchdog, iOS restarted). It now runs last. B7 never ran.
+- Apple's multisample read: `smp` mode `018d` with the sample << 16 in the third coordinate word (u, v, s). Ours is
+  `0189`, which passes for 2D. Not yet tested on the phone: does `018d` matter?
+- GLES3.1 multisample failures: 2D-array MS (layer stride includes samples, so suspect sno + address override, mode
+  `0999`, not in any capture), sample_position (needs B7), sample_mask.
+- Vulkan robustness2: all 43 failures are null_descriptor cases, and 18 other null_descriptor cases pass. The case
+  logs are needed.
+- Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
+
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
 
 Mesa `g4p` 301de531df8..fa2a5670184, kernel `n61` fd6e92759b1c (all on `mine`). Measured on the iPhone 6:
