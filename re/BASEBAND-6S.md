@@ -175,3 +175,22 @@ objects were already in the 2026-11-29 collection (hardware.tar, var/hardware/Fa
 bbpv-*, bbcl-*), converted with tools/bbload/fdr2mbn.py into the payload's /data/baseband/fdr (local only).
 Open: "refs" (remote EFS sync) and the
 Apple DART map/unmap message are not implemented.
+
+## First runs on the 6s (2026-11-30 evening)
+
+- Powered and enumerated after two DT fixes (kernel 5c2f2bd3a3a1: `vbat-supply`, PMU GPIOs 2/14 freed): 17cb:0300
+  on port 2 at 2.5 GT/s x1, BHI loads sbl1.mbn (BHI_STATUS = success, EE = SBL), one shared MSI (data 0x10,
+  doorbell 0xbffff000) delivers interrupts.
+- **SBL stays in MHI READY**: MHICTRL = 0x200 (host asked for M0), MHISTATUS = 0x101; a later RESET request is not
+  acked either. Host context: MHICFG 0x02050880 (5 ER, 2 HW ER, 128 ch), CCABAP 0xbfffc000, ECABAP 0xbfffb000,
+  CRCBAP 0xbffcf000 (inside the dart-apcie2 window 0x80000000 + 0x3ffff000), MHICTRL/DATA limits 0..0xffffffff.
+  No DART fault, BHI error registers clean. Raising bb_ldo while SBL ran changed nothing.
+- **Device wake, from the 6s kernelcache** (kc.macho, ABPMAVControl.cpp): port 2 has no `function-device_wake`
+  in the ADT (pci-bridge1/Wi-Fi has GPIO 73), so wake is in-band. The function at 0xfffffff006c6c890 (log
+  "initializing and set device wake doorbell (asserted)") stores the wake doorbell pointer at this+192 and at once
+  writes the current vote (this+200 != 0) to it, 64 bit, when the MHI device is set up, before the state
+  handshake. Linux MHI requests M0 first and asserts wake only after the device reports M0. Test: ring
+  BAR0 + CHDBOFF + 8*127 = 1 while SBL is in READY (`modem-check` does it); if that unlocks M0, the MHI host needs
+  an "assert wake before M0" option for this controller.
+- A manual power cycle (gpioline bb_on/radio_on with the PCI device removed) loses port 2: the link status stays
+  stale, rescan and retrain find nothing; only a reboot recovers it.
