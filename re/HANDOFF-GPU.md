@@ -59,6 +59,17 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   `0999`, not in any capture), sample_position (needs B7), sample_mask.
 - Vulkan robustness2: all 43 failures are null_descriptor cases, and 18 other null_descriptor cases pass. The case
   logs are needed.
+- Vulkan crash cases fixed on drm-shim (2026-11-30, mesa a7520204e8c..f5c8a70a3cd; phone build var/batch/lyr3.so,
+  not yet run on the phone):
+  - attachment clears of layers past 0 (image_clearing multiple_layers / cube_layers): split + per-layer fills, or
+    deferred fills in render pass objects;
+  - timestamp query pools + no-op CmdWriteTimestamp2 (multiview queries); multiview dynamic rendering allowed
+    (G4P_NOMULTIVIEW=1 refuses);
+  - transform feedback with gl_ClipDistance[i] (constant folding before nir_io_add_intrinsic_xfb_info);
+  - clear-as-load-op with no clear_values / unused attachments (renderpass attachment.1.70, amber clears, 529
+    unused_clear_attachments cases run on the shim without a crash).
+  Still to check on the phone: binding_model 3D crashes, ycbcr, negative_viewport_height, self_dep_draw (pass or plain
+  Fail on the shim).
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
