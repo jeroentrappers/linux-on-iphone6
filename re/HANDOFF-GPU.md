@@ -70,6 +70,12 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
     unused_clear_attachments cases run on the shim without a crash).
   Still to check on the phone: binding_model 3D crashes, ycbcr, negative_viewport_height, self_dep_draw (pass or plain
   Fail on the shim).
+- On the phone (Linux booted with palera1n's exploit while checkra1n kept failing at the trigger): vkf-6 with
+  mesa dc9b822288f = 796 / 1019 pass (vkf-ms5: 792), Crash 25 -> 16, no Pass -> Fail; GLES3 smoke 515 / 516 (same).
+  Still crashing: image_clearing clear_color_attachment multiple_layers / cube_layers. Any render into a multi-layer
+  2D-array attachment with a LOAD background hangs the TA ("render did not finish"); the clear code is not involved
+  (G4P_NOLAYERCLEAR=1 hangs too). A single-layer load texture state was tried: no effect, and it broke 4 self_dep_draw
+  cases (reverted).
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
