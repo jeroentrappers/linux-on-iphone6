@@ -87,6 +87,10 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   unchanged); the compute form with r0..r2 saved hangs the 3D. Needs Apple's fragment atomic (Metal refused
   xtra-fs-atomic in phase A; the reason is logged next session).
 - vkf-7 (mesa cf065b45ec7, fragment stores): **834 / 1019 pass** (vkf-6 796): 38 Fail -> Pass, no regression; Crash 16, Timeout 6.
+- GLES samples with mesa cf065b45ec7 (2026-11-30 evening, chunked, fins on the phone): GLES3 gles3-15 **4289 / 4477**
+  (4413 supported: 97.2%; gles3-14 4268), GLES3.1 gles31-15 **2812 / 3781** (2907 supported: 96.7%; gles31-14 2785).
+  The 4 GLES3 Pass -> Crash pass when run alone (flaky GPU hangs). GLES3.1 texture.multisample.negative.
+  texture_compare_mode fails: R8I has no multisample support (narrow formats excluded from 4x, G4P_MSAAALL).
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
