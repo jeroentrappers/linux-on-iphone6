@@ -25,7 +25,7 @@ Update this table with every result.
 | Rear / front camera | 🚧 ISP | ❌ isp,s8000 | ISP firmware + setfiles from the 6s |
 | Suspend / resume | 🚧 s2idle | untested | s2idle test (Orchard says N66 works) |
 | GPU | ❌ (research) | untested (Orchard pvr_apple_s8003 + mesa pvr/g5p: desktop on the iPad 5 / N66, GLES2 ~96 %) | desktop payload + live ADT perf-states, re/GPU-6S.md |
-| Cellular modem | ✅ MDM9625 HSIC: data, calls, SMS | ❌ Mav13 (17cb:0300) on PCIe port 2, MAV = MHI/BHI; EFS, sbl1, bbticket collected | DT port 2 + power control + MHI entry (re/BASEBAND-6S.md) |
+| Cellular modem | ✅ MDM9625 HSIC: data, calls, SMS | ❌ Mav13 (17cb:0300) on PCIe port 2, MAV = MHI/BHI; EFS, sbl1, bbticket collected | stage 1 built (pwrctrl + DT, ryzen orchard-linux-n71m): boot to see 17cb:0300; then MHI |
 | Calls / SMS | ✅ | ❌ (no SIM; emergency-only first) | after the modem |
 | GPS | 🚧 | ❌ (in the modem) | after the modem |
 | NFC | 🚧 | ❌ (uart3 stockholm) | |

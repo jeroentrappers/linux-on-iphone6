@@ -136,3 +136,21 @@ Mav13.Release.bbfw`. As on N61, only `sbl1.mbn` differs from the IPSW (personali
   (airplane mode off/on).
 - Tier 3 (jailbroken, if agreed): `bin/bbcollect`-style pull of EFS / sbl1 / bbticket; MMIO trace of the MAV
   rings during boot and a network scan.
+
+## Linux side, stage 1 (2026-11-30): power + PCIe link, built, not yet run
+
+OrchardLinux/linux worktree on **ryzen**: `~/Developer/iphone6-linux/orchard-linux-n71m`, branch `n71m-modem` on
+main 93dd61ca1bfd (local only, not pushed):
+- 67b63a4158cd `PCI: pwrctrl: Add the Apple baseband power control` (drivers/pci/pwrctrl/pci-pwrctrl-apple-baseband.c,
+  compatible `pci17cb,300`: bb_on high, radio_on 500 ms, bb_rst readback <= 100 ms, 100 ms settle; off = bb_on low)
+- 2673ac04ffff `arm64: dts: apple: s800x: Add the DART of PCIe port 2` (dart-apcie2, IRQ 251, link2; bus 3)
+- 20ddf67209d2 `arm64: dts: apple: s800x-6s: Describe the baseband port` (pci@2,0: PERST# 162, CLKREQ# 166, Gen1;
+  modem@0,0 with the /baseband GPIOs; same pins on N71m / N66 / N66m)
+- 017942c8d2eb `arm64: configs: orchard_apple16k: Enable the Apple baseband power control` (with `--kernel-tree`,
+  Orchard builds the tree's defconfig, not the orchard checkout's config copy)
+Payload: `~/Developer/iphone6-linux/var/hardware-check-modem` (hardware-check + this kernel),
+`ORCHARD_KERNEL_JOBS=8 ext/orchard/bin/orchard build --device n71m --kernel-tree ../orchard-linux-n71m`;
+`out/apple-16k/linux.bin`. Boot: `orchard run --device n71m --busy-cpu` from that directory.
+Expected on success: the pwrctrl log "powered on, reset_det ...", port 2 link up, `17cb:0300` in the PCIe list
+(no driver: CONFIG_MHI_BUS is off). Stage 2: MHI host (`mhi_pci_generic` entry for 17cb:0300 with the Mav13
+channels, BHI sbl1 + Sahara for the rest, the iOS 15 images from var/ios6s/).
