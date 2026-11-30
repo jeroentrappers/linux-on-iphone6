@@ -31,6 +31,8 @@ Each item: what to capture (Metal kernel / fragment function, tools/gpuios/gpuco
 | B3 | Fragment 3D / cube sample with explicit level or bias | native form captured with implicit level only | `texture3d` / `texturecube` sample with `level()`, `bias()`, `gradient3d()` in a fragment function |
 | B4 | Sample at sampler slots past 60 | refused: the 4-bit slot field; is there a wider form? | fragment function using 17+ samplers (if Metal on A8 allows 16 max, skip) |
 | B5 | Background task word 1 | 0x10 / 0x50 / 0x90 measured, field meaning inferred (bit 4 runs, bits 6+ temporaries in units of 32?) | a load-action-load render pass whose load program needs more than 8 registers (2+ attachments, wide formats) |
+| B6 | 4x surface stored, not only resolved | 2026-11-30: GL multisampled renderbuffers are now stored + resolved by a transfer (Mesa b7e1a09a0ba); 8 GLES3 edge-coverage cases (common_edge_*, sample_coverage_invert) fail on the stored surface while they passed with the end-of-tile resolve | 4x render pass with storeAction `store` and `storeAndMultisampleResolve` (64x64 and 119x131), the multisampled texture read back; two triangles sharing a diagonal edge |
+| B7 | Per-sample shading | GLES3.1 sample_mask / interpolate_at_offset / interpolate_at_sample fail at 4x | fragment function with `[[sample_id]]`, `[[sample_mask]]` out, `interpolate_at_offset` / `_at_sample` on a varying |
 
 ## C. Scale variants (with each of A/B)
 
