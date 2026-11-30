@@ -42,6 +42,9 @@ choice): use its tools and kernel; contribute results upstream (PR OrchardLinux/
 - **Warm restart:** the new kernel boots (screen photo) and hangs in pcie-apple-h9p host setup right after
   "host bridge ranges": the old kernel left the ports trained and powered. A kexec `.shutdown` for S8000/S8003
   (every port down as for suspend, endpoints powered off) is built, uncommitted, not run. A failed kexec costs a DFU.
+- Built for the next boot (uncommitted in orchard-linux-n71m): MHI `wake_before_m0` (rings the wake doorbell
+  before the M0 request; on for apple-mav13), the h9p kexec `.shutdown`. If SBL then reaches M0, the Sahara
+  channel appears and `modem-check` runs `bbload`.
 - Next boot plan: `bin/6s-warm cold` (optionally with the use_ldo EXTRA_ARGS), `modem-check` (wake doorbell test),
   then `bin/6s-warm kexec` (60 s wait, netconsole via `bin/6s-netconsole`, ufw-proof).
 
