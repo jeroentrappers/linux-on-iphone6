@@ -81,6 +81,11 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   fragment, synchronization write_image_fragment: fragment image writes work there). So fragment stores partly work;
   find what robustness2 / glsl.atomic_operations *_fragment do differently (atomics? R32 / RGBA32 formats at
   gl_FragCoord? null-descriptor guards in the fragment stage?) before switching the feature off.
+- Fragment stores fixed (mesa cf065b45ec7): the fragment bank-1 store form `2110 (0x0100 | 2 d) (0x8100 | 2 pair)
+  4020` + wait lands, 2510 did not. Vulkan 'frag' cases 27 Fail -> Pass, GLES3.1 quick 417 -> 424, none lost.
+  Fragment atomics still open: G4P_FSATOM's 2110 form runs but does not operate (old value = the operand, memory
+  unchanged); the compute form with r0..r2 saved hangs the 3D. Needs Apple's fragment atomic (Metal refused
+  xtra-fs-atomic in phase A; the reason is logged next session).
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
