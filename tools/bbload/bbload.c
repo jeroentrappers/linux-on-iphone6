@@ -581,7 +581,7 @@ int main(int argc, char **argv)
 			usleep(100000);
 		}
 		log("bbload: [%7.3f] %s (MHI Sahara channel)\n", now() - t0, mhidev);
-		for (int s = 0; s < 8; s++) {
+		for (int s = 0; s < 32; s++) {
 			log("bbload: session %d\n", s);
 			int r = session(&u, probe, keep);
 			if (probe || r == 0) {
