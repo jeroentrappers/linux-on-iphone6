@@ -488,3 +488,8 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - **textureGather** (g5p-test, port of the A8's `6390fcb3a28`, plus shadow and four-offset forms): four
   explicit-level samples at the footprint's texel centres. GLES3.1 texture.gather: **3 -> 76 / 85 pass**, no crash,
   no reset. Left: 8 cube gathers (not lowered).
+- **RG16 copy destinations** (g5p-test, st/mesa): GL's copy_image blits RG16 through R16G16_UNORM, which the A9
+  neither renders nor (exactly) samples: "ZINK: blit unsupported", copy lost. A probe that lets the A9 render
+  UNORM16 (key 0x23) runs the blit but is inexact (max error 320 / 65535: UNORM16 is not 16-bit exact on the A9,
+  not advertised). Fix in the frontend: R16G16 as UINT when R16G16_UNORM is not renderable + sampleable. 51 / 51 RG16
+  cases pass; all 820 non-3D copy_image of the sample: **+46, no regression**. Tool: tools/vkfmt (format features).

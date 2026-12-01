@@ -86,3 +86,4 @@ tools/kexecf/kexecf
 tools/gpioline/gpioline
 tools/xfbprobe/xfbprobe
 tools/xfbprobe/xfbfile
+tools/vkfmt/vkfmt
