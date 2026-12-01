@@ -173,6 +173,18 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
     r16g16b16a16_uint, r8g8b8a8_uint, r32g32b32a32_sint): input attachment loads take the image-load path
     (pco_nir_tex.c ~1340), which has no int-as-UNORM conversion; adding the workaround on ATTACHMENT states alone made
     no difference. Also self_dep / use_input_aspect cases, d32s8 stencil read-only (crash), low_resolution_z blend.
+- 2026-12-01 night, parallel work (agents on the laptop, phone runs serialized by the main session):
+  - precision (mesa 9b14b560c47): sign(0) NaN fixed (0 * inf on the A8), sin / cos accurate: 25 / 25 targeted.
+  - threadgroup atomics (a8060df9d71): Apple's LL/SC loop decoded (1515 / 1514 exclusive, 042f), dynamic shared
+    offsets fixed: 16 / 16 shared-atomic cases, GLES3.1 compute list 661 -> 672.
+  - known: GLES3.1 precision.asin.lowp_compute.vec3 now hangs (compute job did not finish). With G4P_NOFSIGN=1 it was
+    refused once and recompiled with 8 fewer temporaries and passed; with the new fsign it encodes first time and
+    hangs, while a8diff matches IR and binary: suspect a compute register budget (temps x workgroup) the encoder /
+    driver does not respect, not the instructions.
+  - pending phone tests: border emulation for gathers (agent diff scratchpad border.diff), compute memory spilling
+    (compute-spill.diff, test with and without G4P_MEMHOMECAP=0).
+  - the agents found: non-gather border cases pass only because es31fTextureBorderClampTests' verifier can never
+    fail (border is clamp-to-edge on the A8 everywhere).
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines

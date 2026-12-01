@@ -422,6 +422,34 @@ class Emu:
                 self.active = [o and not a for o, a in zip(outer, self.active)]
                 return nxt
             self.unsupported(ws, 'mask op %04x' % op)
+        if name in ('ld.tg', 'st.tg'):
+            # threadgroup memory shared by the lanes (byte offset in a half register); with excl: load-linked /
+            # store-conditional, lanes in order, an SC takes when no store hit the word since that lane's LL
+            if not hasattr(self, 'tg'):
+                self.tg, self.resv, self.sc_ok = {}, {}, [False] * self.lanes
+            for l in range(self.lanes):
+                if not self.active[l]:
+                    continue
+                a = self.rd(l, v['ah']) & 0xffff
+                if name == 'ld.tg':
+                    self.wr(l, 2 * v['d'], self.tg.get(a, 0))
+                    if v['x']:
+                        self.resv[l] = a
+                else:
+                    ok = not v['x'] or self.resv.get(l) == a
+                    if ok:
+                        self.tg[a] = self.rd(l, 2 * v['d'])
+                        for k in list(self.resv):
+                            if self.resv[k] == a:
+                                del self.resv[k]
+                    if v['x']:
+                        self.sc_ok[l] = ok
+            return nxt
+        if name == 'sc.pred':
+            for l in range(self.lanes):
+                if self.active[l]:
+                    self.pred[l] = self.sc_ok[l]
+            return nxt
         if name == 'mem.pair':
             size = {0x2510: 4, 0x1510: 2, 0x0d10: 1}.get(ws[0])  # W0 bits 11-15: 4 u32, 2 u16, 1 u8 (ISA.md)
             if not size:
@@ -1303,6 +1331,28 @@ class Bank3Emu(FragEmu):
             return self.sample3(ws, nxt)
         if cs and (w0 & 0x3fff) == 0x391a and n == 6:                        # compute texel fetch: the fragment form
             return self.sample(ws, nxt)
+        if cs and w0 in (0x1514, 0x1515) and n == 3 and ws[1] & 0xff01 == 0x0500 and ws[2] & 0x4000 and \
+                ws[2] & 0x3f00 == 0 and bool(ws[2] & 0x8000) == (w0 == 0x1514):
+            # threadgroup atomics (iOS capture gfx-20261130-105349, c30-a4-tgatomic-*; pco_apple.c 2026-12-01):
+            # load-linked `1515 (0500 | 2 d) (4000 | 2 a | hi)`, store-conditional `1514 (0500 | 2 d) (c000 | 2 a | hi)`
+            # then `042f` (the SC outcome as the predicate) and `21c8 m m a6d7`. One invocation: the SC always takes.
+            d, a, hi = (ws[1] & 0xff) >> 1, (ws[2] & 0xfe) >> 1, ws[2] & 1
+            off = (self.rd(a) >> 16 if hi else self.rd(a)) & 0xffff
+            if off & 3:
+                self.bad(ws, 'threadgroup offset %#x not word aligned' % off)
+            if self.active:
+                if w0 == 0x1514:
+                    self.tg[off] = self.rd(d)
+                    self.sc_ok = True
+                else:
+                    self.wr(d, self.tg.get(off, 0))
+            self.notes.add('threadgroup atomic: one invocation (the SC always succeeds)')
+            return nxt
+        if cs and ws == [0x042f]:                                            # the SC outcome -> predicate
+            if self.active:
+                self.pred = getattr(self, 'sc_ok', False)
+                self.sc_ok = False
+            return nxt
         if cs and w0 in (0x1514, 0x1515) and n == 3 and ws[1] & 0xff01 == 0x0500 and \
                 ws[2] & 0x7f00 == (0 if w0 == 0x1514 else 0) and bool(ws[2] & 0x8000) == (w0 == 0x1514):
             # threadgroup memory (2026-11-27 iOS capture xtra-cs-tgaddr): store `1514 (0500 | 2 d) (8000 | 2 a | hi)`,

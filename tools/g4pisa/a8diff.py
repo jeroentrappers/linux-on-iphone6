@@ -299,6 +299,7 @@ class IR:
         self.immmap = align_imms(tree, self.imms, immbase, immhint)
         self.gi = -1
         self.R = {}
+        self.IDX = {}
         self.po = {}
         self.p0 = False
         self.kept = True
@@ -407,8 +408,18 @@ class IR:
                 raise IRError('modifier ' + md)
         return v
 
+    def idxref(self, tok):
+        """cf<n>[idx<i>] (pco's indexed coefficient registers: compute shared memory at a computed offset) as cf<n + idx>"""
+        m = re.match(r'^cf(\d+)\[idx(\d)\]$', tok)
+        if not m:
+            return tok
+        if int(m.group(2)) not in self.IDX:
+            raise IRError('index register idx%s read before written' % m.group(2))
+        return 'cf%d' % (int(m.group(1)) + self.IDX[int(m.group(2))])
+
     def vec(self, g, tok, integer=False):
         """an operand as a list of values (vectors for ranges)"""
+        tok = self.idxref(tok)
         m = re.match(r'^([a-z_]+\d*(?:\.\.\d+)?)((?:\.[a-z][a-z0-9]*)*)$', tok)
         if m:
             base, mods = m.group(1), [x for x in m.group(2).split('.') if x]
@@ -435,6 +446,11 @@ class IR:
         return self.vec(g, tok, integer)[0]
 
     def write(self, g, dest, values):
+        dest = self.idxref(dest)
+        m = re.match(r'^idx(\d)$', dest)
+        if m:                                # index registers (legalize_atomic_offset / mov_offset): the offset
+            self.IDX[int(m.group(1))] = values[0] & M32
+            return
         m = re.match(r'([a-z]+)(\d+)(?:\.\.(\d+))?$', dest)
         if not m:
             raise IRError('destination ' + dest)
@@ -485,12 +501,13 @@ class IR:
             r = fn(g, fl_, args)
             if r is None:
                 continue
-            dest, v = r
-            if dest == 'w0' or dest == 'w1':
-                direct[dest] = v
-            else:
-                self.ft[dest] = v
-            last = dest
+            # a list of (destination, value): ops with two results (the shared-memory atomic groups' movc)
+            for dest, v in (r if isinstance(r, list) else [r]):
+                if dest == 'w0' or dest == 'w1':
+                    direct[dest] = v
+                else:
+                    self.ft[dest] = v
+                last = dest
         if g.ops and all(ph == 'ctrl' for ph, _, _ in g.ops):
             return                       # Rogue's predicate counters (cndst / cndef / cndend ... w0 = the pe register)
         for w, d in g.dests.items():
@@ -499,6 +516,8 @@ class IR:
                 v = direct[w]
             elif src in g.map:
                 v = self.vec(g, src)
+            elif w == 'w1' and 'ft3' in self.ft:
+                v = self.ft['ft3']           # logical.atomic (pco_map.py): w1 = bbyp0s1's second result, the old value
             elif last is not None and last in self.ft:
                 v = self.ft[last]
             else:
@@ -574,6 +593,10 @@ class IR:
 
     def op_movc(self, g, f, a):
         c = self.val(g, a[2])
+        if not f and a[1] != '_' and len(a) >= 7 and all(x != '_' for x in a[3:7]):
+            # two results (the cmpxchg / min / max .atomic groups, pco_map.py): w0 = c ? a3 : a4, w1 = c ? a5 : a6
+            return [(a[0], self.val(g, a[3]) if c else self.val(g, a[4])),
+                    (a[1], self.val(g, a[5]) if c else self.val(g, a[6]))]
         if f or a[1] != '_' or any(x != '_' for x in a[5:]):
             raise IRError('movc form')
         return a[0], self.val(g, a[3]) if c else self.val(g, a[4])
@@ -616,6 +639,8 @@ class IR:
         return None
 
     def op_bbyp0s1(self, g, f, a):
+        if a[1] != '_':                                   # logical.atomic: the second result (the old value)
+            return [(a[0], self.val(g, a[2], True)), (a[1], self.val(g, a[2], True))]
         return a[0], self.val(g, a[2], True)
 
     def op_shift(self, g, f, a):

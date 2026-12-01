@@ -229,6 +229,19 @@ FORMS = [
          ('_x6', [(6, 0, 8), (6, 9, 7)]), ('_x7', [(7, 0, 8), (7, 9, 7)])],
          fmt='smp r{d} tex sh{tex} slot {slotlo}+{slothi} mode {mode:#06x} coords r{c} tail {tail:#06x} tao {tao}',
          src='pco_apple.c, iOS captures'),
+    # threadgroup memory (iOS tgmem / xtra-cs-tgaddr / c30-a4-tgatomic; pco_apple.c): store 1514, load 1515, W2 = the
+    # address half register (bits 0-7), bit 14 exclusive (load-linked / store-conditional), bit 15 store
+    Form('st.tg', 0xffff, 0x1514, [3], fields=[('d', r6(1)), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 9, 1), (1, 11, 5)]), ('bk', [(1, 10, 1)]),
+         ('ah', [(2, 0, 8)]), ('x', [(2, 14, 1)]), ('st', [(2, 15, 1)]), ('_w2', [(2, 9, 5)])],
+         fmt='st.tg r{d} -> [{a}] excl {x}', src='iOS captures 2026-11-27 / 2026-11-30'),
+    Form('ld.tg', 0xffff, 0x1515, [3], fields=[('d', r6(1)), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 9, 1), (1, 11, 5)]), ('bk', [(1, 10, 1)]),
+         ('ah', [(2, 0, 8)]), ('x', [(2, 14, 1)]), ('st', [(2, 15, 1)]), ('_w2', [(2, 9, 5)])],
+         fmt='ld.tg r{d} <- [{a}] excl {x}', src='iOS captures 2026-11-27 / 2026-11-30'),
+    # after every store-conditional (c30-a4-tgatomic) and before the barrier's conditional jump, N in bits 11-15
+    # (0 after an SC): read as "the SC outcome -> predicate" (a6d7 then drops the lanes whose SC took); hypothesis
+    Form('sc.pred', 0x07ff, 0x042f, [1], fields=[('k', [(0, 11, 5)])], fmt='sc.pred k={k}', src='hyp: c30-a4-tgatomic'),
+    # Apple's back-off / barrier spin loops (c30-a4-tgatomic, xtra-cs-barrier*): unknown (a delay / yield?)
+    Form('op0f', 0x07ff, 0x000f, [1], fields=[('k', [(0, 11, 5)])], fmt='op0f k={k}', src='unknown'),
     # the workgroup ID into r2.. (g4pasm GROUP_ID_R2: 1516 0004)
     Form('ld.groupid', 0xffff, 0x1516, [2, 3], fields=[('d', r6(1)), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 9, 7)]),
          ('_w2', [(2, 0, 8), (2, 9, 7)])], fmt='ld.groupid r{d}', src='g4pasm 8.74'),
