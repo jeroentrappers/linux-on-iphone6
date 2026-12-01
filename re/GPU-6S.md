@@ -499,3 +499,6 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   flags 0x108, features 0xd401, texture state but the sRGB bit). Upstream's minified level offsets for sRGB
   (G5P_SRGB_MINIFY experiment): worse (19 / 167). Next: capture Metal's sRGB ASTC 5x4 mip chain on iOS, or sample a
   level-1 sRGB view on the device to see which texels it reads.
+- **Layered image loads** (g5p-test 7e6a88f0a82): the A9 compute image load takes the third coordinate (layer, cube
+  face) as the store already did. image_load_store 2d / 2d_array / cube (46 in the sample): **5 -> 14 pass**, no
+  reset. Left there: image atomics (refused) and stores of 8/16-bit integer formats (no pack path).
