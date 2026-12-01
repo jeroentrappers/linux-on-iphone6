@@ -502,3 +502,14 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - **Layered image loads** (g5p-test 7e6a88f0a82): the A9 compute image load takes the third coordinate (layer, cube
   face) as the store already did. image_load_store 2d / 2d_array / cube (46 in the sample): **5 -> 14 pass**, no
   reset. Left there: image atomics (refused) and stores of 8/16-bit integer formats (no pack path).
+- **Push-descriptor segfault** (g5p-test 6e6bbe6ab17): vkCmdPushDescriptorSet(WithTemplate) writes through a zeroed
+  stack set (base.device NULL) and the G5P image-sampler hook took the device from it (fault at 0x1a10). Found from
+  a core dump: `echo /run/core.%p > /proc/sys/kernel/core_pattern; ulimit -c unlimited`, pull, then the PC and a
+  stack scan mapped through NT_FILE and the library's LOAD segments, llvm-symbolizer (no aarch64 gdb here).
+  binding_model push cases: 5 crashes -> 1 pass + 4 refusals.
+- **Vulkan crash triage** (46 in the sample): robustness2 (29) are pipeline refusals (images in fragment shaders,
+  compute texture ops, image atomics, a size query with a storage image) that this CTS turns into an abort because
+  the refusal is VK_ERROR_OUT_OF_HOST_MEMORY; renderpass `input.*.self_dep_clear*` (9) are **GPU hangs** (device
+  lost, reset recovers); low_resolution_z (3) are refusals.
+- **Secondary command buffers**: draws in a RENDER_PASS_CONTINUE secondary are refused ("a draw outside a render
+  pass"): 52 of the 53 secondary cases of the Vulkan sample fail. A feature to build.
