@@ -420,3 +420,17 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   through the same path reads back wrong (every channel off by up to 1.0; the store side was never testable before
   either) and stays refused. image.load_store.* now **36 Pass / 34 Fail** (was 24 after the first commit, 0
   before), no crash, no GPU reset; smoke 8/8.
+
+## 2026-12-02 evening: sample rerun, and a GPU reset that still takes the 6s down
+
+- Rerun of the iPhone 6's sample lists on the current stack (rebased kernel with #70, g5p-test driver), the two
+  seed-8 XFB hangs left out. GLES3 slices: 1-900 **893 / 7 fail** (same as 12-01), 901-1800 **857 / 39 fail / 4
+  flake** (was 858 / 42), 1801-2700 **476 / 326 fail / 21 crash** (same). Stopped in 2701-3600.
+- During 2701-3600 (uptime 1463 s and 1477 s) two GPU hangs 14 s apart: each logged both timeouts, the hang report,
+  "resetting the GPU", the second handler's "the GPU is already being reset" (4697d6ed3552 working), "resetting the
+  GPU" again; after the second pair netconsole ends and the 6s left USB. The first pair recovered. So a hang soon
+  after a recovered reset still kills the system, in a path the report guard does not cover: likely the second
+  handler's reset racing the gated/suspended state the first left (gate_off path returns with the domain off and
+  the firmware stopped; the next job's prepare_job boots it), or the restart itself. Next: the step trace again on
+  this case (two hangs in a row in one process), reproduced with the GLES3 2701-3600 slice.
+- linux#70's claim (survives a hang on both engines) holds for one hang; this second case is open.
