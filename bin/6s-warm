@@ -43,7 +43,7 @@ kexec)
 	# netconsole from the outgoing kernel (warm-restart loads it); kept running into the wait
 	: > $NC; sudo -n python3 -I $(dirname "$0")/6s-netconsole >> $NC 2>&1 & echo "netconsole -> $NC"
 	# busybox has no nohup: detach with setsid and ignore the HUP of the exec session ending
-	orchard exec --ecid $ECID -- sh -c "trap '' HUP; setsid sh -c \"trap '' HUP; warm-restart /run/kexec-Image /run/kexec-initramfs.cpio.gz '$BOOTARGS'\" < /dev/null > /run/warm-restart.out 2>&1 &" || true
+	orchard exec --ecid $ECID -- sh -c "trap '' HUP; setsid sh -c \"trap '' HUP; ${WARM_TOOL:-warm-restart} /run/kexec-Image /run/kexec-initramfs.cpio.gz '$BOOTARGS'\" < /dev/null > /run/warm-restart.out 2>&1 &" || true
 	echo "kexec started (old kernel up ${UP0}s); waiting for the 6s"
 	UP0=${UP0%.*} exec "$0" wait
 	;;
