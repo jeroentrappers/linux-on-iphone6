@@ -91,6 +91,15 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   (4413 supported: 97.2%; gles3-14 4268), GLES3.1 gles31-15 **2812 / 3781** (2907 supported: 96.7%; gles31-14 2785).
   The 4 GLES3 Pass -> Crash pass when run alone (flaky GPU hangs). GLES3.1 texture.multisample.negative.
   texture_compare_mode fails: R8I has no multisample support (narrow formats excluded from 4x, G4P_MSAAALL).
+- >128 bits per pixel via tile buffers (mesa f984e66600a, G4P_TILEBUF=1 G4P_NOFBBITS=1, still opt-in): no more
+  faults (the fragment store fix), tile-buffer targets are no end-of-tile emits, 16-bit-channel formats copied out.
+  GLES3 fragment_out cases past 128 bits (Skip without it): 13 / 17 pass. Open: vec4 32-bit integer outputs in tile
+  buffers read back 0 (rgba32i_highp_ivec4, rgba32ui_lowp_uvec4, random.33 / .93). That program is 588
+  instructions with 10 values above r31 (r131, r135..137 in the store address math); the float vec4 one is 98 with
+  none. Not the wide form (G4P_FSWIDE3 test: no change). Next: fill the target with a non-zero pattern to tell "store
+  did not land" from "stored 0".
+- Correction: the GLES3 builtin_functions.precision failures are real precision (acos highp 1 / 13632 inputs, asinh
+  mediump 857 / 16404), not the 128-bit limit.
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
