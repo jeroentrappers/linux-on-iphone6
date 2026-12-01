@@ -482,3 +482,6 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   pvr_g5p_image_format_check(), "the A9's 3D order is built for texels only"). Lifting both with the power-of-two
   block grid per slice: created and level 0 compares, levels >= 1 wrong; 6 / 136 of the remaining 3D copy cases
   pass, no GPU reset. Needs the compressed slice-chain level layout.
+- **GLES3.1 sample, clean build 2026-12-03 00:04**: **2335 pass / 566 fail / 3 crash, 80.4 % of 2905**
+  (75.4 % at 23:04, 61.1 % in the morning). Crashes 48 -> 3 (border colours), copy_image +94 in 2401-3200 (3D
+  slice writes).
