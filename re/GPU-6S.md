@@ -205,3 +205,21 @@ Measure Orchard's A9 driver on the 6s with exactly the iPhone 6's tests, so the 
   as the blits already address twiddled levels); (2) layered renders (one job per layer, or the clear-only ones on
   the CPU); (3) the wrong-output cases, one by one. For whole-sample numbers, run the GLES groups with GROUP=1 or
   small groups until refusals stop losing the context.
+
+## CPU + GPU throttling on the phone (2026-12-01 13:40, kernel 9eb43ec4c63b)
+
+- Cooling devices now: `cpufreq-cpu0` (7 states, 300 MHz..1.8 GHz) and `devfreq-201000000.gpu` (4 states); zones
+  soc0 / soc1 trip at 60 C (GPU), 70 C (CPU), 80 C (CPU, generic), 90 hot, 100 critical.
+- thermal-test.sh, vkmark 750x1334 for 5 min at the default clock: SoC 60-70 C (peak 70.4 C, the CPU trip stepped in
+  once, cpucool 1), the GPU moving between 340 and 474 MHz instead of sitting at 340, end 63 C, battery -130..-400 mA.
+  With the GPU trip alone it was 63-71 C; before either, 93 C and the critical-trip shutdown.
+- So long GPU sessions on the 6s are thermally safe at the default clock; the battery drain on a 500 mA USB port stays
+  the limit for multi-hour runs.
+
+## GLES3.1 copy_image with the small-level fix (mesa-orchard 9e9ef4c6cd6, 2026-12-01 13:30)
+
+- Renders into twiddled mip levels below the PBE's 64-byte base now store into an aligned scratch copy that the
+  queue copies into the level (render area only) after the fragments: the 40 cases that hit that refusal all pass.
+- copy_image, 1240 cases, one test a process: **585 -> 812 Pass** (228 Fail -> Pass, no Pass -> Fail; 3 flakes).
+- Left in copy_image (425): layered renders of 3D / array / cube textures (one job per layer needed), Zink "blit
+  unsupported" reinterpretations, and wrong-output cases without a refusal.
