@@ -148,6 +148,11 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
     texture descriptor (pvr_setup_texture_state_words) does not give the shader the PCK_INFO meta, so no
     conversion; G4P_NOINTUNORM=1 made it worse (16). Same root likely for pbo.renderbuffer.*_clears.
   - Geometry clear hang is in the TA ("TA did not finish"): the clear's VDM words, not its programs.
+  - Loads (mesa b4b4b131cc9): Mesa's load program for 8/16-bit int, 565 / 5551 / 4444 and sRGB targets (Apple's
+    emitted f16 pairs): GLES3 fbo.color.clear 36 / 36. vkf-10: **842 / 1019** (vkf-9 834).
+  - Known regression from compute borrowing: robustness2.bind.notemplate.rgba32f.dontunroll.volatile.storage_image.
+    fmt_qual.null_descriptor.samples_1.cube_array.comp hangs (passes with G4P_NOCSBORROW=1). Compare its encoded
+    program with / without borrowing (G4P_CODEDUMP + tools/g4pisa/a8isa.py).
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
