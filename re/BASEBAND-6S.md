@@ -213,3 +213,10 @@ Next hypotheses, in order: (1) bb_ldo high before power-on (`EXTRA_ARGS=pci_pwrc
 untested); (2) SBL expects the host's MHI context (CCABAP/ECABAP/CRCBAP, event ring doorbells) programmed before
 READY->M0, in iOS's order (RE ABPMAVControl's init sequence around the MHICTRL write); (3) an MSI or interrupt
 setup the modem waits for (MSI count / vector the host offers vs what iOS gives).
+
+Checked the same boot, ruled out: the host's MHI context is programmed (CCABAP 0xBFFFC000, ECABAP 0xBFFFB000,
+CRCBAP 0xBFFCF000, MHICTRLBASE 0 / LIMIT 0xffffffff), the modem is in its own IOMMU group on pcie0_dart2, and no
+DART fault fired (all three fault IRQs at 0). The context IOVAs sit above 0xbc000000, but the SART decode there is
+the storage port's only (ADT `sart-virtual-base` is under dart-apcie0); dart-apcie2's vm-size is 0x3ffff000 as in
+our iommu-map, and Wi-Fi on port 1 DMAs from the same high window and works. So SBL most likely reads its context
+fine and waits for something else in iOS's init order (hypotheses 1-3 above).
