@@ -96,8 +96,11 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   GLES3 fragment_out cases past 128 bits (Skip without it): 13 / 17 pass. Open: vec4 32-bit integer outputs in tile
   buffers read back 0 (rgba32i_highp_ivec4, rgba32ui_lowp_uvec4, random.33 / .93). That program is 588
   instructions with 10 values above r31 (r131, r135..137 in the store address math); the float vec4 one is 98 with
-  none. Not the wide form (G4P_FSWIDE3 test: no change). Next: fill the target with a non-zero pattern to tell "store
-  did not land" from "stored 0".
+  none. Not the wide form (G4P_FSWIDE3 test: no change). G4P_TBFILL=1 (0xa5 pattern): in rgba32i_highp_ivec4 the
+  stores do not land at all (pattern intact, every word), while ivec2 lands. The stores' address comes through homes
+  (r136 / r137 -> r0 / r1, then add64_32 sh1:r1 + r0 -> r3:r4): suspect the home reads into r0 / r1 or the add64
+  in that program (homes map to r32..r127, so not the destination overflow). G4P_NOFSST1 on it: no copy-out at all
+  (device lost). Next: a g4pvk / GLES fragment probe that stores through a home-carried address.
 - Correction: the GLES3 builtin_functions.precision failures are real precision (acos highp 1 / 13632 inputs, asinh
   mediump 857 / 16404), not the 128-bit limit.
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
