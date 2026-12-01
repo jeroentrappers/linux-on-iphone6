@@ -294,3 +294,13 @@ OrchardLinux/mesa waits for the user's go).
   dword(s), 25 of 32 in use": the stores keep every data register reserved to the end (Apple's form, no csync), so
   interleaved captures of 2 x mat3 and larger do not fit in bank 1. Next: free a store's registers after a csync
   (needs a device experiment) or spill captured values to bank 0 with the move back. 74/100 unchanged.
+- **Store wait (branch g5p-xfb-bank1, 225a33cd5c8, experiment; on g5p-test):** where register pressure would refuse a
+  vertex program with stores in flight, emit `wait` (counter 0) and reuse the stores' data registers. The 100 XFB
+  tests: **87 Pass / 13 Fail** (was 74/26), so the captured values are exact after the wait. The 13 left are random*
+  and 4 large array cases: "more than 8 transform feedback record bases".
+- **GPU hang that took the phone down (2026-12-01 ~19:00, uptime 4655 s):** `transform_feedback.random.separate.
+  triangles.8` hangs the GPU (5.1 s in g3-xfb-fix, before the store wait; 5.6 s in g3-xfb-wait; both recovered
+  inside deqp-runner). Run alone it hung again and the system did not come back from the reset: netconsole ends in
+  "Apple GPU job timed out" / "resetting the GPU" at 4655 s and the 6s left USB. Excluded from the lists
+  (var/cts6s/lists/g3-xfb-safe.txt); find why it hangs before running it again. The earlier runs show more hang +
+  reset series (12 each at ~3500 s and ~3850 s, in the Vulkan crasher / 1D runs) that recovered.
