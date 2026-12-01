@@ -278,8 +278,8 @@ OrchardLinux/mesa waits for the user's go).
   refusal ("compute txf ... unsupported", g9p compiler: `txf` on a 1D texture). The CTS then tears down out of order.
   Branch pvr-destroy-null (fc89b6bc0ca) makes vkDestroyDevice(NULL) a no-op (spec), correct but not this crash.
   Real fix: 1D texel fetch in the shared compiler (as 2D, y = 0). Not done yet.
-- On g5p-test now: driver-bos, xfb-query, destroy-null on top of mesa#27/#28. Branches g5p-driver-bos,
-  g5p-xfb-query, pvr-destroy-null are local only (no push without the user's go).
+- On g5p-test now: driver-bos, xfb-query, destroy-null on top of mesa#27/#28. Branches g5p-driver-bos (OrchardLinux/mesa#31),
+  g5p-xfb-query (#29), pvr-destroy-null (#30) opened 2026-12-01.
 - **1D (branch g5p-1d, fd2dc67305b; on g5p-test):** 1D views described as 2D (1D arrays as 2D arrays), shaders lowered
   to match (nir_lower_tex lower_1d on A9; image load/store y = 0, a 1D array's layer to z). The robustness2 1D cases
   get past the 1D refusal now and stop at the next limit ("a texture size query together with a storage image (both
