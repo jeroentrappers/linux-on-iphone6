@@ -338,3 +338,17 @@ OrchardLinux/mesa waits for the user's go).
   makes the vertex stores leave their records (wrong vertex/instance index on the A9 for this case?). Next: dump
   the vertex program's store addresses (vertex id, num_vertices word) for this draw, or capture with 1-3 buffers to
   find which buffer count/stride breaks it.
+
+## 2026-12-01 night: rebased on upstream, sign-offs
+
+- The user approved Orchard's new sign-off rule (CONTRIBUTING.md, orchard#386): commits now carry
+  `Signed-off-by: Jeroen Trappers`. Added to linux#70 and mesa#29-31 (force-pushed to the forks) and to every local
+  commit; the local WIP commits (touch/GPIO/SPI quiesce port, G5P_XFB_TRACE) stay unsigned and local.
+- orchard-linux-n71m `n71m-warm` rebased onto OrchardLinux/linux main 218ceb9cbb7f (backup branch
+  backup/n71m-warm-20261201): the #42 / #50 commits dropped as applied; 15 local commits + 1 WIP on top. mesa-orchard
+  `g5p-test` rebased onto OrchardLinux/mesa main (backup/g5p-test-20261201): #27 / #28 dropped as applied.
+- Checked on the 6s after a warm restart into the rebased kernel: 2 CPUs, Vulkan smoke 8/8, the modem loads 12 images
+  to mission mode (wwan0qmi0). Transform feedback list without the hanging case: **91 Pass / 8 Fail of 99**.
+- XFB hang bisect: of random.separate.triangles.1-10 only .8 fails (buffers 12/12/4/8; seed 5 with 12/12 in slots
+  2/3 passes): two buffers sharing one record offset, starting at buffer 0. Next: the backend's register handling of
+  that shared offset between the two address adds.
