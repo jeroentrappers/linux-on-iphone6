@@ -1,19 +1,19 @@
 #!/bin/bash
 # 6s-warm - iPhone 6s RAM payloads with warm restarts (kexec) instead of one DFU per kernel iteration.
-#   bin/6s-warm cold [DIR]    DFU boot of DIR's last build with the warm profile (nr_cpus=1 + module_blacklist);
+#   bin/6s-warm cold [DIR]    DFU boot of DIR's last build with the warm profile (both CPUs, GPU; no NVMe);
 #                             the person puts the 6s in DFU first, one attempt
 #   bin/6s-warm kexec [DIR]   push DIR's last build (Image + initramfs) to the running 6s and kexec into it
 #   bin/6s-warm wait          wait for the 6s's USB network to come back, then print uname / uptime
 # DIR: an orchard payload directory after `orchard build` (default ~/Developer/iphone6-linux/var/hardware-check-modem).
-# Warm profile: one CPU, and no NVMe / AOP sensors / VXD / GPU (none of them has a kexec handover yet; see
-# re/PARITY-6S.md "Warm restart"). Use a plain `orchard run` for work on those.
+# Warm profile (2026-12-01): both CPUs (CPU1 goes offline through the PMGR CPU-start block and comes back through
+# m1n1: apple,cpu-start in s800-0-3.dtsi), GPU, AOP and VXD (shutdown hooks stop their firmware); NVMe stays off
+# (no handover yet). The old one-CPU profile: WARM_ARGS="nr_cpus=1 module_blacklist=nvme,nvme_apple,apple_aop,apple_vxd,powervr".
 set -euo pipefail
 export PATH=$HOME/.local/bin:$PATH
 ECID=${ECID:-001c602c00d26c26}
 DIR=${2:-$HOME/Developer/iphone6-linux/var/hardware-check-modem}
 OUT=$DIR/out/apple-16k
-WARM_ARGS=${WARM_ARGS-"nr_cpus=1 module_blacklist=nvme,nvme_apple,apple_aop,apple_vxd,powervr"}
-# GPU / full-SoC boots (no kexec possible): WARM_ARGS="module_blacklist=nvme,nvme_apple" bin/6s-warm cold
+WARM_ARGS=${WARM_ARGS-"module_blacklist=nvme,nvme_apple"}
 NC=${NC_LOG:-/tmp/6s-netconsole.log}	# outgoing kernel's netconsole (UDP 6666) during a kexec
 BOOTARGS="console=tty0 loglevel=7 rdinit=/init $WARM_ARGS${EXTRA_ARGS:+ $EXTRA_ARGS}"	# e.g. EXTRA_ARGS=pci_pwrctrl_apple_baseband.use_ldo=1
 
