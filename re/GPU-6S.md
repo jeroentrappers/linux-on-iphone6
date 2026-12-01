@@ -405,3 +405,13 @@ OrchardLinux/mesa waits for the user's go).
   random_full_array_capture.separate.triangles.8 is seed 8 again and hits the parked hang: excluded with
   random.separate.triangles.8 (var/cts6s/lists/g3-xfb-safe2.txt). Its failure in a full run also poisoned the next
   test in the same process (random_full_array_capture.interleaved.points.8 passes alone).
+
+## 2026-12-02: A9 compute storage images (branch g5p-a9-images, b642b2ccb33)
+
+Every dEQP-VK.image.load_store case was refused: "more than one storage image binding" (they read one image and
+write another) or "image load format ... (R32_UINT only)". Loads read the texel's 32-bit words raw, so R32_SINT /
+R32_FLOAT / R32G32B32A32_* load as R32_UINT; storage image i's words go to common 40 + 8i (the upload already did),
+two fit below the device fence at 56, the second refused with a second sampled texture (both at 48). Result
+through deqp-runner: **24 passes** in image.load_store.* (R32 / RGBA32 on 2D, 2D array, cube, cube array single
+layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XFB 96/98 unchanged. An RGBA8 load
+(packed, narrow sample class) was tried as is and fails: needs an unpack of the narrow result. Not pushed yet.
