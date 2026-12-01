@@ -393,3 +393,9 @@ OrchardLinux/mesa waits for the user's go).
     go out of range. Next: check against Apple programs with > 32 input dwords and bank-0 temps; experiment: keep
     bank-0 allocation clear of the input dwords above r31.
   Until then: g5p-xfb-bank1 stays local (it turns this case's refusal into a hang).
+  More ruled out (2026-12-02): keeping bank-0 temps off the input dwords above r31 (offsets moved to bank-0
+  r10-r12: still hangs); vertex/instance index placement (B has them at r40/41, A at r36/37, but the synthetic
+  probe with real attribute arrays captures correctly with them at r32, r36, r40 and r44, unified 18-24). Every
+  factor of the hanging program works alone (inputs to 46 dwords, ids above r39, bank-0 offset copies in other
+  programs, outputs to 43); only seed 8's whole combination hangs. Parked: needs either an Apple reference
+  program of that shape or a finer reduction of the program itself (statement by statement, not per varying).

@@ -128,12 +128,20 @@ int main(int argc, char **argv)
 	glBufferData(GL_ARRAY_BUFFER, sizeof(ival), ival, GL_STATIC_DRAW);
 	glVertexAttribIPointer(2, 3, GL_INT, 0, 0);
 	glEnableVertexAttribArray(2);
+	/* real per-vertex arrays, so every one is fetched (constants are not) */
+	static const float zeros[12];
+	GLuint xbo;
+	glGenBuffers(1, &xbo);
+	glBindBuffer(GL_ARRAY_BUFFER, xbo);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(zeros), zeros, GL_STATIC_DRAW);
 	for (int i = 0; i < attrs; i++) {
 		char nm[16];
 		snprintf(nm, sizeof(nm), "a_x%d", i);
 		GLint loc = glGetAttribLocation(prog, nm);
-		if (loc >= 0)
-			glVertexAttrib4f(loc, 0.0f, 0.0f, 0.0f, 0.0f);
+		if (loc >= 0) {
+			glVertexAttribPointer(loc, 4, GL_FLOAT, GL_FALSE, 0, 0);
+			glEnableVertexAttribArray(loc);
+		}
 	}
 
 	const int comps[4] = { 3, 3, 1, 2 };
