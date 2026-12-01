@@ -118,6 +118,11 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
     not_equal / greater_or_equal at ref 1.0 (1792 px: compare precision at exactly 1.0?). Known regression: non-shadow
     depth cube samples (texture.format.sized.cube.depth_component32f_pot): add a run-time textype check (CUBE vs 2D)
     to the native cube sample, or give shadow cube samples their own state.
+  - GLES3.1 texture list (28): tile buffers by default + cube textureGather (mesa 06c736fb053): 11 pass. Left:
+    border_clamp gathers of unorm8 / compressed / depth formats (int / float pass; plain pot / npot rgba8 gathers and
+    all non-gather border cases pass): the rendered image looks like the footprint maths ran on a tiny size or the
+    border was emulated outside our rewritten samples; read Zink's border-colour path for tg4 next. Implicit-level
+    samples in the emulation made no difference.
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
