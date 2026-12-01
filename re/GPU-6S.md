@@ -331,3 +331,10 @@ OrchardLinux/mesa waits for the user's go).
   shader, random.separate.lines.8 and .points.8 pass; only .triangles.8 fails and hangs, so suspect the resolve's
   per-primitive logic for vpp = 3 (`g5p_xfb_resolve`: direct when hw x instances == prims x vpp, staged otherwise;
   draws of 1 and 2 vertices are 0 primitives and staged, 3 vertices direct), not the shader's record addresses.
+  Resolve trace (env `G5P_XFB_TRACE`, uncommitted on g5p-test): triangles.8 draws 1 and 2 vertices staged (0 prims),
+  then 3 vertices = 1 primitive direct into buffers of 60/60/20/40 bytes (needs 36/36/12/24): sizes and addresses
+  are right, and the GPU hangs on that very draw. lines.8 (same shader, 4 buffers) goes staged/direct the same way
+  and passes; basic separate.triangles pass. So the resolve is not it: the triangle draw with 4 capture buffers
+  makes the vertex stores leave their records (wrong vertex/instance index on the A9 for this case?). Next: dump
+  the vertex program's store addresses (vertex id, num_vertices word) for this draw, or capture with 1-3 buffers to
+  find which buffer count/stride breaks it.
