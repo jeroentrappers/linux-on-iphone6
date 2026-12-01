@@ -111,6 +111,13 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 - CTS harness: run-gles.sh sets ZINK_HANG_ABORT=1. A lost device used to carry through the rest of a deqp-runner group
   (27 GLES3.1 quick cases failed after image_load_store.3d.atomic.or_r32i_return_value's compute hang, once the
   following case stopped crashing). Earlier full GLES runs may have lost passes the same way.
+- Targeted lists (2026-12-01): var/cts-lists/{gles3,gles31,vk}-open.txt (open cases from the last samples); work per
+  area on its list, quick lists before a commit, full sweeps only occasionally.
+  - GLES3 texture.shadow (28 open): depth cube views as face arrays by default (mesa, G4P_DEPTHCUBENATIVE=1 off):
+    13 -> 5 Fail. Left: cube linear PCF across face edges (17-44 px a face), 2d_array nearest_mipmap_nearest
+    not_equal / greater_or_equal at ref 1.0 (1792 px: compare precision at exactly 1.0?). Known regression: non-shadow
+    depth cube samples (texture.format.sized.cube.depth_component32f_pot): add a run-time textype check (CUBE vs 2D)
+    to the native cube sample, or give shadow cube samples their own state.
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
