@@ -121,3 +121,9 @@ Measure Orchard's A9 driver on the 6s with exactly the iPhone 6's tests, so the 
   open: next suspects are a long stretch of -500 mA peaks (brown-out) or a hang the GPU reset does not recover.
 - Next: GLES2/GLES3/GLES3.1 through Zink (`bin/cts-6s gles`), then the same Vulkan sample at perf state 4 (723 MHz)
   with netconsole to see whether the full clock brings the reset back.
+
+## GLES3 smoke through Zink (2026-12-01 09:40)
+
+- First try: 21 Pass / 493 Missing: deqp-gles3 could not find `./gles3/shaders/*.test` (deqp-runner starts it
+  from elsewhere). `bin/cts-6s gles` now passes `--deqp-archive-dir=/run/cts6s/cts/$MOD`.
+- `smoke-gles3.txt` (516): **432 Pass, 77 Fail, 6 Skip, 1 Warn** (83.7 %); the iPhone 6 (our A8 driver) is at 516 / 516.
