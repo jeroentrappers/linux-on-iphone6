@@ -287,3 +287,10 @@ OrchardLinux/mesa waits for the user's go).
   (`pdsc_regs32t_pack: Invalid ref type`). All 43 still end in the teardown crash after the refusal (pipelines are
   nulled on failure; the crash reads a destroyed physical device). No positive 1D test yet: the 1D groups in this CTS
   are texture.shadow.1d*, all NotSupported here. Do not send g5p-1d upstream before a passing 1D test.
+- **The 26 transform feedback failures:** the vertex shader was refused (0 primitives written): first "transform
+  feedback address add with a register in vertex bank 0 (no witnessed mixed-bank form)". Branch g5p-xfb-bank1
+  (6ab7a26dbe9; on g5p-test) copies bank-0 offset/data registers into bank 1 with the witnessed move and places the
+  address pair in bank 1. The same 26 then stop at the next limit: "register pressure: store address needs 2
+  dword(s), 25 of 32 in use": the stores keep every data register reserved to the end (Apple's form, no csync), so
+  interleaved captures of 2 x mat3 and larger do not fit in bank 1. Next: free a store's registers after a csync
+  (needs a device experiment) or spill captured values to bank 0 with the move back. 74/100 unchanged.
