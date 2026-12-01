@@ -131,6 +131,16 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   - Border colour: CLAMP_TO_BORDER is always sampled as clamp to edge on the A8 (pvr_arch_sampler.c: the border
     table address is not set up, MMU fault 9.51); GL border cases pass through emulation, gathers do not. Find the
     A8 border-table register (iOS capture) or emulate border in the gather rewrite.
+  - 3D textures (mesa d9f38d9b1ff, 375199923a2): texelFetch / fragment txl / txb / txd of 3D as native explicit-
+    level samples (the slice rewrite read a linear layout of 3D-twiddled images: crashes): GLES3 3D texture_functions
+    4 of 6 fixed. Left: vertex textureGradOffset / textureProjGradOffset 3D.
+  - Compute borrowing by default (0ef1055cbc8 + 89f0d49c477): GLES3.1 ssbo.layout open 6 -> Pass. Left in that list:
+    compute.shared_var atomics (mutex: Apple's threadgroup atomic is a retry loop with opcodes our disassembler does
+    not know yet, capture c30-a4-tgatomic-*).
+  - Vulkan render passes (33 open): most are input-attachment / mid-render clear cases. Clears after draws in a
+    render pass object are skipped ("not done yet"); the split clear covers dynamic rendering only, and the geometry
+    clear still hangs (G4P_GEOMCLEAR=1: render did not finish). Needs a split for render pass objects (end the
+    sub-command, fill, resume with loads) or a working geometry clear.
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
