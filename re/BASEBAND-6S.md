@@ -194,3 +194,22 @@ Apple DART map/unmap message are not implemented.
   an "assert wake before M0" option for this controller.
 - A manual power cycle (gpioline bb_on/radio_on with the PCI device removed) loses port 2: the link status stays
   stale, rescan and retrain find nothing; only a reboot recovers it.
+
+## Device wake does not move SBL out of READY (2026-12-01 10:20)
+
+Kernel 066c9aa6 (n71m-warm + the uncommitted `wake_before_m0` for apple-mav13: wake doorbell written before the M0
+request), GPU profile boot (both CPUs). The modem powers on, enumerates (17cb:0300), loads SBL1 and stops at
+"Wait for device to enter SBL or Mission mode", as before. modem-check (BAR read fixed: `resource` has a line per
+BAR, it now takes the first) 5 s into the wait:
+
+    MHICTRL 0x200 (M0 requested)  MHISTATUS 0x101 (READY)  EXECENV 1 (SBL)  BHI_INTVEC 0
+
+then rang the wake doorbell by hand (channel 127, BAR0 + CHDBOFF + 0x3f8 = 0x7c01006f8, upper word 0 then lower 1):
+**no change after 3 s or 30 s**. So the device-wake vote before M0 (the kernel change, and the hand-rung doorbell) is
+not what SBL waits for: drop `wake_before_m0` from the next kernel commit unless it turns out to be needed later.
+BHI_STATUS reads 0xA43E796A in every snapshot (a stale BHI word, not a status value SBL updates).
+
+Next hypotheses, in order: (1) bb_ldo high before power-on (`EXTRA_ARGS=pci_pwrctrl_apple_baseband.use_ldo=1`,
+untested); (2) SBL expects the host's MHI context (CCABAP/ECABAP/CRCBAP, event ring doorbells) programmed before
+READY->M0, in iOS's order (RE ABPMAVControl's init sequence around the MHICTRL write); (3) an MSI or interrupt
+setup the modem waits for (MSI count / vector the host offers vs what iOS gives).
