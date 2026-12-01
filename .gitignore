@@ -84,3 +84,5 @@ tools/ios-l2p/*.tbd
 upstream/
 tools/kexecf/kexecf
 tools/gpioline/gpioline
+tools/xfbprobe/xfbprobe
+tools/xfbprobe/xfbfile
