@@ -242,3 +242,15 @@ Measure Orchard's A9 driver on the 6s with exactly the iPhone 6's tests, so the 
 
 - **1774 Pass, 1046 Fail, 48 Crash, 34 Warn, 4 Flake, 875 Skip** = 61 % of supported (morning run: 1361 / 47 %;
   iPhone 6 gles31-12: 96.2 %). The copy_image slice (2401-3200) went 73 -> 436 pass. No phone trouble (SoC 52-56 C).
+
+## 2026-12-01: one profile, both CPUs + GPU + warm restart
+
+`bin/6s-warm` boots with `module_blacklist=nvme,nvme_apple` only. The payload's `warm-restart` no longer needs
+`nr_cpus=1`; it unloads powervr / apple_vxd / apple_aop before the jump and refuses only if one will not unload.
+Kernel (orchard-linux-n71m, n71m-warm): `apple,cpu-start` in /cpus (PMGR + 0xd4000) lets spin-table cores go offline;
+an offlined core is started again at once with its m1n1 spin-table entry cleared, so it waits in m1n1 as at cold
+boot and the next kernel's ordinary release brings it up (before this, the kexec'd kernel had 1 CPU: "CPU1: failed
+to come online", PMGR cpu1 domain off). Plus VXD and h9p shutdown hooks, and multi-message MSI in h9p.
+Verified from one cold boot: CPU1 offline/online; GPU up (devfreq) + Vulkan smoke 7/8; kexec back in 27 s with 2 CPUs;
+GPU + Vulkan smoke 7/8 again; second kexec (GPU loaded) back with 2 CPUs, PCIe and the baseband enumerated, GPU binds.
+Mav13 now gets 8 MSI vectors but still sits in SBL READY (MHISTATUS 0x101): the shared MSI was not the cause.
