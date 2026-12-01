@@ -313,3 +313,11 @@ OrchardLinux/mesa waits for the user's go).
   `pvr_apple_reset()` step by step over netconsole (fw_stop, core_off, pm_runtime_suspend / gate_off, restart) with
   dev_warn + pr_flush to see where it stops; suspect a register access with the GFX domain gated, or a second
   reset racing the first (the poll timer / scheduler timeout firing again during the reset).
+- **Found and fixed (2026-12-01 late):** step-by-step reset trace over netconsole showed the second engine's timeout
+  handler reaching `pvr_apple_report_hang()` while the first handler's reset had already stopped the firmware and
+  was runtime-suspending the GPU. Its chip register dump read a gated domain: the silent system hang. Kernel
+  4697d6ed3552 (report under submit_lock, skip the chip registers once stopped / runtime-suspended) and a9b1cc532552
+  (devfreq suspended across the reset; S8003 core_off's power-state request under perf_lock, as T7000's). Then:
+  `random.separate.triangles.8` hung the GPU four times in a row, each reset recovered with the second handler
+  logging "the GPU is already being reset", the phone stayed up, Vulkan smoke 8/8 after. The test itself still
+  hangs the GPU (Mesa side, open); it stays out of the lists for the time it costs.
