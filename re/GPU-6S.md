@@ -145,3 +145,26 @@ Measure Orchard's A9 driver on the 6s with exactly the iPhone 6's tests, so the 
   Do not run the 6s GPU at full clock until there is a driver-side limit: devfreq / thermal cooling device for
   powervr (DVFS down on soc0 trips, as iOS does with its gpu-pwr-* controller), or at least a passive trip that
   drops the perf state. Until then `bin/cts-6s gpu` keeps perf state 1 (340 MHz).
+
+## GPU thermal throttling (2026-12-01 10:00-11:00, kernel b8b91eb7f968 + 9eb43ec4c63b)
+
+- b8b91eb7f968: GPU OPP table on n71m (340 / 474 / 550 / 723 MHz from the live ADT, Fender levels 1..4), the
+  GPU's devfreq registered as a cooling device (`#cooling-cells`), a 60 C GPU passive trip on soc0 / soc1,
+  DEVFREQ_THERMAL. On the phone: `devfreq/201000000.gpu`, `cooling_device0 devfreq-201000000.gpu max_state 3`.
+- Test (`var/bench6s/thermal-test.sh`, vkmark 750x1334 in a loop for 5 min, default clock): 723 MHz until 58 C,
+  474 MHz at 60 C, 340 MHz from ~75 s; SoC then held 63-71 C (end 61 C), no backstop, no shutdown. Before: 93 C and
+  the critical-trip shutdown in under 3 min.
+- Found on the way: **CPU throttling never worked on the 6s**: CPU_THERMAL was off and the CPU nodes had no
+  `#cooling-cells`, so the zones' cpu0 maps did not bind (only the GPU cooling device exists). 9eb43ec4c63b fixes
+  both and adds a 70 C CPU trip (CPU heat keeps a GPU load near 70 C with the GPU at 340 MHz). Built, not yet booted.
+- With throttling, CTS runs no longer need the manual cap: `bin/cts-6s gpu 0`.
+
+## GLES3.1 sample (2026-12-01 11:04-11:18, default clock with GPU throttling)
+
+- `gles31-sample10.txt` (3781, the iPhone 6's list): **1361 Pass, 1457 Fail, 48 Crash, 37 Warn, 3 Flake, 875 Skip**
+  (47 % of supported; iPhone 6 gles31-12: 96.2 %). Skips: GLES 3.2 shader features and tessellation, as on the A8.
+- `copy_image` is 1012 of the fails (non_compressed 772, mixed 168, compressed 72): one area, and the one the A8 work
+  fixed (copy_image levels, blits for every format); fixing it alone would put the 6s near 82 %. Then texture.gather
+  81, shaders.implicit_conversions 81, texture.border_clamp 45, builtin_functions 31, arrays_of_arrays 29.
+- Thermals: the GPU dropped to 340 MHz whenever the SoC passed 60 C and returned to 723 MHz as it cooled; SoC peak
+  63 C, battery 34 C, 66 %, no reset.
