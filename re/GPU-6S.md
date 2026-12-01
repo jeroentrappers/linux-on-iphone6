@@ -368,3 +368,8 @@ OrchardLinux/mesa waits for the user's go).
   r1:r2 written over registers the program read just before, the vertex-input moves ("from above r31") between
   stores, or the 4th base itself. Next: reorder (all address adds first) or force distinct, never-reused pair
   registers, one change at a time.
+- Also ruled out: a `wait` before each later record base's address add (still hangs). Lead: across the seeds, the
+  hanging program is the only one whose vertex outputs reach slot 39 (37 outputs; seed 1 passes with slot 38 and 13
+  stores, seed 7 slot 31, seed 5 slot 26). Hypothesis: 40+ vertex output dwords together with XFB stores exceed
+  what the vertex task (unified store / output buffer, VDM_STATE5 sizing) holds. Next: find or write a case with 40+
+  outputs and no XFB, and one with XFB and <= 38 outputs on the same layout, to split the two.
