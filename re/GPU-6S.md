@@ -304,3 +304,12 @@ OrchardLinux/mesa waits for the user's go).
   "Apple GPU job timed out" / "resetting the GPU" at 4655 s and the 6s left USB. Excluded from the lists
   (var/cts6s/lists/g3-xfb-safe.txt); find why it hangs before running it again. The earlier runs show more hang +
   reset series (12 each at ~3500 s and ~3850 s, in the Vulkan crasher / 1D runs) that recovered.
+- **GPU reset can take the system down (2026-12-01 evening, twice):** kernel change (uncommitted, orchard-linux-n71m):
+  devfreq suspended across `pvr_apple_reset()` and `s8003_core_off()`'s power-state request under `perf_lock` (as
+  `t7000_core_off()` does), for a race between a devfreq/thermal clock change and the reset's power-off. With it,
+  `random.separate.triangles.8` (a real GPU hang, separate Mesa bug) hung, the reset recovered and the phone stayed
+  up once (uptime 36 s); the next hang at 53 s again ended netconsole at "resetting the GPU" and the 6s left USB.
+  So the race fix is not enough (or not the cause). Not seen in the earlier recovered series. Next: instrument
+  `pvr_apple_reset()` step by step over netconsole (fw_stop, core_off, pm_runtime_suspend / gate_off, restart) with
+  dev_warn + pr_flush to see where it stops; suspect a register access with the GFX domain gated, or a second
+  reset racing the first (the poll timer / scheduler timeout firing again during the reset).
