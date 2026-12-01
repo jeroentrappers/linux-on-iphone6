@@ -127,3 +127,21 @@ Measure Orchard's A9 driver on the 6s with exactly the iPhone 6's tests, so the 
 - First try: 21 Pass / 493 Missing: deqp-gles3 could not find `./gles3/shaders/*.test` (deqp-runner starts it
   from elsewhere). `bin/cts-6s gles` now passes `--deqp-archive-dir=/run/cts6s/cts/$MOD`.
 - `smoke-gles3.txt` (516): **432 Pass, 77 Fail, 6 Skip, 1 Warn** (83.7 %); the iPhone 6 (our A8 driver) is at 516 / 516.
+
+## GLES3 sample and first performance numbers (2026-12-01 09:25-09:48)
+
+- GLES3 sample (4477, the iPhone 6's list, 5 slices): **3262 Pass, 865 Fail, 123 Crash, 72 Warn, 155 Skip**
+  (75.5 % of supported; iPhone 6 gles3-12: 95.9 %). Top Fail + Crash groups: shaders.random 100,
+  ubo.single_basic_type 96, vertex_arrays.single_attribute 80, texture.wrap 73, texture.filtering 55,
+  clipping.triangle_vertex 52, ubo arrays 57, transform_feedback ~80, shaders.derivate 31, builtin_functions 29.
+- vkmark 2025.01 (Alpine build from the iPhone 6's var/bench-root, bundle var/bench6s), headless, 340 MHz:
+  **256x256: 1017** (iPhone 6: 1127; Orchard's iPad 5 notes: 840), **750x1334: 649** (iPhone 6: 316). At 256x256
+  frames take ~1 ms (CPU / submit bound); at screen size the 6s is ~2x the iPhone 6 at less than half its top clock.
+  The 750x1334 run ended at SoC 70 C.
+- **Full clock (apple_perf_state=0, 723 MHz) overheats the 6s in under 3 minutes.** vkmark 750x1334 from SoC 50 C:
+  74 C after ~1 min, 91 C (battery -927 mA) after ~1.5 min, then the kernel's critical trip:
+  `soc0-thermal: critical temperature reached`, `HARDWARE PROTECTION shutdown (Temperature too high)` at ~93 C.
+  A 70 C `killall vkmark` guard on the phone did not stop the climb (the temperature rose past 90 C after it).
+  Do not run the 6s GPU at full clock until there is a driver-side limit: devfreq / thermal cooling device for
+  powervr (DVFS down on soc0 trips, as iOS does with its gpu-pwr-* controller), or at least a passive trip that
+  drops the perf state. Until then `bin/cts-6s gpu` keeps perf state 1 (340 MHz).
