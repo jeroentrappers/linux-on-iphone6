@@ -102,3 +102,22 @@ Measure Orchard's A9 driver on the 6s with exactly the iPhone 6's tests, so the 
 - Next run: netconsole on (bin/6s-netconsole) to catch a panic; a USB 3 port or a powered hub (more than 500 mA in);
   a smaller list (e.g. 500 cases) per boot, pulled at the end; start full and charging, not at 99 % already
   discharging.
+
+## Full Vulkan sample (2026-12-01 08:59-09:25, 340 MHz, 1000-case slices)
+
+- After the 08:42 drop the 6s had **reset into iOS by itself** (user): a full reset (panic, hardware watchdog or
+  brown-out), not a USB loss. Rebooted with `bin/cts-6s gpu` (firmware, `apple_perf_state=1`, netconsole on).
+- `vk-sample200`, all 8468 cases in 10 slices (`vk-s200-A-B`, pulled after each), no reset:
+  **528 Pass, 241 Fail, 43 Crash, 7656 Skip**: 65 % of the 812 cases that ran pass.
+- Fail + Crash by group: binding_model 86, api 48 (blit generate_mipmaps / sRGB / packed / compressed sources,
+  image_clearing multi-layer / cube / 3D), renderpasses 44, robustness 33, synchronization2 21, spirv_assembly 21,
+  synchronization 11, glsl 7, draw 5, transform_feedback 3, texture 2, memory 2, graphicsfuzz 1.
+- Crashes: 29 of 43 are robustness2 (bind 15, push 14: null descriptors); the rest are render passes
+  (low_resolution_z, suballocation / dedicated_allocation) and secondary command buffers.
+- netconsole: 24 "resetting the GPU" after `Apple GPU job timed out` (geometry/fragment job stuck at stamp 1 of 2,
+  "firmware posted no fault", Fender state 0x1). The driver recovered every time; no oops or panic logged.
+- Power: SoC 44-66 C (peaks only during the busy slices), battery 29-33 C, 94 -> 93 %, charging +90..+160 mA between
+  peaks of -290..-420 mA. The morning runs started already at 100 % / discharging. Cause of the two resets is still
+  open: next suspects are a long stretch of -500 mA peaks (brown-out) or a hang the GPU reset does not recover.
+- Next: GLES2/GLES3/GLES3.1 through Zink (`bin/cts-6s gles`), then the same Vulkan sample at perf state 4 (723 MHz)
+  with netconsole to see whether the full clock brings the reset back.
