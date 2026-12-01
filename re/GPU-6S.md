@@ -434,3 +434,13 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   the firmware stopped; the next job's prepare_job boots it), or the restart itself. Next: the step trace again on
   this case (two hangs in a row in one process), reproduced with the GLES3 2701-3600 slice.
 - linux#70's claim (survives a hang on both engines) holds for one hang; this second case is open.
+- **Sample rerun complete (2026-12-02 21:33), current stack**, the iPhone 6's lists:
+
+  | Suite | 6s now | 6s 12-01 | iPhone 6 (A8) |
+  |---|---|---|---|
+  | GLES3 sample | 3278 pass / 943 fail / 23 crash, 75.9 % of 4320 supported | 3262 / 865 / 123, 75.5 % | 95.9 % |
+  | GLES3.1 sample | 1776 / 1045 / 48, 61.1 % of 2906 | 1774 / 1046 / 48, 61 % | 96.2 % |
+  | Vulkan vk-sample200 | 532 / 236 / 44, 65.5 % of 812 run | 528 / 241 / 43, 65 % | 75.4 % |
+
+  GLES3 crashes 123 -> 23 (transform feedback). No GPU hang in the whole rerun on the instrumented kernel (the
+  12-02 evening crash did not come back). Next: the A8-TO-A9-MAP plan, copy_image first (probe rows).
