@@ -327,3 +327,7 @@ OrchardLinux/mesa waits for the user's go).
   expected records: suspect the record address (`(instance x hw + vertex) x stride & mask` in lower_xfb_store vs the
   direct / staged addresses `g5p_xfb_resolve` puts in the block, pvr_g5p_xfb_core.h ~305-335) for separate buffers
   with different strides. Safe to bisect on the device now that a GPU reset recovers (kernel #70).
+  Ruled out: `store_base()` keys address pairs on buffer + offset (no cross-buffer reuse). Narrowed: with the same
+  shader, random.separate.lines.8 and .points.8 pass; only .triangles.8 fails and hangs, so suspect the resolve's
+  per-primitive logic for vpp = 3 (`g5p_xfb_resolve`: direct when hw x instances == prims x vpp, staged otherwise;
+  draws of 1 and 2 vertices are 0 primitives and staged, 3 vertices direct), not the shader's record addresses.
