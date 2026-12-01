@@ -169,6 +169,10 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
     fmt_qual.null_descriptor.samples_1.cube_array.comp hangs (passes with G4P_NOCSBORROW=1). Compare its encoded
     program with / without borrowing (G4P_CODEDUMP + tools/g4pisa/a8isa.py).
 - 2026-12-01 evening: geometry clears fixed and default (vertex outputs per component, f16 clear constants): vkf-11 **872 / 1019** (vkf-10 842), Crash 18 -> 9, none lost. Found by histogramming the test images (memory: visual-validation).
+  - Render-pass list after the geometry clear: 19 / 33 pass. Left: input attachments of 8/16-bit ints (r16g16_uint,
+    r16g16b16a16_uint, r8g8b8a8_uint, r32g32b32a32_sint): input attachment loads take the image-load path
+    (pco_nir_tex.c ~1340), which has no int-as-UNORM conversion; adding the workaround on ATTACHMENT states alone made
+    no difference. Also self_dep / use_input_aspect cases, d32s8 stencil read-only (crash), low_resolution_z blend.
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
