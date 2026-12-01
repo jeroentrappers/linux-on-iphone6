@@ -352,3 +352,10 @@ OrchardLinux/mesa waits for the user's go).
 - XFB hang bisect: of random.separate.triangles.1-10 only .8 fails (buffers 12/12/4/8; seed 5 with 12/12 in slots
   2/3 passes): two buffers sharing one record offset, starting at buffer 0. Next: the backend's register handling of
   that shared offset between the two address adds.
+- XFB hang, more: on the failing draw all 4 buffers read back as zeros with "overrun" flagged, from vertex 0 on: the
+  device-lost readback, not stray stores. The test's program pair: 16 attributes, 14 varyings / 34 components
+  (flat, centroid, smooth, ints and uints), captured separately into 4 buffers. The fragment side is ruled out:
+  shaders.linkage.varying.interpolation.* 3/3 and .rules.* 26/26 pass, no hang. The interleaved twin
+  (random.interleaved.triangles.8) fails without a hang (its vertex program is refused). So the hang is the separate
+  4-buffer XFB vertex program itself, once admitted: 34 outputs plus 4 buffers' stores (register pressure, the
+  store-wait path, bank moves). Next: a disassembly switch for the G5P backend (none exists) to read that program.
