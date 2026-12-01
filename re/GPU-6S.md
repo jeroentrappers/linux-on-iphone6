@@ -485,3 +485,6 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - **GLES3.1 sample, clean build 2026-12-03 00:04**: **2335 pass / 566 fail / 3 crash, 80.4 % of 2905**
   (75.4 % at 23:04, 61.1 % in the morning). Crashes 48 -> 3 (border colours), copy_image +94 in 2401-3200 (3D
   slice writes).
+- **textureGather** (g5p-test, port of the A8's `6390fcb3a28`, plus shadow and four-offset forms): four
+  explicit-level samples at the footprint's texel centres. GLES3.1 texture.gather: **3 -> 76 / 85 pass**, no crash,
+  no reset. Left: 8 cube gathers (not lowered).
