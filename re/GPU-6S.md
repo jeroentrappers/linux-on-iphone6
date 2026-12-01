@@ -359,3 +359,12 @@ OrchardLinux/mesa waits for the user's go).
   (random.interleaved.triangles.8) fails without a hang (its vertex program is refused). So the hang is the separate
   4-buffer XFB vertex program itself, once admitted: 34 outputs plus 4 buffers' stores (register pressure, the
   store-wait path, bank moves). Next: a disassembly switch for the G5P backend (none exists) to read that program.
+- XFB hang, instruction level (G5P_LISTING, local WIP on g5p-test: each emitted instruction's name and bytes, and
+  each XFB store's registers): seed 8's vertex program computes 3 record offsets (buffers 0 and 1 share r0 = vertex
+  x 12), then address add + stores per buffer: b0 r0 -> pair r3:r4, data r7-r9; b3 r2 -> r10:r11, r28-r29; b2 r1 ->
+  r12:r13, r6; b1 r0 -> r1:r2 (over b2/b3's dead offsets), data r30, r31, then r0 loaded by a vertex-input move after
+  the earlier stores; a last vertex output (r5) follows the stores. Ruled out: keeping the address add's offset
+  register reserved to the end (still hangs); outputs after stores (passing seed 5 has them too). Open: the pair
+  r1:r2 written over registers the program read just before, the vertex-input moves ("from above r31") between
+  stores, or the 4th base itself. Next: reorder (all address adds first) or force distinct, never-reused pair
+  registers, one change at a time.
