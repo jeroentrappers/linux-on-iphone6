@@ -220,3 +220,19 @@ DART fault fired (all three fault IRQs at 0). The context IOVAs sit above 0xbc00
 the storage port's only (ADT `sart-virtual-base` is under dart-apcie0); dart-apcie2's vm-size is 0x3ffff000 as in
 our iommu-map, and Wi-Fi on port 1 DMAs from the same high window and works. So SBL most likely reads its context
 fine and waits for something else in iOS's init order (hypotheses 1-3 above).
+
+## Mission mode: the MHI window was the block (2026-12-01 afternoon)
+
+Static RE of the iOS 15.8.8 MHI host (ABPMHIDevice in AppleBasebandPCIMAVControl, notes in
+var/re-mav13/NOTES.md, local) showed iOS programs MHICTRLBASE/LIMIT and MHIDATABASE/LIMIT to a 16 MiB window from the
+DART's VM limits (`setupDARTWindowGated`, `retrieveVMLimits`), writes CRCBAP, ECABAP, CCABAP, the wake vote, then
+MHICTRL = 0x200, and rings no event-ring doorbell before M0. Linux wrote 0..0xffffffff.
+- Ruled out first, same day: bb_ldo high before power-on (`use_ldo=1`) and the shared MSI (now 8 vectors).
+- With a 16 MiB window (kernel e3616df5de32: per-device `mhi_window`, at the top of the IOVA aperture,
+  0xbefff000..0xbfffefff here) SBL goes READY -> M0 (MHISTATUS 0x201) at once.
+- Sahara (`bbload -m`, 32-session limit now): Maverick session (EFS erase, root manifest, hash response success),
+  then 11 image sessions: 25, 23, 16 (1 MiB), PROV, CAL, CFG, 29, 31, 8 (55.6 MB), 28, 6; DONE_RESP complete.
+- Mission mode: `/dev/wwan0qmi0`, `wwan0at0`, `wwan0qcdm0`. QMI CTL answers (sync indications 0x0027, a response to
+  GET_VERSION_INFO with error 0x47, so the next step is the CTL sync / client allocation as on N61). AT gave no reply.
+- The Sahara channel reset after the jump times out (`Failed to reset channel, still resetting`): harmless so far.
+Next: the N61 stack on top (libqmi or our own CTL sync + DMS/NAS reads, bbact activation, celld), read-only first.
