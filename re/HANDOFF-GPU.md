@@ -151,8 +151,10 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
     mesa commit "geometry clears size the unified vertex window"). Now it renders, but the cleared rectangle is
     speckled (part of the pixels garbage: Vulkan renderpass1 formats.r8_unorm.dont_care.clear, error mask only in
     the rectangle). Next: the clear's fragment side for the A8. Checked: the clear program is `mov r0 = U0; out.1; end`
-    (A8-encoded); depth state is ALWAYS; OPAQUE instead of TRANSLUCENT changes nothing. Left to check: the clear's
-    PDS pixel program (does it DMA the colour into sh0 the way the winsys expects?), its output_sel (vtxsize 4,
+    (A8-encoded); depth state is ALWAYS; OPAQUE instead of TRANSLUCENT changes nothing. Also ruled out: varying base 0
+    (normal draws without varyings use 0 too), a leading wait before reading U0. Left to check: the clear's
+    PDS pixel program (does it DMA the colour into sh0 the way the winsys expects? compare the error pixels' values
+    with the clear colour and with the previous contents), its output_sel (vtxsize 4,
     rhw) against normal draws, the ISP tag / fast-render bits. Then make it the default for clears after draws in
     render pass objects.
   - Loads (mesa b4b4b131cc9): Mesa's load program for 8/16-bit int, 565 / 5551 / 4444 and sRGB targets (Apple's
