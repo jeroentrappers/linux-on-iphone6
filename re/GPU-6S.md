@@ -444,3 +444,21 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 
   GLES3 crashes 123 -> 23 (transform feedback). No GPU hang in the whole rerun on the instrumented kernel (the
   12-02 evening crash did not come back). Next: the A8-TO-A9-MAP plan, copy_image first (probe rows).
+
+## 2026-12-02 late: the context-loss cascade, GLES3 96.7 %
+
+- **Narrow integer colour targets** (R8 .. RGBA16 UINT/SINT, A2B10G10R10_UINT) were probe rows, never advertised.
+  On by default now (mesa-orchard branch g5p-int-targets, 57d9dd94654): copy_image 640 -> 813.
+- **Zink ended a command buffer twice**: VRAM_ALLOC_LOOP retried vkEndCommandBuffer after the recording's own
+  VK_ERROR_OUT_OF_DEVICE_MEMORY (a refused attachment set); the second end asserted (88b50f6a41f).
+- **The cascade** (6ea7aeaf09f): Orchard's G5P Zink marked the context lost when a batch's recording failed, so
+  every later test in the same process failed. Dropping only that batch's work:
+
+  | Suite | before (rerun 21:33) | now | iPhone 6 |
+  |---|---|---|---|
+  | GLES3 sample | 3278 pass, 75.9 % | **4247 pass / 123 fail / 15 crash, 96.7 % of 4390** | 95.9 % |
+  | GLES3.1 sample | 1776, 61.1 % | **2191 / 664 / 48, 75.4 % of 2905** | 96.2 % |
+
+  The 15 GLES3 crashes are all texture.shadow *_depth24_stencil8 (the A8's CTS-CLUSTERS #4: depth-only / stencil-
+  only uploads into the combined format). GLES3.1's remaining big groups: copy_image 128-bit / ASTC mixes, the 47
+  crashes of 801-1600, texture.gather, border_clamp. No GPU reset in the run.
