@@ -377,3 +377,19 @@ OrchardLinux/mesa waits for the user's go).
   passing seed 1 (44) share the 63 bucket, so cam size is not the difference. Splitting the hypothesis needs either
   an Apple reference (a vertex program with 40+ outputs and stores) or hand-written control shaders (40 outputs no
   XFB; same XFB layout with <= 38 outputs): a longer job than the quick experiments so far.
+- **XFB hang reproduced outside the CTS and split** (tools/xfbprobe: `xfbprobe` synthetic sweeps, `xfbfile` runs
+  a case's shaders from files, `reduce.py` drops varyings one at a time):
+  - Synthetic: up to 43 vertex outputs, 12 attributes, an integer capture straight from an integer attribute: all
+    capture correctly, no hang. So output count alone, attribute count alone and int captures are not it.
+  - Seed 8's exact shaders hang in `xfbfile` (no CTS), and do not without XFB. Dropping ANY one uncaptured varying
+    cures it (threshold). Variant A (one varying fed by a constant: fewer inputs, same outputs) passes; variant B
+    (same 16 attributes, one output fewer) hangs: the INPUT size is the trigger.
+  - Listing of B: inputs 42 dwords (unified 24), the record offsets are computed in bank 0 (r32-r34) by the
+    vertex bank-0 retry and copied to bank 1 before each address add (g5p-xfb-bank1's vs_bank1_index); A has
+    inputs 38, offsets in bank 1, no copy. Distinct, reserved copy registers: still hangs. No copy: refused (as
+    before g5p-xfb-bank1), no hang. Other bank-0 programs with captures pass, so it needs both.
+  - Hypothesis: with inputs above r31 (unified dwords 32+), bank-0 temps (numbered r32+ here) overlap those input
+    dwords, so writing bank-0 temps clobbers inputs read later (e.g. the vertex index the offsets use) and stores
+    go out of range. Next: check against Apple programs with > 32 input dwords and bank-0 temps; experiment: keep
+    bank-0 allocation clear of the input dwords above r31.
+  Until then: g5p-xfb-bank1 stays local (it turns this case's refusal into a hang).
