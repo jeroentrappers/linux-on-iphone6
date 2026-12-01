@@ -241,3 +241,12 @@ Next: the N61 stack on top (libqmi or our own CTL sync + DMS/NAS reads, bbact ac
   `--dms-get-operating-mode` -> `low-power`; manufacturer/model and CTL version info -> InvalidQmiCommand (Apple
   firmware, as on N61). `--uim-get-card-status`: slot 1 `no-atr-received`, no provisioning session (radio still in
   low power, no activation yet). Next as on N61: `bbact activate`, then `--dms-set-operating-mode=online`.
+- Activation and radio (2026-12-01 evening, no SIM, user's go-ahead to go online): the 6s activation ticket
+  (CommCenter `kPostponementTicket.ActivationTicket`, 678 bytes, from the 2026-11-29 collection's
+  wireless-library.tar; payload `/data/baseband/activation-ticket.der`, local only) through `bbact -d /dev/wwan0qmi0
+  activate`: BSP client allocates, 0xB001 (chip id / serial) and 0xB004 answer OK, but 0xB003 (activation state) and
+  0xB002 (manifest) return error 58 (0x3a), unlike N61. `--dms-set-operating-mode=online` is accepted anyway (N61
+  refused it before activation) and the mode reads `online`; NAS then stays `not-registered-searching` for 3+ min,
+  RSSI -128 dBm, `--nas-network-scan` -> `abort`. The receiver hears nothing: next is what iOS's CommCenter sends
+  after boot on the 6s (BSP 0xB0xx order, RF/antenna setup), from an iOS QMI capture (Frida on CommCenter, as N61's
+  replay), and BSP error 58's meaning. Put back to low-power after the test.
