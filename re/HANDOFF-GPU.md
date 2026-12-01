@@ -103,6 +103,14 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   (device lost). Next: a g4pvk / GLES fragment probe that stores through a home-carried address.
 - Correction: the GLES3 builtin_functions.precision failures are real precision (acos highp 1 / 13632 inputs, asinh
   mediump 857 / 16404), not the 128-bit limit.
+- 2026-12-01: tile buffers (G4P_TILEBUF=1): 16 / 17 of the GLES3 >128-bit cases pass after the enc_alu2 wide-source
+  fix (mesa 8894b9fdf51: a source above r31 was read 32 lower), f16-pair copies (34cfc38cb12) and the output-register
+  cap in the allocators. GLES3 sample with it 4305 (gles3-16tb, none lost). Still opt-in (8 MB per tile buffer, kept
+  for the device's life); next: size them to the render. Last case (random.33) fails on register targets RG16UI +
+  RGB5_A1 in the multi-target end of tile.
+- CTS harness: run-gles.sh sets ZINK_HANG_ABORT=1. A lost device used to carry through the rest of a deqp-runner group
+  (27 GLES3.1 quick cases failed after image_load_store.3d.atomic.or_r32i_return_value's compute hang, once the
+  following case stopped crashing). Earlier full GLES runs may have lost passes the same way.
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
