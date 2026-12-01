@@ -462,3 +462,9 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   The 15 GLES3 crashes are all texture.shadow *_depth24_stencil8 (the A8's CTS-CLUSTERS #4: depth-only / stencil-
   only uploads into the combined format). GLES3.1's remaining big groups: copy_image 128-bit / ASTC mixes, the 47
   crashes of 801-1600, texture.gather, border_clamp. No GPU reset in the run.
+- **D24S8 shadow crashes** (mesa-orchard g5p-test, "refuse one-aspect copies of combined depth/stencil images"):
+  Zink uploads DEPTH24_STENCIL8 (D32_SFLOAT_S8_UINT) one aspect at a time; pvr_setup_transfer_surface() divided the
+  aspect's row pitch by the combined 8-byte texel and asserted. Now: the aspect's texel size, and the G5P CPU
+  transfer refuses the combined image (its ZLS planes, depth 4 B + stencil 1 B, twiddled, take no CPU copy yet).
+  texture.shadow (44 in 1801-2700): 15 crash -> 33 pass / 11 fail. Next: the real one-aspect plane copy (the A8's
+  7e759595912 merge, for the A9's two twiddled planes).
