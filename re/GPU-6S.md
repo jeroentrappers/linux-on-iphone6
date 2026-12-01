@@ -321,3 +321,9 @@ OrchardLinux/mesa waits for the user's go).
   `random.separate.triangles.8` hung the GPU four times in a row, each reset recovered with the second handler
   logging "the GPU is already being reset", the phone stayed up, Vulkan smoke 8/8 after. The test itself still
   hangs the GPU (Mesa side, open); it stays out of the lists for the time it costs.
+- **The hang itself (`random.separate.triangles.8`), first look:** 4 separate buffers (vec3, ivec3, float, vec2),
+  triangles, draws of 1, 2, 3 ... vertices. 1 and 2 vertices: 0 primitives (right). 3 vertices: every captured value
+  0 and "Transform feedback buffer overrun detected", then the GPU hangs on a later draw. So stores land outside the
+  expected records: suspect the record address (`(instance x hw + vertex) x stride & mask` in lower_xfb_store vs the
+  direct / staged addresses `g5p_xfb_resolve` puts in the block, pvr_g5p_xfb_core.h ~305-335) for separate buffers
+  with different strides. Safe to bisect on the device now that a GPU reset recovers (kernel #70).
