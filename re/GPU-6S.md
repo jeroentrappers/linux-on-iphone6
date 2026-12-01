@@ -472,3 +472,9 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   refused samplers with a custom / non-transparent-black border (Zink then had none), and the border table asserted
   on Zink's format-less custom colours. Encoded with the A9's transparent black border; the table entry packed as
   RGBA32 (the A8's e5bb2966f6a, ported). GLES3.1 801-1600: 47 crash -> 2, 410 -> 446 pass.
+- **Writes into 3D slices** (g5p-test 1f4c584bbcb, found by a code-reading agent): Zink blits glCopyImageSubData
+  between formats by drawing into a 2D view of one 3D slice; pvr_arch_image.c gave every 2D view of a 3D image the
+  whole depth as its layer count, and G5P refused the "layered" target, dropping the draw. On G5P the view keeps its
+  own count. copy_image cases with a 3D texture (420): **108 Fail -> Pass**, no regression; left: 3D sources (124).
+- **Vulkan sample, current stack** (23:38): 550 pass / 253 fail / 46 crash of 849 run (64.8 %; 812 ran before: the
+  integer formats are advertised now).
