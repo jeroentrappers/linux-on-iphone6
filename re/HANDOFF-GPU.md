@@ -123,6 +123,14 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
     all non-gather border cases pass): the rendered image looks like the footprint maths ran on a tiny size or the
     border was emulated outside our rewritten samples; read Zink's border-colour path for tg4 next. Implicit-level
     samples in the emulation made no difference.
+  - Vulkan robustness2 (46 open): every one is "pipeline not created": 170 temps spilled, more than the 96 homes
+    (r32..r127), fragment control-flow scratch refused. Needs memory spilling. Apple's compute spill (capture
+    c30-a7-spill-array-64): per-thread addresses from ld.groupid + the local id + a buffer address in U0/U1, then
+    plain memory stores. Fragment programs: no per-thread slot form known (Apple's fs-spill program did not spill):
+    needs a capture (iOS phase B) or a probe of a slot special register. Compute first.
+  - Border colour: CLAMP_TO_BORDER is always sampled as clamp to edge on the A8 (pvr_arch_sampler.c: the border
+    table address is not set up, MMU fault 9.51); GL border cases pass through emulation, gathers do not. Find the
+    A8 border-table register (iOS capture) or emulate border in the gather rewrite.
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
