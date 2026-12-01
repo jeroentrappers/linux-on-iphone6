@@ -237,3 +237,8 @@ Measure Orchard's A9 driver on the 6s with exactly the iPhone 6's tests, so the 
 - OrchardLinux/mesa#28 (`g5p-musl-clang`): the const-atomic cast and the execinfo.h guard.
 - Worktrees on disk: ../orchard-linux-pr (n71m-thermal), ../mesa-orchard-pr (PR branches; g5p-test = PR + build fixes,
   built in ../mesa-orchard-pr-build with `MESA_SRC=... MESA_OUT=... bin/mesa-6s-build`).
+
+## GLES3.1 sample with the OrchardLinux/mesa#27 driver (2026-12-01 14:30, default settings, 800-case slices)
+
+- **1774 Pass, 1046 Fail, 48 Crash, 34 Warn, 4 Flake, 875 Skip** = 61 % of supported (morning run: 1361 / 47 %;
+  iPhone 6 gles31-12: 96.2 %). The copy_image slice (2401-3200) went 73 -> 436 pass. No phone trouble (SoC 52-56 C).
