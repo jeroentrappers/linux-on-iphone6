@@ -468,3 +468,7 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   transfer refuses the combined image (its ZLS planes, depth 4 B + stencil 1 B, twiddled, take no CPU copy yet).
   texture.shadow (44 in 1801-2700): 15 crash -> 33 pass / 11 fail. Next: the real one-aspect plane copy (the A8's
   7e759595912 merge, for the A9's two twiddled planes).
+- **border_clamp crashes** (g5p-test, "sample unsupported border colours instead of failing the sampler"): the A9
+  refused samplers with a custom / non-transparent-black border (Zink then had none), and the border table asserted
+  on Zink's format-less custom colours. Encoded with the A9's transparent black border; the table entry packed as
+  RGBA32 (the A8's e5bb2966f6a, ported). GLES3.1 801-1600: 47 crash -> 2, 410 -> 446 pass.
