@@ -254,3 +254,12 @@ to come online", PMGR cpu1 domain off). Plus VXD and h9p shutdown hooks, and mul
 Verified from one cold boot: CPU1 offline/online; GPU up (devfreq) + Vulkan smoke 7/8; kexec back in 27 s with 2 CPUs;
 GPU + Vulkan smoke 7/8 again; second kexec (GPU loaded) back with 2 CPUs, PCIe and the baseband enumerated, GPU binds.
 Mav13 now gets 8 MSI vectors but still sits in SBL READY (MHISTATUS 0x101): the shared MSI was not the cause.
+
+## 2026-12-01 evening: Vulkan smoke 8/8 (driver buffers in the transfer lookup)
+
+`dEQP-VK.api.smoke.transfer` failed ("G5P transfer refused: no CPU mapping of a tracked memory binding"): the source
+was vkCmdUpdateBuffer's driver upload buffer, not in `g9p_vmas` (only app-bound memory). mesa-orchard branch
+g5p-driver-bos (8e239635e00, on main; also on g5p-test as 4e7f7b75f88): `pvr_bo_alloc_tagged` / `pvr_bo_free` track
+the driver's own BOs' VMAs on G5P (not mirrored ones). Phone results: smoke 8/8 (was 7/8),
+fill_and_update_buffer 72 pass / 0 fail / 38 NS, copy_and_blit buffer_to_buffer 8/8. Not pushed yet (PR to
+OrchardLinux/mesa waits for the user's go).
