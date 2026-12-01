@@ -141,6 +141,13 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
     render pass object are skipped ("not done yet"); the split clear covers dynamic rendering only, and the geometry
     clear still hangs (G4P_GEOMCLEAR=1: render did not finish). Needs a split for render pass objects (end the
     sub-command, fill, resume with loads) or a working geometry clear.
+  - GLES3 fbo.color.clear (13 of 36 fail): r8i/ui, rg8i/ui, r16i/ui, rgba8i/ui, rgba16i/ui, rgb565, rgb5_a1,
+    srgb8_alpha8. Scissored clears take the split path (CPU fill, then the render resumes with LOAD). The failing
+    formats are those whose A8 read / output differs (8/16-bit ints sampled as UNORM and converted back from
+    PCK_INFO bits 24..26; 565 / 5551 packed and sRGB encoded by the shader). Suspect: the load-op program's
+    texture descriptor (pvr_setup_texture_state_words) does not give the shader the PCK_INFO meta, so no
+    conversion; G4P_NOINTUNORM=1 made it worse (16). Same root likely for pbo.renderbuffer.*_clears.
+  - Geometry clear hang is in the TA ("TA did not finish"): the clear's VDM words, not its programs.
 - Phase B not run: checkra1n failed 3x at the trigger (-26/-21/-31) after the USB cable flaked; needs another cable.
 
 ## Latest (2026-11-29): homes past r255, descriptors in memory, Orchard's fge / fragcoord, timelines
