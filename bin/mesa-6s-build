@@ -8,7 +8,7 @@
 #   tools   venv + native host tools        setup   configure the cross build        build   ninja (default)
 set -eu
 cd "$(dirname "$(readlink -f "$0")")/.."
-TOP=$(cd .. && pwd); V=$PWD/var; SRC=$TOP/mesa-orchard; OUT=$TOP/mesa-orchard-arm-zink-ryzen; HB=$TOP/mesa-orchard-host
+TOP=$(cd .. && pwd); V=$PWD/var; SRC=${MESA_SRC:-$TOP/mesa-orchard}; OUT=${MESA_OUT:-$TOP/mesa-orchard-arm-zink-ryzen}; HB=$TOP/mesa-orchard-host
 export PATH=$V/mesa-host/bin:$V/mesa-venv/bin:$PATH
 case "${1:-build}" in
 tools)
@@ -27,7 +27,7 @@ tools)
 	for t in $T; do cp $HB/$t $V/mesa-host/bin/; done; ls $V/mesa-host/bin
 	;;
 setup)
-	sed "s|/home/[^']*/var/mesa-sysroot|$V/mesa-sysroot|g" $TOP/mesa-aarch64-musl.ini > $V/mesa-aarch64-musl-6s.ini
+	sed "s|/home/jeroentrappers/Developer/iphone6-linux/linux-on-iphone6/var/mesa-sysroot|$V/mesa-sysroot|g" $TOP/mesa-aarch64-musl.ini > $V/mesa-aarch64-musl-6s.ini
 	rm -rf $OUT
 	meson setup $OUT $SRC --cross-file=$V/mesa-aarch64-musl-6s.ini -Dbuildtype=debugoptimized -Dprefix=/usr -Dlibdir=lib \
 		-Dplatforms= -Dgallium-drivers=zink -Dvulkan-drivers=imagination -Dgles1=disabled -Dgles2=enabled -Dopengl=true \

@@ -223,3 +223,17 @@ Measure Orchard's A9 driver on the 6s with exactly the iPhone 6's tests, so the 
 - copy_image, 1240 cases, one test a process: **585 -> 812 Pass** (228 Fail -> Pass, no Pass -> Fail; 3 flakes).
 - Left in copy_image (425): layered renders of 3D / array / cube textures (one job per layer needed), Zink "blit
   unsupported" reinterpretations, and wrong-output cases without a refusal.
+
+## Sent to OrchardLinux (2026-12-01)
+
+- OrchardLinux/linux#42 (from jeroentrappers/linux `n71m-thermal`): GPU devfreq cooling + n71m GPU OPPs + 60 C GPU
+  trip; CPU `#cooling-cells` + CPU_THERMAL + 70 C CPU trip. Orchard's kernel rules: Assisted-by, no Signed-off-by.
+  The orchard-side `tools/kernel-tree/take` (lock + config copies) follows once it is merged.
+- OrchardLinux/mesa#27 (from jeroentrappers/orchard-mesa `g5p-small-levels`; the private jeroentrappers/mesa is the A8
+  repo, not a fork): small mip levels through a scratch copy, no-op renders skipped, 3D slices as 2D views / targets.
+  Tested as pushed (clean branch + the two build fixes): copy_image 225 -> 640 at default settings, 0 lost contexts,
+  GLES3 smoke and Vulkan sanity unchanged. With the probe rows and BLIT_DST also on: 813 (173 Fail -> Pass, none lost)
+  — reported as a finding, not in the PR.
+- OrchardLinux/mesa#28 (`g5p-musl-clang`): the const-atomic cast and the execinfo.h guard.
+- Worktrees on disk: ../orchard-linux-pr (n71m-thermal), ../mesa-orchard-pr (PR branches; g5p-test = PR + build fixes,
+  built in ../mesa-orchard-pr-build with `MESA_SRC=... MESA_OUT=... bin/mesa-6s-build`).
