@@ -236,3 +236,8 @@ MHICTRL = 0x200, and rings no event-ring doorbell before M0. Linux wrote 0..0xff
   GET_VERSION_INFO with error 0x47, so the next step is the CTL sync / client allocation as on N61). AT gave no reply.
 - The Sahara channel reset after the jump times out (`Failed to reset channel, still resetting`): harmless so far.
 Next: the N61 stack on top (libqmi or our own CTL sync + DMS/NAS reads, bbact activation, celld), read-only first.
+- QMI with libqmi's qmicli 1.36 (the iPhone 6's Alpine bundle, `var/qmi6s/qmi.tgz`, run through the musl loader from
+  /run/qmi) on `/dev/wwan0qmi0`: `--dms-get-revision` -> `12.00.00  1  [01/08/2026 23:06:51]`;
+  `--dms-get-operating-mode` -> `low-power`; manufacturer/model and CTL version info -> InvalidQmiCommand (Apple
+  firmware, as on N61). `--uim-get-card-status`: slot 1 `no-atr-received`, no provisioning session (radio still in
+  low power, no activation yet). Next as on N61: `bbact activate`, then `--dms-set-operating-mode=online`.
