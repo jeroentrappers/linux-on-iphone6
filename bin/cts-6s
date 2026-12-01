@@ -29,7 +29,7 @@ export PATH=$HOME/.local/bin:$PATH
 
 case "${1:-}" in
 bundle)
-	S=var/mesa-sysroot; M=$TOP/mesa-orchard-arm-zink; C=$TOP/cts
+	S=var/mesa-sysroot; M=${MESA_BUILD:-$TOP/mesa-orchard-arm-zink}; C=$TOP/cts
 	rm -rf $B/stage && mkdir -p $B/stage/{lib,usr/lib,vk,cts/gles2,cts/gles3,cts/gles31,cts/lists}
 	cp -L $S/lib/ld-musl-aarch64.so.1 $B/stage/lib/
 	for l in libvulkan.so.1 libz.so.1 libstdc++.so.6 libgcc_s.so.1 libdrm.so.2 libexpat.so.1 libzstd.so.1; do cp -L $S/usr/lib/$l $B/stage/usr/lib/; done

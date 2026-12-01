@@ -1,0 +1,40 @@
+#!/bin/bash
+# mesa-6s-build [tools|setup|build] - build the iPhone 6s Mesa (mesa-orchard: pvr/g5p Vulkan + Zink EGL/GLES,
+# aarch64-musl) on ryzen. No system packages: meson / ninja / mako / pyyaml in var/mesa-venv; the host tools the
+# cross build needs (mesa_clc, vtn_bindgen2, pco_clc, pdsc_precomp) built natively from the same tree into
+# var/mesa-host/bin, against host LLVM 19 / libclang / SPIRV-LLVM-Translator / libclc and a header-only libdrm
+# (ryzen has no libdrm-dev; the aarch64 sysroot's libdrm headers, which are the same on every architecture).
+# Output: ../mesa-orchard-arm-zink-ryzen (bin/cts-6s bundle with MESA_BUILD=that dir).
+#   tools   venv + native host tools        setup   configure the cross build        build   ninja (default)
+set -eu
+cd "$(dirname "$(readlink -f "$0")")/.."
+TOP=$(cd .. && pwd); V=$PWD/var; SRC=$TOP/mesa-orchard; OUT=$TOP/mesa-orchard-arm-zink-ryzen; HB=$TOP/mesa-orchard-host
+export PATH=$V/mesa-host/bin:$V/mesa-venv/bin:$PATH
+case "${1:-build}" in
+tools)
+	[ -x $V/mesa-venv/bin/meson ] || { python3 -m venv $V/mesa-venv && $V/mesa-venv/bin/pip install -q meson ninja mako pyyaml packaging; }
+	mkdir -p $V/mesa-host/bin $V/mesa-host/include $V/mesa-host/pkgconfig
+	cp $V/mesa-sysroot/usr/include/xf86drm*.h $V/mesa-host/include/; cp -r $V/mesa-sysroot/usr/include/libdrm $V/mesa-host/include/
+	printf 'includedir=%s\nName: libdrm\nDescription: libdrm headers only (native Mesa tools)\nVersion: 2.4.134\nCflags: -I${includedir} -I${includedir}/libdrm\nLibs:\n' \
+		$V/mesa-host/include > $V/mesa-host/pkgconfig/libdrm.pc
+	rm -rf $HB
+	PKG_CONFIG_PATH=$V/mesa-host/pkgconfig meson setup $HB $SRC -Dbuildtype=release -Dplatforms= -Dgallium-drivers= \
+		-Dvulkan-drivers=imagination -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dopengl=false -Dgles1=disabled \
+		-Dgles2=disabled -Dllvm=enabled -Dmesa-clc=enabled -Dprecomp-compiler=enabled -Dvalgrind=disabled \
+		-Dlibunwind=disabled -Dzstd=disabled -Dexpat=disabled -Dvulkan-layers= >/dev/null
+	T="src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 src/imagination/pco/uscgen/pco_clc src/imagination/pdsc/pdsc_precomp"
+	ninja -C $HB $T
+	for t in $T; do cp $HB/$t $V/mesa-host/bin/; done; ls $V/mesa-host/bin
+	;;
+setup)
+	sed "s|/home/[^']*/var/mesa-sysroot|$V/mesa-sysroot|g" $TOP/mesa-aarch64-musl.ini > $V/mesa-aarch64-musl-6s.ini
+	rm -rf $OUT
+	meson setup $OUT $SRC --cross-file=$V/mesa-aarch64-musl-6s.ini -Dbuildtype=debugoptimized -Dprefix=/usr -Dlibdir=lib \
+		-Dplatforms= -Dgallium-drivers=zink -Dvulkan-drivers=imagination -Dgles1=disabled -Dgles2=enabled -Dopengl=true \
+		-Dgbm=enabled -Dglx=disabled -Degl=enabled -Dllvm=disabled -Dmesa-clc=system -Dprecomp-compiler=system \
+		-Dvalgrind=disabled -Dlibunwind=disabled -Dzstd=disabled -Dexpat=enabled -Dvulkan-layers= \
+		'-Dc_args=["-Wno-error=incompatible-pointer-types-discards-qualifiers"]' | tail -3
+	;;
+build) ninja -C $OUT ;;
+*) sed -n '2,10p' "$0"; exit 2 ;;
+esac
