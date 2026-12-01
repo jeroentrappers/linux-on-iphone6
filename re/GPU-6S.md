@@ -513,3 +513,13 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   lost, reset recovers); low_resolution_z (3) are refusals.
 - **Secondary command buffers**: draws in a RENDER_PASS_CONTINUE secondary are refused ("a draw outside a render
   pass"): 52 of the 53 secondary cases of the Vulkan sample fail. A feature to build.
+- **Compute local index** (g5p-test 8385309defd, found by a code-reading agent): every A9
+  load_local_invocation_index is r0 at entry without code, but r0 was only busy, not pinned, and got reallocated
+  between two loads. Pinned: compute in the sample 8 -> 15 / 20 (shared_var.basic_type 0 -> 6 / 6).
+- **Open: shared-memory atomics hang** (compute.shared_var.atomic add/exchange/min/xor, 6-invocation groups; device
+  lost). They use native threadgroup memory (spill only above 16 KiB) through g5p_shared_atomic's LL/SC loop. A
+  lane-serial version of that loop (one lane per pass, the barrier's compare-then-push shape) still hangs: not
+  kept. Next: a capture of Metal's threadgroup atomic_fetch_add on iOS.
+- **Open: renderpass `input.*.self_dep_clear*` hangs** (first fragment job, firmware posts no fault): subpass 1
+  uses attachment 0 as input and colour, a vkCmdClearAttachments and a self-dependency, no draw. The `_draw`
+  variants fail without hanging.
