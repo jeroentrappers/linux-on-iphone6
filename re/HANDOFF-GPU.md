@@ -147,7 +147,11 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
     PCK_INFO bits 24..26; 565 / 5551 packed and sRGB encoded by the shader). Suspect: the load-op program's
     texture descriptor (pvr_setup_texture_state_words) does not give the shader the PCK_INFO meta, so no
     conversion; G4P_NOINTUNORM=1 made it worse (16). Same root likely for pbo.renderbuffer.*_clears.
-  - Geometry clear hang is in the TA ("TA did not finish"): the clear's VDM words, not its programs.
+  - Geometry clear (G4P_GEOMCLEAR=1): the TA hang was the unified vertex window (3 coordinates; fixed with 32 dwords,
+    mesa commit "geometry clears size the unified vertex window"). Now it renders, but the cleared rectangle is
+    speckled (part of the pixels garbage: Vulkan renderpass1 formats.r8_unorm.dont_care.clear, error mask only in
+    the rectangle). Next: the clear's fragment side (clear_attach program / its PDS constants) for the A8; then make
+    it the default for clears after draws in render pass objects.
   - Loads (mesa b4b4b131cc9): Mesa's load program for 8/16-bit int, 565 / 5551 / 4444 and sRGB targets (Apple's
     emitted f16 pairs): GLES3 fbo.color.clear 36 / 36. vkf-10: **842 / 1019** (vkf-9 834).
   - Known regression from compute borrowing: robustness2.bind.notemplate.rgba32f.dontunroll.volatile.storage_image.
