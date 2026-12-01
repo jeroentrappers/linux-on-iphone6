@@ -82,3 +82,23 @@ Measure Orchard's A9 driver on the 6s with exactly the iPhone 6's tests, so the 
 - Local build fixes for musl + clang (not upstream): const-atomic cast in pvr_arch_g5p_compute.c, execinfo.h guard
   in pvr_drm_bo.c, `-Wno-error=incompatible-pointer-types-discards-qualifiers` in c_args. Worth reporting to
   OrchardLinux/mesa (they build with GCC + glibc).
+
+## Second Vulkan run (2026-12-01 08:17, GPU capped at perf state 1)
+
+- Payload: hardware-check-modem with `module_blacklist=nvme,nvme_apple` (powervr allowed). It has no GPU firmware:
+  `apple/gfx-s8003.bin` (the J71t 16.7.10 `agx-g5p-c0.ldr`, sha256 33ae20cb…) was pushed into /lib/firmware (RAM)
+  and the driver bound by hand. Then `rmmod powervr; modprobe powervr apple_perf_state=1` (state 1 = 340 MHz, the
+  lowest; 0 means the top state, 723 MHz). `apple_perf_state` is 0444, so it is load-time only.
+- Sanity list at 340 MHz: 6 / 13 Pass, 7 Missing (same as the first run).
+- `vk-sample200`: **800 cases in 24 min: 49 Pass, 27 Fail, 3 Crash, 722 Skip** (21 % of the 8468), then the 6s
+  left USB at ~08:42. Unique failures: renderpasses 6 (+2 crashes, both `low_resolution_z`), binding_model 5, api 5
+  (blit generate_mipmaps srgb, image_clearing multiple_layers), robustness 4 (+1 crash, robustness2 null_descriptor),
+  synchronization2 2, spirv_assembly 2, glsl texture_functions 2, transform_feedback 1. Each one reproduced on its
+  re-run. List: var/cts-results-6s/vk-sample200-1201-ps1/run.log (private, not in git).
+- **Not heat this time.** The guard kept the SoC between 52 and 65 C (peak 64 C, battery 34.9 C). Over the last
+  four minutes the battery drew up to ~-500 mA on the 500 mA USB 2.0 port, and the watchdog saw the USB link drop
+  twice (08:38:36, 08:40:09, "USB-offline", no readings) before the final drop. Both crashes (the first at 79 C) fit
+  a USB/power brown-out or a kernel/GPU hang better than a pure thermal trip; no netconsole or screen to tell.
+- Next run: netconsole on (bin/6s-netconsole) to catch a panic; a USB 3 port or a powered hub (more than 500 mA in);
+  a smaller list (e.g. 500 cases) per boot, pulled at the end; start full and charging, not at 99 % already
+  discharging.
