@@ -493,3 +493,9 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   UNORM16 (key 0x23) runs the blit but is inexact (max error 320 / 65535: UNORM16 is not 16-bit exact on the A9,
   not advertised). Fix in the frontend: R16G16 as UINT when R16G16_UNORM is not renderable + sampleable. 51 / 51 RG16
   cases pass; all 820 non-3D copy_image of the sample: **+46, no regression**. Tool: tools/vkfmt (format features).
+- **Open: sRGB ASTC mip levels.** copy_image's remaining non-3D failures (137) are sRGB ASTC with blocks other than
+  4x4 / 8x8; every linear ASTC case passes. No copy is needed to fail: the uploaded source verifies at level 0 and
+  fails at every level >= 1 (max diff ~255). The driver's view of both twins is identical (same layout, offsets,
+  flags 0x108, features 0xd401, texture state but the sRGB bit). Upstream's minified level offsets for sRGB
+  (G5P_SRGB_MINIFY experiment): worse (19 / 167). Next: capture Metal's sRGB ASTC 5x4 mip chain on iOS, or sample a
+  level-1 sRGB view on the device to see which texels it reads.
