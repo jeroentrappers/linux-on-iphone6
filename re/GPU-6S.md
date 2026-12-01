@@ -373,3 +373,7 @@ OrchardLinux/mesa waits for the user's go).
   stores, seed 7 slot 31, seed 5 slot 26). Hypothesis: 40+ vertex output dwords together with XFB stores exceed
   what the vertex task (unified store / output buffer, VDM_STATE5 sizing) holds. Next: find or write a case with 40+
   outputs and no XFB, and one with XFB and <= 38 outputs on the same layout, to split the two.
+  Checked against the lead: the VDM cam size is bucketed on vs_outputs + 5 (<= 32 / 48 / 64): seed 8 (45) and the
+  passing seed 1 (44) share the 63 bucket, so cam size is not the difference. Splitting the hypothesis needs either
+  an Apple reference (a vertex program with 40+ outputs and stores) or hand-written control shaders (40 outputs no
+  XFB; same XFB layout with <= 38 outputs): a longer job than the quick experiments so far.
