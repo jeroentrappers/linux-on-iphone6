@@ -280,3 +280,10 @@ OrchardLinux/mesa waits for the user's go).
   Real fix: 1D texel fetch in the shared compiler (as 2D, y = 0). Not done yet.
 - On g5p-test now: driver-bos, xfb-query, destroy-null on top of mesa#27/#28. Branches g5p-driver-bos,
   g5p-xfb-query, pvr-destroy-null are local only (no push without the user's go).
+- **1D (branch g5p-1d, fd2dc67305b; on g5p-test):** 1D views described as 2D (1D arrays as 2D arrays), shaders lowered
+  to match (nir_lower_tex lower_1d on A9; image load/store y = 0, a 1D array's layer to z). The robustness2 1D cases
+  get past the 1D refusal now and stop at the next limit ("a texture size query together with a storage image (both
+  at common 40-47)"); the other crashers stop at "image load format r8g8b8a8_unorm (R32_UINT only)" and a PDS assert
+  (`pdsc_regs32t_pack: Invalid ref type`). All 43 still end in the teardown crash after the refusal (pipelines are
+  nulled on failure; the crash reads a destroyed physical device). No positive 1D test yet: the 1D groups in this CTS
+  are texture.shadow.1d*, all NotSupported here. Do not send g5p-1d upstream before a passing 1D test.
