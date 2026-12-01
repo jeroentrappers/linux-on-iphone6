@@ -399,3 +399,9 @@ OrchardLinux/mesa waits for the user's go).
   factor of the hanging program works alone (inputs to 46 dwords, ids above r39, bank-0 offset copies in other
   programs, outputs to 43); only seed 8's whole combination hangs. Parked: needs either an Apple reference
   program of that shape or a finer reduction of the program itself (statement by statement, not per varying).
+- **16 record bases** (pco/g5p commit on g5p-xfb-bank1 and g5p-test): interleaved array captures need more than 8
+  bases (outputs more than the immediate offset's 12 bytes apart). With 16: the list without known hangs gives
+  **96 Pass / 2 Fail of 98, no GPU reset** (fails: random.interleaved.triangles.8 random_full_array_capture.interleaved.triangles.8 ). The newly admitted
+  random_full_array_capture.separate.triangles.8 is seed 8 again and hits the parked hang: excluded with
+  random.separate.triangles.8 (var/cts6s/lists/g3-xfb-safe2.txt). Its failure in a full run also poisoned the next
+  test in the same process (random_full_array_capture.interleaved.points.8 passes alone).
