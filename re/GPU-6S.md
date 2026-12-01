@@ -415,3 +415,8 @@ two fit below the device fence at 56, the second refused with a second sampled t
 through deqp-runner: **24 passes** in image.load_store.* (R32 / RGBA32 on 2D, 2D array, cube, cube array single
 layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XFB 96/98 unchanged. An RGBA8 load
 (packed, narrow sample class) was tried as is and fails: needs an unpack of the narrow result. Not pushed yet.
+- **16-bit float image loads** (second commit on g5p-a9-images, b45f4406ec2): R16G16B16A16 / R16G16 / R16 FLOAT
+  loads go through the narrow sample class (two dwords of f16, as the store) and are unpacked in NIR. RGBA8 UNORM
+  through the same path reads back wrong (every channel off by up to 1.0; the store side was never testable before
+  either) and stays refused. image.load_store.* now **36 Pass / 34 Fail** (was 24 after the first commit, 0
+  before), no crash, no GPU reset; smoke 8/8.
