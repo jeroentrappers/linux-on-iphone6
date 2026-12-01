@@ -187,3 +187,21 @@ Measure Orchard's A9 driver on the 6s with exactly the iPhone 6's tests, so the 
   setup, the format table's RENDER rows), not in the copy code.
 - About 1.5 % of copy_image cases change result between runs of the same driver: state carried between cases in one
   deqp process (worth a look once the big groups are fixed).
+
+## copy_image, one test per process (2026-12-01 12:30-13:10)
+
+- In the CTS runs a refused render ends in Zink's "context is lost", and **every later test in that deqp process fails**
+  (shown: a 2D copy that passes alone fails after a 3D case in the same process). With 500 tests a process, one
+  refusal fails hundreds of unrelated cases, so the grouped numbers understate the driver.
+- `GROUP=1` (one test a process; `bin/cts-6s` now takes GROUP and CTS_ENV) on the 1240 copy_image cases of the
+  GLES3.1 sample, probe rows on (G5P_FMT_PROBE=1, a test switch added to mesa-orchard): **585 Pass / 655 Fail**
+  (grouped: 225). 614 of the 655 involve 3D, 2D-array or cube textures.
+- Causes, per failing case (approximate, from the logs): wrong output without a refusal ~230; the PBE's 64-byte
+  base refused for small twiddled mip levels ("a colour target at 0x...aa0 with pitch 8": levels below 64 bytes sit
+  back to back, so rendering into them is refused) ~175; layered renders (Zink draws all slices / layers of a 3D or
+  array texture in one pass: "a layered twiddled colour target (9 layers)") ~100; Zink "blit unsupported" for
+  same-size reinterpretations ~80.
+- Fix order by size: (1) small-level renders (render to an aligned scratch surface, copy the level in on the CPU,
+  as the blits already address twiddled levels); (2) layered renders (one job per layer, or the clear-only ones on
+  the CPU); (3) the wrong-output cases, one by one. For whole-sample numbers, run the GLES groups with GROUP=1 or
+  small groups until refusals stop losing the context.

@@ -80,13 +80,13 @@ vk|gles)
 	if [ "$1" = vk ]; then MOD=vk; LIST=$2; NAME=$3; else MOD=$2; LIST=$3; NAME=$4; fi
 	X 'pidof deqp-runner >/dev/null && { echo "a deqp run is active: one GPU process at a time"; exit 1; }; true'
 	T=60 orchard push --ecid "$ECID" "$LIST" /run/cts6s/list-$NAME.txt | tail -1
-	ENV='HOME=/tmp MESA_SHADER_CACHE_DISABLE=true VK_DRIVER_FILES=/run/cts6s/vk/powervr_icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 LD_LIBRARY_PATH=/run/cts6s/vk:/run/cts6s/usr/lib'
+	ENV='HOME=/tmp MESA_SHADER_CACHE_DISABLE=true VK_DRIVER_FILES=/run/cts6s/vk/powervr_icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 LD_LIBRARY_PATH=/run/cts6s/vk:/run/cts6s/usr/lib'" ${CTS_ENV:-}"	# CTS_ENV: extra driver variables (e.g. G5P_FMT_PROBE=1)
 	if [ $MOD = vk ]; then
 		ARGS="--deqp /run/cts6s/cts/deqp-vk-oom --tests-per-group 200 -- --deqp-archive-dir=/run/cts6s/cts --deqp-log-images=disable --deqp-log-shader-sources=disable"
 		CD=/run/cts6s/cts
 	else
 		ENV="$ENV MESA_LOADER_DRIVER_OVERRIDE=zink EGL_PLATFORM=surfaceless"
-		ARGS="--deqp /run/cts6s/cts/deqp-$MOD-oom --tests-per-group 500 -- --deqp-surface-width=256 --deqp-surface-height=256 --deqp-surface-type=pbuffer --deqp-archive-dir=/run/cts6s/cts/$MOD --deqp-gl-config-name=rgba8888d24s8ms0 --deqp-visibility=hidden --deqp-log-images=disable --deqp-log-shader-sources=disable"
+		ARGS="--deqp /run/cts6s/cts/deqp-$MOD-oom --tests-per-group ${GROUP:-500} -- --deqp-surface-width=256 --deqp-surface-height=256 --deqp-surface-type=pbuffer --deqp-archive-dir=/run/cts6s/cts/$MOD --deqp-gl-config-name=rgba8888d24s8ms0 --deqp-visibility=hidden --deqp-log-images=disable --deqp-log-shader-sources=disable"
 		CD=/run/cts6s/cts/$MOD
 	fi
 	# run detached; a guard stops it above 40 C battery
