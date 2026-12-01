@@ -478,3 +478,7 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   own count. copy_image cases with a 3D texture (420): **108 Fail -> Pass**, no regression; left: 3D sources (124).
 - **Vulkan sample, current stack** (23:38): 550 pass / 253 fail / 46 crash of 849 run (64.8 %; 812 ran before: the
   integer formats are advertised now).
+- Experiment, not kept: compressed (ASTC) 3D images, refused twice (pvr_formats.c upstream and
+  pvr_g5p_image_format_check(), "the A9's 3D order is built for texels only"). Lifting both with the power-of-two
+  block grid per slice: created and level 0 compares, levels >= 1 wrong; 6 / 136 of the remaining 3D copy cases
+  pass, no GPU reset. Needs the compressed slice-chain level layout.
