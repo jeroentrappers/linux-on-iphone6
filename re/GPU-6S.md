@@ -263,3 +263,20 @@ g5p-driver-bos (8e239635e00, on main; also on g5p-test as 4e7f7b75f88): `pvr_bo_
 the driver's own BOs' VMAs on G5P (not mirrored ones). Phone results: smoke 8/8 (was 7/8),
 fill_and_update_buffer 72 pass / 0 fail / 38 NS, copy_and_blit buffer_to_buffer 8/8. Not pushed yet (PR to
 OrchardLinux/mesa waits for the user's go).
+
+## 2026-12-01 evening: crash clusters
+
+- **GLES3 transform feedback (100 crashes in g3s-3601-4500):** every one aborted in `pvr_xfb_get_counter_bytes()`:
+  the query pool asked the A9 device info for `transform_feedback_query_bits`, which it doesn't have, while the G5P
+  resolve keeps two uint64 per query like G9P. mesa-orchard branch g5p-xfb-query (dd411906041): 8-byte counters for
+  G5P as for G9P. Rerun of the 102 crashers: 74 Pass, 26 Fail (array / random capture cases), 2 Crash = the two
+  `fragment_out.array.float.rgba16f_*` cases, which are a G5P refusal (mixed / 16F MRT sets are not characterized),
+  then Zink ends a command buffer that is not recording.
+- **Vulkan robustness2 null_descriptor (29) and others (14), 43 crashes:** core dump read by hand (NT_PRSTATUS +
+  NT_FILE, llvm-symbolizer; no aarch64 gdb here): `pvr_DestroyDevice` reading `device->pdevice` of a physical device
+  that is already gone. The test fails before that: `vkCreateGraphicsPipelines` -> VK_ERROR_OUT_OF_HOST_MEMORY, a G5P
+  refusal ("compute txf ... unsupported", g9p compiler: `txf` on a 1D texture). The CTS then tears down out of order.
+  Branch pvr-destroy-null (fc89b6bc0ca) makes vkDestroyDevice(NULL) a no-op (spec), correct but not this crash.
+  Real fix: 1D texel fetch in the shared compiler (as 2D, y = 0). Not done yet.
+- On g5p-test now: driver-bos, xfb-query, destroy-null on top of mesa#27/#28. Branches g5p-driver-bos,
+  g5p-xfb-query, pvr-destroy-null are local only (no push without the user's go).
