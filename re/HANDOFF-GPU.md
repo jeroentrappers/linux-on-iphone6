@@ -151,7 +151,13 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
     mesa commit "geometry clears size the unified vertex window"). Now it renders, but the cleared rectangle is
     speckled (part of the pixels garbage: Vulkan renderpass1 formats.r8_unorm.dont_care.clear, error mask only in
     the rectangle). Next: the clear's fragment side for the A8. Checked: the clear program is `mov r0 = U0; out.1; end`
-    (A8-encoded); depth state is ALWAYS; OPAQUE instead of TRANSLUCENT changes nothing. Also ruled out: varying base 0
+    (A8-encoded); depth state is ALWAYS; OPAQUE instead of TRANSLUCENT changes nothing. Measured: the "speckles" are the attachment's
+    undefined contents; inside the rectangle the values have the same mix as outside (128 / 255): the geometry
+    clear draws nothing. Most likely its vertices never arrive (the static clear's PDS vertex program DMAs three
+    coordinates into the passthrough program's inputs; the A8's vertex inputs are relocated / windowed differently
+    from normal draws), so the quad is degenerate. Next: compute the rectangle in a dedicated A8 clear vertex
+    program from the vertex index and shareds (no vertex fetch), or route the clear vertices like a normal draw.
+    Also ruled out: varying base 0
     (normal draws without varyings use 0 too), a leading wait before reading U0. Left to check: the clear's
     PDS pixel program (does it DMA the colour into sh0 the way the winsys expects? compare the error pixels' values
     with the clear colour and with the previous contents), its output_sel (vtxsize 4,
