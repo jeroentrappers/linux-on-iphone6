@@ -168,3 +168,22 @@ Measure Orchard's A9 driver on the 6s with exactly the iPhone 6's tests, so the 
   81, shaders.implicit_conversions 81, texture.border_clamp 45, builtin_functions 31, arrays_of_arrays 29.
 - Thermals: the GPU dropped to 340 MHz whenever the SoC passed 60 C and returned to 723 MHz as it cooled; SoC peak
   63 C, battery 34 C, 66 %, no reset.
+
+## Mesa on ryzen, and what GLES3.1 copy_image really needs (2026-12-01 11:30-12:20)
+
+- `bin/mesa-6s-build` builds the 6s Mesa on ryzen in ~95 s (no system packages: meson / ninja / mako / pyyaml in
+  var/mesa-venv; mesa_clc, vtn_bindgen2, pco_clc, pdsc_precomp built natively from the same tree against host
+  LLVM 19 / libclang / SPIRV-LLVM-Translator / libclc and a header-only libdrm). `MESA_BUILD=../mesa-orchard-arm-zink-ryzen
+  bin/cts-6s bundle` packs it; a single driver can be pushed into /run/cts6s/vk for a quick test.
+- Tried in mesa-orchard (uncommitted): 2D / 2D-array views of 3D slices and one-slice renders into a 3D image (a 3D
+  image is a 2D array of slices on the A9, as the transfers already assume), and BLIT_DST for every uncompressed
+  sampled format (the blit is the CPU's). No regression (the 18 cases that differed from the full run pass with both
+  drivers when run alone: flakes of the long run), but **no gain**: copy_image stays 225 / 1240.
+- The real cause, counted over the failing logs: Zink's **"blit unsupported X -> Y"** for same-size reinterpretations
+  (`r32g32_uint -> r16g16b16a16_uint`, `r16_float -> r16_uint`, `r8_sint -> r8_snorm`, ...). GL copy_image copies
+  bits between compatible formats; Zink does that with a blit, Vulkan has no blit across those classes, and Zink's
+  fallback renders into the destination: that needs the A9 to **render the integer / non-float formats** (8/16/32-bit
+  integer colour targets, as the A8 work added). That is the next GPU item, in the A9 PBE path (pvr_arch_g5p.c target
+  setup, the format table's RENDER rows), not in the copy code.
+- About 1.5 % of copy_image cases change result between runs of the same driver: state carried between cases in one
+  deqp process (worth a look once the big groups are fixed).
