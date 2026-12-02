@@ -553,3 +553,8 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   subpass self-dependency) inserted Rogue's full-screen transparent object (Rogue PPP state + nop program) into the
   A9 control stream: the extra VDM bytes, and the hang. G5P skips it. Render-pass cases of the sample: every
   device-lost case passes now (3 more); the 3 crashes left are low_resolution_z refusals.
+- **Full samples, 2026-12-03 02:30** (with the empty-render skip's draw fix c05223b9a19, which brought back the two
+  fbo.no_attachments cases the skip had dropped: G5P draws never cleared empty_cmd):
+  - GLES3: **4266 pass / 120 fail / 0 crash, 97.3 %** (iPhone 6: 95.9 %);
+  - GLES3.1: **2511 / 391 / 3, 86.4 %** (iPhone 6: 96.2 %);
+  - Vulkan: **621 / 195 / 33 of 849, 73.1 %** (69.6 % at 01:24; 30 more passes: 8 crashes, 22 failures).
