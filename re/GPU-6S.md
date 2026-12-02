@@ -696,3 +696,36 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   comparison), rather than guess encodings that can hang the GPU.
 - draw_indirect batch-only failures (4 in the 95.1 % run): gone in the 96.2 % milestone run (every draw_indirect
   case passes in the batch); fixed as a side effect of tonight's changes.
+
+## 2026-12-02 night: robustness, compute imageSize, RGBA8 loads (g5p-test 3c3bef5e3cb..45517c71f0d)
+
+Targeted retesting only (the cases each change touches, against the last full results). Six commits on g5p-test:
+
+- **Why the Vulkan failures fail:** every failing / crashing case of the last full Vulkan sample, run alone with its
+  first driver message (scratchpad sweep): 106 of 154 non-robustness2 cases are pipeline or command refusals
+  (VK_ERROR_OUT_OF_HOST_MEMORY), a long tail; the clusters: layered / multi-target vkCmdClearAttachments 14, RGBA8
+  compute image loads 12, then groups of 5 (vertex image stores, vertex textures without A9 state, sample_id with
+  image loads, fragment depth export, a 1-target pipeline in a 2-target pass). The 29 robustness2 "crashes" are
+  all null_descriptor cases: refusals (usub_sat, 1D textures in graphics, integer compute samples, compute
+  imageSize, ...) after which deqp aborts, and one real GPU fault (below).
+- **usub_sat / uadd_sat** in g9p (3c3bef5e3cb): lowered to compare and select (both option sets).
+- **1D textures in graphics** (cef144cb390): as 2D textures of height 1, as A9 compute already does.
+- **Null buffer descriptors** (d5a6522a747): were address 0; A9 compute reads the address from the descriptor and
+  faulted the GPU (device lost, firmware fault, the GPU reset itself and the 6s stayed up). Now the device's null
+  page, size 0.
+- **Bounds-checked storage buffers in A9 compute** (1e9e588da44): nir_lower_robust_access on SSBO loads, stores
+  and atomics when robustBufferAccess or nullDescriptor is enabled (Zink enables nullDescriptor, so GLES compute
+  gets the checks too). Vulkan compute / ssbo / binding_model / robustness / memory_model cases of the sample:
+  +14 pass (11 Fail->Pass, 3 Crash->Pass), none lost (3 refusal Fail<->Crash moves). GLES3.1 compute + SSBO +
+  image_load_store cases of the sample (443): +5, no regression (indirect_dispatch.gen_in_compute.large_offset
+  fails with the committed driver too: it failed in 19 of 20 earlier runs; format_reinterpret r32i_r32f is a
+  flake). robustness2 null-descriptor list: 3 pass, 1 fail, 25 refusal-aborts (29 aborts before).
+- **Compute imageSize** (b103f201666): an upload of the view's size from its texture words (pvr_g5p_image_size()),
+  a buffer view's element count for texel buffers. image.image_size **60 / 60** (0 before).
+- **RGBA8 UNORM compute image loads** (45517c71f0d): the narrow read's lanes are f16 (as found in the earlier
+  experiment); unpacked as the 16-bit float formats they read correctly. On 181 RGBA8-loading cases: **+58 pass**,
+  5 crashes become failures, none lost. The earlier "off by up to 1.0" was not the load.
+- Not kept: integer texel fetches / explicit-level samples in A9 compute. Nothing in the CTS exercises them
+  without robustImageAccess2 (the robustness2 `img` variants skip), so they stayed refused rather than unverified.
+- Checks after the six commits: Vulkan sanity 6 / 6 (7 names missing from this CTS build), GLES3 smoke 506 pass,
+  its 9 failures all known from the full runs.
