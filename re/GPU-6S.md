@@ -670,3 +670,8 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - Experiment, not kept: RGBA8 UNORM compute image loads as 8-bit integer lanes (/255). Wrong: expected 0.427
   (109), the lane's low byte was 0xD7, half(0.427) = 0x36D5: UNORM lanes are f16 after all, so the original
   "off by up to 1.0" readback has another cause (still refused). 1 / 11 passed by chance; reverted.
+- Experiment, not kept (second try): graphics image stores as storage-buffer stores, with 1D images, constant
+  descriptor-array elements (folded into the binding number) and imageSize as a size query. On the 71 Vulkan
+  cases that refuse graphics image access: no pass, 6 more refusal-aborts, and one GPU hang during the run (a
+  store to a wrong address, most likely). Reverted (back to ee9e6fa2c64). This needs a device-side trace of one
+  fragment store (address, Morton bits, stride) before another attempt.
