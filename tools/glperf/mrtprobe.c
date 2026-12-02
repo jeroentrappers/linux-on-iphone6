@@ -12,12 +12,15 @@
 struct fmt { const char *name; GLenum ifmt, fmt, type; int ch; int clamp01; };
 static const struct fmt fmts[] = {
 	{ "rgba8", GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, 4, 1 },
+	{ "srgb8a8", GL_SRGB8_ALPHA8, GL_RGBA, GL_UNSIGNED_BYTE, 4, 1 },
 	{ "rgb10a2", GL_RGB10_A2, GL_RGBA, GL_UNSIGNED_BYTE, 4, 1 },
 	{ "rg8", GL_RG8, GL_RGBA, GL_UNSIGNED_BYTE, 2, 1 },
 	{ "rgba16f", GL_RGBA16F, GL_RGBA, GL_FLOAT, 4, 0 },
 	{ "rg16f", GL_RG16F, GL_RGBA, GL_FLOAT, 2, 0 },
 	{ "r16f", GL_R16F, GL_RGBA, GL_FLOAT, 1, 0 },
 	{ "r32f", GL_R32F, GL_RGBA, GL_FLOAT, 1, 0 },
+	{ "rg32f", GL_RG32F, GL_RGBA, GL_FLOAT, 2, 0 },
+	{ "rgba32f", GL_RGBA32F, GL_RGBA, GL_FLOAT, 4, 0 },
 };
 /* the value target t writes (before its format's range) */
 static const float val[4][4] = { { 0.25f, 0.5f, 0.75f, 1.0f }, { 2.0f, -3.0f, 100.0f, 0.125f },
