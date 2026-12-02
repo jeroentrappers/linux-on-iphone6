@@ -549,3 +549,7 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   render, a vkCmdClearAttachments quad recorded in subpass 1 (280 bytes of VDM): hangs in the geometry or fragment
   job; G5P_ALL_TILES does not help. A single-subpass clear quad runs. Found with a job log (G5P_JOBDBG, not kept):
   subpass count, EOT count, inits, empty, VDM bytes per render.
+- **Render-pass hang, shape 2 fixed** (g5p-test 8b6d22a09be): a fragment->fragment barrier inside a render pass (a
+  subpass self-dependency) inserted Rogue's full-screen transparent object (Rogue PPP state + nop program) into the
+  A9 control stream: the extra VDM bytes, and the hang. G5P skips it. Render-pass cases of the sample: every
+  device-lost case passes now (3 more); the 3 crashes left are low_resolution_z refusals.
