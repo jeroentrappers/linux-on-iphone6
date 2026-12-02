@@ -558,3 +558,9 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   - GLES3: **4266 pass / 120 fail / 0 crash, 97.3 %** (iPhone 6: 95.9 %);
   - GLES3.1: **2511 / 391 / 3, 86.4 %** (iPhone 6: 96.2 %);
   - Vulkan: **621 / 195 / 33 of 849, 73.1 %** (69.6 % at 01:24; 30 more passes: 8 crashes, 22 failures).
+- **Input attachments and graphics image loads** (g5p-test b5d81c20924): texel fetches of the same binding
+  (subpassLoad at the fragment position + offset, read as 2D), the samplerless read policy for bindings without a
+  sampler; an input read with a 32-bit-channel integer colour format (the subpass's own if the render stores no
+  colour) stays refused (R32G32_SINT hung). Full samples 03:30: GLES3 4264 (+1 flake; the one Pass->Fail passes
+  3 / 3 on rerun), GLES3.1 2511, **Vulkan 628 / 849, 74.0 %** (+7: 3 input-attachment, 4 fragment storage-image
+  cases), no crash or hang added.
