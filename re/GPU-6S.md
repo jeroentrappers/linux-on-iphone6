@@ -893,3 +893,9 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   pixel in one pass (three RGBA32 targets: 12; RGBA32 first of three; draw_buffers_indexed's 4 and 8 mixed targets:
   up to 12 even packed as Apple packs). Those need a draw split over several passes (how Apple's GL does it is not
   captured).
+- Device losses left in the GLES3.1 sample (same counts as the baseline, so not new): slice 1's four are a geometry
+  job that never completes (firmware posts no fault, stamps stop one short) after Zink dropped batches whose command
+  buffers the driver refused at vkEndCommandBuffer (sample_variables, multisample); slice 3201's two are fragment
+  jobs cancelled around copy_image rgba32i <-> astc_12x10. A refused graphics shader now draws nothing for Zink
+  (Mesa 2nd-to-last commit), as compute does, but that did not remove these: the dependency or firmware state after
+  a dropped batch is the next thing to look at.
