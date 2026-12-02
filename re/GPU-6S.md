@@ -814,3 +814,26 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   constants, and the pipeline objects. Next: decode the per-target PBE words, the end-of-tile programs and the
   output layouts per format set against the readbacks, then extend pvr_arch_g5p_mrt.c beyond Apple's one-format
   shape.
+- **Linux at full clock, the same evening** (GPU perf state 0, 723 MHz; mean of 3 runs each), against the iOS means
+  above: textured draws 1024² 9318 /s (2.2x iOS), 512² 14598 /s (2.4x); glTexSubImage2D 1334 / 626 MB/s (1.7x /
+  2.4x); glReadPixels 782 / 463 MB/s (1.9x / 2.9x); blits 666 / 817 /s (2.5x / 3.0x); glCopyTexSubImage2D 1209 /
+  7051 /s (6.5x / 6.5x). SoC 56 -> 61 C over the six runs.
+
+## 2026-12-02 night: mixed-format MRT, stage 1 (from the iOS capture)
+
+- Decoded from the capture (var/gpu-cap/gfx-20261202-173002): per target a 32-byte PBE block {q0, q1, q2, w6 = its
+  output-half offset, w7 = 0xffffffff except on the last}, Apple's keys equal our one-target keys (rgba8 0x344050a,
+  rgba16f 0x344464a, rgb10a2 0x34404ca, r32u 0x242a; rg8 differs only in unused selectors; r32f is Apple's float
+  code 0x221 from integer-mode output, ours the UINT key: the same stored bits); the end-of-tile program is our
+  generator's, with the integer source bit per target (set for 32-bit channels); words per target: 2 for RGBA8 /
+  BGRA8 / RGBA16F (packed f16), 1 for R16F, RG16F, R32F (rgba8 + r16f emits 3 words, the 4-target rgba8, r32f,
+  rgba16f, rg8 set 6), 4 for RGBA32F; the w6 offsets follow the word counts (r32f, rgba8: rgba8 at half 2).
+- **Stage 1** (Mesa f41453b872b, 5cf9cf9b64a): RGBA8, BGRA8 and RGBA16F mix in 2- to 4-target passes (the same
+  two-word slot, offsets 4t, as RGBA8 alone), and the colour allocators take eight output registers per pixel on the
+  A9 (upstream's 4 sent > 16 bytes per pixel to tile buffers, which failed the command buffer). `tools/glperf/
+  mrtprobe` (new): 2/3/4-target RGBA8 + RGBA16F mixes all store the expected values, also outside [0, 1]. GLES3 MRT
+  list (101 cases from the last full run): +2 (fragment_out.array rgba16f), no regression; GLES3 smoke unchanged
+  (506); Vulkan render pass cases of the sample: 3 crashes -> fails, no pass lost.
+- Stage 2 (next): one-word targets (R16F, RG16F, R32F, RG8, R8) and integer / 32-bit ones need per-target word counts
+  in the fragment output plan, the clear program and the PBE offsets, plus the per-target integer bit in the end of
+  tile: all read from the capture.

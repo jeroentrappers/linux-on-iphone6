@@ -10,3 +10,6 @@ CC="clang --target=aarch64-linux-musl --sysroot=$SR -resource-dir=$(ls -d $SR/us
 $CC -O2 -Wall -Wextra -I"$INC" -fuse-ld=lld -rtlib=compiler-rt -unwindlib=none \
 	-L"$R/var/cts6s/stage/vk" -o $D/glperf $D/glperf.c -lEGL -lGLESv2
 echo "built $D/glperf"
+$CC -O2 -Wall -Wextra -I"$INC" -fuse-ld=lld -rtlib=compiler-rt -unwindlib=none \
+	-L"$R/var/cts6s/stage/vk" -o $D/mrtprobe $D/mrtprobe.c -lEGL -lGLESv2
+echo "built $D/mrtprobe"
