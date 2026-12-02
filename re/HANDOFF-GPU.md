@@ -44,6 +44,36 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Latest (2026-12-02, day): vkf-13 88.2 %, depth feedback, compute memory homes, method change
+
+- Method (after comparing with the 6s track, which gained fastest): full samples often, failures grouped by cause,
+  largest cause first; quick lists only as regression checks. Ranked block list: Vulkan "not supported" (~7500 in
+  the full suite, ~2000 by design), unused colour attachment slots (945 full suite), GLES3.1 geometry /
+  tessellation (~500), multisampling / texture buffers (~90), iOS-capture tail (fragment atomics, facing, dynamic
+  sampler indexing, tile-buffer addresses).
+- vkf-13 (mesa 415fbe72410 + earlier, driver pvr-v7spill): **899 / 1019 pass** (vkf-12 875): 27 Fail -> Pass,
+  5 Crash -> Pass, 24 -> NotSupported (b0a4413: no storage images on narrow formats; cross_instance r8 / r16
+  cases now need narrow-format storage images), 1 Pass -> Fail (spirv composite_insert.undef_mat4x4_frag).
+  memory.mapping ...full.variable allocates 128 MB: the kernel's 64 MB BO cap (g4p_drm.c) -> ResourceError aborts
+  each 200-case group (runtime only; the case fails either way).
+- Depth feedback default (mesa 4c470b6e023): GLES3 shaders.fragdepth 3 -> 15 / 17 (left: compare.const, write.const).
+- Facing probe (G4P_FACE, stays opt-in): crashes gone, 16 / 32 pass, but the value is constant within a draw
+  (cull_none fails both ways): special index 24 is not the primitive's facing on the A8. Needs an iOS capture.
+- Target 0's format word bits 4..5 select its first output register too (g4pvk MRT=4 r32f, G4P_PB20=0x360010..30:
+  target 0 no longer shows its own value or clear). Unused-slot MRT (unused_clear_attachments): the encoder refuses
+  "3 colour targets" with outputs at o1..o3 (slot 0 unused), pipeline not created, the test SIGSEGVs; fix in progress.
+- Compute memory homes default (mesa 287b3f7a977): robustness2 compute 11 -> 15 / 20, no hang; shim: 111 / 111
+  programs identical, 4 refused ones now encode. Remaining robustness2 failures are mostly fragment programs over
+  the 96 homes (no fragment memory homes yet). nir_schedule (v3d-style) tried at 24 / 48: no fewer RA failures.
+- Ported from the 6s tree: vkDestroyDevice(NULL), zink ends a command buffer once (eaee72f14c2), compressed
+  buffer<->image slices in blocks (cd4e3c49bd9), shadow cube gathers (d3d70704e6c). Most of their other wins were
+  ours already or G5P-only.
+- Per-sample shading (G4P_PERSAMPLE): GLES3.1 quick lost 7 cases, gained none: stays off. RIDEFER, CFBORROW: no
+  effect on their lists (layered clears 6 / 8 by default; the 2 left are b8g8r8a8_srgb).
+- Warm restart port (kexec, from the 6s): built, not run (scratchpad warm/: patches, m1n1-warm.bin, n61-warm).
+  T7000 CPU-start block PMGR + 0x30000 (m1n1 smp.c), write-only. The warm profile runs without flash (/data), so
+  it does not help CTS runs until ANS survives a kexec.
+
 ## Latest (2026-12-02, night): per-sample shading, layered clears, open analysis (phone offline from 02:11)
 
 - Per-sample shading (G4P_PERSAMPLE=1): GLES3 quick 770 Pass (769 before, one Fail -> Pass, nothing lost). The
