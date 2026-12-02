@@ -626,3 +626,6 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - **Specialization constants; every phi scalar; 1D image loads** (g5p-test 65e304f3eec, ed2922dd449). Targeted
   retest (no full run): GLES3 control-flow shader groups 383: unchanged; GLES3.1 compute / image_load_store /
   gather 163: unchanged (2 flakes, rechecked 3x); Vulkan spirv_assembly + glsl 124: +3, no loss.
+- **8/16-bit integer image stores** (g9p): the f16 formats' packed store with four 16-bit integer lanes (8-bit
+  channels as packed bytes read back wrong). Targeted: image_load_store (62) **+5**, no regression; Vulkan storage
+  image (31) unchanged.
