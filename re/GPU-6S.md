@@ -629,3 +629,5 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - **8/16-bit integer image stores** (g9p): the f16 formats' packed store with four 16-bit integer lanes (8-bit
   channels as packed bytes read back wrong). Targeted: image_load_store (62) **+5**, no regression; Vulkan storage
   image (31) unchanged.
+- **8/16-bit integer image loads** (g9p): the packed load's 16-bit lanes as zero/sign-extended integers.
+  Targeted: image_load_store **+4** more (+9 with the stores), no regression.
