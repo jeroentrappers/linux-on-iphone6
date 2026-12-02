@@ -1,0 +1,50 @@
+# Geometry shaders and tessellation on the A8 (plan, 2026-12-02)
+
+Compute emulation with Mesa's shared src/poly (used unmodified; the integration lives in src/imagination). Prior
+art: panvk (src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c prepare_poly / launch_gs, src/panfrost/libpan/geometry.cl),
+honeykrisp (src/asahi/vulkan hk_cmd_draw.c hk_launch_tess, src/asahi/libagx/*.cl; read only). Unlocks Vulkan
+geometryShader (662 sample cases) + tessellationShader (374), and through Zink GLES 3.2 GS / tess (~500 GLES3.1-CTS).
+
+## Architecture
+- poly is a library: NIR passes (poly_nir_lower_sw_vs, _vs_before_gs, _gs, _tcs, _tes, _sysvals, passthrough GS) and
+  CL helpers; each driver wraps the helpers in its own kernels: ours in src/imagination/vulkan/poly/pvr_poly.cl,
+  compiled at run time through pco (the A8 refusal retry applies). Serial prefix sums (poly's scan assumes 32 lanes;
+  our subgroup size is 1).
+- Where the compute runs: a compute sub-command just before the render's graphics sub-command (no render pass split).
+  Valid: no fragment -> vertex/geometry dependency inside a subpass; across subpasses such a dependency must start a
+  new hardware render (check pvr_arch_hw_pass.c merging). Jobs are synchronous on the A8, so ordering is free.
+- Variants per pipeline: VS as compute (shader-side vertex fetch from the static vertex input state, like
+  agx_nir_lower_vbo / pan_nir_lower_vs_inputs, then poly_nir_lower_sw_vs + _vs_before_gs + _sysvals); GS ->
+  poly_nir_lower_gs: main / count / pre (compute) + rast VS (re-runs the GS per output vertex: GS register pressure in
+  a VS, cost ~ max_vertices^2), linked with the FS; TCS -> poly_nir_lower_tcs (compute); TES -> poly_nir_lower_tes
+  (hw VS without GS). poly sysvals (param buffers, ro_sink, stat_query) as a per-draw push-constant block.
+- Buffers: per draw from the command buffer's general heap (vp / gp params, VS outputs = verts x instances x outputs
+  x 16 B, dynamic index buffer = max_indices x prims x instances x 4 B, static topology indices); a device poly_heap
+  (~32 MB) for GPU-sized allocations (tess indices, indirect, restart), reset at submit.
+- Direct draws: the CPU fills the params (poly_*_set_draw) and knows the rast draw for every shape. GPU-made counts
+  (indirect, input restart, tessellation): patch hooks in pvr_process_cmd_buffer before a sub-command is submitted
+  (read GPU memory with apple_cpu_ptr, rewrite VDM index-list / CDM grid words); also replaces the record-time
+  indirect emulation (apple_indirect_params).
+- XFB with GS: poly writes XFB in the rast shader (pre-GS + prefix sums); needs XFB offsets in GPU memory (ours are
+  CPU-counted): last.
+
+## Milestones
+| # | Step | Est. |
+|---|---|---|
+| M0 | meson: poly for imagination (done); link libpoly_nir + idep_libpoly; build pvr_poly.cl | 0.5 d |
+| M1 | shim: G4P_POLYCHECK compiles / encodes every driver kernel; deqp GS pipelines on mesa-x86, refusals per variant | 1-2 d |
+| M2 | pipeline variants + VS input-fetch pass; geometryShader behind an env switch | 3-4 d |
+| M3 | pre-render compute sub-command, dispatch with explicit sub-command / shader / state, pvr_poly_draw() from CmdDraw; phone: geometry.basic.*, input.basic_primitive.points | 4-5 d |
+| M4 | indexed, dynamic topologies (restart 0xffffffff on the A8?), instancing, layered output | 2-3 d |
+| M5 | patch hooks; indirect draws, input restart unroll | 3 d |
+| M6 | tessellation (direct first; final draw needs a patch) | 5-7 d |
+| M7 | XFB and primitive queries with GS; secondaries (pre-compute into the primary) | 4 d |
+
+## Risks
+Encoder refusals in poly code (64-bit pointer math, the tessellator's private struct, unrolled GS in the rast VS):
+measured in M1, then trim / split. Limits: the Vulkan minimums (maxGeometryOutputVertices 256, total components
+1024, 32 invocations, tess level 64, patch 32); workgroups <= 128. Per-draw index buffers on a 1 GB phone: capped,
+dropped draws logged.
+
+Build note: mesa-x86 / mesa-arm need the host tools in PATH to reconfigure: source ../mesa-tools-env.sh
+(mesa_clc, vtn_bindgen2, pco_clc, pdsc_precomp from mesa-build).
