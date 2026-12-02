@@ -540,3 +540,12 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   **hang** (12 of 30 device lost; the rest are MS / other refusals). So the `input.*` render-pass hang class is in
   how G5P runs these multi-subpass passes (the no-draw `self_dep_clear` hangs too), not in the read. That is the
   next thing to find; input attachments stay refused until then.
+- **Render-pass hang, shape 1 fixed** (g5p-test 5853a230ded): a render pass whose only colour attachment is not
+  stored (a later subpass of the same hardware render reads it as an input) gives a hardware render with no colour
+  targets; with no depth/stencil and no draw G5P still ran it as the null-target render with the colour LOAD
+  (background) / CLEAR (empty tiles): hang. Not run now. Render-pass cases of the sample: **5 crashes -> pass**, no
+  regression (76 cases).
+- **Render-pass hang, shape 2 open**: one colour target, load DONT_CARE (no background), 2 subpasses in one hardware
+  render, a vkCmdClearAttachments quad recorded in subpass 1 (280 bytes of VDM): hangs in the geometry or fragment
+  job; G5P_ALL_TILES does not help. A single-subpass clear quad runs. Found with a job log (G5P_JOBDBG, not kept):
+  subpass count, EOT count, inits, empty, VDM bytes per render.
