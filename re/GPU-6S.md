@@ -530,3 +530,8 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   the inheritance, and clear formats from the pass / dynamic-rendering info. Secondary cases: 1 -> 35 / 53.
 - **Vulkan sample, 2026-12-03 01:24**: **591 pass / 217 fail / 41 crash of 849, 69.6 %** (64.8 % before):
   +41 (5 crashes and 36 failures to passes), no regression.
+- **Vertex SSBO stores from bank 0** (g5p-test): the offset / value is moved to bank 1 first (vs_bank1_index()).
+  The 22 Vulkan cases refused for it: **22 / 22 pass**.
+- Vulkan refusal census of the 258 failures (01:30): fragment/vertex storage images ~55, vertex SSBO bank 22
+  (fixed), RGBA8_UNORM compute image loads 11, vector NIR registers 11, layered vkCmdClearAttachments 7, 51 fail
+  without a refusal, 8 device lost. List: scratchpad vk-reasons.txt (not kept).
