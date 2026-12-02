@@ -3,11 +3,22 @@
 
 > The hardware model the driver relies on (facts with their evidence, open questions): **re/A8-GPU-MODEL.md**.
 
-## Goal (set by the user, 2026-11-26)
+## Goal (set by the user, 2026-11-26; widened 2026-12-02)
 
-**100% supported cases and 100% compliance on the CTS suites**: the driver should not have to report
-"not supported" for any case, and every case should pass. Measured with the CTS samples (GLES3 4477 cases,
-GLES3.1 3781, Vulkan vk-sample200 8468), then the full suites.
+**Beat iOS on every level (user, 2026-12-02)**: the A8 GPU under Linux should be as good as or better than under iOS
+in every respect, the same bar as the iPhone 6s track (its re/PARITY-6S.md: "as good as or better than iOS"):
+- **conformance**: 100% supported cases and 100% compliance on the CTS suites (below; nothing "not supported"
+  except features no GPU of this class has);
+- **performance**: frame rates / throughput at least iOS's on the same iPhone 6 (glmark2, vkmark, the 6s track's
+  glperf method: the same tests on Apple's GLES / Metal over Frida vs ours; their 6s result: Linux 1.7-6.5x iOS);
+- **features**: everything iOS's A8 GPU stack offers (GLES 3.0 / Metal feature set A8, MSAA, compute) and more
+  (GLES 3.1 / 3.2 and Vulkan through emulation where the hardware lacks it);
+- **power and thermals**: throttling and power management at least as safe as iOS's (re/THERMAL-T7000.md; DVFM).
+Merging the A8 driver with Orchard's A9 (g5p) one is for later, once everything works (user, 2026-12-02).
+
+Conformance, as set on 2026-11-26: **100% supported cases and 100% compliance on the CTS suites**: the driver
+should not have to report "not supported" for any case, and every case should pass. Measured with the CTS samples
+(GLES3 4477 cases, GLES3.1 3781, Vulkan vk-sample200 8468), then the full suites.
 
 Where it stands (last complete runs):
 
