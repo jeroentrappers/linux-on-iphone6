@@ -767,3 +767,6 @@ Targeted retesting only (the cases each change touches, against the last full re
 - A pitfall on the way, for the record: a background thermal guard written as `while pidof X || [ ! -f marker ]`
   outlived its run when the marker was removed and quietly killed later glmark2 runs at 68 C (they ended early with
   a normal score); guards now watch one PID only (`kill -0 $p`).
+- **vkmark on the desktop (Vulkan Wayland WSI, its default 800x600 window on labwc):** vertex 1086, texture 1009,
+  shading 787, cube 852 fps (score 933 over those four scenes): Vulkan applications present through Mesa's Wayland
+  WSI on the GPU compositor.
