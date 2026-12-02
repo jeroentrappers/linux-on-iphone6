@@ -683,3 +683,8 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   graphics-image cases **+4** (fragment writes read by blits / compute), no reset, no regression (1 flake).
 - imageSize in graphics shaders (a size query of the binding): applied with the fragment stores, no further
   case passes (the cases with imageSize also refuse load_ssbo / other texture ops); not kept.
+- **Against Apple's stock driver (API level, from Apple's documentation):** iOS on the A9 offers OpenGL ES up
+  to 3.0 (deprecated since iOS 12) and Metal (GPU family Apple3), no GLES 3.1 and no Vulkan; Apple's GLES 3.0
+  is a conformant implementation. Linux on the 6s now offers GLES 3.0 (97.1 % of the sample), GLES 3.1 (96.2 %)
+  and Vulkan (79.0 %): more APIs than iOS; the measurable gap to Apple is the remaining ~2.9 % of GLES 3.0.
+  Performance against iOS needs a session with the phone in iOS (not done).
