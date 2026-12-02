@@ -588,3 +588,7 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   into directions (a centre past the edge points into the neighbouring face: seamless), level-0 samples.
   texture.gather in the GLES3.1 sample: **84 / 84** (76 before); all basic.cube: 89 / 99 (the 10 left: filter-mode
   cases with corners). Vulkan gather cases unchanged (6 / 6).
+- **Compressed copies with slices** (g5p-test): buffer<->image copies of compressed images counted buffer slices
+  in texels (the copy format is the raw block-size format, so the compressed branch never ran): slices past the
+  first read past the region (refused, "no mapping covers"); found with a transfer trace (G5P_TRDBG, not kept).
+  Copies into compressed 3D now raw blocks too. Vulkan copy_and_blit +11; GLES3.1 3D copy_image **+42**.
