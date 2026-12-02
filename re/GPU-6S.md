@@ -654,6 +654,8 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - **GL path baseline (tools/glperf, surfaceless EGL + Zink, 340 MHz, 2026-12-03)**: 1024 / 512 render targets:
   textured full-screen draws 5468 / 9359 per s; glTexSubImage2D 1097 / 435 MB/s; glReadPixels 692 / 290 MB/s;
   linear half-size glBlitFramebuffer **411 / 418 per s**; glCopyTexSubImage2D 1213 / 6397 per s. (glmark2-es2-drm
-  needs a GBM device on the display card, apple-adbe: not in the CTS bundle.) **Finding: blits cost a flat ~2.4 ms
-  each whatever their size**, a fixed per-transfer cost in the CPU blit path (sync / flush), not pixel work:
-  the next performance target.
+  needs a GBM device on the display card, apple-adbe: not in the CTS bundle.) Blits cost a flat ~1.5-2.4 ms each
+  whatever their size: timed (a G5P_TTIME log, not kept), they are not CPU transfers at all (Zink draws them; the
+  CPU transfers that do run take 0.06-0.3 ms each with ~0.01 ms of waits): the flat cost is one GPU render job's
+  submit-and-finish round trip. Batched rendering is not affected (11k draws/s); per-render latency is a
+  possible later kernel / firmware target.
