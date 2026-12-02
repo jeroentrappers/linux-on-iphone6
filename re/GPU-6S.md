@@ -659,3 +659,5 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   CPU transfers that do run take 0.06-0.3 ms each with ~0.01 ms of waits): the flat cost is one GPU render job's
   submit-and-finish round trip. Batched rendering is not affected (11k draws/s); per-render latency is a
   possible later kernel / firmware target.
+- **Vulkan sample, 2026-12-03 (milestone, Vulkan only)**: **699 / 153 / 33 of 885, 79.0 %** (78.5 % before;
+  iPhone 6 75.4 %), +4, no regression.
