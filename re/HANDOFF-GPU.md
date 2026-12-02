@@ -71,6 +71,13 @@ draws 1655 /s, upload 65 MB/s, readback 56 MB/s, blit 10.2 /s, copy 12.4 /s (512
 host-visible staging buffer and ours out of it): next, a cached host-visible memory type (kernel: cached BO mappings
 + cache maintenance at submit / wait; Zink prefers HOST_CACHED for readback), then a fast bilinear path for 8-bit
 blits (97 ms per 1024->512 linear blit: four util_format float unpacks per output texel), then GPU transfers.
+Prior art checked (2026-12-03, Orchard on ryzen, read only): Orchard's kernel (upstream drm/imagination pvr_gem) maps
+BOs write-combined too (cached only for DMA-coherent devices), so the 6s's transfer speed is NOT cached memory: its
+A9 backend does blits / copies as GPU draws through Mesa's vk_meta (mesa-orchard pvr_arch_g5p_meta.c; g9p
+"GPU blits by default" 8eb57990e07), and Zink draws blits. Orchard's A8 path keeps CPU blits only because its A8
+compiler cannot encode explicit-LOD samples (c2080deb86e); ours can. So the main lever is GPU transfers through
+vk_meta on the A8 (model: pvr_arch_g5p_meta.c), the CPU path as fallback; cached host-visible memory (in progress)
+still helps readback (the application's reads through the mapping).
 Original finding: transfers were 50-500x behind: every A8 transfer runs on the CPU per texel through util_format pack / unpack and
 the twiddle address function (pvr_arch_job_transfer.c apple_cpu_transfer). First performance target: fast paths
 (same-format row memcpy for linear, block-wise twiddle copies, no per-texel format calls), then GPU blits / copies
