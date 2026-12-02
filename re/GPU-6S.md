@@ -837,3 +837,12 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
 - Stage 2 (next): one-word targets (R16F, RG16F, R32F, RG8, R8) and integer / 32-bit ones need per-target word counts
   in the fragment output plan, the clear program and the PBE offsets, plus the per-target integer bit in the end of
   tile: all read from the capture.
+- **Stage 2a** (Mesa 5dc85fbaf61): R16F, RG16F, R8, RG8, RGB10A2 and R11G11B10F join the mix. Apple packs them into
+  one output word; here they keep the standard two-word slot (channels in its first halves, PBE offset 4t), which
+  keeps the kernel's 2/4/8 pixel output widths and the clear / end-of-tile programs as they are. mrtprobe: every
+  mix right (RGB10A2's 2-bit alpha rounds 0.125 to 0, as it should). GLES3 MRT list: 50 -> 39 failures with stage 1,
+  none lost. sRGB targets read back wrong in a several-target pass: left out (single-target sRGB is fine).
+- Left of the GLES 3.0 MRT gap (39 of the list): integer targets (8/16/32-bit, any count), 32-bit float targets
+  (R32F, RG32F, RGBA32F), sRGB, and the random mixes containing them. They need per-target output forms in the
+  fragment key (raw words for 32-bit channels, the integer source bit per target in the end of tile, the clear's
+  raw words), all visible in the capture.
