@@ -681,3 +681,5 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   8-bit sets and bindings. The info flag and array element now ride in the set number (bits 3 and 4 up), the
   binding stays real. Fragment only (the vertex upload limits reject the encoded sets). Targeted: the 71 Vulkan
   graphics-image cases **+4** (fragment writes read by blits / compute), no reset, no regression (1 flake).
+- imageSize in graphics shaders (a size query of the binding): applied with the fragment stores, no further
+  case passes (the cases with imageSize also refuse load_ssbo / other texture ops); not kept.
