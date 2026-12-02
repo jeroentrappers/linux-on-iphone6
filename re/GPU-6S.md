@@ -607,3 +607,6 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - Experiment, not kept: 3D storage images as the 2D array of their slices (texture state, format check, compiler
   taking z as the layer). image_load_store: +1 (3d.load_store.r32ui_single_layer) but 3d.format_reinterpret
   rgba32i_rgba32f, which passed while 3D storage was refused (Zink's own path), then read back garbage: net 0.
+- **GL sample-count minimums** (g5p-test, st/mesa): GL_MAX_INTEGER / COLOR_TEXTURE / DEPTH_TEXTURE_SAMPLES came
+  out 0 (Mesa counts from 2 samples; the A9 has no multisampled integer or depth textures); GL's minimum is 1.
+  +12 GLES3.1 cases (internal_format queries, sample_variables).
