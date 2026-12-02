@@ -55,6 +55,17 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## 2026-12-03 status
+
+- vkf-16 (mesa 3a53835ef59, all of 12-02 / 12-03): **1310 / 1429** (vkf-15 1307), 3 Fail -> Pass, no regression. The
+  sample has few of the cases fixed on 12-02 / 12-03 (secondary clears 161 -> 321 / 323, facing 32 / 32, 3D / cube
+  samples GLES3 78 -> 87 / 87 and Vulkan 24 -> 52 / 52, geometry 88 / 160 with G4P_POLYGS=1): the targeted lists show
+  those.
+- Geometry M4 committed (3a53835ef59): 70 of the 72 remaining failures of the 160-case list are layered rendering
+  (layers >= 1 not drawn): per-layer replay in progress.
+- Transfers (74a7de81729): a 1024² copy 53 -> 20 ms (glperf upload 163 MB/s, readback 115, copies 32 / 142 per s).
+  Cached host-visible memory measured no gain (the cost was the texel loop): kept as patches/cachedmem/, not merged.
+
 ## Performance baseline (2026-12-03, tools/glperf, from the 6s track; GPU fixed at perf state 1, 365 MHz)
 
 | test | iPhone 6 Linux | 6s Linux (A9, 340 MHz) | 6s iOS 15 |

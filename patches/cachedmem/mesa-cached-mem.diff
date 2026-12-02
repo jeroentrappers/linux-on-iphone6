@@ -1,0 +1,498 @@
+diff --git i/include/drm-uapi/apple_g4p_drm.h w/include/drm-uapi/apple_g4p_drm.h
+index bff2d24225b..63b12a4acdb 100644
+--- i/include/drm-uapi/apple_g4p_drm.h
++++ w/include/drm-uapi/apple_g4p_drm.h
+@@ -27,6 +27,7 @@ extern "C" {
+ #define DRM_APPLE_G4P_SUBMIT		0x02
+ #define DRM_APPLE_G4P_VM_BIND		0x03
+ #define DRM_APPLE_G4P_SUBMIT_RENDER	0x04
++#define DRM_APPLE_G4P_BO_SYNC		0x05
+ 
+ enum drm_apple_g4p_param {
+ 	DRM_APPLE_G4P_PARAM_POOL_VA = 1,	/* GPU VA of the pool (APPLE_G4P_POOL_VA) */
+@@ -34,8 +35,12 @@ enum drm_apple_g4p_param {
+ 	DRM_APPLE_G4P_PARAM_CORE_ID = 3,	/* RGX CORE_ID, valid once the GPU has been powered */
+ 	DRM_APPLE_G4P_PARAM_CORE_REVISION = 4,
+ 	DRM_APPLE_G4P_PARAM_MEMORY_CONTEXT = 5,	/* this file's GPU address space (1..31), 8.77, 8.84 */
++	DRM_APPLE_G4P_PARAM_FEATURES = 6,	/* APPLE_G4P_FEATURE_* (older kernels: EINVAL) */
+ };
+ 
++/* DRM_APPLE_G4P_PARAM_FEATURES bits */
++#define APPLE_G4P_FEATURE_CACHED_BO	(1 << 0)	/* APPLE_G4P_BO_CACHED and BO_SYNC */
++
+ struct drm_apple_g4p_get_param {
+ 	__u32 param;		/* in: enum drm_apple_g4p_param */
+ 	__u32 pad;
+@@ -50,6 +55,14 @@ struct drm_apple_g4p_get_param {
+ #define APPLE_G4P_BO_SEPARATE		(1 << 0)
+ /* with SEPARATE: no GPU VA yet, user space binds it with VM_BIND (gpu_va returns 0) */
+ #define APPLE_G4P_BO_NOMAP		(1 << 1)
++/*
++ * with SEPARATE (2026-12-03): CPU-cached buffer. Physically contiguous pages, CPU-mapped write-back cacheable (the
++ * other buffers are coherent DMA memory, mapped uncached / write-combined). The GPU is not I/O-coherent: the kernel
++ * cleans the buffer once at creation, after that user space keeps CPU caches and memory consistent with BO_SYNC (or,
++ * on arm64, with its own DC CVAC / DC CIVAC): TO_DEVICE after CPU writes and before GPU work that reads them,
++ * TO_CPU after GPU work that wrote the buffer and before CPU reads. Not exportable (PRIME).
++ */
++#define APPLE_G4P_BO_CACHED		(1 << 2)
+ 
+ struct drm_apple_g4p_bo_create {
+ 	__u64 size;		/* in: bytes, rounded up to 4 KiB */
+@@ -141,11 +154,27 @@ struct drm_apple_g4p_submit_render {
+ 	__u32 timeout_ms;	/* in (APPLE_G4P_RENDER_TIMEOUT) */
+ };
+ 
++/*
++ * BO_SYNC (2026-12-03): CPU cache maintenance of [offset, offset + size) of an APPLE_G4P_BO_CACHED buffer (size 0:
++ * to the end). TO_DEVICE cleans (writes dirty lines back), TO_CPU cleans and invalidates. A no-op for other buffers
++ * (coherent memory). The range must not be written by the CPU during a TO_CPU call.
++ */
++#define APPLE_G4P_BO_SYNC_TO_DEVICE	0
++#define APPLE_G4P_BO_SYNC_TO_CPU	1
++
++struct drm_apple_g4p_bo_sync {
++	__u32 handle;		/* in: GEM handle */
++	__u32 op;		/* in: APPLE_G4P_BO_SYNC_* */
++	__u64 offset;		/* in: bytes */
++	__u64 size;		/* in: bytes, 0 = to the end of the buffer */
++};
++
+ #define DRM_IOCTL_APPLE_G4P_GET_PARAM	DRM_IOWR(DRM_COMMAND_BASE + DRM_APPLE_G4P_GET_PARAM, struct drm_apple_g4p_get_param)
+ #define DRM_IOCTL_APPLE_G4P_BO_CREATE	DRM_IOWR(DRM_COMMAND_BASE + DRM_APPLE_G4P_BO_CREATE, struct drm_apple_g4p_bo_create)
+ #define DRM_IOCTL_APPLE_G4P_SUBMIT	DRM_IOWR(DRM_COMMAND_BASE + DRM_APPLE_G4P_SUBMIT, struct drm_apple_g4p_submit)
+ #define DRM_IOCTL_APPLE_G4P_SUBMIT_RENDER DRM_IOWR(DRM_COMMAND_BASE + DRM_APPLE_G4P_SUBMIT_RENDER, struct drm_apple_g4p_submit_render)
+ #define DRM_IOCTL_APPLE_G4P_VM_BIND	DRM_IOW(DRM_COMMAND_BASE + DRM_APPLE_G4P_VM_BIND, struct drm_apple_g4p_vm_bind)
++#define DRM_IOCTL_APPLE_G4P_BO_SYNC	DRM_IOW(DRM_COMMAND_BASE + DRM_APPLE_G4P_BO_SYNC, struct drm_apple_g4p_bo_sync)
+ 
+ #if defined(__cplusplus)
+ }
+diff --git i/src/imagination/drm-shim/g4p_noop.c w/src/imagination/drm-shim/g4p_noop.c
+index 99305f1bf21..c9bf6c7b78a 100644
+--- i/src/imagination/drm-shim/g4p_noop.c
++++ w/src/imagination/drm-shim/g4p_noop.c
+@@ -52,6 +52,9 @@ static int g4p_ioctl_get_param(UNUSED int fd, UNUSED unsigned long request, void
+    case DRM_APPLE_G4P_PARAM_MEMORY_CONTEXT:
+       p->value = 1;
+       return 0;
++   case DRM_APPLE_G4P_PARAM_FEATURES: /* cached buffers: the flag is accepted, BO_SYNC is a no-op */
++      p->value = APPLE_G4P_FEATURE_CACHED_BO;
++      return 0;
+    default:
+       return -1;
+    }
+@@ -108,6 +111,7 @@ static ioctl_fn_t driver_ioctls[] = {
+    [DRM_APPLE_G4P_SUBMIT] = g4p_ioctl_submit,
+    [DRM_APPLE_G4P_VM_BIND] = g4p_ioctl_noop,
+    [DRM_APPLE_G4P_SUBMIT_RENDER] = g4p_ioctl_submit_render,
++   [DRM_APPLE_G4P_BO_SYNC] = g4p_ioctl_noop,
+ };
+ 
+ void drm_shim_driver_init(void)
+diff --git i/src/imagination/vulkan/pvr_device.c w/src/imagination/vulkan/pvr_device.c
+index 8cc5d8b487e..29dd1524bf6 100644
+--- i/src/imagination/vulkan/pvr_device.c
++++ w/src/imagination/vulkan/pvr_device.c
+@@ -200,6 +200,7 @@ VkResult pvr_AllocateMemory(VkDevice _device,
+    const VkImportMemoryFdInfoKHR *fd_info = NULL;
+    VK_FROM_HANDLE(pvr_device, device, _device);
+    enum pvr_winsys_bo_type type = PVR_WINSYS_BO_TYPE_GPU;
++   bool exportable = false;
+    struct pvr_device_memory *mem;
+    VkResult result;
+ 
+@@ -239,6 +240,7 @@ VkResult pvr_AllocateMemory(VkDevice _device,
+           * dma-bufs either, so exportable memory (Zink's GBM buffers) is display memory (re/GPU-BRINGUP.md 9.53)
+           */
+          const VkExportMemoryAllocateInfo *ex = (const void *)ext;
++         exportable = ex->handleTypes != 0;
+          if (device->ws->features.apple_usc && device->ws->display_fd >= 0 && ex->handleTypes)
+             type = PVR_WINSYS_BO_TYPE_DISPLAY;
+          if (getenv("G4P_WSIDBG"))
+@@ -306,6 +308,17 @@ VkResult pvr_AllocateMemory(VkDevice _device,
+        * entire allocation can be mapped.
+        */
+       const uint64_t alignment = device->heaps.general_heap->page_size;
++      /*
++       * apple-g4p: the CPU-cached types (pvr_physical_device.c): HOST_CACHED, or device-local memory the host cannot
++       * map (G4P_CACHEDLOCAL); not for exportable memory (the kernel does not export cached buffers)
++       */
++      const VkMemoryPropertyFlags props = mem_type->propertyFlags;
++      const uint32_t cached = device->ws->features.apple_cached_bo && type == PVR_WINSYS_BO_TYPE_GPU &&
++                                    !exportable &&
++                                    ((props & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) ||
++                                     !(props & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
++                                 ? PVR_WINSYS_BO_FLAG_CPU_CACHED
++                                 : 0;
+ 
+       /* FIXME: Need to determine the flags based on
+        * device->pdevice->memory.memoryTypes[pAllocateInfo->memoryTypeIndex].propertyFlags.
+@@ -318,7 +331,7 @@ VkResult pvr_AllocateMemory(VkDevice _device,
+                                               pAllocateInfo->allocationSize,
+                                               alignment,
+                                               type,
+-                                              PVR_WINSYS_BO_FLAG_CPU_ACCESS,
++                                              PVR_WINSYS_BO_FLAG_CPU_ACCESS | cached,
+                                               &mem->bo);
+       /*
+        * apple-g4p: display memory is iBoot's 12 MB carve-out (three scanout buffers); exportable memory that does
+diff --git i/src/imagination/vulkan/pvr_physical_device.c w/src/imagination/vulkan/pvr_physical_device.c
+index 7f486c9b1f1..0eec025c96e 100644
+--- i/src/imagination/vulkan/pvr_physical_device.c
++++ w/src/imagination/vulkan/pvr_physical_device.c
+@@ -1335,6 +1335,24 @@ VkResult pvr_physical_device_init(struct pvr_physical_device *pdevice,
+       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+       VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    pdevice->memory.memoryTypes[0].heapIndex = 0;
++   /*
++    * apple-g4p (2026-12-03): CPU-cached memory (winsys PVR_WINSYS_BO_FLAG_CPU_CACHED; the winsys keeps it coherent
++    * around the GPU jobs). After the uncached type, which stays the default for everything that does not ask for
++    * HOST_CACHED: Zink's staging and readback buffers take this one. G4P_NOCACHEDMEM=1 (winsys): not offered.
++    * G4P_CACHEDLOCAL=1 (experimental): device-local memory (images, buffers the host does not map) cached as well, as
++    * a first type with DEVICE_LOCAL only (the CPU transfers read and write it through the winsys).
++    */
++   if (ws->features.apple_cached_bo) {
++      if (getenv("G4P_CACHEDLOCAL")) {
++         pdevice->memory.memoryTypes[1] = pdevice->memory.memoryTypes[0];
++         pdevice->memory.memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
++         pdevice->memory.memoryTypeCount++;
++      }
++      VkMemoryType *t = &pdevice->memory.memoryTypes[pdevice->memory.memoryTypeCount++];
++      t->propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++      t->heapIndex = 0;
++   }
+ 
+    pvr_physical_device_get_supported_extensions(&supported_extensions, instance);
+    pvr_physical_device_get_supported_features(&pdevice->dev_info,
+diff --git i/src/imagination/vulkan/winsys/g4p/pvr_g4p.c w/src/imagination/vulkan/winsys/g4p/pvr_g4p.c
+index 6747538c7ef..ed2327e4288 100644
+--- i/src/imagination/vulkan/winsys/g4p/pvr_g4p.c
++++ w/src/imagination/vulkan/winsys/g4p/pvr_g4p.c
+@@ -51,6 +51,10 @@
+ #include "vk_sync.h"
+ #include "util/log.h"
+ #include "util/os_file.h"
++#include "util/os_time.h"
++#include "util/cache_ops.h"
++#include "util/detect_arch.h"
++#include "util/list.h"
+ #include "util/format/u_format.h"
+ #include "util/format_srgb.h"
+ #include "vk_format.h"
+@@ -117,6 +121,13 @@ struct g4p_winsys {
+    struct pvr_winsys_bo *scr_bo;
+    struct pvr_winsys_vma *scr_vma;
+    uint64_t scr_va;
++   /*
++    * 2026-12-03: CPU-cached buffers (APPLE_G4P_BO_CACHED; g4p_cached_before_gpu). gpu_gen counts GPU jobs; a buffer
++    * whose cpu_gen is behind may hold stale CPU cache lines of what a job wrote.
++    */
++   pthread_mutex_t cached_lock;
++   struct list_head cached_bos;
++   uint32_t gpu_gen;
+ };
+ 
+ struct g4p_bo {
+@@ -127,6 +138,11 @@ struct g4p_bo {
+    uint32_t display_handle; /* display buffers: the dumb buffer's handle on display_fd, kept open (0: none) */
+    int display_fd;
+    void *apple_map; /* 9.69: the CPU transfer / query path's own mapping (pbo->map is the application's) */
++   /* 2026-12-03: CPU-cached (APPLE_G4P_BO_CACHED), on g4p_winsys.cached_bos; under cached_lock: */
++   bool cached;
++   bool dirty;       /* written through apple_map since its last clean */
++   uint32_t cpu_gen; /* gpu_gen when its CPU cache lines were last invalidated */
++   struct list_head cached_link;
+ };
+ 
+ struct g4p_vma {
+@@ -215,6 +231,79 @@ static void g4p_gem_close(struct g4p_winsys *ws, uint32_t handle)
+    ioctl(ws->base.render_fd, DRM_IOCTL_GEM_CLOSE, &c);
+ }
+ 
++/*
++ * 2026-12-03: CPU-cached buffers. Every other buffer is coherent DMA memory, CPU-mapped uncached: the CPU transfers
++ * (pvr_arch_job_transfer.c apple_cpu_transfer) and Zink's staging copies ran at ~60 MB/s through those mappings
++ * (tools/glperf). A cached buffer is mapped write-back; the A8 GPU is not I/O-coherent, so this winsys keeps CPU
++ * caches and memory consistent around GPU jobs, which are all synchronous here (render / compute submit return
++ * after the job): the memory type stays HOST_COHERENT (Zink takes HOST_COHERENT | HOST_CACHED for staging).
++ *  - before a GPU job: clean every cached buffer the CPU may have written (mapped by the application, or written by
++ *    the driver's CPU paths through apple_cpu_ptr since its last clean);
++ *  - after it: clean + invalidate every buffer the application has mapped (the job may have written it); the others
++ *    are invalidated when next mapped (g4p_buffer_map) or reached through apple_cpu_ptr (cpu_gen behind gpu_gen).
++ * Clean + invalidate (DC CIVAC) never drops what the CPU wrote, so CPU writes to other parts of a buffer while this
++ * runs are safe. arm64: user-space DC CVAC / DC CIVAC (util/cache_ops.h); elsewhere (drm-shim): BO_SYNC.
++ */
++static void g4p_cache_op(struct g4p_winsys *g, struct g4p_bo *bo, void *cpu, bool inval)
++{
++#if DETECT_ARCH_AARCH64
++   if (cpu) {
++      if (inval)
++         util_flush_inval_range(cpu, bo->base.size);
++      else
++         util_flush_range(cpu, bo->base.size);
++      return;
++   }
++#endif
++   struct drm_apple_g4p_bo_sync a = { .handle = bo->handle,
++                                      .op = inval ? APPLE_G4P_BO_SYNC_TO_CPU : APPLE_G4P_BO_SYNC_TO_DEVICE };
++   (void)cpu;
++   g4p_ioctl(g->base.render_fd, DRM_IOCTL_APPLE_G4P_BO_SYNC, &a, VK_ERROR_UNKNOWN);
++}
++
++/* G4P_CACHESTAT=1: the bytes and time of each maintenance pass around a GPU job */
++static void g4p_cache_stat(const char *what, uint64_t bytes, int64_t t0)
++{
++   if (t0 && bytes)
++      mesa_loge("g4p cache: %s %" PRIu64 " KiB, %.3f ms", what, bytes >> 10, (os_time_get_nano() - t0) / 1e6);
++}
++
++static void g4p_cached_before_gpu(struct g4p_winsys *g)
++{
++   static int stat = -1;
++   if (stat < 0)
++      stat = getenv("G4P_CACHESTAT") != NULL;
++   const int64_t t0 = stat ? os_time_get_nano() : 0;
++   uint64_t bytes = 0;
++   pthread_mutex_lock(&g->cached_lock);
++   list_for_each_entry (struct g4p_bo, bo, &g->cached_bos, cached_link) {
++      if (bo->base.map || bo->dirty) {
++         g4p_cache_op(g, bo, bo->base.map ? bo->base.map : bo->apple_map, false);
++         bo->dirty = false;
++         bytes += bo->base.size;
++      }
++   }
++   pthread_mutex_unlock(&g->cached_lock);
++   g4p_cache_stat("clean before job", bytes, t0);
++}
++
++static void g4p_cached_after_gpu(struct g4p_winsys *g)
++{
++   const int64_t t0 = getenv("G4P_CACHESTAT") ? os_time_get_nano() : 0;
++   uint64_t bytes = 0;
++   pthread_mutex_lock(&g->cached_lock);
++   g->gpu_gen++;
++   list_for_each_entry (struct g4p_bo, bo, &g->cached_bos, cached_link) {
++      if (bo->base.map) {
++         g4p_cache_op(g, bo, bo->base.map, true);
++         bo->cpu_gen = g->gpu_gen;
++         bytes += bo->base.size;
++      }
++   }
++   pthread_mutex_unlock(&g->cached_lock);
++   g4p_cache_stat("clean+invalidate after job", bytes, t0);
++}
++
+ static VkResult g4p_buffer_create(struct pvr_winsys *ws, uint64_t size, uint64_t alignment,
+                                   enum pvr_winsys_bo_type type, uint32_t flags,
+                                   struct pvr_winsys_bo **const bo_out)
+@@ -286,17 +375,40 @@ static VkResult g4p_buffer_create(struct pvr_winsys *ws, uint64_t size, uint64_t
+       bo->base.is_imported = true;
+    } else {
+       /* 8.65 / 8.71: own allocation, placed by vma_map (VM_BIND) */
+-      result = g4p_bo_new(g, size, APPLE_G4P_BO_SEPARATE | APPLE_G4P_BO_NOMAP, &bo->handle, &bo->mmap_offset,
+-                          NULL);
++      result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
++      if ((flags & PVR_WINSYS_BO_FLAG_CPU_CACHED) && ws->features.apple_cached_bo) {
++         struct drm_apple_g4p_bo_create a = { .size = size,
++                                              .flags = APPLE_G4P_BO_SEPARATE | APPLE_G4P_BO_NOMAP |
++                                                       APPLE_G4P_BO_CACHED };
++         if (!ioctl(ws->render_fd, DRM_IOCTL_APPLE_G4P_BO_CREATE, &a)) {
++            bo->handle = a.handle;
++            bo->mmap_offset = a.mmap_offset;
++            bo->cached = true;
++            result = VK_SUCCESS;
++         } else {
++            /* uncached memory is coherent too: only slower */
++            mesa_logw_once("apple-g4p: cached buffer of %#" PRIx64 " bytes failed (%s): uncached", size,
++                           strerror(errno));
++         }
++      }
++      if (result != VK_SUCCESS)
++         result = g4p_bo_new(g, size, APPLE_G4P_BO_SEPARATE | APPLE_G4P_BO_NOMAP, &bo->handle, &bo->mmap_offset,
++                             NULL);
+       if (result != VK_SUCCESS)
+          goto err_free;
+    }
+ created:
+    bo->base.ws = ws;
+    bo->base.size = size;
++   if (bo->cached) {
++      pthread_mutex_lock(&g->cached_lock);
++      bo->cpu_gen = g->gpu_gen; /* the kernel cleaned it; no GPU job has written it yet */
++      list_addtail(&bo->cached_link, &g->cached_bos);
++      pthread_mutex_unlock(&g->cached_lock);
++   }
+    if (getenv("G4P_WSIDBG"))
+-      mesa_loge("g4p: bo create type %d size %#" PRIx64 " -> handle %u%s", type, size, bo->handle,
+-                bo->dmabuf_fd >= 0 ? " (display)" : "");
++      mesa_loge("g4p: bo create type %d size %#" PRIx64 " -> handle %u%s%s", type, size, bo->handle,
++                bo->dmabuf_fd >= 0 ? " (display)" : "", bo->cached ? " (cached)" : "");
+    *bo_out = &bo->base;
+    return VK_SUCCESS;
+ 
+@@ -336,6 +448,11 @@ static void g4p_buffer_destroy(struct pvr_winsys_bo *pbo)
+    struct g4p_bo *bo = to_g4p_bo(pbo);
+    struct g4p_winsys *g = to_g4p_ws(pbo->ws);
+ 
++   if (bo->cached) { /* off the list first: the maintenance uses its mappings */
++      pthread_mutex_lock(&g->cached_lock);
++      list_del(&bo->cached_link);
++      pthread_mutex_unlock(&g->cached_lock);
++   }
+    if (bo->apple_map)
+       munmap(bo->apple_map, pbo->size);
+ 
+@@ -414,11 +531,24 @@ static VkResult g4p_buffer_map(struct pvr_winsys_bo *pbo, void *addr)
+       mesa_loge("apple-g4p: map of an imported buffer (%" PRIu64 " bytes) refused", (uint64_t)pbo->size);
+       return vk_error(NULL, VK_ERROR_MEMORY_MAP_FAILED); /* no CPU mapping through apple-g4p */
+    }
++   struct g4p_winsys *g = to_g4p_ws(pbo->ws);
++   if (bo->cached)
++      pthread_mutex_lock(&g->cached_lock);
+    if (pbo->is_imported)
+       result = pvr_mmap(addr, pbo->size, PROT_READ | PROT_WRITE, MAP_SHARED, bo->dmabuf_fd, 0, &map);
+    else
+       result = pvr_mmap(addr, pbo->size, PROT_READ | PROT_WRITE, MAP_SHARED, pbo->ws->render_fd, bo->mmap_offset,
+                         &map);
++   if (bo->cached) {
++      if (result == VK_SUCCESS) {
++         /* GPU jobs may have written it while it was not mapped (g4p_cached_after_gpu skipped it) */
++         if (bo->cpu_gen != g->gpu_gen)
++            g4p_cache_op(g, bo, map, true);
++         bo->cpu_gen = g->gpu_gen;
++         pbo->map = map;
++      }
++      pthread_mutex_unlock(&g->cached_lock);
++   }
+    if (result != VK_SUCCESS) {
+       mesa_loge("apple-g4p: mmap of %" PRIu64 " bytes at offset %#" PRIx64 " failed (errno %d)", (uint64_t)pbo->size,
+                 (uint64_t)bo->mmap_offset, errno);
+@@ -436,9 +566,18 @@ static VkResult g4p_buffer_unmap(struct pvr_winsys_bo *pbo, bool reserve)
+    if (getenv("G4P_SYNCDBG"))
+       mesa_loge("g4p unmap: bo %p map %p size %" PRIu64 " reserve %d", (void *)pbo, pbo->map, (uint64_t)pbo->size,
+                 reserve);
++   struct g4p_bo *bo = to_g4p_bo(pbo);
++   struct g4p_winsys *g = to_g4p_ws(pbo->ws);
++   if (bo->cached) {
++      /* what the application wrote reaches memory now: the clean before the next GPU job needs a mapping */
++      pthread_mutex_lock(&g->cached_lock);
++      g4p_cache_op(g, bo, pbo->map, false);
++   }
+    VkResult result = pvr_munmap(pbo->map, pbo->size, reserve);
+ 
+    pbo->map = NULL;
++   if (bo->cached)
++      pthread_mutex_unlock(&g->cached_lock);
+    return result;
+ }
+ 
+@@ -2345,9 +2484,11 @@ static VkResult g4p_render_submit(const struct pvr_winsys_render_ctx *ctx,
+       s.flags = APPLE_G4P_RENDER_TIMEOUT;
+       s.timeout_ms = (uint32_t)atoi(getenv("G4P_RENDER_TIMEOUT"));
+       int ret;
++      g4p_cached_before_gpu(to_g4p_ws(ws));
+       do
+          ret = ioctl(ws->render_fd, DRM_IOCTL_APPLE_G4P_SUBMIT_RENDER, &s);
+       while (ret == -1 && (errno == EINTR || errno == EAGAIN));
++      g4p_cached_after_gpu(to_g4p_ws(ws));
+       if (ret && errno == EINVAL) {
+          render_timeout_ok = 0;
+          s.flags = 0;
+@@ -2367,7 +2508,9 @@ static VkResult g4p_render_submit(const struct pvr_winsys_render_ctx *ctx,
+          mesa_loge("g4p: td %03x: %08x %08x %08x %08x %08x %08x %08x %08x", i * 4, td[i], td[i + 1], td[i + 2],
+                    td[i + 3], td[i + 4], td[i + 5], td[i + 6], td[i + 7]);
+    }
++   g4p_cached_before_gpu(to_g4p_ws(ws));
+    result = g4p_ioctl(ws->render_fd, DRM_IOCTL_APPLE_G4P_SUBMIT_RENDER, &s, VK_ERROR_DEVICE_LOST);
++   g4p_cached_after_gpu(to_g4p_ws(ws));
+    if (result != VK_SUCCESS)
+       return result;
+ render_done:
+@@ -2504,7 +2647,9 @@ static VkResult g4p_compute_submit(const struct pvr_winsys_compute_ctx *ctx,
+             }
+          }
+          struct drm_apple_g4p_submit cs = { .job = (uintptr_t)img, .job_size = 4 * 7 + img[6] };
++         g4p_cached_before_gpu(g);
+          result = g4p_ioctl(ws->render_fd, DRM_IOCTL_APPLE_G4P_SUBMIT, &cs, VK_ERROR_DEVICE_LOST);
++         g4p_cached_after_gpu(g);
+          if (dump)
+             mesa_loge("g4p: cdm chunk of %u dwords: status %u, %u us, stamp %#x, fault %#" PRIx64, n, cs.status, cs.elapsed_us, cs.stamp, (uint64_t)cs.fault[0]);
+          if (result != VK_SUCCESS)
+@@ -2580,7 +2725,9 @@ static VkResult g4p_compute_submit(const struct pvr_winsys_compute_ctx *ctx,
+          return result;
+    }
+    struct drm_apple_g4p_submit s = { .job = (uintptr_t)img, .job_size = 4 * 7 + img[6] };
++   g4p_cached_before_gpu(g);
+    result = g4p_ioctl(ws->render_fd, DRM_IOCTL_APPLE_G4P_SUBMIT, &s, VK_ERROR_DEVICE_LOST);
++   g4p_cached_after_gpu(g);
+    if (result != VK_SUCCESS)
+       return result;
+    if (dump)
+@@ -2655,6 +2802,17 @@ static void *g4p_apple_cpu_ptr(struct pvr_winsys *ws, uint64_t va, uint64_t *ava
+       }
+       base = gb->apple_map;
+    }
++   struct g4p_bo *cb = to_g4p_bo(bo);
++   if (cb->cached) {
++      /* the caller reads and / or writes it on the CPU: stale lines out, cleaned before the next GPU job */
++      pthread_mutex_lock(&g->cached_lock);
++      if (cb->cpu_gen != g->gpu_gen) {
++         g4p_cache_op(g, cb, base, true);
++         cb->cpu_gen = g->gpu_gen;
++      }
++      cb->dirty = true;
++      pthread_mutex_unlock(&g->cached_lock);
++   }
+    if (avail)
+       *avail = MIN2(left, bo->size > off ? bo->size - off : 0);
+    return (uint8_t *)base + off;
+@@ -2850,6 +3008,8 @@ VkResult pvr_g4p_winsys_create(int render_fd, int display_fd, const VkAllocation
+    g->base.ops = &g4p_winsys_ops;
+    pthread_mutex_init(&g->maps_lock, NULL);
+    pthread_mutex_init(&g->scr_lock, NULL);
++   pthread_mutex_init(&g->cached_lock, NULL);
++   list_inithead(&g->cached_bos);
+    g->base.render_fd = render_fd;
+    g->base.display_fd = display_fd;
+    if (display_fd >= 0 && g4p_wsi_display_fd < 0)
+@@ -2873,6 +3033,13 @@ VkResult pvr_g4p_winsys_create(int render_fd, int display_fd, const VkAllocation
+    }
+    g->base.features.frag_stream_pbe_state_tail = true;
+    g->base.features.apple_usc = true;
++   {
++      /* 2026-12-03: CPU-cached buffers (kernels without them: EINVAL); G4P_NOCACHEDMEM=1: not used */
++      struct drm_apple_g4p_get_param gp = { .param = DRM_APPLE_G4P_PARAM_FEATURES };
++      g->base.features.apple_cached_bo = !getenv("G4P_NOCACHEDMEM") &&
++                                         !ioctl(render_fd, DRM_IOCTL_APPLE_G4P_GET_PARAM, &gp) &&
++                                         (gp.value & APPLE_G4P_FEATURE_CACHED_BO);
++   }
+ 
+    /*
+     * No BVNC entry for the A8's GX6450-class core yet: the 6XT GX6250 (4.40.2.51) is the closest Mesa knows.
+diff --git i/src/imagination/vulkan/winsys/pvr_winsys.h w/src/imagination/vulkan/winsys/pvr_winsys.h
+index 9d821c93d9a..3a51ac0c9c2 100644
+--- i/src/imagination/vulkan/winsys/pvr_winsys.h
++++ w/src/imagination/vulkan/winsys/pvr_winsys.h
+@@ -114,6 +114,13 @@ enum pvr_winsys_bo_type {
+  * accessible to the Parameter Manager unit and firmware processor.
+  */
+ #define PVR_WINSYS_BO_FLAG_PM_FW_PROTECT BITFIELD_BIT(2U)
++/**
++ * \brief apple-g4p: CPU-cached memory (write-back CPU mapping on a GPU that is
++ * not I/O-coherent); the winsys keeps CPU caches and memory consistent, so the
++ * memory still behaves as host-coherent. Ignored when the winsys has no
++ * features.apple_cached_bo.
++ */
++#define PVR_WINSYS_BO_FLAG_CPU_CACHED BITFIELD_BIT(3U)
+ 
+ struct pvr_winsys_bo {
+    struct pvr_winsys *ws;
+@@ -479,6 +486,8 @@ struct pvr_winsys {
+       bool frag_stream_pbe_state_tail : 1;
+       /* apple-g4p: the USC runs Apple's encoding (pco encodes for it) */
+       bool apple_usc : 1;
++      /* apple-g4p: PVR_WINSYS_BO_FLAG_CPU_CACHED buffers (the kernel's APPLE_G4P_BO_CACHED) */
++      bool apple_cached_bo : 1;
+    } features;
+ 
+    const struct pvr_winsys_ops *ops;

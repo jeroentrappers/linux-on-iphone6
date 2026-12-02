@@ -1,0 +1,253 @@
+diff --git i/drivers/gpu/drm/apple-g4p/g4p.h w/drivers/gpu/drm/apple-g4p/g4p.h
+index aee4620bbf40..50421adf21af 100644
+--- i/drivers/gpu/drm/apple-g4p/g4p.h
++++ w/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -49,6 +49,7 @@ struct g4p_bo {
+ 	size_t size;
+ 	u64 gpuva;
+ 	bool view;	/* carved out of another buffer: not freed on its own */
++	struct page *pages;	/* APPLE_G4P_BO_CACHED: dma_alloc_pages() memory (cpu = its linear map); NULL: coherent */
+ };
+ 
+ struct g4p {
+diff --git i/drivers/gpu/drm/apple-g4p/g4p_drm.c w/drivers/gpu/drm/apple-g4p/g4p_drm.c
+index d0afde243312..be60543b6db3 100644
+--- i/drivers/gpu/drm/apple-g4p/g4p_drm.c
++++ w/drivers/gpu/drm/apple-g4p/g4p_drm.c
+@@ -77,6 +77,15 @@ struct g4p_zombie {
+ 	struct list_head node;
+ };
+ 
++/* a separate buffer's own memory: coherent DMA memory, or (APPLE_G4P_BO_CACHED) cacheable pages */
++static void g4p_mem_free(struct g4p *g, const struct g4p_bo *mem)
++{
++	if (mem->pages)
++		dma_free_pages(g->dev, mem->size, mem->pages, mem->dma, DMA_BIDIRECTIONAL);
++	else
++		dma_free_coherent(g->dev, mem->size, mem->cpu, mem->dma);
++}
++
+ /* after power-off (g4p_boot_free): release memory of separate BOs freed while the GPU was on */
+ void g4p_drm_reap(struct g4p *g)
+ {
+@@ -86,7 +95,7 @@ void g4p_drm_reap(struct g4p *g)
+ 	if (g->wedged)	/* re/GPU-RECOVERY.md: never while the core may still write them */
+ 		return;
+ 	list_for_each_entry_safe(z, t, &g->zombies, node) {
+-		dma_free_coherent(g->dev, z->mem.size, z->mem.cpu, z->mem.dma);
++		g4p_mem_free(g, &z->mem);
+ 		list_del(&z->node);
+ 		kfree(z);
+ 	}
+@@ -211,7 +220,7 @@ static void g4p_gem_free(struct drm_gem_object *obj)
+ 	}
+ 	if (bo->separate && !bo->mapped) {
+ 		if (!g->wedged)
+-			dma_free_coherent(g->dev, bo->mem.size, bo->mem.cpu, bo->mem.dma);
++			g4p_mem_free(g, &bo->mem);
+ 		else if (!g4p_park(g, &bo->mem))	/* re/GPU-RECOVERY.md: stale translations may remain */
+ 			dev_warn(g->dev, "GPU wedged: buffer memory leaked\n");
+ 	} else if (bo->separate) {
+@@ -228,7 +237,7 @@ static void g4p_gem_free(struct drm_gem_object *obj)
+ 			if (!g->wedged)
+ 				g4p_recover_locked(g, "flush after a buffer's unmap");
+ 		} else {
+-			dma_free_coherent(g->dev, bo->mem.size, bo->mem.cpu, bo->mem.dma);
++			g4p_mem_free(g, &bo->mem);
+ 		}
+ 	} else {
+ 		/* 8.79: out of its context first, so the pages can go to another file */
+@@ -254,6 +263,11 @@ static int g4p_gem_mmap(struct drm_gem_object *obj, struct vm_area_struct *vma)
+ 	vm_flags_set(vma, VM_IO | VM_DONTEXPAND | VM_DONTDUMP);
+ 	if (bo->separate) {
+ 		vma->vm_pgoff = 0;
++		if (bo->mem.pages) {
++			/* APPLE_G4P_BO_CACHED: normal write-back memory, as the kernel's own linear map of it */
++			vma->vm_page_prot = vm_get_page_prot(vma->vm_flags);
++			return dma_mmap_pages(g->dev, vma, bo->mem.size, bo->mem.pages);
++		}
+ 		return dma_mmap_coherent(g->dev, vma, bo->mem.cpu, bo->mem.dma, bo->mem.size);
+ 	}
+ 	/* dma_mmap_coherent() maps the pool from page vm_pgoff: point it at this buffer's pages */
+@@ -279,7 +293,7 @@ static struct sg_table *g4p_gem_get_sg_table(struct drm_gem_object *obj)
+ 	struct sg_table *sgt;
+ 	int ret;
+ 
+-	if (bo->sgt)
++	if (bo->sgt || bo->mem.pages)	/* cached buffers: importers would not keep their caches in step */
+ 		return ERR_PTR(-EINVAL);
+ 	sgt = kzalloc(sizeof(*sgt), GFP_KERNEL);
+ 	if (!sgt)
+@@ -324,6 +338,9 @@ static int g4p_ioctl_get_param(struct drm_device *drm, void *data, struct drm_fi
+ 	case DRM_APPLE_G4P_PARAM_MEMORY_CONTEXT:
+ 		a->value = ((struct g4p_file *)file->driver_priv)->ctx;
+ 		return 0;
++	case DRM_APPLE_G4P_PARAM_FEATURES:
++		a->value = APPLE_G4P_FEATURE_CACHED_BO;
++		return 0;
+ 	}
+ 	return -EINVAL;
+ }
+@@ -355,7 +372,20 @@ static int g4p_bo_create_separate(struct g4p *g, struct drm_file *file, struct g
+ 	bo->separate = true;
+ 	bo->ctx = gf->ctx;
+ 	bo->npages = n;	/* mmap size check */
+-	bo->mem.cpu = dma_alloc_coherent(g->dev, size, &bo->mem.dma, GFP_KERNEL);
++	if (a->flags & APPLE_G4P_BO_CACHED) {
++		/*
++		 * 2026-12-03: CPU-cached (the CPU's transfers through uncached mappings ran at ~60 MB/s). Contiguous like
++		 * the coherent buffers (one DMA range: g4p_boot_map_range, VM_BIND offsets); zeroed by the allocator through
++		 * the cacheable linear map, so cleaned here: no dirty line may later overwrite what the GPU writes.
++		 */
++		bo->mem.pages = dma_alloc_pages(g->dev, size, &bo->mem.dma, DMA_BIDIRECTIONAL, GFP_KERNEL);
++		if (bo->mem.pages) {
++			bo->mem.cpu = page_address(bo->mem.pages);
++			dma_sync_single_for_device(g->dev, bo->mem.dma, size, DMA_BIDIRECTIONAL);
++		}
++	} else {
++		bo->mem.cpu = dma_alloc_coherent(g->dev, size, &bo->mem.dma, GFP_KERNEL);
++	}
+ 	if (!bo->mem.cpu) {
+ 		kfree(bo);
+ 		return -ENOMEM;
+@@ -382,7 +412,7 @@ static int g4p_bo_create_separate(struct g4p *g, struct drm_file *file, struct g
+ unlock:
+ 	mutex_unlock(&g->lock);
+ 	if (ret) {
+-		dma_free_coherent(g->dev, size, bo->mem.cpu, bo->mem.dma);
++		g4p_mem_free(g, &bo->mem);
+ 		kfree(bo);
+ 		return ret;
+ 	}
+@@ -534,6 +564,43 @@ static int g4p_ioctl_vm_bind(struct drm_device *drm, void *data, struct drm_file
+ 	return ret;
+ }
+ 
++/*
++ * 2026-12-03: CPU cache maintenance of a cached buffer (APPLE_G4P_BO_CACHED), as panthor's BO_SYNC: clean for the
++ * GPU, or clean and invalidate for the CPU (dma_sync_single_for_cpu alone only invalidates on arm64: dirty lines the
++ * CPU wrote would be lost). Other buffers are coherent memory: nothing to do.
++ */
++static int g4p_ioctl_bo_sync(struct drm_device *drm, void *data, struct drm_file *file)
++{
++	struct g4p *g = to_g4p(drm);
++	struct drm_apple_g4p_bo_sync *a = data;
++	struct drm_gem_object *obj;
++	struct g4p_gem *bo;
++	u64 size;
++	int ret = 0;
++
++	if (a->op > APPLE_G4P_BO_SYNC_TO_CPU)
++		return -EINVAL;
++	obj = drm_gem_object_lookup(file, a->handle);
++	if (!obj)
++		return -ENOENT;
++	bo = to_g4p_gem(obj);
++	if (!bo->mem.pages)
++		goto out;
++	size = a->size ? a->size : bo->mem.size - min_t(u64, a->offset, bo->mem.size);
++	if (a->offset > bo->mem.size || size > bo->mem.size - a->offset) {
++		ret = -EINVAL;
++		goto out;
++	}
++	if (!size)
++		goto out;
++	dma_sync_single_for_device(g->dev, bo->mem.dma + a->offset, size, DMA_TO_DEVICE);
++	if (a->op == APPLE_G4P_BO_SYNC_TO_CPU)
++		dma_sync_single_for_cpu(g->dev, bo->mem.dma + a->offset, size, DMA_FROM_DEVICE);
++out:
++	drm_gem_object_put(obj);
++	return ret;
++}
++
+ static int g4p_ioctl_bo_create(struct drm_device *drm, void *data, struct drm_file *file)
+ {
+ 	struct g4p *g = to_g4p(drm);
+@@ -543,8 +610,9 @@ static int g4p_ioctl_bo_create(struct drm_device *drm, void *data, struct drm_fi
+ 	unsigned int n;
+ 	int ret;
+ 
+-	if ((a->flags & ~(APPLE_G4P_BO_SEPARATE | APPLE_G4P_BO_NOMAP)) || !a->size || a->size > SZ_64M ||
+-	    ((a->flags & APPLE_G4P_BO_NOMAP) && !(a->flags & APPLE_G4P_BO_SEPARATE)))
++	if ((a->flags & ~(APPLE_G4P_BO_SEPARATE | APPLE_G4P_BO_NOMAP | APPLE_G4P_BO_CACHED)) || !a->size ||
++	    a->size > SZ_64M ||
++	    ((a->flags & (APPLE_G4P_BO_NOMAP | APPLE_G4P_BO_CACHED)) && !(a->flags & APPLE_G4P_BO_SEPARATE)))
+ 		return -EINVAL;
+ 	n = DIV_ROUND_UP(a->size, SZ_4K);
+ 	bo = kzalloc(sizeof(*bo), GFP_KERNEL);
+@@ -980,6 +1048,7 @@ static const struct drm_ioctl_desc g4p_ioctls[] = {
+ 	DRM_IOCTL_DEF_DRV(APPLE_G4P_SUBMIT, g4p_ioctl_submit, DRM_RENDER_ALLOW),
+ 	DRM_IOCTL_DEF_DRV(APPLE_G4P_VM_BIND, g4p_ioctl_vm_bind, DRM_RENDER_ALLOW),
+ 	DRM_IOCTL_DEF_DRV(APPLE_G4P_SUBMIT_RENDER, g4p_ioctl_submit_render, DRM_RENDER_ALLOW),
++	DRM_IOCTL_DEF_DRV(APPLE_G4P_BO_SYNC, g4p_ioctl_bo_sync, DRM_RENDER_ALLOW),
+ };
+ 
+ /*
+diff --git i/include/uapi/drm/apple_g4p_drm.h w/include/uapi/drm/apple_g4p_drm.h
+index bff2d24225be..63b12a4acdbe 100644
+--- i/include/uapi/drm/apple_g4p_drm.h
++++ w/include/uapi/drm/apple_g4p_drm.h
+@@ -27,6 +27,7 @@ extern "C" {
+ #define DRM_APPLE_G4P_SUBMIT		0x02
+ #define DRM_APPLE_G4P_VM_BIND		0x03
+ #define DRM_APPLE_G4P_SUBMIT_RENDER	0x04
++#define DRM_APPLE_G4P_BO_SYNC		0x05
+ 
+ enum drm_apple_g4p_param {
+ 	DRM_APPLE_G4P_PARAM_POOL_VA = 1,	/* GPU VA of the pool (APPLE_G4P_POOL_VA) */
+@@ -34,8 +35,12 @@ enum drm_apple_g4p_param {
+ 	DRM_APPLE_G4P_PARAM_CORE_ID = 3,	/* RGX CORE_ID, valid once the GPU has been powered */
+ 	DRM_APPLE_G4P_PARAM_CORE_REVISION = 4,
+ 	DRM_APPLE_G4P_PARAM_MEMORY_CONTEXT = 5,	/* this file's GPU address space (1..31), 8.77, 8.84 */
++	DRM_APPLE_G4P_PARAM_FEATURES = 6,	/* APPLE_G4P_FEATURE_* (older kernels: EINVAL) */
+ };
+ 
++/* DRM_APPLE_G4P_PARAM_FEATURES bits */
++#define APPLE_G4P_FEATURE_CACHED_BO	(1 << 0)	/* APPLE_G4P_BO_CACHED and BO_SYNC */
++
+ struct drm_apple_g4p_get_param {
+ 	__u32 param;		/* in: enum drm_apple_g4p_param */
+ 	__u32 pad;
+@@ -50,6 +55,14 @@ struct drm_apple_g4p_get_param {
+ #define APPLE_G4P_BO_SEPARATE		(1 << 0)
+ /* with SEPARATE: no GPU VA yet, user space binds it with VM_BIND (gpu_va returns 0) */
+ #define APPLE_G4P_BO_NOMAP		(1 << 1)
++/*
++ * with SEPARATE (2026-12-03): CPU-cached buffer. Physically contiguous pages, CPU-mapped write-back cacheable (the
++ * other buffers are coherent DMA memory, mapped uncached / write-combined). The GPU is not I/O-coherent: the kernel
++ * cleans the buffer once at creation, after that user space keeps CPU caches and memory consistent with BO_SYNC (or,
++ * on arm64, with its own DC CVAC / DC CIVAC): TO_DEVICE after CPU writes and before GPU work that reads them,
++ * TO_CPU after GPU work that wrote the buffer and before CPU reads. Not exportable (PRIME).
++ */
++#define APPLE_G4P_BO_CACHED		(1 << 2)
+ 
+ struct drm_apple_g4p_bo_create {
+ 	__u64 size;		/* in: bytes, rounded up to 4 KiB */
+@@ -141,11 +154,27 @@ struct drm_apple_g4p_submit_render {
+ 	__u32 timeout_ms;	/* in (APPLE_G4P_RENDER_TIMEOUT) */
+ };
+ 
++/*
++ * BO_SYNC (2026-12-03): CPU cache maintenance of [offset, offset + size) of an APPLE_G4P_BO_CACHED buffer (size 0:
++ * to the end). TO_DEVICE cleans (writes dirty lines back), TO_CPU cleans and invalidates. A no-op for other buffers
++ * (coherent memory). The range must not be written by the CPU during a TO_CPU call.
++ */
++#define APPLE_G4P_BO_SYNC_TO_DEVICE	0
++#define APPLE_G4P_BO_SYNC_TO_CPU	1
++
++struct drm_apple_g4p_bo_sync {
++	__u32 handle;		/* in: GEM handle */
++	__u32 op;		/* in: APPLE_G4P_BO_SYNC_* */
++	__u64 offset;		/* in: bytes */
++	__u64 size;		/* in: bytes, 0 = to the end of the buffer */
++};
++
+ #define DRM_IOCTL_APPLE_G4P_GET_PARAM	DRM_IOWR(DRM_COMMAND_BASE + DRM_APPLE_G4P_GET_PARAM, struct drm_apple_g4p_get_param)
+ #define DRM_IOCTL_APPLE_G4P_BO_CREATE	DRM_IOWR(DRM_COMMAND_BASE + DRM_APPLE_G4P_BO_CREATE, struct drm_apple_g4p_bo_create)
+ #define DRM_IOCTL_APPLE_G4P_SUBMIT	DRM_IOWR(DRM_COMMAND_BASE + DRM_APPLE_G4P_SUBMIT, struct drm_apple_g4p_submit)
+ #define DRM_IOCTL_APPLE_G4P_SUBMIT_RENDER DRM_IOWR(DRM_COMMAND_BASE + DRM_APPLE_G4P_SUBMIT_RENDER, struct drm_apple_g4p_submit_render)
+ #define DRM_IOCTL_APPLE_G4P_VM_BIND	DRM_IOW(DRM_COMMAND_BASE + DRM_APPLE_G4P_VM_BIND, struct drm_apple_g4p_vm_bind)
++#define DRM_IOCTL_APPLE_G4P_BO_SYNC	DRM_IOW(DRM_COMMAND_BASE + DRM_APPLE_G4P_BO_SYNC, struct drm_apple_g4p_bo_sync)
+ 
+ #if defined(__cplusplus)
+ }
