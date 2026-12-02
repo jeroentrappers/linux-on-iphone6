@@ -651,3 +651,9 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   supported")**: GLES3 95.9 % vs 6s **97.1 %**; GLES3.1 96.2 % vs **96.2 %**; Vulkan (vk-sample200) 75.4 % vs
   **78.5 %** (last full 6s run; targeted gains since). The 6s matches or beats the iPhone 6 on all three; vkmark
   at a capped 340 MHz: 256x256 1016 (iPhone 6 1127), 750x1334 650 (iPhone 6 316).
+- **GL path baseline (tools/glperf, surfaceless EGL + Zink, 340 MHz, 2026-12-03)**: 1024 / 512 render targets:
+  textured full-screen draws 5468 / 9359 per s; glTexSubImage2D 1097 / 435 MB/s; glReadPixels 692 / 290 MB/s;
+  linear half-size glBlitFramebuffer **411 / 418 per s**; glCopyTexSubImage2D 1213 / 6397 per s. (glmark2-es2-drm
+  needs a GBM device on the display card, apple-adbe: not in the CTS bundle.) **Finding: blits cost a flat ~2.4 ms
+  each whatever their size**, a fixed per-transfer cost in the CPU blit path (sync / flush), not pixel work:
+  the next performance target.
