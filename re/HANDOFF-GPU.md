@@ -65,7 +65,13 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 | blit 1024²->512² / 512²->256² | **3.1 / 12.2 /s** | 411 / 418 | 267 / ... |
 | glCopyTexSubImage2D 1024² / 512² | **2.2 / 9.3 /s** | 1213 / 6397 | |
 
-Transfers are 50-500x behind: every A8 transfer runs on the CPU per texel through util_format pack / unpack and
+After e49f1581b17 + eb001e22a41 (switches read once, Morton by bit spreading, cached staging, 1:1 integer copies), 1024²:
+draws 1655 /s, upload 65 MB/s, readback 56 MB/s, blit 10.2 /s, copy 12.4 /s (512²: blit 37, copy 48). Time per
+1024² RGBA8 copy ~60 ms (G4P_XFERTIME=1); the rest is the uncached CPU mappings themselves (Zink's copy into the
+host-visible staging buffer and ours out of it): next, a cached host-visible memory type (kernel: cached BO mappings
++ cache maintenance at submit / wait; Zink prefers HOST_CACHED for readback), then a fast bilinear path for 8-bit
+blits (97 ms per 1024->512 linear blit: four util_format float unpacks per output texel), then GPU transfers.
+Original finding: transfers were 50-500x behind: every A8 transfer runs on the CPU per texel through util_format pack / unpack and
 the twiddle address function (pvr_arch_job_transfer.c apple_cpu_transfer). First performance target: fast paths
 (same-format row memcpy for linear, block-wise twiddle copies, no per-texel format calls), then GPU blits / copies
 (render or compute jobs). iOS numbers for the iPhone 6 itself: glperf-ios.py in the next iOS session.
