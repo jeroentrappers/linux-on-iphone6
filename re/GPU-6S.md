@@ -643,3 +643,7 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - **GLES3.1 sample, 2026-12-03 (milestone, GLES3.1 only)**: **2795 pass / 107 fail / 0 crash, 96.2 %** of 2904
   (95.1 % before; iPhone 6: 96.2 %): +30 (image atomics, integer image stores/loads, shared atomics, spec
   constants, sample minimums), no Pass->Fail. **Parity with the iPhone 6 driver; zero crashes.**
+- **Performance check (milestone, 2026-12-03)**: vkmark at 340 MHz (devfreq max_freq capped for the run,
+  var/bench6s/vkm.sh with its 70 C kill switch): **256x256: 1016** (12-01 baseline 1017), **750x1334: 650**
+  (baseline 649): no regression from tonight's driver work. SoC peaked at 67 C; the cooling device then held
+  devfreq at 340 MHz (3/3) while it cooled. Next milestone: also glmark2-es2 through Zink (no 6s baseline yet).
