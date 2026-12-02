@@ -2,18 +2,20 @@
 # mkdesk - build var/alpine/desktop.tgz: a Wayland desktop for the 6s's RAM payload (labwc + foot, seatd, eudev,
 # grim), Alpine edge aarch64 (the release the 6s Mesa's sysroot is), with Alpine's Mesa replaced by the 6s Mesa
 # (pvr/g5p Vulkan + Zink EGL/GLES/GBM, kmsro for the apple-adbe display). Run it with bin/desk-6s.
+# GPU Wayland clients need a Mesa built with the Wayland platform: bin/mesa-6s-build desk (../mesa-orchard-desk-build).
 # usage: bin/mkdesk   (needs network for the apk downloads; MESA_BUILD: the Mesa build dir, default
-#        ../mesa-orchard-pr-build; stage in var/alpine/desktop, gitignored)
+#        ../mesa-orchard-desk-build; stage in var/alpine/desktop, gitignored)
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 APK=dl/apk/x/sbin/apk.static
 [ -x $APK ] || { echo "no $APK (ui/fetch-deps.sh fetches it)"; exit 1; }
-M=${MESA_BUILD:-../mesa-orchard-pr-build}
+M=${MESA_BUILD:-../mesa-orchard-desk-build}
 R=var/alpine/desktop
 REPO=https://dl-cdn.alpinelinux.org/alpine/${REL:-edge}
 rm -rf $R; mkdir -p $R/etc/apk/keys && cp dl/apk/keys/*.rsa.pub $R/etc/apk/keys/
-$APK --arch aarch64 --root $R --initdb --usermode --no-scripts -X $REPO/main -X $REPO/community \
-	add labwc foot kmscube font-dejavu xkeyboard-config libinput seatd eudev grim wlr-randr >/dev/null
+$APK --arch aarch64 --root $R --initdb --usermode --no-scripts -X $REPO/main -X $REPO/community -X $REPO/testing \
+	add labwc foot kmscube font-dejavu xkeyboard-config libinput seatd eudev grim wlr-randr \
+	glmark2 vkmark vulkan-tools >/dev/null	# benchmarks: glmark2 (testing) is the iPad 5's reference
 
 # Alpine's Mesa (and the LLVM it needs) out, the 6s Mesa in
 shopt -s nullglob

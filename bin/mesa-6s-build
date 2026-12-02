@@ -6,6 +6,10 @@
 # (ryzen has no libdrm-dev; the aarch64 sysroot's libdrm headers, which are the same on every architecture).
 # Output: ../mesa-orchard-arm-zink-ryzen (bin/cts-6s bundle with MESA_BUILD=that dir).
 #   tools   venv + native host tools        setup   configure the cross build        build   ninja (default)
+#   desk-setup / desk: the same Mesa with the Wayland platform (EGL and Vulkan WSI for GPU Wayland clients, bin/mkdesk)
+#     in ../mesa-orchard-desk-build, against its own sysroot var/sysroot-wl (Alpine edge aarch64 + wayland-dev /
+#     wayland-protocols, by apk.static) and Alpine x86_64's wayland-scanner run through its musl loader (var/wl-host:
+#     ryzen has neither); MESA_SRC defaults to ../mesa-orchard-pr there
 set -eu
 cd "$(dirname "$(readlink -f "$0")")/.."
 TOP=$(cd .. && pwd); V=$PWD/var; SRC=${MESA_SRC:-$TOP/mesa-orchard}; OUT=${MESA_OUT:-$TOP/mesa-orchard-arm-zink-ryzen}; HB=$TOP/mesa-orchard-host
@@ -36,5 +40,31 @@ setup)
 		'-Dc_args=["-Wno-error=incompatible-pointer-types-discards-qualifiers"]' | tail -3
 	;;
 build) ninja -C $OUT ;;
-*) sed -n '2,10p' "$0"; exit 2 ;;
+desk-setup)
+	APK=dl/apk/x/sbin/apk.static; REPO=https://dl-cdn.alpinelinux.org/alpine/edge; SR=$V/sysroot-wl; WH=$V/wl-host
+	SRC=${MESA_SRC:-$TOP/mesa-orchard-pr}; OUT=${MESA_OUT:-$TOP/mesa-orchard-desk-build}
+	for r in $SR $WH; do rm -rf $r; mkdir -p $r/etc/apk/keys; cp dl/apk/keys/*.rsa.pub $r/etc/apk/keys/; done
+	$APK --arch aarch64 --root $SR --initdb --usermode --no-scripts -X $REPO/main -X $REPO/community add compiler-rt \
+		expat-dev gcc libdrm-dev libgcc libstdc++ libstdc++-dev linux-headers musl-dev vulkan-headers vulkan-loader-dev \
+		zlib-dev wayland-dev wayland-protocols >/dev/null
+	$APK --arch x86_64 --root $WH --initdb --usermode --no-scripts -X $REPO/main add wayland-dev >/dev/null
+	mkdir -p $V/wl-host-bin $V/wl-native-pc
+	printf '#!/bin/sh\nexec %s/lib/ld-musl-x86_64.so.1 --library-path %s/usr/lib:%s/lib %s/usr/bin/wayland-scanner "$@"\n' \
+		$WH $WH $WH $WH > $V/wl-host-bin/wayland-scanner; chmod +x $V/wl-host-bin/wayland-scanner
+	printf 'wayland_scanner=%s\nName: Wayland Scanner\nDescription: Alpine x86_64 wayland-scanner\nVersion: %s\n' \
+		$V/wl-host-bin/wayland-scanner "$($V/wl-host-bin/wayland-scanner --version 2>&1 | cut -d' ' -f2)" \
+		> $V/wl-native-pc/wayland-scanner.pc
+	printf "[binaries]\nwayland-scanner = '%s'\n\n[built-in options]\npkg_config_path = '%s'\n" \
+		$V/wl-host-bin/wayland-scanner $V/wl-native-pc > $V/mesa-native-wl.ini
+	sed "s|/home/jeroentrappers/Developer/iphone6-linux/linux-on-iphone6/var/mesa-sysroot|$SR|g" $TOP/mesa-aarch64-musl.ini > $V/mesa-aarch64-musl-wl.ini
+	rm -rf $OUT
+	meson setup $OUT $SRC --cross-file=$V/mesa-aarch64-musl-wl.ini --native-file=$V/mesa-native-wl.ini \
+		-Dbuildtype=debugoptimized -Dprefix=/usr -Dlibdir=lib \
+		-Dplatforms=wayland -Dgallium-drivers=zink -Dvulkan-drivers=imagination -Dgles1=disabled -Dgles2=enabled -Dopengl=true \
+		-Dgbm=enabled -Dglx=disabled -Degl=enabled -Dllvm=disabled -Dmesa-clc=system -Dprecomp-compiler=system \
+		-Dvalgrind=disabled -Dlibunwind=disabled -Dzstd=disabled -Dexpat=enabled -Dvulkan-layers= \
+		'-Dc_args=["-Wno-error=incompatible-pointer-types-discards-qualifiers"]' | tail -3
+	;;
+desk) ninja -C ${MESA_OUT:-$TOP/mesa-orchard-desk-build} ;;
+*) sed -n '2,14p' "$0"; exit 2 ;;
 esac

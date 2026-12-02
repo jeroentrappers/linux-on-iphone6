@@ -752,3 +752,18 @@ Targeted retesting only (the cases each change touches, against the last full re
 - Not yet: GPU Wayland clients (the Mesa build has no Wayland platform: the sysroot lacks wayland headers and the
   host a wayland-scanner), so the clients so far draw on the CPU (wl_shm); a phone-style shell (labwc is a desktop
   compositor); iOS's frame rate for the same kind of load (iOS composites at 60 Hz as well).
+- **GPU Wayland clients** (later the same night): `bin/mesa-6s-build desk-setup / desk` builds the same Mesa with
+  the Wayland platform (EGL + Vulkan WSI) in ../mesa-orchard-desk-build, against its own sysroot (var/sysroot-wl:
+  Alpine edge aarch64 + wayland-dev / wayland-protocols) and Alpine x86_64's wayland-scanner run through its musl
+  loader (ryzen has no wayland-scanner and the shared sysroot no wayland headers). `bin/mkdesk` now takes it and
+  adds glmark2, vkmark and vulkan-tools (Alpine testing).
+- **glmark2-es2-wayland, fullscreen 750x1334 on labwc, all 33 default scenes: score 585** (run in batches of 5-8
+  scenes, each from 48 C, with a kill switch at 72 C: a full run takes the SoC from 48 to about 68 C in 80 s at
+  the GPU's 723 MHz). Per scene: build 975 / 746 (vbo), texture 736-742, shading 603-748 (cel 717), bump 557-877,
+  effect2d 599 / 244, pulsar 1190, desktop blur 74, shadow 254, buffer 169-194, ideas 684, jellyfish 444,
+  terrain 18, shadow 199, refract 46, conditionals 688-1174, function 660-770, loop 538-770. For scale: Orchard's
+  iPad 5 (same GT7600, 2048x1536, 3.1x the pixels) has build 431-438, terrain 17, refract 30 (OrchardLinux/gpu
+  a9/README.md, 2026-11-11). No iOS number for these scenes (glmark2 does not exist on iOS).
+- A pitfall on the way, for the record: a background thermal guard written as `while pidof X || [ ! -f marker ]`
+  outlived its run when the marker was removed and quietly killed later glmark2 runs at 68 C (they ended early with
+  a normal score); guards now watch one PID only (`kill -0 $p`).
