@@ -899,3 +899,11 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   jobs cancelled around copy_image rgba32i <-> astc_12x10. A refused graphics shader now draws nothing for Zink
   (Mesa 2nd-to-last commit), as compute does, but that did not remove these: the dependency or firmware state after
   a dropped batch is the next thing to look at.
+- **Untested, uncommitted (phone off USB after the Geekbench overheat):** a likely cause of the bounds-check breakage:
+  nir_lower_robust_access wraps each storage buffer access in an if/else with a phi, which puts Apple's
+  select/move pair under masked-off lanes in loops and divergent code, the hazard emit_select() documents ("two of
+  them in a branch or after a loop break hang the GPU"). Built a branchless replacement in g9p_a9_compute.h
+  (a9_clamp_ssbo: offset clamped to umin(offset, size - bytes), 0 when the buffer is smaller; Vulkan's
+  robustBufferAccess allows out-of-bounds loads to return and stores to write anywhere within the buffer;
+  G9P_ROBUST_IF=1 keeps the if/else). To test when the phone is back: robustness2 null-descriptor list, Vulkan compute
+  list, and GLES3.1 slice 2401 with the checks forced on for Zink, to see whether the copy_image cascade is gone.
