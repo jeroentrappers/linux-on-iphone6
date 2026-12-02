@@ -599,3 +599,6 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   device (G5P_SRGB_GRID / G5P_GRID_ALL, not kept): B (pow2(ceil(level side / block)) on both sides) +122 sRGB but
   -25 for block width 8; C, per side (power-of-two block side: pow2 texel side / block; other block sides: B):
   **+153, no regression** over the 1436 compressed GLES cases. Left: 10x10, 12x10, 12x12 sRGB (32).
+- **Big-block sRGB ASTC** (g5p-test): layer 1+ failed at level 0: the layer chain counted the power-of-two size's
+  levels (9 for 130) instead of the image's own (8). Fixed for compressed images: the last 32 sRGB ASTC copy_image
+  cases pass; 1436 compressed cases, no regression. **sRGB ASTC done** (no iOS capture needed after all).
