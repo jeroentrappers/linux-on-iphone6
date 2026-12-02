@@ -592,3 +592,6 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   in texels (the copy format is the raw block-size format, so the compressed branch never ran): slices past the
   first read past the region (refused, "no mapping covers"); found with a transfer trace (G5P_TRDBG, not kept).
   Copies into compressed 3D now raw blocks too. Vulkan copy_and_blit +11; GLES3.1 3D copy_image **+42**.
+- **Full samples, 2026-12-03 06:40**: GLES3 4288 / 127, **97.1 %** (iPhone 6: 95.9 %); **GLES3.1 2566 / 334 / 3,
+  88.4 %** (+50: cube gathers, compressed slice copies; iPhone 6: 96.2 %); **Vulkan 694 / 158 / 33 of 885,
+  78.4 %** (+11). No regression (the changes are flakes: GLES3 2 Flake->Fail, GLES3.1 1 Flake->Crash).
