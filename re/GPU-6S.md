@@ -647,3 +647,7 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   var/bench6s/vkm.sh with its 70 C kill switch): **256x256: 1016** (12-01 baseline 1017), **750x1334: 650**
   (baseline 649): no regression from tonight's driver work. SoC peaked at 67 C; the cooling device then held
   devfreq at 340 MHz (3/3) while it cooled. Next milestone: also glmark2-es2 through Zink (no 6s baseline yet).
+- **Against the iPhone 6 (A8 driver, HANDOFF-GPU on the ThinkPad, runs of 2026-11-28, same CTS lists and "% of
+  supported")**: GLES3 95.9 % vs 6s **97.1 %**; GLES3.1 96.2 % vs **96.2 %**; Vulkan (vk-sample200) 75.4 % vs
+  **78.5 %** (last full 6s run; targeted gains since). The 6s matches or beats the iPhone 6 on all three; vkmark
+  at a capped 340 MHz: 256x256 1016 (iPhone 6 1127), 750x1334 650 (iPhone 6 316).
