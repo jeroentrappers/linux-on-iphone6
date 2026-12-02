@@ -54,9 +54,11 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   layered clear switch G4P_RIDEFER (opt-in), 5fa20e9b01b loop breaks after work + scratch allocator fixes
   (default). Test driver of that tree: linux-on-iphone6/var/batch/pvr-v7spill.so; probe shaders in var/batch/bar/.
   Census after: Vulkan 35 refusals (was 44), GLES3 6 (13), GLES3.1 32 (33); stand-ins 17 / 18 / 6.
-- Open (offline analysis): GLES3 texture.units.*.5 (9 left) and four transform_feedback mat cases fail register
-  allocation ("nothing left to spill": the live values are vectors, which pco_ra does not spill on the A8); a
-  higher growth cap does not help (tried 28 / 30). Needs vector spilling to homes.
+- Vector spilling (aac6f7e1175, default, vertex / fragment): the GLES3 texture.units.*.5, transform_feedback mat
+  and outerproduct mediump_fragment.mat4 programs that failed allocation ("nothing left to spill") encode; census
+  stand-ins GLES3 18 -> 4, GLES3.1 6 -> 4, Vulkan 17 -> 16, existing programs byte-identical. Compute off (an
+  opaque_type_indexing compute vector of more than 16 components asserted; G4P_VECSPILL_CS=1 to try). Phone:
+  var/cts-lists/g3-vecspill.txt. Heavy cases spill hundreds of values: slow shaders.
 - Layered attachment clears (8 Vulkan image_clearing clear_color_attachment.multiple_layers / cube_layers cases
   hit the 2 s GPU timeout in vkf-10): a render pass object whose clear load op covers more than one layer skips the
   background clear (pvr_perform_start_of_render_attachment_clear: only for one layer) and draws a geometry clear at
