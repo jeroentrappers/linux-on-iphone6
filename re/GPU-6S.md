@@ -770,3 +770,33 @@ Targeted retesting only (the cases each change touches, against the last full re
 - **vkmark on the desktop (Vulkan Wayland WSI, its default 800x600 window on labwc):** vertex 1086, texture 1009,
   shading 787, cube 852 fps (score 933 over those four scenes): Vulkan applications present through Mesa's Wayland
   WSI on the GPU compositor.
+
+## 2026-12-02 evening: against Apple's driver, measured (jailbroken iOS 15.8.8 on the same 6s)
+
+The iOS session: DFU by hand, palera1n rootless (first try, exploit on one core, the others kept busy), root over
+usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, never pid 0).
+
+- **glperf on Apple's OpenGL ES** (`tools/glperf/glperf-ios.py`: glperf.c's five tests, sizes and loops, in an EAGL
+  ES 3 context; Apple reports "OpenGL ES 3.0 Metal - 94.5", renderer "Apple A9 GPU"), mean of 3 runs, against the
+  Linux baseline (Zink + pvr/g5p, GPU capped at 340 MHz; iOS runs its own DVFS):
+
+  | test | iOS 15.8.8 | Linux | Linux vs iOS |
+  |---|---|---|---|
+  | textured draws 1024² | 4201 /s | 5468 /s | +30 % |
+  | textured draws 512² | 6056 /s | 9359 /s | +55 % |
+  | glTexSubImage2D 1024² | 764 MB/s | 1097 MB/s | +44 % |
+  | glTexSubImage2D 512² | 264 MB/s | 435 MB/s | +65 % |
+  | glReadPixels 1024² | 409 MB/s | 692 MB/s | +69 % |
+  | glReadPixels 512² | 162 MB/s | 290 MB/s | +79 % |
+  | blit 1024² -> 512² | 267 /s | 411 /s | +54 % |
+  | blit 512² -> 256² | 270 /s | 418 /s | +55 % |
+  | glCopyTexSubImage2D 1024² | 185 /s | 1213 /s | 6.6x |
+  | glCopyTexSubImage2D 512² | 1089 /s | 6397 /s | 5.9x |
+
+  Linux is ahead on every test, with its GPU at under half clock. Caveats: iOS runs inside SpringBoard with the UI
+  alive (AGX "Device Utilization %" 18 when idle); one Linux run against three iOS runs (iOS spread: draws 4195-4208,
+  blits 236-328).
+- **Metal** (`glperf-ios.py --metal`, mtlperf-ios.js: the same textured draws, 16 per command buffer, waited for):
+  ~3000 draws/s at both 1024² and 512²: a flat ~5 ms per command buffer driven this way (submission-bound, not fill),
+  so it says nothing about Metal's throughput; not used in the comparison.
+- iOS exposes no GPU clock in the AGX PerformanceStatistics (utilisation, tiler / renderer %, memory only).
