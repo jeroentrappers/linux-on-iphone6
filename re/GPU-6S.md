@@ -623,3 +623,6 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   - multisample textures / 2-sample formats the A9 does not offer (texture.multisample, interpolation, helper
     invocation ~20);
   - draw_indirect (4): pass alone, fail in the batch (state carried between cases; not chased yet).
+- **Specialization constants; every phi scalar; 1D image loads** (g5p-test 65e304f3eec, ed2922dd449). Targeted
+  retest (no full run): GLES3 control-flow shader groups 383: unchanged; GLES3.1 compute / image_load_store /
+  gather 163: unchanged (2 flakes, rechecked 3x); Vulkan spirv_assembly + glsl 124: +3, no loss.
