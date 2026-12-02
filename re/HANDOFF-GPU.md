@@ -86,6 +86,10 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   homes and restored before the mask op. On the shim 15 refusals go (one VS then stops at smp). Not default:
   unproven that the restoring moves keep the predicate; a8diff cannot run these (loop limits, 8104). Phone:
   var/cts-lists/vk-cfscratch.txt with and without it.
+- gl_FragDepth was silently dropped on the A8 (pco_nir_pvfio: depth feedback not lowered for Apple), so the GLES3
+  shaders.fragdepth cases fail without a refusal. Probe 415fbe72410, G4P_DEPTHF=1: `2104 00h` after brkosebay's
+  A9 depth feedback (`04 21 h 00`; A8 discard `6004` matches the A9's operand-less form). Shim: 15 / 17 encode.
+  Phone: var/cts-lists/g3-fragdepth.txt with and without it (queue steps 10 / 11).
 - Census 2026-12-02 (shim, current tree): Vulkan sample 1019 cases / 2973 programs, 44 refusals (mutex 6, cndsm 6,
   FS atomic 6, mbyp 8, ld 4, FS st 3, movwm 3, depthf 3); GLES3 sample 4477 / 19322, 13 (add64_32 6 in
   draw_buffers_indexed, scratch 3, cndsm 3 now encoded, tst 1); GLES3.1 sample 3781 / 38154, 33 (mutex 27).
