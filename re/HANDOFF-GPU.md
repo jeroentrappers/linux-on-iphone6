@@ -55,6 +55,17 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   linear blits filter between 3D slices (shim 414 / 513), 69fe0c8f464 poly built for imagination.
 - GLES regressions checked alone: fbo.color.tex3d.r32i and no_attachments.maximums.height flaky (pass alone);
   tex3d rg32f / rgba32ui Fail -> Crash; depth cube plain samples (2) are e20b7e8be7b's known cost.
+- Evening (2026-12-02): vkf-15 (all commits through 449377e340e) **1307 / 1429**, no real regression (the two
+  Pass -> Fail: indirect_draw_first_instance passes alone; r5g6b5 ... self_dep_clear_ms fails alone with the
+  afternoon's driver too: order-dependent). 449377e340e: clear-as-load-op saves / restores the pass's load ops (a
+  later begin read clear_values NULL), depth / stencil aspects as render init clears: unused_clear 555 -> 575.
+  Left there: dynamic rendering in SECONDARY command buffers (150: the clear in a secondary cannot become the
+  primary's load op; record it and convert in CmdExecuteCommands), render-pass objects with unused slots (see below).
+- GS / tess: M2 committed (8ca93a54a7d): 620 / 690 variants encode (661 with G4P_VSATOM), 0 pco crashes, kernels
+  7 / 9; M3 (draw path) in progress. tess_tri / tess_quad: bindgen turns the tessellator's private arrays into if
+  trees (79 MB): keep scratch through a precompile path inside src/imagination (decision at M6; not src/compiler).
+- Extra shim hosts: ryzen (PAR=8) and imac4k (PAR=2) run deqp-vk on the A8 shim from ~/g4pshim (session script
+  remote-shim.sh), results identical to the laptop.
 - Unused-slot MRT (unused_clear_attachments, 949): 366 -> 468 (8813d9a4e2f) -> 555 (4f311a77253: load program
   sampler past sh60, packed loads / clears, clear values allocated for render-pass objects, packed target 0's raw
   word). Left (391): every render-pass case with an unused colour slot and 2-3 packed targets: target 0's store is
