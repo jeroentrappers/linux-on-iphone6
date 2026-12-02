@@ -595,3 +595,7 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - **Full samples, 2026-12-03 06:40**: GLES3 4288 / 127, **97.1 %** (iPhone 6: 95.9 %); **GLES3.1 2566 / 334 / 3,
   88.4 %** (+50: cube gathers, compressed slice copies; iPhone 6: 96.2 %); **Vulkan 694 / 158 / 33 of 885,
   78.4 %** (+11). No regression (the changes are flakes: GLES3 2 Flake->Fail, GLES3.1 1 Flake->Crash).
+- **sRGB ASTC solved for 5x4..8x8** (g5p-test): the compressed level grid per block side. Experiments on the
+  device (G5P_SRGB_GRID / G5P_GRID_ALL, not kept): B (pow2(ceil(level side / block)) on both sides) +122 sRGB but
+  -25 for block width 8; C, per side (power-of-two block side: pow2 texel side / block; other block sides: B):
+  **+153, no regression** over the 1436 compressed GLES cases. Left: 10x10, 12x10, 12x12 sRGB (32).
