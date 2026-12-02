@@ -73,6 +73,11 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 - Loop breaks with work in the if (GLES3 shaders.discard.dynamic_loop_*, `cndsm (73)`): encoded as the if (its
   cndsm skipped) then the break on the same condition (if_is_body_break; G4P_NOBRKBODY=1 refuses). All 25 GLES3
   discard cases encode; a8diff (taught the form) matches 5 / 5 distinct programs. Phone: var/cts-lists/g3-discard.txt.
+- Fragment control-flow scratch (`fragment control-flow scratch (31 / 32)`, 14 FS + 1 VS in the Vulkan census,
+  robustness2 *.frag and graphicsfuzz): G4P_CFBORROW=1 borrows a pair for the if / break compare, saved above the
+  homes and restored before the mask op. On the shim 15 refusals go (one VS then stops at smp). Not default:
+  unproven that the restoring moves keep the predicate; a8diff cannot run these (loop limits, 8104). Phone:
+  var/cts-lists/vk-cfscratch.txt with and without it.
 - Census 2026-12-02 (shim, current tree): Vulkan sample 1019 cases / 2973 programs, 44 refusals (mutex 6, cndsm 6,
   FS atomic 6, mbyp 8, ld 4, FS st 3, movwm 3, depthf 3); GLES3 sample 4477 / 19322, 13 (add64_32 6 in
   draw_buffers_indexed, scratch 3, cndsm 3 now encoded, tst 1); GLES3.1 sample 3781 / 38154, 33 (mutex 27).
