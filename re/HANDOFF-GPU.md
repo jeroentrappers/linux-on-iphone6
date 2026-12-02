@@ -55,6 +55,14 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   linear blits filter between 3D slices (shim 414 / 513), 69fe0c8f464 poly built for imagination.
 - GLES regressions checked alone: fbo.color.tex3d.r32i and no_attachments.maximums.height flaky (pass alone);
   tex3d rg32f / rgba32ui Fail -> Crash; depth cube plain samples (2) are e20b7e8be7b's known cost.
+- Unused-slot MRT (unused_clear_attachments, 949): 366 -> 468 (8813d9a4e2f) -> 555 (4f311a77253: load program
+  sampler past sh60, packed loads / clears, clear values allocated for render-pass objects, packed target 0's raw
+  word). Left (391): every render-pass case with an unused colour slot and 2-3 packed targets: target 0's store is
+  missing (the attachment keeps its earlier colour; varies per run) although the winsys words / registers / clear
+  values are consistent (G4P_WSIDBG "target k: format word": t0 raw 0x08 at reg 0, t1 0x18, t2 0x28; multi-target
+  clear ffffffff x3); 4 used targets pass. Not the emit count (3 -> 4 tried: no change). Uncommitted in the tree:
+  depth / stencil aspects in the clear-as-load-op path (G4P_NOCLEARDSLOADOP; no measurable change yet, masked).
+  Dynamic-rendering cases (150 left): not looked at.
 - Geometry / tessellation: plan in re/GPU-GS-TESS-PLAN.md (poly compute emulation, pre-render compute sub-command).
   M0 / M1 (shim: kernels and variants through the encoder) in progress. Reconfiguring mesa-x86 / mesa-arm needs
   `source ../mesa-tools-env.sh` (host tools from mesa-build).
