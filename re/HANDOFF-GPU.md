@@ -44,6 +44,37 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Latest (2026-12-02, night): per-sample shading, layered clears, open analysis (phone offline from 02:11)
+
+- Per-sample shading (G4P_PERSAMPLE=1): GLES3 quick 770 Pass (769 before, one Fail -> Pass, nothing lost). The
+  GLES3.1 quick run with it was cut off when the phone dropped off USB (no ping, not in lsusb); cause unknown
+  (the cable dropped it earlier the same night). Rerun GLES3.1 quick with it first: a clean run makes it the default.
+- Test driver ready, not committed (mesa tree, uncommitted: cs-v7 barrier probes + compute spill v2 + the layered
+  clear switch): linux-on-iphone6/var/batch/pvr-v7spill.so. Probe shaders in var/batch/bar/ (xatom / xbar / bar).
+- Layered attachment clears (8 Vulkan image_clearing clear_color_attachment.multiple_layers / cube_layers cases
+  hit the 2 s GPU timeout in vkf-10): a render pass object whose clear load op covers more than one layer skips the
+  background clear (pvr_perform_start_of_render_attachment_clear: only for one layer) and draws a geometry clear at
+  the start of the render. vkf-10 (17:09) ran before the geometry clear was fixed (dbe00f66620, 19:01), so they
+  may pass now. G4P_RIDEFER=1: layer 0 by the background clear, the other layers as deferred transfer fills
+  (pvr_clear_attachments_render_init_layers). Phone: var/cts-lists/clr-layers.txt with and without it.
+- Compute low scratch (reload_scratch) now skips r1..r4 when the group itself uses them (a 16-word load into
+  r0..r15 from r1:r2 got r1 as its address step). G4P_CSLOWOLD=1: as before. Needs the g31-csall regression list.
+- Front facing: pco reads sr44 (`movwm form (24)`, 9 FS programs in the Vulkan census, negative_viewport_height
+  cull cases). No A8 form known: iOS capture list item A10. A driver fallback (each draw twice, culled front /
+  back, the facing as a constant) reorders primitives; kept as a last resort.
+- Multiple targets with a null first view (renderpasses.*.unused_clear_attachments, 945 Vulkan cases, 450 with
+  colour attachment 0 unused): the pipeline gives every formatted slot an output register (targets 1..3 at
+  o1..o3, packed RGBA8), the render stores only the attachments with a view (3 targets from o0..o2, cumulative),
+  and the encoder refuses (its first target must start at o0) -> stand-in program; the phone run crashed. A fix has
+  to make both sides agree: compacting the pipeline to the written slots breaks a present-but-unwritten view (its
+  clear is only stored by the end of tile); per-target source registers need target 0's register to be movable
+  (bits 4..5 of the format word were only measured for targets 1..3). Measure target 0's bits 4..5 with g4pvk
+  (G4PVK_MRT, the first target's format word with 1 << 4) before choosing.
+- Remaining Vulkan crashes in vkf-10 seen on the shim: ssbo.layout `ld (33)` (16-word loads, no scratch below r32
+  in compute), robustness2 storage_image `compute frame mask register above r31`. Refused programs become the
+  minimal A8 stand-in (pco_apple.c stand_in; the "left in Rogue encoding" log text is out of date), so these
+  crashes are not foreign code running: unexplained, look at them with the phone back.
+
 ## Latest (2026-11-30): iOS capture cap1130, phase A (re/IOS-CAPTURE-NEXT.md)
 
 - Phase A, `var/gpu-cap/gfx-20261130-105349`: 143 of 179 cases captured (all compute, texture LOD, wide colour up to

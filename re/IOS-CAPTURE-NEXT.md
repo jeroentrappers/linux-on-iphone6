@@ -21,6 +21,7 @@ Each item: what to capture (Metal kernel / fragment function, tools/gpuios/gpuco
 | A8 | Cube shadow compare | native CUBE states (default 2026-11-28) leave shadow / array cube samples on the face-layer path, which reads a CUBE state wrongly: GLES3 texture.shadow.cube.*, texturegrad.samplercube (3 regressions) | `texturecube<float>` / `depthcube<float>` `sample_compare` (implicit and `level()`), and `texturecube_array` sample, in a fragment function |
 | A9 | Vertex / compute select | ours: 7 instructions (mov.imm x3, copy, cmp.x 61b6, mov.p 21f8, copy); the fragment compare-write (199a 60xx) is NOT one in these stages (phone 2026-11-28: every probe kernel wrong) | a compute kernel and a vertex function with `select(a, b, x < y)`, `x < y ? a : b` on floats and ints, `min` / `max`: Apple's select sequence in bank 3 (the largest share of our VS / CS code, tools/g4pisa/codestats.py) |
 | A6 | Subgroup shuffle | `shuffle` CS 139 (census2, GLES 3.1 compute; re-check) | `simd_shuffle`, `simd_shuffle_xor`, `simd_broadcast` in compute (if the A8's Metal exposes them; else quad shuffles) |
+| A10 | Front facing (`gl_FrontFacing`) | `movwm form (24)`: pco reads the facing special register sr44 (PCO_SR_FACE_ORIENT); 9 FS programs in the Vulkan census (draw.*.negative_viewport_height.*_cull_*), GLES front-facing cases; no A8 form known (2026-12-02) | a fragment function reading `[[front_facing]]` (colour from it, and a branch on it), drawn with both windings and with a negative-height viewport |
 
 ## B. Encodings in use but never captured
 
