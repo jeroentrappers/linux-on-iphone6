@@ -15,6 +15,8 @@
 #   pipes.jsonl, SpringBoard's code-heap regions after each case (A-<name>/heap-*.bin: the newly compiled programs
 #   are the ones not in the previous case's dump) and at the end (heap/*.bin, for gpupipes.py). Phase B snapshots
 #   the graphics cases only.
+# --set mrtmix (re/GPU-6S.md, 2026-12-02): gpucorpus.mrtmix_cases(), mixed-format colour attachments on the A9
+#   (iPhone 6s, iOS 15), run as --set vtxlod (phase A only there: no kernel reads on the 6s).
 # --set cap1130 (re/IOS-CAPTURE-NEXT.md, 2026-11-30): gpucorpus.cap1130_cases(), run exactly as --set vtxlod (same
 #   phase A / B layout; the code-heap base dump is A-cap1130-base/).
 import argparse, json, os, struct, sys, time, traceback, frida
@@ -30,7 +32,7 @@ ap.add_argument('--survey', action='store_true', help='phase B: physinit + one w
 ap.add_argument('--ctx', default='', help='contexts whose pages are dumped (default: all with a page catalogue)')
 ap.add_argument('--budget-s', type=float, default=180, help='per snapshot and context: stop hashing after this')
 ap.add_argument('--no-epilogue', action='store_true')
-ap.add_argument('--set', default='all', choices=('all', 'vtxlod', 'cap1130'),
+ap.add_argument('--set', default='all', choices=('all', 'vtxlod', 'cap1130', 'mrtmix'),
                 help='all: the 8.85 corpus; vtxlod: gpucorpus.vtxlod_cases(); cap1130: gpucorpus.cap1130_cases()')
 a = ap.parse_args()
 out = a.resume or os.path.join(repo, 'var', 'gpu-cap', 'gfx-' + time.strftime('%Y%m%d-%H%M%S'))
@@ -209,6 +211,29 @@ def withheap(name, fn):
         return r
     return g
 
+def withsnap(name, fn, tags=(100, 255)):
+    """fn between a user-space snapshot of every region with one of these VM tags (SpringBoard's own memory; on the A9
+    with iOS 15, tag 100 holds the code heap and the command and state words, 255 more driver memory) and its diff:
+    each changed 4 KiB run saved as <name>/page-<base>+<off>.bin, listed in r['pages'] (re/GPU-6S.md, 2026-12-02)"""
+    def g(l):
+        l.snap_begin(0x4000000, 0x10000000, list(tags))
+        r = fn(l)
+        runs = l.snap_diff()
+        d = os.path.join(out, name); os.makedirs(d, exist_ok=True)
+        r['pages'] = []
+        for x in runs:
+            if x.get('gone'):
+                r['pages'].append(x); continue
+            a = int(x['base'], 16) + x['off']
+            try:
+                b = l.dump(hex(a), x['n'])
+            except Exception as e:
+                r['pages'].append(dict(x, err=str(e))); continue
+            open(os.path.join(d, 'page-%s+%x.bin' % (x['base'], x['off'])), 'wb').write(b)
+            r['pages'].append(x)
+        return r
+    return g
+
 def heapdump():
     """every code-heap region once more at the end: heap/<base>-<size>.bin (the layout gpupipes.py reads)"""
     d = os.path.join(out, 'heap'); os.makedirs(d, exist_ok=True)
@@ -226,8 +251,8 @@ def vtxlod_compute(spec):
 
 phases = a.phase.split(',')
 cases = gpucorpus.gfx_cases()
-if a.set in ('vtxlod', 'cap1130'):
-    vcases = {'vtxlod': gpucorpus.vtxlod_cases, 'cap1130': gpucorpus.cap1130_cases}[a.set]()
+if a.set in ('vtxlod', 'cap1130', 'mrtmix'):
+    vcases = {'vtxlod': gpucorpus.vtxlod_cases, 'cap1130': gpucorpus.cap1130_cases, 'mrtmix': gpucorpus.mrtmix_cases}[a.set]()
     base_name = 'A-%s-base' % a.set
     if 'A' in phases:
         say('### phase A (%s): user space only' % a.set)
@@ -243,6 +268,8 @@ if a.set in ('vtxlod', 'cap1130'):
                 say(traceback.format_exc())
         for name, kind, spec in vcases:
             fn = vtxlod_compute(spec) if kind == 'compute' else (lambda l, s=spec: l.gfx(s))
+            if a.set == 'mrtmix':	# the A9: changed pages of all driver memory (the code-heap dump misses most)
+                fn = withsnap('A-' + name, fn)
             run_case('A-' + name, withheap('A-' + name, fn), False)
         with open(os.path.join(out, 'pipes.jsonl'), 'w') as pj:	# the gpusession.py format: gpupipes.py OUT works
             for name, kind, spec in vcases:

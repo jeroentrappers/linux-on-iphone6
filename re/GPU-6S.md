@@ -800,3 +800,17 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   ~3000 draws/s at both 1024² and 512²: a flat ~5 ms per command buffer driven this way (submission-bound, not fill),
   so it says nothing about Metal's throughput; not used in the comparison.
 - iOS exposes no GPU clock in the AGX PerformanceStatistics (utilisation, tiler / renderer %, memory only).
+- **Mixed-format MRT capture (the main remaining GLES 3.0 / Vulkan gap)**: `tools/gpuios/gpugfx.py --phase A --set
+  mrtmix` (gpucorpus.mrtmix_cases(), 44 cases): 17 two-target format pairs in both orders (rgba8 / bgra8 with r32f,
+  rgba16f, r32u, rg16f, rgb10a2, rg8, r16f, rgba8u, rgba16u, rgba32f, rgba32u; r32f + r32u, rgba16f + r32f), three
+  3- and 4-target mixes, each as a clear-only pass and as clear + a position-coded full-screen draw; a 2-target LOAD
+  (same format and mixed); a pipeline writing target 0 of 2. Every case completed (status 4) and every attachment
+  was read back. On the A9 with iOS 15 the old A8 heuristics miss most driver memory: the code heap is VM tag 100
+  (72 regions, 55 MB, not the 2 small regions `heapregions` finds), so each case now saves every changed 4 KiB page
+  of tags 100 and 255 around it (`withsnap`, user space only; ~56 KiB per case). The capture has to run in a fresh
+  SpringBoard (respring first): a second run in the same process reuses every program and shows none. The kept
+  run, var/gpu-cap/gfx-20261202-173002 (Apple-made data, not committed): 37 USC program endings in the changed
+  pages (background, end-of-tile and fragment programs), the clear colours (f32 per target) in the background's
+  constants, and the pipeline objects. Next: decode the per-target PBE words, the end-of-tile programs and the
+  output layouts per format set against the readbacks, then extend pvr_arch_g5p_mrt.c beyond Apple's one-format
+  shape.

@@ -1014,3 +1014,57 @@ def cap1130_cases():
     for n, fs in B7.items():
         G('b7-ms4-' + n, fcase(QS + fs + '\n', [gdraw('vs_qq', 'fs_x', DIAG_A), gdraw('vs_qq', 'fs_x', DIAG_B)], samples=4))
     return out
+
+
+def mrtmix_cases():
+    """(name, 'gfx', spec) for gpugfx.py --set mrtmix (re/GPU-6S.md, 2026-12-02): the A9 (iPhone 6s) passes the Linux
+    driver refuses: colour attachments of mixed formats (both orders, float / half / uint / 10-bit, 2 to 4 targets),
+    a 2-target LOAD, and a pipeline writing fewer targets than the pass has. Each target gets a known clear colour and
+    a full-screen draw writes a position-coded value, so every attachment's readback shows its format's packing."""
+    out = []
+    G = lambda n, s: out.append(('mm-' + n, 'gfx', s))
+    F = dict(FMTS, rg16f=(65, 4), rgba16u=(113, 8), rgba32u=(123, 16))
+    UINT = ('r32u', 'rgba8u', 'rgba16u', 'rgba32u')
+    CLR = [(0.25, 0.5, 0.75, 1.0), (1.0, 0.0, 0.5, 0.25), (0.0, 1.0, 0.0, 1.0), (0.5, 0.25, 0.125, 0.0)]
+
+    def col(fmt, k, **kw):
+        v, b = F[fmt]
+        return dict({'fmt': v, 'bpp': b, 'clear': list(CLR[k])}, **kw)
+
+    def src_for(fmts, written=None):
+        written = len(fmts) if written is None else written
+        mem, body = [], []
+        for k, f in enumerate(fmts[:written]):
+            if f in UINT:
+                mem.append('uint4 c%d [[color(%d)]];' % (k, k))
+                body.append('m.c%d = uint4(uint2(in.pos.xy), %du, 0x%xu);' % (k, k + 1, 0x51 + 0x11 * k))
+            else:
+                mem.append('float4 c%d [[color(%d)]];' % (k, k))
+                body.append('m.c%d = float4(in.uv, %s, 1.0);' % (k, ('0.25', '0.5', '0.75', '1.0')[k]))
+        return QH30 + 'struct MM { %s };\nfragment MM fs_mm(QV in [[stage_in]]) { MM m; %s return m; }\n' % (' '.join(mem), ' '.join(body))
+
+    PAIRS = [('rgba8', 'r32f'), ('r32f', 'rgba8'), ('rgba8', 'rgba16f'), ('rgba16f', 'rgba8'), ('rgba8', 'r32u'),
+             ('r32u', 'rgba8'), ('rgba8', 'rg16f'), ('rgba8', 'rgb10a2'), ('rgba8', 'rg8'), ('rgba8', 'r16f'),
+             ('rgba8', 'rgba8u'), ('rgba8', 'rgba16u'), ('bgra8', 'r32f'), ('r32f', 'r32u'), ('rgba16f', 'r32f'),
+             ('rgba8', 'rgba32f'), ('rgba8', 'rgba32u')]
+    for a, b in PAIRS:
+        fm = (a, b)
+        # clear only (the background program and the end-of-tile stores of a mixed pass), then clear + draw
+        G('clear-%s-%s' % fm, gspec([gpass([col(f, k) for k, f in enumerate(fm)])], 16, 16, src=src_for(fm), readback='full'))
+        G('draw-%s-%s' % fm, fcase(src_for(fm), [gdraw('vs_qq', 'fs_mm', QUAD, 6)], colors=[col(f, k) for k, f in enumerate(fm)]))
+    for fm in (('rgba8', 'r32f', 'rgba16f'), ('rgba8', 'r32f', 'rgba16f', 'rg8'), ('r32u', 'rgba8', 'rgba16f', 'r32f')):
+        n = '-'.join(fm)
+        G('clear-' + n, gspec([gpass([col(f, k) for k, f in enumerate(fm)])], 16, 16, src=src_for(fm), readback='full'))
+        G('draw-' + n, fcase(src_for(fm), [gdraw('vs_qq', 'fs_mm', QUAD, 6)], colors=[col(f, k) for k, f in enumerate(fm)]))
+    # LOAD of a 2-target pass (initial contents: a byte ramp), same format and mixed
+    for fm in (('rgba8', 'rgba8'), ('rgba8', 'r32f')):
+        cols = []
+        for k, f in enumerate(fm):
+            b = F[f][1]
+            cols.append(col(f, k, load=1, init=bytes((x * 7 + k * 3) & 0xff for x in range(16 * 16 * b)).hex()))
+        G('load-%s-%s' % fm, fcase(src_for(fm), [gdraw('vs_qq', 'fs_mm', QUAD, 6)], colors=cols))
+    # a pipeline writing target 0 only in a 2-target pass (target 1 keeps its clear colour)
+    for fm in (('rgba8', 'rgba8'), ('rgba8', 'r32f')):
+        G('write1of2-%s-%s' % fm, fcase(src_for(fm, written=1), [gdraw('vs_qq', 'fs_mm', QUAD, 6)],
+                                         colors=[col(f, k) for k, f in enumerate(fm)]))
+    return out

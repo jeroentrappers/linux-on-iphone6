@@ -108,11 +108,14 @@ function newslots() {
 
 /* ---------- snapshots of GPU-tagged memory (changed pages only) ---------- */
 let shadow = [];
-function snapBegin(maxEach, maxTotal) {
+function snapBegin(maxEach, maxTotal, tags) {
 	for (const s of shadow) s.copy = null;
 	shadow = [];
 	let total = 0, skipped = [];
-	for (const r of tagged(maxEach)) {
+	/* tags: the VM user tags to snapshot (default: the code heap's); the A9 on iOS 15 keeps programs and command
+	   buffers under other IOAccelerator tags too (re/GPU-6S.md, 2026-12-02) */
+	const set = tags ? regions().filter(r => tags.indexOf(r.tag) >= 0 && (r.prot & 1) && r.size <= maxEach) : tagged(maxEach);
+	for (const r of set) {
 		if (total + r.size > maxTotal) { skipped.push(r.base); continue; }
 		const copy = Memory.alloc(r.size);
 		try { Memory.copy(copy, ptr(r.base), r.size); } catch (e) { skipped.push(r.base); continue; }
@@ -795,7 +798,7 @@ rpc.exports = {
 	tags() { const h = {}; for (const r of regions()) { const k = r.tag; h[k] = h[k] || { n: 0, bytes: 0 }; h[k].n++; h[k].bytes += r.size; } return h; },
 	gputag() { return gputag(); },
 	tagged(maxSize) { return tagged(maxSize); },
-	snapBegin(e, t) { return snapBegin(e, t); },
+	snapBegin(e, t, tags) { return snapBegin(e, t, tags); },
 	snapDiff() { return snapDiff(); },
 	iolog(on) { logOn = on; if (on) log = []; return log.length; },
 	iologGet() { return log; },
