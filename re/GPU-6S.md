@@ -564,3 +564,6 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   colour) stays refused (R32G32_SINT hung). Full samples 03:30: GLES3 4264 (+1 flake; the one Pass->Fail passes
   3 / 3 on rerun), GLES3.1 2511, **Vulkan 628 / 849, 74.0 %** (+7: 3 input-attachment, 4 fragment storage-image
   cases), no crash or hang added.
+- **Scaled nearest blits** (g5p-test): the CPU blit took source texel x * sw / dw instead of the one under the
+  destination texel's centre, floor((x + 1/2) sw / dw). Blit cases of the Vulkan sample (163): **+36 pass**, no
+  regression (one refusal-abort flips Fail / Crash, unrelated).
