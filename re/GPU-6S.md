@@ -610,3 +610,5 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - **GL sample-count minimums** (g5p-test, st/mesa): GL_MAX_INTEGER / COLOR_TEXTURE / DEPTH_TEXTURE_SAMPLES came
   out 0 (Mesa counts from 2 samples; the A9 has no multisampled integer or depth textures); GL's minimum is 1.
   +12 GLES3.1 cases (internal_format queries, sample_variables).
+- **Full samples, 2026-12-03 08:40**: GLES3 **97.1 %** (iPhone 6: 95.9 %); **GLES3.1 2763 / 135 / 2, 95.1 %**
+  (+14: sample minimums, interpolateAt; iPhone 6: 96.2 %); Vulkan **78.5 %**. No regression (flakes only).
