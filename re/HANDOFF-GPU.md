@@ -67,9 +67,10 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   (pvr_clear_attachments_render_init_layers). Phone: var/cts-lists/clr-layers.txt with and without it.
 - Compute low scratch (reload_scratch) now skips r1..r4 when the group itself uses them (a 16-word load into
   r0..r15 from r1:r2 got r1 as its address step). G4P_CSLOWOLD=1: as before. Needs the g31-csall regression list.
-- Front facing: pco reads sr44 (`movwm form (24)`, 9 FS programs in the Vulkan census, negative_viewport_height
-  cull cases). No A8 form known: iOS capture list item A10. A driver fallback (each draw twice, culled front /
-  back, the facing as a constant) reorders primitives; kept as a last resort.
+- Front facing: pco reads sr44 (`movwm form (24)`, the 32 Vulkan draw negative_viewport_height cases, GLES3
+  builtin_variable.frontfacing). brkosebay's A9 notes: the special move reads the shaded sample (index 12, our
+  per-sample words exactly) and the facing (index 24). Probe f84d020b91a: G4P_FACE=1 (`0198 d 0131 0110 0154
+  0038`), G4P_FACEINV=1 flips. Phone: var/cts-lists/vk-facing.txt, g3-facing.txt (queue steps 12-14).
 - Multiple targets with a null first view (renderpasses.*.unused_clear_attachments, 945 Vulkan cases, 450 with
   colour attachment 0 unused): the pipeline gives every formatted slot an output register (targets 1..3 at
   o1..o3, packed RGBA8), the render stores only the attachments with a view (3 targets from o0..o2, cumulative),
