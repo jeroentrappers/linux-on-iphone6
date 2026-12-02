@@ -612,3 +612,14 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   +12 GLES3.1 cases (internal_format queries, sample_variables).
 - **Full samples, 2026-12-03 08:40**: GLES3 **97.1 %** (iPhone 6: 95.9 %); **GLES3.1 2763 / 135 / 2, 95.1 %**
   (+14: sample minimums, interpolateAt; iPhone 6: 96.2 %); Vulkan **78.5 %**. No regression (flakes only).
+- **What is left in GLES3.1 (135 fail, sample of 2905), by cause:**
+  - integer MRT (opaque_type_indexing 13, builtin_functions 3): 4 x RGBA32UI/SI is 512 bits per pixel, past the
+    A8/A9 128-bit colour budget (a hardware limit, the A8 work found the same); 4 x R32UI (5) fits but needs the raw
+    pass to take one word per channel, not four per target; mixed SINT/UINT sets need per-target raw kinds;
+  - border colours other than transparent black (border_clamp 9): the A9 sampler has none; a draw-time variant like
+    the LOD-bias one could emulate nearest borders, linear edge blends would stay inexact;
+  - storage images (image_load_store ~45): atomics (no A9 image atomic: emulate with a computed twiddled address
+    and device atomics), 8/16-bit integer store packs, 3D storage (experiment above);
+  - multisample textures / 2-sample formats the A9 does not offer (texture.multisample, interpolation, helper
+    invocation ~20);
+  - draw_indirect (4): pass alone, fail in the batch (state carried between cases; not chased yet).
