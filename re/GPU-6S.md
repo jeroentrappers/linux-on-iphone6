@@ -636,3 +636,7 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   G9P_IMAGE_INFO = upload of {Morton bits, stride}). Targeted: image_load_store **+9** (all 2D / 2D-array / cube
   atomics pass), Vulkan storage image unchanged, no GPU reset case by case. Left: 3D atomics (3D storage refused),
   coherent/volatile qualifiers.
+- **Shared-memory atomics hang fixed** (g9p): kernels with shared atomics take the device-memory spill path, so
+  their atomics are the working storage buffer atomics, not the hanging threadgroup LL/SC loop. Targeted: GLES3.1
+  compute (20) **+4**, every shared_var case passes, no reset case by case; Vulkan compute/atomic (77) unchanged
+  (3 refusal-aborts flip Fail/Crash). No iOS capture needed after all.
