@@ -584,3 +584,7 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   885 (77.2 %: 11 compressed-3D copy cases now run and fail, none regressed). Open: CPU copies *out of* a
   compressed 3D level >= 1 (GLES3.1) and Vulkan 2d_to_3d / 3d image_to_buffer compressed copies (ETC2/EAC 4x4
   too, so not the power-of-two grid); sampling and uploads are right.
+- **Cube gathers** (g5p-test 7a32c5302f5): face + face coordinates, the footprint's four texel centres turned back
+  into directions (a centre past the edge points into the neighbouring face: seamless), level-0 samples.
+  texture.gather in the GLES3.1 sample: **84 / 84** (76 before); all basic.cube: 89 / 99 (the 10 left: filter-mode
+  cases with corners). Vulkan gather cases unchanged (6 / 6).
