@@ -567,3 +567,6 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - **Scaled nearest blits** (g5p-test): the CPU blit took source texel x * sw / dw instead of the one under the
   destination texel's centre, floor((x + 1/2) sw / dw). Blit cases of the Vulkan sample (163): **+36 pass**, no
   regression (one refusal-abort flips Fail / Crash, unrelated).
+- **3D blit source slices** (g5p-test): with G5P's sliced 3D surfaces the blit stepped the source by
+  depthPitch * (uint32_t)stride (fractions truncated, inversions wrapped); now floor() of the depth position.
+  scaling_and_offset_3d.nearest passes. Left: linear filtering across z (stripes_z, 3) is not blended.
