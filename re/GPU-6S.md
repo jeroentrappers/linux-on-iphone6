@@ -523,3 +523,5 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - **Open: renderpass `input.*.self_dep_clear*` hangs** (first fragment job, firmware posts no fault): subpass 1
   uses attachment 0 as input and colour, a vkCmdClearAttachments and a self-dependency, no draw. The `_draw`
   variants fail without hanging.
+- **GLES3.1 sample, 2026-12-03 01:01**: **2510 pass / 390 fail / 3 crash, 86.4 % of 2905** (80.4 % at 00:04;
+  iPhone 6: 96.2 %). Since 00:04: gather, RG16 copies, layered image loads, compute local index.
