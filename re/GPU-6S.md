@@ -865,3 +865,22 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
 - One intermittent GPU reset during the Vulkan render pass list (renderpasses dynamic_rendering low_resolution_z
   direction_change.double_flip, a one-target depth pass the raw-slot path does not touch): alone it fails the same
   way with G5P_MRT_RAW=0 and without a reset; the earlier run of the list had none.
+
+## 2026-12-02 late night: milestone runs, and two batch-only faults found and fixed
+
+- **Milestone (full samples, same lists as the earlier runs):**
+  - **GLES3: 4337 pass / 79 fail, 98.2 %** (was 4288 / 127, 97.1 %): 47 Fail -> Pass, none lost (m9-g3s).
+  - **GLES3.1: 2806 pass / 95 fail / 1 crash, 96.7 %** (was 2795 / 107, 96.3 %): 12 Fail -> Pass, none lost (one
+    Pass -> Flake, sample_variables.max_samples.multisample_rbo_4, passes on retry) (m9-g31v2).
+  - **Vulkan: 720 pass / 140 fail / 25 crash of 885, 81.4 %** (was 699 / 153 / 33, 79.0 %): 18 Fail -> Pass,
+    3 Crash -> Pass, 5 Crash -> Fail, none lost (m1-vk-s200).
+- The first GLES3.1 rerun showed 37 Pass -> Fail. Both causes were batch-only (each case passes alone):
+  - A refused compute pipeline under Zink: Zink keeps dispatching with the pipeline bound before, against another
+    program's buffers and images. GLES3.1 image_load_store 3d.atomic (3D image atomics are refused) then spent 15 s
+    and lost the device, failing the rest of the process. Fixed: a refused compute shader is the capture stub (empty
+    kernel, dispatches omitted) for Zink (Mesa f706033ab85); and an image-atomic dispatch on a bound 3D image is
+    refused (657deedb8bf). The GPU-side writes were hidden while the storage buffer bounds checks ran for Zink.
+  - The storage buffer bounds checks for Zink (Zink enables robustBufferAccess and nullDescriptor for every GL
+    context): bisected (b0..b4 runs of slice 2401) to 1e9e588da44, 22 copy_image cases lost in one process. Now only
+    for non-Zink robustBufferAccess (362da02df6c); the cause inside the checks is not found yet.
+  Device losses in the GLES3.1 sample are now 6 over the five slices (slice 801: 0, was 1 in the baseline).
