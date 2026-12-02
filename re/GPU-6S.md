@@ -675,3 +675,9 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   cases that refuse graphics image access: no pass, 6 more refusal-aborts, and one GPU hang during the run (a
   store to a wrong address, most likely). Reverted (back to ee9e6fa2c64). This needs a device-side trace of one
   fragment store (address, Morton bits, stride) before another attempt.
+- **Fragment image stores** (g5p-test 46bbc663294): storage-buffer stores at the Morton address, as above, but
+  the earlier attempts never ran: the device-side trace (one case, a driver log of the resolved descriptor) showed
+  the pipeline refused at creation ("fragment upload 0: set 0 binding 65537"): the pipeline's upload table keeps
+  8-bit sets and bindings. The info flag and array element now ride in the set number (bits 3 and 4 up), the
+  binding stays real. Fragment only (the vertex upload limits reject the encoded sets). Targeted: the 71 Vulkan
+  graphics-image cases **+4** (fragment writes read by blits / compute), no reset, no regression (1 flake).
