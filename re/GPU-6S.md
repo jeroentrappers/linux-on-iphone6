@@ -525,3 +525,8 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   variants fail without hanging.
 - **GLES3.1 sample, 2026-12-03 01:01**: **2510 pass / 390 fail / 3 crash, 86.4 % of 2905** (80.4 % at 00:04;
   iPhone 6: 96.2 %). Since 00:04: gather, RG16 copies, layered image loads, compute local index.
+- **Secondary command buffers** (g5p-test 4db67b198d5): a RENDER_PASS_CONTINUE secondary draws with the inherited
+  framebuffer's size (else the largest framebuffer, the whole of it as area), the subpass's hardware render from
+  the inheritance, and clear formats from the pass / dynamic-rendering info. Secondary cases: 1 -> 35 / 53.
+- **Vulkan sample, 2026-12-03 01:24**: **591 pass / 217 fail / 41 crash of 849, 69.6 %** (64.8 % before):
+  +41 (5 crashes and 36 failures to passes), no regression.
