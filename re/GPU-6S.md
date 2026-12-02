@@ -667,3 +667,6 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   imageSize, or texel buffers; two hit "load_ssbo: block index is not a constant descriptor binding" (the synthetic
   index needs the form the backend chases). No gain shown: reverted. Needs 1D, descriptor arrays and imageSize
   first.
+- Experiment, not kept: RGBA8 UNORM compute image loads as 8-bit integer lanes (/255). Wrong: expected 0.427
+  (109), the lane's low byte was 0xD7, half(0.427) = 0x36D5: UNORM lanes are f16 after all, so the original
+  "off by up to 1.0" readback has another cause (still refused). 1 / 11 passed by chance; reverted.
