@@ -640,3 +640,6 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   their atomics are the working storage buffer atomics, not the hanging threadgroup LL/SC loop. Targeted: GLES3.1
   compute (20) **+4**, every shared_var case passes, no reset case by case; Vulkan compute/atomic (77) unchanged
   (3 refusal-aborts flip Fail/Crash). No iOS capture needed after all.
+- **GLES3.1 sample, 2026-12-03 (milestone, GLES3.1 only)**: **2795 pass / 107 fail / 0 crash, 96.2 %** of 2904
+  (95.1 % before; iPhone 6: 96.2 %): +30 (image atomics, integer image stores/loads, shared atomics, spec
+  constants, sample minimums), no Pass->Fail. **Parity with the iPhone 6 driver; zero crashes.**
