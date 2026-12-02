@@ -907,3 +907,8 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   robustBufferAccess allows out-of-bounds loads to return and stores to write anywhere within the buffer;
   G9P_ROBUST_IF=1 keeps the if/else). To test when the phone is back: robustness2 null-descriptor list, Vulkan compute
   list, and GLES3.1 slice 2401 with the checks forced on for Zink, to see whether the copy_image cascade is gone.
+- **Bounds-check cause found and fixed** (after the phone came back): the if/else per access was the problem
+  (Apple's select/move pair under masked-off lanes). The branchless clamp, plus zero for buffers smaller than the
+  access (null descriptors), runs the GLES3.1 slice that lost 22 copy_image cases clean with the checks forced on
+  for Zink (737 pass, no device lost), and leaves the Vulkan robustness2 null-descriptor and compute lists as they
+  were. Zink stays without the checks by default (GLES needs none; G5P_ZINK_ROBUST=1 to test).
