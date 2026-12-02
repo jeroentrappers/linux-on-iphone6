@@ -688,3 +688,9 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   is a conformant implementation. Linux on the 6s now offers GLES 3.0 (97.1 % of the sample), GLES 3.1 (96.2 %)
   and Vulkan (79.0 %): more APIs than iOS; the measurable gap to Apple is the remaining ~2.9 % of GLES 3.0.
   Performance against iOS needs a session with the phone in iOS (not done).
+- **The GLES 3.0 gap to Apple:** 36 fragment_out.array + 10 fragment_out.random + 4 draw_buffers_indexed are
+  multi-target passes the G5P path refuses: 34 for mixed / non-RGBA8 formats (the MRT path is Apple's captured
+  2- and 4-target RGBA8 pass), 12 for 32-bit integer targets past one emitpix's eight words. Per-target format
+  keys, conversions and output-word layouts for mixed sets are not captured: the next iOS session should capture
+  a Metal pass with mixed-format colour attachments (and run a GL / Metal benchmark for the performance
+  comparison), rather than guess encodings that can hang the GPU.
