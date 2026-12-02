@@ -89,6 +89,16 @@ int main(int argc, char **argv)
 		glClearBufferfv(GL_COLOR, t, c);
 	}
 	glDrawArrays(GL_TRIANGLES, 0, 3);
+	if (getenv("MRTPROBE_LOAD")) {
+		/* a second render pass over the left half only: the right half (read below, x = 5..) must keep the
+		 * first draw's values, which the second pass has to LOAD */
+		glFinish();
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(0, 0, 2, W);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+		glDisable(GL_SCISSOR_TEST);
+		glFinish();
+	}
 	int bad = 0;
 	for (int t = 0; t < n; t++) {
 		float got[4] = { 0 };

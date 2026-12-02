@@ -884,3 +884,12 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
     context): bisected (b0..b4 runs of slice 2401) to 1e9e588da44, 22 copy_image cases lost in one process. Now only
     for non-Zink robustBufferAccess (362da02df6c); the cause inside the checks is not found yet.
   Device losses in the GLES3.1 sample are now 6 over the five slices (slice 801: 0, was 1 in the baseline).
+- **sRGB, a second RGBA32 target, LOAD of 2-4 targets** (Mesa 381cc136cb6, the LOAD commit after it): sRGB was only
+  refused because Zink renders it as A8B8G8R8_SRGB_PACK32 (now in the packed-f16 set; the PBE encodes as for one
+  target). RGBA32 as the second of two targets is a four-word raw slot in words 2..5 with an 8-word emitpix and pixel
+  output width (random.53, random.73). The 2-4-target LOAD background is compiled per format set (a texelFetch per
+  attachment written as a draw writes it); mrtprobe MRTPROBE_LOAD=1 keeps the first pass's values for RGBA8 / RGBA16F
+  / R32F / RGBA32F mixes. GLES3 MRT list: **9 failures left of 50**, all needing more than eight output words per
+  pixel in one pass (three RGBA32 targets: 12; RGBA32 first of three; draw_buffers_indexed's 4 and 8 mixed targets:
+  up to 12 even packed as Apple packs). Those need a draw split over several passes (how Apple's GL does it is not
+  captured).
