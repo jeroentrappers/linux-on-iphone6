@@ -70,6 +70,13 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   clear is only stored by the end of tile); per-target source registers need target 0's register to be movable
   (bits 4..5 of the format word were only measured for targets 1..3). Measure target 0's bits 4..5 with g4pvk
   (G4PVK_MRT, the first target's format word with 1 << 4) before choosing.
+- Loop breaks with work in the if (GLES3 shaders.discard.dynamic_loop_*, `cndsm (73)`): encoded as the if (its
+  cndsm skipped) then the break on the same condition (if_is_body_break; G4P_NOBRKBODY=1 refuses). All 25 GLES3
+  discard cases encode; a8diff (taught the form) matches 5 / 5 distinct programs. Phone: var/cts-lists/g3-discard.txt.
+- Census 2026-12-02 (shim, current tree): Vulkan sample 1019 cases / 2973 programs, 44 refusals (mutex 6, cndsm 6,
+  FS atomic 6, mbyp 8, ld 4, FS st 3, movwm 3, depthf 3); GLES3 sample 4477 / 19322, 13 (add64_32 6 in
+  draw_buffers_indexed, scratch 3, cndsm 3 now encoded, tst 1); GLES3.1 sample 3781 / 38154, 33 (mutex 27).
+  var/shim/{vk,gles3,gles31}-1202.
 - Remaining Vulkan crashes in vkf-10 seen on the shim: ssbo.layout `ld (33)` (16-word loads, no scratch below r32
   in compute), robustness2 storage_image `compute frame mask register above r31`. Refused programs become the
   minimal A8 stand-in (pco_apple.c stand_in; the "left in Rogue encoding" log text is out of date), so these

@@ -492,6 +492,8 @@ class IR:
             if ph == 'ctrl':
                 if op in ('wdf', 'nop', 'cndst', 'cndend', 'cndlt', 'cndef', 'br'):
                     continue
+                if op == 'cndsm' and getattr(self, 'skip_cndsm', False):
+                    continue                 # the break of an if with work before it (is_break 'body')
                 if op == 'cndsm':
                     raise IRError('cndsm outside a loop break')
                 raise IRError('ctrl op ' + name)
@@ -834,6 +836,16 @@ class IR:
                 self.run_list(n[1], guarded)
                 taken = not self.p0              # the then-lanes: cond != 0 (pco_apple.c if_cond_reg)
                 brk = self.is_break(n)
+                if brk == 'body':
+                    # pco_apple.c if_is_body_break: the then-body's work, then the break on the same condition
+                    if taken:
+                        self.skip_cndsm = True
+                        try:
+                            self.run_list(n[2], False)
+                        finally:
+                            self.skip_cndsm = False
+                        raise Break()
+                    continue
                 if brk:
                     if taken:
                         raise Break()
@@ -855,8 +867,14 @@ class IR:
     def is_break(self, n):
         ops = [op[1].split('.')[0] for b in n[2] if b[0] == 'block' for g in b[1] for op in g.ops]
         if 'cndsm' in ops:
-            if any(o not in ('cndsm', 'nop') for o in ops) or n[3] or any(b[0] != 'block' for b in n[2]):
+            if n[3] or any(b[0] != 'block' for b in n[2]):
                 raise IRError('cndsm with other work (not a plain break)')
+            if any(o not in ('cndsm', 'nop') for o in ops):
+                # 2026-12-02: work then the break, the cndsm last (pco_apple.c if_is_body_break)
+                real = [o for o in ops if o != 'nop']
+                if real[-1] != 'cndsm' or real.count('cndsm') != 1:
+                    raise IRError('cndsm with other work (not a plain break)')
+                return 'body'
             return True
         return False
 
