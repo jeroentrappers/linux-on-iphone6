@@ -579,3 +579,8 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   both (logged, retyped to R32G32B32A32_UINT block surfaces) is identical: same sizes, twiddle sizes and rects. So
   the difference is in sampling the sRGB view at levels >= 1, not in layout or upload. Needs Metal's sRGB ASTC
   5x4 mip chain from an iOS capture (the texture words and the level reads).
+- **Compressed 3D images** (g5p-test 95074cef961): allowed; each slice's levels on the power-of-two block grid.
+  Full samples 05:10: GLES3 4288 (flakes only), **GLES3.1 2515 / 384 / 2, 86.6 %** (+6), Vulkan 683 / 169 / 33 of
+  885 (77.2 %: 11 compressed-3D copy cases now run and fail, none regressed). Open: CPU copies *out of* a
+  compressed 3D level >= 1 (GLES3.1) and Vulkan 2d_to_3d / 3d image_to_buffer compressed copies (ETC2/EAC 4x4
+  too, so not the power-of-two grid); sampling and uploads are right.
