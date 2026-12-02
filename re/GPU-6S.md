@@ -661,3 +661,9 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   possible later kernel / firmware target.
 - **Vulkan sample, 2026-12-03 (milestone, Vulkan only)**: **699 / 153 / 33 of 885, 79.0 %** (78.5 % before;
   iPhone 6 75.4 %), +4, no regression.
+- Experiment, not kept: graphics-stage image stores as storage-buffer stores at the Morton address (the storage
+  image binding resolved to its base by the draw's buffer upload, an info upload at binding | 0x10000). In the
+  Vulkan sample nothing reached it: the fragment-store cases use 1D images, descriptor arrays of images,
+  imageSize, or texel buffers; two hit "load_ssbo: block index is not a constant descriptor binding" (the synthetic
+  index needs the form the backend chases). No gain shown: reverted. Needs 1D, descriptor arrays and imageSize
+  first.
