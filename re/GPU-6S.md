@@ -631,3 +631,8 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   image (31) unchanged.
 - **8/16-bit integer image loads** (g9p): the packed load's 16-bit lanes as zero/sign-extended integers.
   Targeted: image_load_store **+4** more (+9 with the stores), no regression.
+- **Image atomics** (g9p + compute dispatch): a device atomic on the texel address, base (from the storage
+  descriptor's q1) + layer * layer stride + rectangular Morton index * 4; two new compute slots (G9P_IMAGE_BASE,
+  G9P_IMAGE_INFO = upload of {Morton bits, stride}). Targeted: image_load_store **+9** (all 2D / 2D-array / cube
+  atomics pass), Vulkan storage image unchanged, no GPU reset case by case. Left: 3D atomics (3D storage refused),
+  coherent/volatile qualifiers.
