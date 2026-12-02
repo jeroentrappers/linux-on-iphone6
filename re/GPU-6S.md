@@ -535,3 +535,8 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - Vulkan refusal census of the 258 failures (01:30): fragment/vertex storage images ~55, vertex SSBO bank 22
   (fixed), RGBA8_UNORM compute image loads 11, vector NIR registers 11, layered vkCmdClearAttachments 7, 51 fail
   without a refusal, 8 device lost. List: scratchpad vk-reasons.txt (not kept).
+- Experiment, not kept: graphics-stage image loads as texel fetches of the same binding, input attachments
+  (subpassLoad) as a 2D fetch at the fragment coordinate. The input-attachment render passes then compile and
+  **hang** (12 of 30 device lost; the rest are MS / other refusals). So the `input.*` render-pass hang class is in
+  how G5P runs these multi-subpass passes (the no-draw `self_dep_clear` hangs too), not in the read. That is the
+  next thing to find; input attachments stay refused until then.
