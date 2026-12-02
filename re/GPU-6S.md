@@ -604,3 +604,6 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   cases pass; 1436 compressed cases, no regression. **sRGB ASTC done** (no iOS capture needed after all).
 - **Full samples, 2026-12-03 07:20**: GLES3 4289 / 126, **97.1 %** (iPhone 6: 95.9 %); **GLES3.1 2750 / 150 / 3,
   94.7 %** (+184: sRGB ASTC; iPhone 6: 96.2 %); **Vulkan 696 / 156 / 33 of 885, 78.6 %** (+2). No regression.
+- Experiment, not kept: 3D storage images as the 2D array of their slices (texture state, format check, compiler
+  taking z as the layer). image_load_store: +1 (3d.load_store.r32ui_single_layer) but 3d.format_reinterpret
+  rgba32i_rgba32f, which passed while 3D storage was refused (Zink's own path), then read back garbage: net 0.
