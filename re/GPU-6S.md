@@ -846,3 +846,22 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   (R32F, RG32F, RGBA32F), sRGB, and the random mixes containing them. They need per-target output forms in the
   fragment key (raw words for 32-bit channels, the integer source bit per target in the end of tile, the clear's
   raw words), all visible in the capture.
+- **Stage 2b** (Mesa c5c54bd4dfb): R32 / RG32 (float, uint, sint) as *raw slots* in a mixed pass. The standard
+  two-word slot holds the target's channel bits (fragment key raw_targets: channels 0-1 moved as their bits into
+  output words 2t / 2t+1, no f16), the end of tile sets the integer source bit for that target only (as Apple's
+  mixed passes do), the clear moves its clear words as they are; programs built per mask on first use
+  (g5p_mrt_eot_usc_mixed / g5p_mrt_clear_usc_mixed). mrtprobe: RGBA8 + R32F (both orders), RGBA8 + RG32F,
+  R32F + RGBA16F + RGBA8, RGBA8 + R32F + RGBA16F + RG32F all exact, no GPU reset. MRT list +6.
+- **Stage 2c** (536b60f5c8b): RGBA8UI/I, RG16UI/I, RGB10A2UI, RGBA16UI/I as raw slots: packed by the program as their
+  one-target pass packs them (pack_uint() per target, key raw_pack_bits / raw_pack_signed), stored through the
+  physical R32UI / RG32UI view's native write key, clears packed on the CPU. MRT list +11.
+- **Stage 2d** (546eb6f521e): R8UI/I, RG8UI/I, R16UI/I: packed the same way (R8 as channel 0 alone, the scalar8
+  form), stored through the narrow view's write key, and the end-of-tile integer bit left clear for these narrow
+  sources (witness-r16), so the end of tile is cached by its integer mask and the clear by its raw mask. MRT list +10.
+- **GLES3 MRT list (101 cases of the last full run): 50 -> 12 failures** over stages 1-2d, none lost; GLES3 smoke
+  506 -> 507. Left: three RGBA32 targets (384 bits per pixel: more than one emitpix's eight words), RGBA32 as one of
+  two (fits in 6 words, but the kernel's pixel output width comes from the target-count variant: not done), sRGB in
+  several-target passes, and draw_buffers_indexed.random (LOAD of a several-target pass and per-target blending).
+- One intermittent GPU reset during the Vulkan render pass list (renderpasses dynamic_rendering low_resolution_z
+  direction_change.double_flip, a one-target depth pass the raw-slot path does not touch): alone it fails the same
+  way with G5P_MRT_RAW=0 and without a reset; the earlier run of the list had none.
