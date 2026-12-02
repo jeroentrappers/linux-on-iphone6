@@ -55,3 +55,17 @@ Each item: what to capture (Metal kernel / fragment function, tools/gpuios/gpuco
 2. Re-run this list against it; show it to the user.
 EOF
 cd /home/jeroentrappers/Developer/iphone6-linux/linux-on-iphone6 && echo written
+## Session 2026-12-02 (phase B, gfx-20261202-181845): what happened
+
+- checkra1n booted first time; physinit validated (163 procs, 0 mismatches) twice.
+- 15 cases captured with snapshots (compute store1234, a1 fs-wide x4, a2 vs-atomic add / max / xchg, a7 fs-spill-live,
+  a9 vs-sel float / int, pck-vs half4 / half2-float2 / unorm4x8 / snorm4x8). a1 fragment buffer / texture stores
+  abort inside Metal again ("abort was called"; the reason is not logged on this path).
+- iOS reset twice without any panic / forceReset report: at case 16 (c30-pck-vs-unorm2x16; the case before took 12.3 s
+  to snapshot instead of ~1 s), and at the start of the next run (`--only B-frontfacing`: the filter takes the full
+  B-<name>). Suspect the kernel-side snapshot / setup itself, not a case: find out before another iOS session.
+- The vertex programs are probably NOT in the snapshots: the vertex-atomic case changed 30 pages of ctx0 and none of
+  ctx1, and ctx1 (the code heap's context) had 3016 of 5512 pages unreadable through the validated routes; no VDM
+  stream with vertex PDS data was found (vtxlodcap.py), and no 0x2510 word in the changed pages. Reading those pages
+  needs their routes (carveouts outside physinit's DRAM routes): research first.
+- Not captured: frontfacing (A10), B7 multisample, the other 31 graphics cases after the crash.
