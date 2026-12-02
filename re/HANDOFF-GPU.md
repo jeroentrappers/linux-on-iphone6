@@ -44,6 +44,23 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Latest (2026-12-02, afternoon): Vulkan 1307 / 1429, GLES3 98.6 %, GLES3.1 98.8 %, GS / tess started
+
+- Full samples with today's drivers: GLES3 gles3-18 **4367 / 4430 supported (98.6 %)**, GLES3.1 gles31-18 **2871 /
+  2907 (98.8 %)** (last chunk in four pieces: compute-heavy slices reach 40 C), Vulkan vkf-14 **1016 / 1138** plus
+  the 291 cases the transfer formats made runnable (t1202-new291: **291 / 291**): **1307 / 1429 runnable**; the run
+  list (var/cts-lists/vk-sample200.run.txt) re-derived on the shim (7039 still NotSupported).
+- Mesa today after 287b3f7a977: b1ab968c8b1 transfer-only formats (CPU path; phone 291 NotSupported -> Pass, shim
+  ~60k full-suite cases), 8813d9a4e2f colour targets with unused slots (phone 366 -> 468 / 949), c5601ff9393 CPU
+  linear blits filter between 3D slices (shim 414 / 513), 69fe0c8f464 poly built for imagination.
+- GLES regressions checked alone: fbo.color.tex3d.r32i and no_attachments.maximums.height flaky (pass alone);
+  tex3d rg32f / rgba32ui Fail -> Crash; depth cube plain samples (2) are e20b7e8be7b's known cost.
+- Geometry / tessellation: plan in re/GPU-GS-TESS-PLAN.md (poly compute emulation, pre-render compute sub-command).
+  M0 / M1 (shim: kernels and variants through the encoder) in progress. Reconfiguring mesa-x86 / mesa-arm needs
+  `source ../mesa-tools-env.sh` (host tools from mesa-build).
+- Vulkan NotSupported census (shim, scratchpad vkns/): 2363 by design, ~4750 actionable; largest: geometry 662,
+  tessellation 374, YCbCr 301, format / image-type gaps ~270, maintenance6/8 + resolve modes ~300.
+
 ## Latest (2026-12-02, day): vkf-13 88.2 %, depth feedback, compute memory homes, method change
 
 - Method (after comparing with the 6s track, which gained fastest): full samples often, failures grouped by cause,
