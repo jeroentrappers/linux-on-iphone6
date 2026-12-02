@@ -1,0 +1,77 @@
+#!/bin/bash
+# desk-6s - the GPU desktop (labwc on the 6s Mesa: wlroots' GLES2 renderer on Zink on pvr/g5p, scanout on apple-adbe
+# through kmsro) in a chroot on the running Orchard RAM payload. RAM only (/run/desk); nothing is installed.
+#   bin/desk-6s push         var/alpine/desktop.tgz (bin/mkdesk) -> /run/desk, mounts for the chroot, udevd
+#   bin/desk-6s touch        the touchscreen: n71-fwstart.z2fw + the SmartIO firmware from var/n71m-fw (made by
+#                            `orchard fw build --type peripheral --out var/n71m-fw n71m` from Apple's IPSW; never
+#                            commit them), apple_z2 reloaded, udev told
+#   bin/desk-6s start [CMD]  seatd + labwc, CMD (default foot) as its startup client
+#   bin/desk-6s stop         labwc and its clients
+#   bin/desk-6s shot FILE    a screenshot (grim, through the compositor) to FILE on this computer
+#   bin/desk-6s fps [S]      page flips per second over S seconds (default 5), from the drm_vblank_event tracepoint
+#   bin/desk-6s kmscube [N]  kmscube for N frames (default 600) on the bare display (stop labwc first)
+#   bin/desk-6s down         stop everything, unmount the chroot's mounts and delete /run/desk
+# The GPU is whatever `bin/cts-6s gpu` loaded (perf state 1 = 340 MHz by default). Watch the temperature.
+set -eu
+cd "$(dirname "$(readlink -f "$0")")/.."
+ECID=${ECID:-001c602c00d26c26}
+export PATH=$HOME/.local/bin:$PATH
+X() { timeout -k 5 "${T:-120}" orchard exec --ecid "$ECID" -- sh -c "$1"; }
+# Unmounts every mount under /run/desk, deepest first, and deletes it only when none is left: an rm -rf through a
+# bind mount of /dev would delete the payload's device nodes
+DOWN='kill $(pidof labwc) $(pidof seatd) $(pidof udevd) 2>/dev/null; sleep 1
+   for m in $(grep " /run/desk/" /proc/mounts | cut -d" " -f2 | sort -r); do umount "$m" || umount -l "$m"; done
+   if grep -q " /run/desk/" /proc/mounts; then echo "still mounted under /run/desk: not deleting"; exit 1; fi
+   rm -rf /run/desk'
+# the chroot's environment
+CB='chroot /run/desk /bin/busybox env -i HOME=/tmp PATH=/usr/bin:/bin:/usr/sbin:/sbin XDG_RUNTIME_DIR=/tmp/xdg PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 MESA_SHADER_CACHE_DISABLE=true'
+C="$CB WAYLAND_DISPLAY=wayland-0"	# a client of the compositor (the compositor itself takes CB)
+
+case "${1:-}" in
+push)
+	T=300 orchard push --ecid "$ECID" var/alpine/desktop.tgz /run/desktop.tgz | tail -1
+	X "$DOWN"
+	X "set -e; mkdir -p /run/desk && tar -xzf /run/desktop.tgz -C /run/desk && rm /run/desktop.tgz
+	   chroot /run/desk /bin/busybox --install -s 2>/dev/null || true   # Alpine makes its applet links in a script
+	   for d in dev proc sys; do mkdir -p /run/desk/\$d; mount --bind /\$d /run/desk/\$d; done
+	   mkdir -p /dev/shm /run/desk/dev/pts /run/desk/tmp /run/desk/run/udev
+	   grep -q ' /dev/shm ' /proc/mounts || mount -t tmpfs -o mode=1777 tmpfs /dev/shm
+	   mount --bind /dev/shm /run/desk/dev/shm; mount -t devpts devpts /run/desk/dev/pts; mount -t tmpfs tmpfs /run/desk/tmp
+	   mkdir -p -m 700 /run/desk/tmp/xdg
+	   $C udevd --daemon; $C udevadm trigger --action=add; $C udevadm settle -t 10; df -h /run | tail -1"
+	;;
+touch)
+	for f in n71-fwstart.z2fw s8000-smartio.bin; do
+		T=60 orchard push --ecid "$ECID" var/n71m-fw/lib/firmware/apple/$f /lib/firmware/apple/$f | tail -1
+	done
+	X "rmmod apple_z2 2>/dev/null; modprobe apple_z2; sleep 4; $C udevadm trigger --action=add; $C udevadm settle -t 10
+	   grep -A1 Touchscreen /proc/bus/input/devices | head -2"
+	;;
+start)
+	X "pidof seatd >/dev/null || { setsid $CB seatd > /run/seatd.log 2>&1 < /dev/null & sleep 1; }
+	   setsid $CB LIBSEAT_BACKEND=seatd WLR_RENDERER=gles2 labwc -s '${2:-foot}' > /run/labwc.log 2>&1 < /dev/null &
+	   sleep 8; grep -E 'ERROR|GL renderer' /run/labwc.log | head; pidof labwc >/dev/null && echo labwc running"
+	;;
+stop)
+	X 'kill $(pidof labwc) 2>/dev/null; sleep 1; pidof labwc foot || echo stopped'
+	;;
+shot)
+	X "$C grim /tmp/shot.png"
+	T=60 orchard pull --ecid "$ECID" /run/desk/tmp/shot.png "$2" | tail -1
+	;;
+fps)
+	S=${2:-5}
+	T=$((S + 60)) X "t=/sys/kernel/tracing; [ -d \$t/events ] || mount -t tracefs tracefs \$t; echo > \$t/trace
+	   echo 1 > \$t/events/drm/drm_vblank_event/enable; sleep $S; echo 0 > \$t/events/drm/drm_vblank_event/enable
+	   n=\$(grep -c drm_vblank_event: \$t/trace); echo \"\$n flips in $S s: \$((n / $S)) fps\"
+	   echo \"SoC \$(cat /sys/class/thermal/thermal_zone0/temp) mC, battery \$(cat /sys/class/power_supply/battery/capacity) %\""
+	;;
+kmscube)
+	# kmscube quits when stdin is readable: hold a pipe open
+	X "sleep 300 | $CB kmscube -D /dev/dri/card1 -c ${2:-600} > /run/kms.log 2>&1; tail -1 /run/kms.log; kill \$(pidof sleep) 2>/dev/null; true"
+	;;
+down)
+	X "$DOWN; echo down"
+	;;
+*) sed -n '2,16p' "$0"; exit 2 ;;
+esac

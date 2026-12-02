@@ -729,3 +729,26 @@ Targeted retesting only (the cases each change touches, against the last full re
   without robustImageAccess2 (the robustness2 `img` variants skip), so they stayed refused rather than unverified.
 - Checks after the six commits: Vulkan sanity 6 / 6 (7 names missing from this CTS build), GLES3 smoke 506 pass,
   its 9 failures all known from the full runs.
+
+## 2026-12-02 night: the GPU desktop on the 6s (plan item 1, first time)
+
+- `bin/mkdesk` builds a desktop root for the running Orchard RAM payload: labwc 0.20.3 (wlroots 0.20.2), foot,
+  seatd, eudev, grim, kmscube from Alpine edge aarch64 (the release of the 6s Mesa's sysroot), with Alpine's Mesa
+  and LLVM replaced by the 6s Mesa (g5p-test): 44 MB packed, 131 MB in RAM. `bin/desk-6s push | touch | start |
+  fps | shot | kmscube | stop | down` runs it in a chroot under /run/desk (RAM only; `down` unmounts before it
+  deletes, the root has bind mounts of /dev, /proc and /sys).
+- Path: GBM on the display card (apple-adbe has no Mesa driver) goes through kmsro to Zink on renderD128
+  (pvr/g5p), scanout from KMS dumb buffers; wlroots: "Creating GLES2 renderer ... zink Vulkan 1.2(PowerVR Apple
+  A9)", OpenGL ES 3.1 on the compositor.
+- **kmscube on the bare display: 59.996 fps** (vsync-locked, the panel's 60 Hz), 600 frames.
+- **labwc + foot: 60 fps composited** (600 page flips in 10 s from the drm_vblank_event tracepoint) with a foot
+  window scrolling text nonstop; 0 flips when idle (damage-driven, nothing redrawn). Screenshots through the
+  compositor (grim, a GPU readback) are right. GPU at perf state 1 (340 MHz); SoC 47 -> 60 C after 15 s of the
+  scrolling load (foot's own CPU rendering is the hot part: 30 % CPU).
+- Touch: the touchscreen needs `n71-fwstart.z2fw` (Orchard's recipe output from N71.mtprops; `orchard fw build
+  --type peripheral --out var/n71m-fw n71m` makes it, sha256 9fa520e5... matches the recipe) and the SmartIO
+  firmware; then apple_z2 binds ("iPhone8,1 Touchscreen") and udev tags it ID_INPUT_TOUCHSCREEN for libinput.
+  Not committed (Apple firmware).
+- Not yet: GPU Wayland clients (the Mesa build has no Wayland platform: the sysroot lacks wayland headers and the
+  host a wayland-scanner), so the clients so far draw on the CPU (wl_shm); a phone-style shell (labwc is a desktop
+  compositor); iOS's frame rate for the same kind of load (iOS composites at 60 Hz as well).

@@ -1,0 +1,49 @@
+#!/bin/bash
+# mkdesk - build var/alpine/desktop.tgz: a Wayland desktop for the 6s's RAM payload (labwc + foot, seatd, eudev,
+# grim), Alpine edge aarch64 (the release the 6s Mesa's sysroot is), with Alpine's Mesa replaced by the 6s Mesa
+# (pvr/g5p Vulkan + Zink EGL/GLES/GBM, kmsro for the apple-adbe display). Run it with bin/desk-6s.
+# usage: bin/mkdesk   (needs network for the apk downloads; MESA_BUILD: the Mesa build dir, default
+#        ../mesa-orchard-pr-build; stage in var/alpine/desktop, gitignored)
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")/.."
+APK=dl/apk/x/sbin/apk.static
+[ -x $APK ] || { echo "no $APK (ui/fetch-deps.sh fetches it)"; exit 1; }
+M=${MESA_BUILD:-../mesa-orchard-pr-build}
+R=var/alpine/desktop
+REPO=https://dl-cdn.alpinelinux.org/alpine/${REL:-edge}
+rm -rf $R; mkdir -p $R/etc/apk/keys && cp dl/apk/keys/*.rsa.pub $R/etc/apk/keys/
+$APK --arch aarch64 --root $R --initdb --usermode --no-scripts -X $REPO/main -X $REPO/community \
+	add labwc foot kmscube font-dejavu xkeyboard-config libinput seatd eudev grim wlr-randr >/dev/null
+
+# Alpine's Mesa (and the LLVM it needs) out, the 6s Mesa in
+shopt -s nullglob
+rm -rf $R/usr/lib/libLLVM* $R/usr/lib/llvm* $R/usr/lib/gallium-pipe $R/usr/lib/libgallium-* $R/usr/lib/dri $R/usr/lib/gbm \
+	$R/usr/lib/libEGL* $R/usr/lib/libGLESv1* $R/usr/lib/libGLESv2* $R/usr/lib/libGL.so* $R/usr/lib/libglapi* \
+	$R/usr/lib/libgbm* $R/usr/share/vulkan/icd.d/*
+mkdir -p $R/usr/lib/gbm $R/usr/share/vulkan/icd.d
+llvm-strip -o $R/usr/lib/$(basename $M/src/gallium/targets/dri/libgallium-*.so) $M/src/gallium/targets/dri/libgallium-*.so
+llvm-strip -o $R/usr/lib/libEGL.so.1 $M/src/egl/libEGL.so.1.0.0
+llvm-strip -o $R/usr/lib/libGLESv2.so.2 $M/src/mesa/glapi/es2api/libGLESv2.so.2.0.0
+llvm-strip -o $R/usr/lib/libgbm.so.1 $M/src/gbm/libgbm.so.1.0.0
+llvm-strip -o $R/usr/lib/gbm/dri_gbm.so $M/src/gbm/backends/dri/dri_gbm.so
+llvm-strip -o $R/usr/lib/libvulkan_powervr_mesa.so $M/src/imagination/vulkan/libvulkan_powervr_mesa.so
+(cd $R/usr/lib && ln -sf libEGL.so.1 libEGL.so && ln -sf libGLESv2.so.2 libGLESv2.so && ln -sf libgbm.so.1 libgbm.so)
+cat > $R/usr/share/vulkan/icd.d/powervr_icd.json <<'EOF'
+{ "file_format_version": "1.0.1",
+  "ICD": { "library_path": "/usr/lib/libvulkan_powervr_mesa.so", "api_version": "1.4.0" } }
+EOF
+# --no-scripts skipped the users and groups (foot looks up the user, seatd and udev groups)
+printf 'root:x:0:0:root:/tmp:/bin/sh\n' > $R/etc/passwd
+printf 'root:x:0:\ninput:x:97:\nvideo:x:27:\nseat:x:98:\n' > $R/etc/group
+
+# every library a desktop binary or our Mesa needs is in the root
+missing=0
+for f in $R/usr/bin/labwc $R/usr/bin/foot $R/usr/bin/kmscube $R/usr/bin/grim $R/sbin/udevd $R/usr/bin/seatd \
+	$R/usr/lib/libgallium-*.so $R/usr/lib/libEGL.so.1 $R/usr/lib/gbm/dri_gbm.so $R/usr/lib/libvulkan_powervr_mesa.so; do
+	for n in $(llvm-readelf -d "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
+		[ -e $R/usr/lib/$n ] || [ -e $R/lib/$n ] || { echo "$f: $n missing"; missing=1; }
+	done
+done
+[ $missing = 0 ]
+tar -C $R --exclude=./lib/apk --exclude=./etc/apk --owner=0 --group=0 --numeric-owner -czf var/alpine/desktop.tgz .
+ls -la var/alpine/desktop.tgz; du -sh $R
