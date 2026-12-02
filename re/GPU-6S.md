@@ -575,3 +575,7 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
     them pass; the two Pass->Fail, fbo.color.clear.rg32ui / rgb16f, pass 3 / 3 alone: batch flakes);
   - GLES3.1: **2510 / 390 / 3, 86.4 %**, unchanged;
   - Vulkan: **683 / 158 / 33 of 874, 78.1 %** (39 failures to passes, 25 more cases run, 16 of them pass).
+- sRGB ASTC, narrowed: at the same size (130x124, 5x4 blocks) UNORM passes and sRGB fails; every CPU transfer of
+  both (logged, retyped to R32G32B32A32_UINT block surfaces) is identical: same sizes, twiddle sizes and rects. So
+  the difference is in sampling the sRGB view at levels >= 1, not in layout or upload. Needs Metal's sRGB ASTC
+  5x4 mip chain from an iOS capture (the texture words and the level reads).
