@@ -49,8 +49,14 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 - Per-sample shading (G4P_PERSAMPLE=1): GLES3 quick 770 Pass (769 before, one Fail -> Pass, nothing lost). The
   GLES3.1 quick run with it was cut off when the phone dropped off USB (no ping, not in lsusb); cause unknown
   (the cable dropped it earlier the same night). Rerun GLES3.1 quick with it first: a clean run makes it the default.
-- Test driver ready, not committed (mesa tree, uncommitted: cs-v7 barrier probes + compute spill v2 + the layered
-  clear switch): linux-on-iphone6/var/batch/pvr-v7spill.so. Probe shaders in var/batch/bar/ (xatom / xbar / bar).
+- Mesa commits (not phone-tested yet; default encodings byte-identical on the shim census except the programs
+  that were refused): 543c9c38a0c barrier probes (opt-in), 7340ea6a72b compute spill v2 (opt-in), 6f6b7543cbf
+  layered clear switch G4P_RIDEFER (opt-in), 5fa20e9b01b loop breaks after work + scratch allocator fixes
+  (default). Test driver of that tree: linux-on-iphone6/var/batch/pvr-v7spill.so; probe shaders in var/batch/bar/.
+  Census after: Vulkan 35 refusals (was 44), GLES3 6 (13), GLES3.1 32 (33); stand-ins 17 / 18 / 6.
+- Open (offline analysis): GLES3 texture.units.*.5 (9 left) and four transform_feedback mat cases fail register
+  allocation ("nothing left to spill": the live values are vectors, which pco_ra does not spill on the A8); a
+  higher growth cap does not help (tried 28 / 30). Needs vector spilling to homes.
 - Layered attachment clears (8 Vulkan image_clearing clear_color_attachment.multiple_layers / cube_layers cases
   hit the 2 s GPU timeout in vkf-10): a render pass object whose clear load op covers more than one layer skips the
   background clear (pvr_perform_start_of_render_attachment_clear: only for one layer) and draws a geometry clear at
