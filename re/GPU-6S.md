@@ -570,3 +570,8 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - **3D blit source slices** (g5p-test): with G5P's sliced 3D surfaces the blit stepped the source by
   depthPitch * (uint32_t)stride (fractions truncated, inversions wrapped); now floor() of the depth position.
   scaling_and_offset_3d.nearest passes. Left: linear filtering across z (stripes_z, 3) is not blended.
+- **Full samples, 2026-12-03 04:07** (blit fixes, float targets):
+  - GLES3: **4289 pass / 127 fail, 97.1 %** of 4417 run (31 more cases run: float targets now renderable; 25 of
+    them pass; the two Pass->Fail, fbo.color.clear.rg32ui / rgb16f, pass 3 / 3 alone: batch flakes);
+  - GLES3.1: **2510 / 390 / 3, 86.4 %**, unchanged;
+  - Vulkan: **683 / 158 / 33 of 874, 78.1 %** (39 failures to passes, 25 more cases run, 16 of them pass).
