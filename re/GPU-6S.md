@@ -602,3 +602,5 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
 - **Big-block sRGB ASTC** (g5p-test): layer 1+ failed at level 0: the layer chain counted the power-of-two size's
   levels (9 for 130) instead of the image's own (8). Fixed for compressed images: the last 32 sRGB ASTC copy_image
   cases pass; 1436 compressed cases, no regression. **sRGB ASTC done** (no iOS capture needed after all).
+- **Full samples, 2026-12-03 07:20**: GLES3 4289 / 126, **97.1 %** (iPhone 6: 95.9 %); **GLES3.1 2750 / 150 / 3,
+  94.7 %** (+184: sRGB ASTC; iPhone 6: 96.2 %); **Vulkan 696 / 156 / 33 of 885, 78.6 %** (+2). No regression.
