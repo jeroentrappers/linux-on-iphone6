@@ -44,6 +44,25 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Latest (2026-12-02, late evening): geometry shaders run, facing solved, unused_clear 725 / 949
+
+- Geometry shaders (M3, G4P_POLYGS=1, e5f2bb3826c + 4f30284254c): first GS on the A8: geometry.input.basic_primitive
+  .points, basic.output_10, output_100_and_10 pass; a 25-case sample of geometry.*: 7 pass (fails: layered output 12,
+  instanced / GS invocations 2, input topologies fan / adjacency / triangles_to_lines 3): M4.
+- Tessellator kernels build with scratch (b17beab764f): 7 / 9 kernels encode; tess_tri / tess_quad stop at compute if
+  nesting > 7 (`if (8)` refusal: device probe of the mask stack depth, or restructure).
+- Front facing solved from the iOS capture (e983e168740): Apple iterates it (`0918 (0100|2d) 0100 0080`, `004d`);
+  Vulkan negative_viewport_height 32 / 32, GLES3 frontfacing pass; default.
+- Multisample reads mode 018d default (b3ad592f58d). Per-sample shading (G4P_PERSAMPLE) with it: MS list +4 / -2
+  (interpolate_at_offset.at_sample_position.multisample_texture_4, interpolate_at_sample.at_sample_id.rbo_1): opt-in.
+- Secondary-command-buffer attachment clears (f9c904ed3d2): unused_clear 575 -> 725 / 949; GLES quick unchanged.
+- iOS phase-B session 2026-12-02 (re/IOS-CAPTURE-NEXT.md bottom): facing, b1 / b2 / b3 / b6 / b7-sampleid, cf-fs-*
+  decoded (tools/g4pisa/gfxcorpus.py scans for the app context now). From it, open encoder work: native 3D samples
+  (W3 0x0040, (u, v, w[, lod])), per-lane bias 0x09d8, gradients 0x01f8 + six registers, destination-less compares
+  (`0181 .. a0cc`, mask ops 66d1 / 86d7) instead of 61b6 into a scratch pair. Not captured: vertex atomics / spill
+  (the app context was not walked: create the Metal device before the page survey next time), B7 sample position
+  (hangs iOS: last, alone). Thermal sensors researched: re/THERMAL-T7000.md (32-bit access to 0x20e02b000 approved).
+
 ## Latest (2026-12-02, afternoon): Vulkan 1307 / 1429, GLES3 98.6 %, GLES3.1 98.8 %, GS / tess started
 
 - Full samples with today's drivers: GLES3 gles3-18 **4367 / 4430 supported (98.6 %)**, GLES3.1 gles31-18 **2871 /
