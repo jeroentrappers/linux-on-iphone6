@@ -69,3 +69,8 @@ cd /home/jeroentrappers/Developer/iphone6-linux/linux-on-iphone6 && echo written
   stream with vertex PDS data was found (vtxlodcap.py), and no 0x2510 word in the changed pages. Reading those pages
   needs their routes (carveouts outside physinit's DRAM routes): research first.
 - Not captured: frontfacing (A10), B7 multisample, the other 31 graphics cases after the crash.
+- Continued in the same jailbroken boot (the "second reset" was an unplugged cable): gfx-20261202-185538
+  B-frontfacing captured (ctx1 240 pages); gfx-20261202-185609: 24 more cases (cf-*, b6, b7-ms4-sampleid ...) until
+  B-c30-b7-ms4-sampleid-pos hung iOS's GPU (screen dark, Frida gone, no progress for 11 min). B7 sample-position
+  hangs iOS: run it last, alone. gfxsnap.py now tolerates sessions with fewer contexts (walk-N missing);
+  gfxcorpus.py still fails on this layout ("list index out of range"): the decoders need the 2- / 3-context layout.

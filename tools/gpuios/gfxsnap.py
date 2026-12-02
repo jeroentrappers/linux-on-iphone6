@@ -24,7 +24,10 @@ class Session:
         self._mem = {}
 
     def walk(self, case, ctx):
-        raw = open(os.path.join(self.d, case, 'walk-%d.bin' % ctx), 'rb').read()
+        f = os.path.join(self.d, case, 'walk-%d.bin' % ctx)
+        if not os.path.exists(f):	# a session with fewer GPU contexts (2026-12-02: two on this phone)
+            return {}
+        raw = open(f, 'rb').read()
         t = struct.unpack('<%dI' % (len(raw) // 4), raw)
         return {t[i]: (t[i + 1], t[i + 2]) for i in range(0, len(t), 3)}
 
