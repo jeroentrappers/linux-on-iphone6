@@ -694,3 +694,5 @@ layer), 46 fail, the rest NotSupported; no crash, no GPU reset; smoke 8/8 and XF
   keys, conversions and output-word layouts for mixed sets are not captured: the next iOS session should capture
   a Metal pass with mixed-format colour attachments (and run a GL / Metal benchmark for the performance
   comparison), rather than guess encodings that can hang the GPU.
+- draw_indirect batch-only failures (4 in the 95.1 % run): gone in the 96.2 % milestone run (every draw_indirect
+  case passes in the batch); fixed as a side effect of tonight's changes.
