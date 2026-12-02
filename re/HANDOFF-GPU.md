@@ -55,6 +55,21 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Performance baseline (2026-12-03, tools/glperf, from the 6s track; GPU fixed at perf state 1, 365 MHz)
+
+| test | iPhone 6 Linux | 6s Linux (A9, 340 MHz) | 6s iOS 15 |
+|---|---|---|---|
+| textured draws 1024² / 512² | 1370 / 1614 /s | 5468 / 9359 | 4201 / 6056 |
+| glTexSubImage2D 1024² / 512² | **18.8 / 16.8 MB/s** | 1097 / 435 | 764 / 264 |
+| glReadPixels 1024² / 512² | **15.3 / 15.2 MB/s** | 692 / 290 | 409 / 162 |
+| blit 1024²->512² / 512²->256² | **3.1 / 12.2 /s** | 411 / 418 | 267 / ... |
+| glCopyTexSubImage2D 1024² / 512² | **2.2 / 9.3 /s** | 1213 / 6397 | |
+
+Transfers are 50-500x behind: every A8 transfer runs on the CPU per texel through util_format pack / unpack and
+the twiddle address function (pvr_arch_job_transfer.c apple_cpu_transfer). First performance target: fast paths
+(same-format row memcpy for linear, block-wise twiddle copies, no per-texel format calls), then GPU blits / copies
+(render or compute jobs). iOS numbers for the iPhone 6 itself: glperf-ios.py in the next iOS session.
+
 ## Latest (2026-12-02, late evening): geometry shaders run, facing solved, unused_clear 725 / 949
 
 - Geometry shaders (M3, G4P_POLYGS=1, e5f2bb3826c + 4f30284254c): first GS on the A8: geometry.input.basic_primitive
