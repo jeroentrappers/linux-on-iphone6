@@ -25,7 +25,7 @@ Where it stands (last complete runs):
 | Suite | Pass | Fail | Crash | Not supported | Run |
 |---|---|---|---|---|---|
 | GLES3 sample | 4370 / 4430 (98.6% of supported) | 31 | 4 | 47 | gles3-23, 2026-12-03, 500 MHz (gles3-12 on 11-28 was 4243 / 148 / 6) |
-| GLES3.1 sample | 2868 / 2907 (98.7% of supported) | 28 | 6 | 874 | gles31-23, 2026-12-03, 500 MHz, GPUXFER (gles31-12 on 11-28 was 2778 / 87 / 7) |
+| GLES3.1 sample | 3012 / 3061 (98.4% of supported) | 41 | 4 | 718 | gles31-gs3, 2026-12-03, geometry shaders on (default since mesa 8d2a07aa78a), GPUXFER; gles31-23 without them: 2868 / 28 / 6 / 874 |
 | Vulkan sample (filtered) | 1310 / 1405 (93.2% of supported) | 87 | 2 (+6 timeout) | 24 (+ the vk-filter skips) | vkf-18, 2026-12-03 (vkf-4 on 11-28 was 746 / 213 / 23) |
 
 Full unfiltered Vulkan run vk-5 (2026-11-26): 520 pass / 361 fail / 102 crash / 7483 not supported; the filtered
@@ -74,6 +74,13 @@ Evening (mesa g4p 005a8a15553, kernel n61 4c2e41253649 pushed):
 - Charging: the gauge's latched charge timeout is reset as iOS does (apple-swi, kernel 3634726f3992; in
   var/m1n1-charge2.bin, not booted yet).
 - var/batch/libvulkan_powervr_mesa.so was a 12-01 build (glperf 1640 draws/s, 16 MB/s): now the 12-03 one.
+- **Geometry shaders on by default** (mesa 8d2a07aa78a, G4P_NOPOLYGS=1 off): GLES3.1 sample 2868 -> **3012** (143
+  skips -> pass, 13 skips -> the known geometry fails). Vulkan vkf-19 = vkf-18 (1309 / 1310: one memory_model atomic
+  case flaky, passes on rerun). vk-filter regenerated with geometryShader (var/cts-lists/vk-sample200.run-gs.txt,
+  1709 cases): of the 304 new, 91 pass; 189 fail = **transform feedback from a geometry shader** (poly's xfb path not
+  wired: "xfb (not emulated)"; GS + no xfb: 26 / 26 pass), the rest secondary command buffers (13), suballocation (3),
+  dynamic rendering (3). Next: GS transform feedback (poly pre-GS program + xfb params from pvr_arch_xfb.c state).
+- var/batch defaults are now libvulkan = pvr-gsdefault.so, libgallium = libgallium-gs.so (12-01 copies kept as *-1201.so).
 
 Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
 - **GPU clock**: Fender perf state = GFX DVFM index; states 1 / 2 / 3 = 365 / 450 / 500 MHz (fused 872 / 897 / 913 mV,
