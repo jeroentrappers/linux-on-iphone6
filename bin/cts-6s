@@ -6,10 +6,11 @@
 #   bin/cts-6s bundle            make var/cts6s/bundle.tgz: musl loader + runtime libs, the 6s Mesa
 #                                (mesa-orchard-arm-zink: pvr/g5p Vulkan + Zink EGL/GLES), deqp-runner, deqp-vk +
 #                                its data, deqp-gles2/3/31 + data, the case lists
-#   bin/cts-6s gpu [STATE]       GPU firmware into /lib/firmware (RAM) + powervr reloaded; STATE 0 (default) scales
-#                                the clock with the load (devfreq, 340-723 MHz) and lets the thermal zones throttle
-#                                it from 60 C (the GPU's cooling device exists only then); 1..4 pins a perf state
-#                                (1 = 340 MHz) and leaves the GPU outside thermal control.
+#   bin/cts-6s gpu [STATE]       GPU firmware into /lib/firmware (RAM) + powervr reloaded at perf state STATE: 1
+#                                (default, 340 MHz, the slowest: cooler than any throttled state) .. 4 (723 MHz), or 0 =
+#                                clock scaling (devfreq) with the thermal zones throttling it from 60 C, as a desktop
+#                                wants. Test runs stay pinned: on 2026-12-03 a compute-job hang under scaling never
+#                                finished its GPU reset and took the 6s off USB (re/GPU-6S.md, m12).
 #                                Also netconsole to the host (/tmp/6s-netconsole.log) to catch a crash.
 #   bin/cts-6s push              copy it to the phone and unpack into /run/cts6s (musl loader into /lib: RAM only)
 #   bin/cts-6s vk LIST NAME      Vulkan case list in the background on the phone -> var/cts-results-6s/NAME/
@@ -64,7 +65,7 @@ gpu)
 	FW=${GPU_FW:-$TOP/ipsw/j71t-16.7.10/gpu-g5p/agx-g5p-c0.ldr}	# Orchard's n71m firmware (Apple binary: never commit)
 	T=60 orchard push --ecid "$ECID" "$FW" /run/gfx-s8003.bin | tail -1
 	X "mkdir -p /lib/firmware/apple && cp /run/gfx-s8003.bin /lib/firmware/apple/ &&
-	   { rmmod powervr 2>/dev/null; modprobe powervr apple_perf_state=${2:-0}; } && sleep 2 &&
+	   { rmmod powervr 2>/dev/null; modprobe powervr apple_perf_state=${2:-1}; } && sleep 2 &&
 	   echo perf_state \$(cat /sys/module/powervr/parameters/apple_perf_state) && ls /dev/dri/renderD128 &&
 	   { grep -l devfreq /sys/class/thermal/cooling_device*/type >/dev/null 2>&1 && echo 'GPU under thermal control' || echo 'GPU NOT under thermal control (pinned perf state)'; } &&
 	   dmesg | grep -i powervr | tail -2

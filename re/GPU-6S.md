@@ -1014,3 +1014,19 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   the m11 r2 result plus the two refused cases, no reset. The plain and r2 lists now give the same answer.
 - Still open: why the A9 hangs here (a vertex task with 35+ input dwords and separate triangle stores); an Apple
   reference with that shape would settle it.
+
+## 2026-12-03 night: m12 on the rebased Mesa, and a GPU reset that did not finish
+
+- **Rebase:** g5p-test's 38 commits not upstream (by patch id; 36 more were applied upstream as reworded commits)
+  rebased cleanly onto OrchardLinux/mesa main 5c1cf8f-era (branch g5p-rebase, 97bbb758568; g5p-test kept).
+- **m12 = m11 exactly:** GLES3 38 fail (one Pass -> Warn), GLES3.1 2811 / 92 / 1, Vulkan 724 / 136 / 25 (self_dep_clear_ms
+  Pass -> Fail is the refused 4x clear; two crashes now fail). The rebase is clean.
+- **A failed GPU recovery:** on the main + charge-limit kernel with clock scaling on (`bin/cts-6s gpu 0`), Vulkan slice
+  5301-6300 hung a compute job ("firmware posted a fault", compute submitted 1, stamps 0) and the reset never finished:
+  netconsole ends at "resetting the GPU" and the 6s left USB entirely (not even DFU until a forced restart). SoC
+  62-65 C, battery 34 C: not heat. The same slice on nightly-20261203 with the GPU pinned at 340 MHz: the same compute
+  hangs (4 resets), every reset recovered, results equal to m11 (19 crash, 4 lost) — so the compute hangs are old and
+  were part of m11's 4 losses in this slice. The two kernels carry the same GPU driver (no drivers/gpu/drm/imagination
+  change on main since 12-01), so the difference is clock scaling during a compute-hang reset. Test runs pin the clock
+  again (bin/cts-6s gpu default 1). Open: trace pvr_apple_reset() with scaling on (the 12-01 APPLE_TRACE switches in
+  orchard-linux-n71m) to find where it stops; the compute hang itself (robustness2 / compute cases in that slice).
