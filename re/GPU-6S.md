@@ -954,3 +954,21 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   register pressure while bank 1 held 4-7 values. The allocator put ordinary values in bank 0 first; the mask stack
   goes after the highest bank-0 register used, and compares need up to two bank-0 operands. Now r31 is never given
   to a value and r29-r30 only once bank 1 is full: 34 -> 0. Vertex texture, smoke and Vulkan vertex lists unchanged.
+
+## 2026-12-03: milestone m11 (GLES3 sample), and a USC read-ahead hang (Mesa 47511f14d79, f92448db95d)
+
+- The GLES3 sample slice 2701-3600 hung the GPU (a geometry job that never completed, "work ring 43/43", device
+  lost). Bisected to the 4x store-with-resolve commit, but no single case triggered it, and gating the new pass did
+  not help. Skipping the upload of the new end-of-tile program, or adding filler before it, moved the hang around:
+  64, 512 and 1024 bytes of filler hung, 128, 256, 2048 and 4096 did not. So it depended on where the USC programs
+  landed. Apple's USC reads further ahead than ROGUE_MAX_INSTR_BYTES (32) after a program. With 256 zeroed bytes
+  after each program on A8/A9, the slice ran with no device loss: 9 failures (13 at the baseline).
+- With the hang fixed, a 4x store-with-resolve pass is now checked before anything is recorded into it
+  (g5p_msaa_dual_admit, called by the draw check, vkCmdClearAttachments and job_init). The draw check also runs the
+  pass, depth/stencil and MSAA admit checks up front.
+- m11, slices 1-4 (about 3,600 cases): 0 / 3 / 8 / 9 failures, no device loss; against m9, 37 Fail -> Pass and no
+  Pass -> Fail.
+- Slice 3601-4500 produced no results: Zink logged "couldn't allocate memory: heap=3 size=2097152" hundreds of times,
+  then device lost; once deqp-runner was OOM-killed at 1.4 GB. This happened after 11 h of uptime and many GPU resets.
+  The baseline driver was then started on the same slice, and the phone dropped off USB (09:21). To be rerun on a
+  fresh boot before calling it a regression.
