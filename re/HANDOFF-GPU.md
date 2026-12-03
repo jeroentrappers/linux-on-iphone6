@@ -24,9 +24,9 @@ Where it stands (last complete runs):
 
 | Suite | Pass | Fail | Crash | Not supported | Run |
 |---|---|---|---|---|---|
-| GLES3 sample | 4243 / 4426 (95.9% of supported) | 148 | 6 | 51 | gles3-12, 2026-11-28 (Mesa 3e7ee7526ea: compute r0, texel buffers, ceil -0, MRT load program, samplers past sh60); gles3-11 was 3951 / 393 / 7 |
-| GLES3.1 sample | 2778 / 2887 (96.2% of supported) | 87 | 7 | 894 | gles31-12, 2026-11-28 (Mesa 3e7ee7526ea); gles31-11 was 2650 / 217 / 9 |
-| Vulkan sample | 746 / 990 (75.4% of supported) | 213 | 23 | 29 | vkf-4, 2026-11-28 (Mesa 3e7ee7526ea); vkf-3 was 676 / 271 / 40 |
+| GLES3 sample | 4370 / 4430 (98.6% of supported) | 31 | 4 | 47 | gles3-23, 2026-12-03, 500 MHz (gles3-12 on 11-28 was 4243 / 148 / 6) |
+| GLES3.1 sample | 2868 / 2907 (98.7% of supported) | 28 | 6 | 874 | gles31-23, 2026-12-03, 500 MHz, GPUXFER (gles31-12 on 11-28 was 2778 / 87 / 7) |
+| Vulkan sample (filtered) | 1310 / 1405 (93.2% of supported) | 87 | 2 (+6 timeout) | 24 (+ the vk-filter skips) | vkf-18, 2026-12-03 (vkf-4 on 11-28 was 746 / 213 / 23) |
 
 Full unfiltered Vulkan run vk-5 (2026-11-26): 520 pass / 361 fail / 102 crash / 7483 not supported; the filtered
 run that followed (secondary command buffers fixed) is the row above.
