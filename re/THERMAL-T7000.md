@@ -31,3 +31,16 @@ Evidence: iPhone 6 live ADT (var/m8-ios/20261118-080730/live-adt.txt ~2763-3020,
   iOS's own readings (AppleMobsiTmpSADC HID services): sane degrees C, both Q6 encodings.
 - Whether our boot chain applies LLB's calibration writes (0x20e02b0xx, TCC 0x2022300f0).
 - Whether CTL0 bit 0 is set when Linux starts.
+
+## Status (2026-12-03): sensors 0 / 1 and CPU cooling in place
+- Kernel b5e03336a1d7 (patch 0205) `drivers/thermal/apple_t7000_thermal.c` (apple,t7000-thermal), 0c8d5c917a38 (0206)
+  node `thermal-sensor@20e02b000` (page "soc" only) and n61 zones soc0 / soc1: CPU passive 70 C (cpufreq-cpu0),
+  hot 90, critical 100. Image `var/m1n1-thermal.bin` (cma=256M), cold DFU boot.
+- Live check before the driver (devmem, 32-bit): CTL0-set = 1 (enabled by the boot chain) on both, BK valid,
+  count 0 until started; start (8 -> set), 1 s, freeze (8 -> clr): ~400 samples, 40.8 / 39.95 C (different values:
+  separate sensors, not aliases). TCC2 at boot: CTL0 1, BK 0x81a60b41 = 45.0 C (iBoot's sample, count 0).
+- On the driver: idle 28.6 / 29.0 C after a cold boot; two busy cores 29 -> 61 C in 20 s, -> 70 C in ~40 s, then
+  1128 / 840 MHz steps hold 68-70 C; back to 42 C 10 s after the load. Battery zone meanwhile 26 -> 28.5 C: the
+  battery gate in the CTS scripts says little about the die.
+- Not done: TCC2 (its CTL0 writes not approved yet; the driver takes an optional "tcc" reg), GPU cooling (needs
+  run-time Fender perf changes; the GPU runs at state 1), comparison with iOS's own readings.

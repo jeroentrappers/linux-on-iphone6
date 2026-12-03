@@ -57,6 +57,25 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
 ## 2026-12-03 status
 
+Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
+- **GPU clock**: Fender perf state = GFX DVFM index; states 1 / 2 / 3 = 365 / 450 / 500 MHz (fused 872 / 897 / 913 mV,
+  set by PMGR's DVFM by itself). apple-g4p `perf_state` (default 1) picks the wake state. FMA kernel 374.8 / 305.1 /
+  274.6 ms = 1 : 1.228 : 1.365 (11.0 -> 15.0 GFLOPS). iOS's kernel only requests 1 and 0; its firmware DVFS never
+  left 1 under our load. At 500 MHz: copy_image.mixed 358 / 358, GLES3 sample 4370 (365 MHz 4369, 0 lost); GLES3.1
+  half running (tag 23). Plan: default 3 if clean.
+- **Thermal**: drivers/thermal/apple_t7000_thermal.c (re/THERMAL-T7000.md), zones soc0 / soc1 (GPU passive 65 C,
+  CPU 70 C) and cpu-thermal (TCC2 = sensor ID 4, CPU 70 C); GPU cooling device (cap on perf_state, live switching
+  verified under load: 3 -> 2 -> 1 -> 2 -> 3). 500 MHz compute for 4 min: SOC 61-64.5 C, TCC 70-75 C (CPU throttles).
+  Upstream: posted 2026-12-03, https://lore.kernel.org/all/20261203155600.3911447-1-jeroen.trappers@gmail.com/
+  (series in var/upstream/thermal-t7000-v1; watch for review).
+- **GPU transfers** (G4P_GPUXFER=1, still opt-in): RT dataset cache ceedf23e585 (glperf draws 1639 -> 2953 /s);
+  integer-source blits refused (03ebac8a72e: the meta blit reads source row 0 for every row, cause unproven; G4P_NOTAO
+  or G4P_NOINTUNORM also fix 32-bit cases; tools/glperf/intprobe.c); 64 / 128-bit uploads refused (b01395506cb:
+  device lost in long runs, bisected to b2i; copy_image.mixed 12 crashes -> 358 / 358).
+- Open: Vulkan geometry cube_array.64_64_12 x5 device lost, output_vary_by_attribute_instancing Fail,
+  primitive_id_in_restarted Crash (gsm4 153 / 160); hang candidates clr-layers / lyr-geo-load / lyr-rp-gs (DFU);
+  G4P_POLYGS default (shim census running); GPUXFER default; the int-blit root cause.
+
 - vkf-16 (mesa 3a53835ef59, all of 12-02 / 12-03): **1310 / 1429** (vkf-15 1307), 3 Fail -> Pass, no regression. The
   sample has few of the cases fixed on 12-02 / 12-03 (secondary clears 161 -> 321 / 323, facing 32 / 32, 3D / cube
   samples GLES3 78 -> 87 / 87 and Vulkan 24 -> 52 / 52, geometry 88 / 160 with G4P_POLYGS=1): the targeted lists show

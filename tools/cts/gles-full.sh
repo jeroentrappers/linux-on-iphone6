@@ -1,5 +1,6 @@
 #!/bin/zsh
 # gles-full.sh DRIVER.so TAG [VAR=value ...]: the full GLES3 and GLES3.1 samples (var/cts-lists/gles{3,31}-sample10.txt) in 8 chunks each,
+# MODS="gles31" runs one of the two only.
 # below 34 C before every chunk (battery temp), results var/cts-results/gles3-TAG / gles31-TAG (merged results.csv)
 cd "$(dirname "$0")/../.."
 drv=$1; tag=$2; shift 2; first=1
@@ -7,7 +8,7 @@ C=var/cts-lists/chunks; mkdir -p $C
 cool() { local n=0; while true; do t=$(bin/ph "cat /sys/class/power_supply/battery/temp" 20 2>/dev/null | tr -dc 0-9)
   [ -z "$t" ] && { n=$((n+1)); [ $n -ge 8 ] && { echo phone-gone; exit 1; }; sleep 30; continue; }
   [ "$t" -lt 340 ] && return; sleep 60; done; }
-for mod in gles3 gles31; do
+for mod in ${=MODS:-gles3 gles31}; do
   rm -f $C/$mod-c*; split -n l/8 var/cts-lists/$mod-sample10.txt $C/$mod-c
   for c in $C/$mod-c*; do
     cool; d=""; [ $first = 1 ] && [ "$drv" != - ] && d="-d $drv"; first=0
