@@ -142,19 +142,22 @@ power-down state (WFI mode 3) is enabled only with architectural state retention
   10..40 C". On a 500 mA USB port the reduced step changes nothing; it bites on a 1-2 A charger.
 - Still missing: the CPU has no step before 70 C.
 
-## Optimized charging (2026-12-03 evening; kernel 0c4269a0d4d6, branch sn2400-charge-limit, not upstream)
+## Charge limit, opt-in (2026-12-03 evening; kernel 1ced6163ff78, branch sn2400-charge-limit, not upstream)
 
-- Battery: bq27540, 727 cycles, 1386 of 1715 mAh (81 %). The phone sits on USB all the time, so the charge is
-  now held at 80 % as on iOS.
+- Battery: bq27540, 727 cycles, 1386 of 1715 mAh (81 %). A phone left on USB ages a full battery; iOS offers to
+  hold the charge at 80 % (optimized charging). Here it is a setting the user opts into (the user's call).
 - Hardware check first (published kernel, i2cset on i2c-1 0x75): charge current limit 0x0d = 0 stops battery
   charging (current 0, status reg 0x07 0xb1 -> 0xb4) while USB keeps powering the phone (IBUS ~300 mA); 0x77
   (1190 mA) resumes at once. No input cut-off needed.
-- Driver (apple_sn2400_charger, worktree ~/Developer/iphone6-linux/orchard-linux-charge): sysfs
-  /sys/class/power_supply/usb/charge_control_{start,end}_threshold (defaults 75 / 80, module parameters
-  charge_start / charge_end; 100 = off), checked with the temperature poll from the gauge's capacity. Held:
-  0x0d = 0 and the charger reports Not charging. The driver's stop (shutdown, remove, kexec) releases it.
-  Needs the gauge found through the battery temperature limits (operating-range / alert-celsius), as on the 6s.
-- On the 6s (cold boot of that kernel): held at 97 % at boot; end 100 resumed, 80 held again; thresholds 97..98
-  with a CPU load: released at 96 %, the battery charged at 64-80 mA. Values above 100 refused.
+- Driver (apple_sn2400_charger, worktree ~/Developer/iphone6-linux/orchard-linux-charge): the thresholds are on
+  the battery, /sys/class/power_supply/battery/charge_control_{start,end}_threshold (a power supply extension on
+  the gauge, where UPower / GNOME "Preserve Battery Health" / KDE charge limits look). Off by default (end 100,
+  start 75; module parameters charge_end / charge_start). Opt in: `echo 80 > .../charge_control_end_threshold`.
+  The start applies up to the end, so either can be written first. Held: 0x0d = 0, the charger reports Not
+  charging. The driver's stop (shutdown, remove, kexec) releases it. Needs the gauge found through the battery
+  temperature limits (operating-range / alert-celsius), as on the 6s.
+- On the 6s: charging by default (155 mA at 97 %); end 80 held at once, end 100 resumed (150 mA); 101 refused;
+  a kexec from a held kernel came back charging. Earlier build: thresholds 97..98 with a CPU load released at
+  96 % and the battery charged at 64-80 mA.
 - Held and idle, the battery still gives 10-26 mA (IBUS 280-340 mA of a 470 mA input limit; partly gauge offset):
   a held phone drifts from 80 to 75 % in hours and is topped up again, a shallow cycle.
