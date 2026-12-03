@@ -61,8 +61,20 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
   sample has few of the cases fixed on 12-02 / 12-03 (secondary clears 161 -> 321 / 323, facing 32 / 32, 3D / cube
   samples GLES3 78 -> 87 / 87 and Vulkan 24 -> 52 / 52, geometry 88 / 160 with G4P_POLYGS=1): the targeted lists show
   those.
-- Geometry M4 committed (3a53835ef59): 70 of the 72 remaining failures of the 160-case list are layered rendering
-  (layers >= 1 not drawn): per-layer replay in progress.
+- Full GLES samples gles3-19 / gles31-19 (3a53835ef59): GLES3 4372 pass (+5, 0 regressions), GLES3.1 2873 (+3, 0).
+- Layered rendering committed (51c9dd4faca): one render per framebuffer layer (default; G4P_NOLAYERREPLAY=1 off),
+  the layer in PVR_POLY_PC_LAYER written by the CPU per submit, FS gl_Layer as a flat varying. geometry.layered
+  70 / 70 (G4P_POLYGS=1; was 0); vk sample 1310 unchanged. Finding: the winsys runs every submit as a whole render
+  (run_frag / geometry_terminate ignored), so pvr's split submit of layered renders re-applied the background over
+  layer 0; renders that are replayed or have GS draws are no longer split (other layered renders still need the
+  split for their upper-layer vkCmdClearAttachments). Hang candidates not yet run: clr-layers, lyr-geo-load,
+  lyr-rp-gs (var/cts-lists).
+- GPU transfers via vk_meta (uncommitted, G4P_GPUXFER=1, rogue/pvr_g4p_meta.c): glperf 1024² blit 12 -> 413 /s,
+  copytexsubimage 39 -> 232 /s, upload 162 -> 260 MB/s. Open: the image -> buffer compute job never signals
+  completion (runs to the winsys deadline: readback 2.7 MB/s, and "compute job did not finish" crashes in
+  vk-xfer-all), so readback stays on the CPU (G4P_GPUXFER_I2B=1 for A/B); Zink's nullDescriptor guards made meta
+  FS variants unencodable (guards skipped for vk-meta-* shaders; first use of each variant test-recorded, refusals
+  fall back to the CPU).
 - Transfers (74a7de81729): a 1024² copy 53 -> 20 ms (glperf upload 163 MB/s, readback 115, copies 32 / 142 per s).
   Cached host-visible memory measured no gain (the cost was the texel loop): kept as patches/cachedmem/, not merged.
 
