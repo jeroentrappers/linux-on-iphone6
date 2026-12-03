@@ -947,3 +947,10 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   now meet the sample-coverage refusal.
 - vkCmdClearAttachments in a 4x pass: the clear pipeline takes the sample count. The cases that needed it remain
   blocked by one- and two-byte sample formats (R8, RG8, R16F), depth/stencil resolves and alpha to coverage.
+
+## 2026-12-03: vertex register pressure (Mesa, "keep vertex bank-0 registers for the mask stack and compares")
+
+- GLES3 shaders.indexing (full group, 756): 34 failures, all vertex programs with dynamic loops refused for bank-0
+  register pressure while bank 1 held 4-7 values. The allocator put ordinary values in bank 0 first; the mask stack
+  goes after the highest bank-0 register used, and compares need up to two bank-0 operands. Now r31 is never given
+  to a value and r29-r30 only once bank 1 is full: 34 -> 0. Vertex texture, smoke and Vulkan vertex lists unchanged.
