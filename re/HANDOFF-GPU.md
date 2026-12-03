@@ -80,7 +80,13 @@ Evening (mesa g4p 005a8a15553, kernel n61 4c2e41253649 pushed):
   1709 cases): of the 304 new, 91 pass; 189 fail = **transform feedback from a geometry shader** (poly's xfb path not
   wired: "xfb (not emulated)"; GS + no xfb: 26 / 26 pass), the rest secondary command buffers (13), suballocation (3),
   dynamic rendering (3). Next: GS transform feedback (poly pre-GS program + xfb params from pvr_arch_xfb.c state).
-- var/batch defaults are now libvulkan = pvr-gsdefault.so, libgallium = libgallium-gs.so (12-01 copies kept as *-1201.so).
+- var/batch defaults are now libvulkan = pvr-gsxfb.so (mesa bb0411f1d20), libgallium = libgallium-gs.so (12-01 copies
+  kept as *-1201.so).
+- **GS transform feedback** (bb0411f1d20): counted on the CPU like the VS path when the GS's primitives per invocation
+  are static (straight-line after unrolling, one stream, one invocation); the rast VS writes below gp.xfb_verts at
+  gp.xfb_base. The 304 new Vulkan cases: 91 -> **283** pass (all GS primitives_generated_query). Left: 13
+  binding_model secondary_cmd_buf (GS draws in secondary command buffers: not emulated, the compute pre-pass would
+  have to move to the primary at vkCmdExecuteCommands), 3 suballocation, 3 dynamic rendering, 1 clip distance.
 
 Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
 - **GPU clock**: Fender perf state = GFX DVFM index; states 1 / 2 / 3 = 365 / 450 / 500 MHz (fused 872 / 897 / 913 mV,
