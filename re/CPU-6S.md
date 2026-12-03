@@ -46,4 +46,42 @@ Memory is not a bottleneck (tools/membw, Linux): DRAM read 12.6 GB/s, write 8.7 
 zero, munmap) 7.4 GB/s, random 64 MB chase 228 ns.
 
 A clean whole score needs cooling between workloads, not in the middle of one (gb6run2: pause when a new workload
-starts at >= 58 C, until 50 C; backstop pause at 70 C).
+starts at >= 55 C, until 47 C; backstop pause at 70 C, until 55 C; kill at 74 C).
+
+### Result with cooling between workloads
+
+https://browser.geekbench.com/v6/cpu/19550781, **667 single / 894 multi**, against iOS 636 / 919.
+
+- **Single-core: 105% of iOS** at a 3% lower clock (1.80 vs 1.85 GHz). No workload was paused in the middle. Every
+  workload is within 0.9-1.5x of iOS; the lowest are Object Remover (88%) and Navigation (91%), and the highest are
+  Photo Filter (150%), PDF Renderer (123%) and Structure from Motion (112%).
+- **Multi-core: 97% of iOS overall, but it is understated.** The backstop still paused 8 times mid-workload (PDF
+  Renderer, Photo Library, Clang x3, Object Detection x2, Background Blur): two cores at full clock reach 70 C within
+  one workload. Four of those workloads score 59-69% of iOS and lower than their own single-core runs. The 11
+  workloads that were not paused average **114% of iOS** (geometric mean). Object Detection was paused but still
+  scores 107%.
+- iOS gets through the same multi-core run without throttling this hard, probably because it lowers the clock under
+  load rather than stopping. A whole clean multi-core score needs cpufreq-based thermal control (a lower P-state above
+  about 65 C) instead of SIGSTOP.
+
+| workload | SC Linux | SC iOS | SC % | MC Linux | MC iOS | MC % |
+|---|---|---|---|---|---|---|
+| File Compression | 867 | 883 | 98 | 1158 | 1229 | 94 |
+| Navigation | 692 | 761 | 91 | 1318 | 1519 | 87 |
+| HTML5 Browser | 749 | 802 | 93 | 1326 | 939 | 141 |
+| PDF Renderer | 908 | 738 | 123 | 773* | 1311 | 59 |
+| Photo Library | 612 | 546 | 112 | 549* | 796 | 69 |
+| Clang | 879 | 854 | 103 | 869* | 1292 | 67 |
+| Text Processing | 907 | 826 | 110 | 1058 | 885 | 120 |
+| Asset Compression | 783 | 759 | 103 | 1521 | 1291 | 118 |
+| Object Detection | 232 | 227 | 102 | 156* | 146 | 107 |
+| Background Blur | 456 | 442 | 103 | 364* | 583 | 62 |
+| Horizon Detection | 786 | 843 | 93 | 1385 | 1176 | 118 |
+| Object Remover | 478 | 541 | 88 | 891 | 914 | 97 |
+| HDR | 849 | 761 | 112 | 1541 | 1068 | 144 |
+| Photo Filter | 568 | 378 | 150 | 1047 | 834 | 126 |
+| Ray Tracer | 711 | 687 | 103 | 1406 | 1342 | 105 |
+| Structure from Motion | 625 | 559 | 112 | 1170 | 939 | 125 |
+| **score** | **667** | **636** | **105** | **894** | **919** | **97** |
+
+\* paused mid-workload by the 70 C backstop.
