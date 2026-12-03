@@ -14,7 +14,7 @@ Update this table with every result.
 | Microphones | ✅ CS42L67 | ❌ CS42L71 driver landed upstream 11-27, input untested | CS42L71 capture; iOS register capture |
 | Headphones | 🚧 | ❌ | CS42L71 playback + jack detect |
 | Haptics | ✅ DRV2604 | ❌ Taptic = 2nd CS35L19 (i2c1 @0x41, reset GPIO 116) fed 48 kHz PCM on slot 0 of the pad-2 TDM bus; no amp waveform mode; TCal is userspace-only (re/TAPTIC-6S.md) | s8000-mca 2-slot TX (mask 0x3), cs35l19 haptic node + diag write, uinput FF daemon; first pulse only when the user allows vibration |
-| Charger | ✅ SN2400 | ✅ 500 mA grant | wake-on-plug, charging control (writable limit) |
+| Charger | ✅ SN2400 | ✅ 500 mA grant; follows battery temperature (off outside 0..45 C, 500 mA outside 10..40 C); optimized charging holds at 80 % (resume below 75 %, sysfs charge_control thresholds; local kernel 0c4269a0d4d6) | wake-on-plug; upstream the charge hold |
 | Battery | ✅ | ✅ bq27540 | cycle count / health fields |
 | Bluetooth | ✅ pair + audio | 🚧 controller + patchram OK | pair, A2DP (BlueZ/BlueALSA) |
 | Wi-Fi | ✅ | ✅ WPA2 + DHCP + internet | 5 GHz, throughput |

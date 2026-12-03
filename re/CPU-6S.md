@@ -141,3 +141,20 @@ power-down state (WFI mode 3) is enabled only with architectural state retention
   500 mA outside 10..40 C, reduced (never cut) if the reading goes stale. Boot log: "battery 0..45 C, full input
   10..40 C". On a 500 mA USB port the reduced step changes nothing; it bites on a 1-2 A charger.
 - Still missing: the CPU has no step before 70 C.
+
+## Optimized charging (2026-12-03 evening; kernel 0c4269a0d4d6, branch sn2400-charge-limit, not upstream)
+
+- Battery: bq27540, 727 cycles, 1386 of 1715 mAh (81 %). The phone sits on USB all the time, so the charge is
+  now held at 80 % as on iOS.
+- Hardware check first (published kernel, i2cset on i2c-1 0x75): charge current limit 0x0d = 0 stops battery
+  charging (current 0, status reg 0x07 0xb1 -> 0xb4) while USB keeps powering the phone (IBUS ~300 mA); 0x77
+  (1190 mA) resumes at once. No input cut-off needed.
+- Driver (apple_sn2400_charger, worktree ~/Developer/iphone6-linux/orchard-linux-charge): sysfs
+  /sys/class/power_supply/usb/charge_control_{start,end}_threshold (defaults 75 / 80, module parameters
+  charge_start / charge_end; 100 = off), checked with the temperature poll from the gauge's capacity. Held:
+  0x0d = 0 and the charger reports Not charging. The driver's stop (shutdown, remove, kexec) releases it.
+  Needs the gauge found through the battery temperature limits (operating-range / alert-celsius), as on the 6s.
+- On the 6s (cold boot of that kernel): held at 97 % at boot; end 100 resumed, 80 held again; thresholds 97..98
+  with a CPU load: released at 96 %, the battery charged at 64-80 mA. Values above 100 refused.
+- Held and idle, the battery still gives 10-26 mA (IBUS 280-340 mA of a 470 mA input limit; partly gauge offset):
+  a held phone drifts from 80 to 75 % in hours and is topped up again, a shallow cycle.
