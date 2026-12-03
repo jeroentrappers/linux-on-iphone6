@@ -930,3 +930,20 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   targets, the pass has 2" then Zink's vkEndCommandBuffer fails (VK_ERROR_OUT_OF_HOST_MEMORY).
 - Housekeeping slip, recovered: deleting the Geekbench chroot with its devtmpfs bind still mounted removed the
   phone's /dev nodes; `mdev -s` plus the usual modes and symlinks restored them without a reboot.
+
+## 2026-12-03: 4x store with resolve, 4x in-pass clears (Mesa d06ee139dd0, b4c35d1dcc5)
+
+- Zink renders a multisample GL framebuffer as a 4x pass that STOREs its samples and also has a resolve attachment:
+  two end-of-tile surfaces, refused at three places (the 4x admission, the MRT draw check: "the pipeline writes 1
+  colour targets, the pass has 2", the MRT pass check). Every GLES3 MSAA derivative case and most of fbo.msaa failed
+  through it (the MSAA derivative "fwidth returns 0" was this, not the sample-rate fragment program).
+- Built as the one-target 4x store plus a second PBE block for the resolve: the two-target end of tile, emitpix 0 per
+  sample (block 0, the multisample surface), emitpix 1 one-sample (block 1, PBE resolve bit), both blocks' source
+  word 0 so both read the one target's output. Ran right the first time on the device, no GPU fault.
+- Tried and dropped: fragment programs at pixel rate in 4x passes (no new pass, 4 cases flaky: the end of tile wants
+  the sample-rate program).
+- Results: GLES3 derivate.*msaa 25 -> 120 of 120; fbo.msaa + multisample (73 run) +32; smoke 508 -> 509; MRT list and
+  Vulkan multisample sample unchanged. Two sample_coverage_invert cases that passed only because the pass was refused
+  now meet the sample-coverage refusal.
+- vkCmdClearAttachments in a 4x pass: the clear pipeline takes the sample count. The cases that needed it remain
+  blocked by one- and two-byte sample formats (R8, RG8, R16F), depth/stencil resolves and alpha to coverage.
