@@ -310,3 +310,18 @@ the front camera on ref clock 1).
 - The A8 driver `isp-t7000` (sibling repo patches 0112-0149) runs firmware 13.42.00, the same release as the A9's;
   its command-layer findings (pool ids, buffer list format, stream sequence, torch) are the best reference for the
   A9 command layer, while t8010_isp.c gives the V4L2 driver structure.
+
+## 7. State at the end of 2026-12-03 (next session starts here)
+
+- Driver branch `s8000-isp` (8 commits, from OrchardLinux main 5c1cf8f) in `~/Developer/iphone6-linux/orchard-linux-isp9`:
+  match data for the A9, Antigua camera rails, DART binding (cherry-picked from linux#128), DT for n71m. Builds
+  clean; reviewed (the A10 refactor keeps every register access and its order). Not run on hardware yet.
+- The payload `~/Developer/iphone6-linux/var/hardware-check-modem/out/apple-16k` holds that kernel. Next: the person
+  puts the 6s in DFU, `bin/6s-warm cold`, then the test in the driver's report: push `var/isp-a9/adc-poseidon.bin`
+  to `/lib/firmware/apple/isp-s8000.bin`, `modprobe t8010_isp dyndbg=+p`, then in /sys/kernel/debug/s8000-isp/
+  `echo 1 > power` (expect "version 0x5....") and `echo 1 > boot` (expect "awake: 7 channels", "booted", and
+  per channel "present N, sensor 0x..."). [A] values are module parameters (s8000_refclk, s8000_pin_func,
+  s8000_platform_id, s8000_irq_index, pool ids, meta size).
+- Warm restart from the published payload does not work: a built-in sensor driver keeps apple_aop loaded, the
+  restart tool refuses, and forcing the jump with the AOP running lost the phone (2026-12-03 22:35). Use a cold boot,
+  or warm restarts between our own payloads only.
