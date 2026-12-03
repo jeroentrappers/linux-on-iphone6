@@ -42,5 +42,11 @@ Evidence: iPhone 6 live ADT (var/m8-ios/20261118-080730/live-adt.txt ~2763-3020,
 - On the driver: idle 28.6 / 29.0 C after a cold boot; two busy cores 29 -> 61 C in 20 s, -> 70 C in ~40 s, then
   1128 / 840 MHz steps hold 68-70 C; back to 42 C 10 s after the load. Battery zone meanwhile 26 -> 28.5 C: the
   battery gate in the CTS scripts says little about the die.
-- Not done: TCC2 (its CTL0 writes not approved yet; the driver takes an optional "tcc" reg), GPU cooling (needs
-  run-time Fender perf changes; the GPU runs at state 1), comparison with iOS's own readings.
+- Later the same day (kernel 32b227e5caac, image var/m1n1-thermal3.bin): TCC page approved; all five sensors in the
+  driver with Apple's tempsensor indices (TCC0..2 = IDs 2..4, ADT offsets: TCC0 set 0x000 / clr 0x408 / BK 0x020 /
+  cnt 0x038, TCC1 0x040 / 0x438 / 0x060 / 0x078, TCC2 0x200 / 0x468 / 0x220 / 0x238); zones soc0 / soc1 (GPU 65 C,
+  CPU 70 C) and cpu-thermal (ID 4, CPU 70 C). Only zone sensors are started (CTL0 9), TCC0/1 left at 1 / count 0;
+  unbind restores CTL0 1. Two busy cores: cpu-thermal > 70 C in 10 s, CPUs at 1128 MHz hold 67-74 C.
+- GPU cooling device (apple-g4p, cap on the Fender perf state) bound to soc0 / soc1; see HANDOFF-GPU.
+- Upstream v1 posted 2026-12-03 (lore 20261203155600.3911447-1-jeroen.trappers@gmail.com).
+- Not done: comparison with iOS's own readings (next iOS session).
