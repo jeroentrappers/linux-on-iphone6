@@ -57,6 +57,24 @@ open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
 ## 2026-12-03 status
 
+Evening (mesa g4p 005a8a15553, kernel n61 4c2e41253649 pushed):
+- **Geometry shaders through Zink** (G4P_POLYGS=1), GLES3.1 geometry list (171): 37 -> **126 pass**, 102 -> 13 fail,
+  0 kernel GPU errors (g31geo-gs1 -> gs3). Two bugs in the VS that runs as compute (pvr_poly.c): Zink's vertex
+  strides are dynamic state (pipeline stride 0: every vertex read vertex 0) -> the draw's strides now go in the poly
+  push-constant block (PVR_POLY_PC_VBO_STRIDE); attributes were raw 32-bit words (a vec2 position read 4 words: w = 0,
+  every point clipped) -> nir_format_unpack_rgba by the attribute's format (93e9a30ee8d), whole dwords for 32-bit
+  channels (005a8a15553: fewer temps). Debug: **G4P_POLYDUMP=1** prints each draw's VS output buffer after the render.
+- Left in the list: 9 builtin cases with 3-4 vector attributes: the VS as compute needs 53-58 temps and either
+  spills (then stores wrong values: an address in a varying) or is refused (encoder stand-in). Spilled programs are
+  not always wrong (abs with 50 spills under nir_schedule passed). Next: the A8 compute spill bug, and why a copy VS
+  needs 55 temps (nir_schedule fallback made it worse: reverted). Also instanced 2 invocations, atomic counter,
+  isamplercube / usamplercube indexing, ubo dynamically uniform.
+- GPU firmware idle (fw_idle, re/GPU-BRINGUP.md 9.70): GPC boot works, 0x8a interrupt wired; 70-84 % of direct-boot
+  glperf; not default yet. Orchard #454 answered (PR OrchardLinux/linux#131 for the log lines).
+- Charging: the gauge's latched charge timeout is reset as iOS does (apple-swi, kernel 3634726f3992; in
+  var/m1n1-charge2.bin, not booted yet).
+- var/batch/libvulkan_powervr_mesa.so was a 12-01 build (glperf 1640 draws/s, 16 MB/s): now the 12-03 one.
+
 Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
 - **GPU clock**: Fender perf state = GFX DVFM index; states 1 / 2 / 3 = 365 / 450 / 500 MHz (fused 872 / 897 / 913 mV,
   set by PMGR's DVFM by itself). apple-g4p `perf_state` (default 1) picks the wake state. FMA kernel 374.8 / 305.1 /
