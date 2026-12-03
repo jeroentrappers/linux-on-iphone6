@@ -3806,3 +3806,13 @@ Measured on n61:
 Next for fw_idle: the 0x8a interrupt; the lost-kick race (+0x14 bit 1 / +0x8 KICK_STATUS around the kick, as
 `0x…850c2ac` "GPU asleep"); an idle delay or batching so a busy client does not pay a wake per job. Until then the
 direct boot with the host idle power-off (`idle_ms`) stays the default.
+
+**Update (same day): the software interrupt wired up** (kernel 4c2e41253649). DT interrupt 1 = AIC 0x8a, reg
+`aic-sw` = SW_CLR word `0x20e104090`; handler: SW_CLR = 0x400, then memory only. The alive event and every
+completion come by interrupt. glperf 512, current Vulkan driver (pvr-wideb2i.so; var/batch's default
+libvulkan_powervr_mesa.so was a 12-01 build without the transfer / RT-cache work: 1640 draws/s and 16 MB/s uploads
+in *both* modes, now replaced): direct / fw_idle = draws 4237 / 3315, upload 180.5 / 145.8 MB/s, readback 102 / 86,
+blits 464 / 323, copies 259 / 183; 0 recoveries in four full runs, every kick woken by SNOOP. The lost kick of the
+first run did not come back. timer_us 1000 → 10000 changed nothing (the idle power-off does not count timer ticks).
+The remaining cost is one core wake per synchronous job (C8 flush jobs 180 → 900 µs); frames that batch their draws
+pay it once. iOS also gates ps_gfx at idle once the core is stably off (`0x…850279c`, Fender slot 0x90): later.
