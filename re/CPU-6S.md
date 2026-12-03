@@ -85,3 +85,12 @@ https://browser.geekbench.com/v6/cpu/19550781, **667 single / 894 multi**, again
 | **score** | **667** | **636** | **105** | **894** | **919** | **97** |
 
 \* paused mid-workload by the 70 C backstop.
+
+### Why the multi-core run overheats: the booted kernel had no CPU cooling
+
+The run used the nightly-20261129 kernel: its n71m device tree has only the 80 / 90 / 100 C trips and its config has
+CPU_THERMAL off, so nothing lowered the clock before the 100 C critical trip (the guard script was the only
+protection). Upstream fixed both on 2026-12-01 (s8003.dtsi: GPU passive trip at 60 C, CPU passive trip at 70 C;
+apple-16k config: CPU_THERMAL, CPU_FREQ_THERMAL, DEVFREQ_THERMAL). Checked offline in nightly-20261203: the
+s8003-n71m.dtb has the gpu-passive / cpu-passive trips and the Image has cpufreq cooling. `orchard run` picks it up
+after `orchard data update`; the next multi-core run on it should need no SIGSTOP guard below 74 C.
