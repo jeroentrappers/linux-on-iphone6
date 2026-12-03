@@ -968,7 +968,11 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   pass, depth/stencil and MSAA admit checks up front.
 - m11, slices 1-4 (about 3,600 cases): 0 / 3 / 8 / 9 failures, no device loss; against m9, 37 Fail -> Pass and no
   Pass -> Fail.
-- Slice 3601-4500 produced no results: Zink logged "couldn't allocate memory: heap=3 size=2097152" hundreds of times,
-  then device lost; once deqp-runner was OOM-killed at 1.4 GB. This happened after 11 h of uptime and many GPU resets.
-  The baseline driver was then started on the same slice, and the phone dropped off USB (09:21). To be rerun on a
-  fresh boot before calling it a regression.
+- Slice 3601-4500: 18 failures (m9: 22), no device loss; 4 Fail -> Pass (fragment_out sRGB and random.53 / .73,
+  multisample.fbo_4_samples.depth), no Pass -> Fail. **m11 total: 38 failures over the sample (m9: 79).**
+- A false alarm cost an afternoon: m10 and the first m11 runs used `g3s-3601-4500.txt`, m9 the `r2-` list. The plain
+  list has two more cases, transform_feedback.random.separate.triangles.8 and
+  random_full_array_capture.separate.triangles.8, and they hang the GPU (a geometry job never completes, no firmware
+  fault) on every driver tried back to f706033ab85, on both nightly kernels and at both GPU clocks. The hang then
+  surfaced later in the process: instanced_grid_100x100 timed out, clipping failed, Zink ran out of memory. Compare
+  milestones on the `r2-` lists only. The two transform feedback hangs are an open GPU item.
