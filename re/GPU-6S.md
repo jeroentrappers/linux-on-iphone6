@@ -996,3 +996,21 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
     (120/120) and fbo.msaa / multisample unchanged.
 - Open from this milestone: the 4x clear hang; the two GLES3 transform_feedback separate.triangles.8 GPU hangs;
   GLES3.1 slice 1's four losses (dropped Zink batches); Vulkan's six.
+
+## 2026-12-03 evening: the transform feedback triangle hang refused (Mesa ace04575daa)
+
+- The two GLES3 cases that hung the GPU (transform_feedback random.separate.triangles.8 and
+  random_full_array_capture.separate.triangles.8) are now refused at draw time: triangles captured into more than
+  one buffer from a vertex program with more than 34 unified-store input dwords (G5P_XFB_TRI_HANG=1 lets them
+  through). They now fail in 0.04 s instead of hanging the GPU and losing the process's device.
+- How it was narrowed (G5P_LISTING): the earlier leads were all wrong as triggers. Under Zink the two programs
+  have their record offsets in bank 1 (no bank-0 copy), and only one of them shares an offset between buffers.
+  What they share: 4 separate buffers, 38 and 42 input dwords, triangles. The same programs capture lines and
+  points; array_element.separate.triangles with 34 input dwords captures. A compile-time check (bank-0 offset +
+  inputs above r31) refused 10 passing interleaved and separate cases and still missed the hang, so the check sits
+  at draw time, where the topology is known.
+- Results: transform feedback list (g3-xfb, 100 cases) 96 pass / 4 fail, no change against 12-01 on the 98
+  shared cases, no GPU reset. The plain g3s-3601-4500 slice (which includes both cases): 818 pass / 20 fail,
+  the m11 r2 result plus the two refused cases, no reset. The plain and r2 lists now give the same answer.
+- Still open: why the A9 hangs here (a vertex task with 35+ input dwords and separate triangle stores); an Apple
+  reference with that shape would settle it.
