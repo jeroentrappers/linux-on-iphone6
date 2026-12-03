@@ -355,3 +355,97 @@ Cold boot of the camera payload; firmware `adc-poseidon.bin` installed as `apple
   visible after a contrast stretch). No exposure control yet: no set-file (tuning) loaded.
 - Next: set-file (tuning) for auto exposure/white balance, per-channel pool ids, then V4L2 capture devices for the
   A9 (sizes from the preset table) and a look in daylight. CH_STOP (0x101) stopped both channels; `power 0` clean.
+
+## 9. Set-files (tuning), static RE 2026-12-04
+
+Source: the iOS 15.8.8 (19H422) split dyld shared cache, `System/Library/Caches/com.apple.dyld/
+dyld_shared_cache_arm64{,.1..5}` (local copy in `var/isp-a9/dyld/`, never in git). Carved set-files and the
+local helper scripts are in `var/isp-a9/setfiles/` (with `SHA256SUMS`) and `var/isp-a9/work/`.
+
+### 9.1 Where they are [V]
+- `H6ISP.mediacapture` (`/System/Library/MediaCapture/H6ISP.mediacapture`) has its Mach-O header at VM
+  0x1c26d6000; `__TEXT` is in subcache `.2` (`__text` 0x1c26d7544 = `.2` file 0x25bf544), `__DATA,__data`
+  0x1f7b4a000 size 0xae8d0 is in subcache `.4` (file 0xa51e000). Every set-file is a plain array in that
+  `__DATA,__data`, page aligned. Not in H6ISPServices.framework (only the firmware is there).
+- Exported (not redacted) symbols in the image's symtab, `.5` linkedit: `H6ISP::H6ISPSetfileSelector::
+  H6ISPSetfileSelector(unsigned short, unsigned, unsigned, unsigned, unsigned, unsigned char*, unsigned)`
+  0x1c270d428 (C1 thunk 0x1c270d8e0), `H6ISPDevice::ISP_GetModuleParams` 0x1c26fe530, `H6ISP::FindCommandInSetfile`
+  0x1c2709f9c, `ISP_GetSetfileSize` 0x1c26febfc / `ISP_CopySetfile` 0x1c26fec94 (these two read back from the kext,
+  `ISP_CopySetfile_gated`; not the source of the blobs).
+- The selector is one switch over the sensor id. Each case stores `{u64 pointer, u32 size}` at this+0/+8 and
+  copies the name `/usr/local/share/firmware/isp/<module>_<ver>.dat` to this+0xc. Unknown id: pointer stays 0, no
+  set-file. The caller (power-on path around 0x1c26fd7c4..0x1c26fd804) first tries the files
+  `/usr/local/share/firmware/isp/cam%dsetfile.dat`, then that `<module>_<ver>.dat`, then the built-in array.
+- Bit-identical to the A8 carvings from iOS 12.5.5: 1421_01XX, 1422_01XX, 8421_01XX..8423_01XX (same sha256 as
+  `linux-on-iphone6/var/extra-rd/lib/firmware/apple/isp_*.dat`).
+
+### 9.2 The A9 cameras' set-files [V: address, size, magic; sha256 of the carved bytes]
+Magic = first 4 bytes big endian: module id in BCD, then the BCD version (01/03), then a revision byte.
+
+| sensor (channel) | module_ver | size | magic | VM address (`.4` file offset) | sha256 |
+|---|---|---|---|---|---|
+| 0x247 rear (0) | 9611_01XX | 0x9f3c | 0x96110111 | 0x1f7b98000 (0xa56c000) | 71b5d11085881bb8026e3e9c5777259087097b87afa9c2aab6b899f30200405a |
+| 0x247 rear | 9612_01XX | 0x9e24 | 0x96120111 | 0x1f7ba2000 (0xa576000) | 8b29e7215126e49ce1d9e3d77b293df42aed122575251750be68065f55f6dae6 |
+| 0x247 rear | 9613_01XX | 0x9db4 | 0x96130111 | 0x1f7bac000 (0xa580000) | 96da909dce7a681b95f04939193405746563cc374da880e1e1e9015e7811d076 |
+| 0x247 rear | 9611_03XX | 0x4050 | 0x96110309 | 0x1f7b8f000 (0xa563000) | a361383de95c214ca8c9b26c3da84744fc4cbee3f1ae5e77a302ab2ebf286ffb |
+| 0x247 rear | 9613_03XX | 0x3fa8 | 0x96130309 | 0x1f7b94000 (0xa568000) | 748fab2c9158bad35bce1ca8fa15692d8cf4e54543cf98f1c896739db3ec79ca |
+| 0x190 front (1) | 1421_01XX | 0xa710 | 0x14210110 | 0x1f7b57000 (0xa52b000) | 393aeccfc7d4f2732bc1f30996eada9d04289a4da3da8ea3fc9da626e1a230e1 |
+| 0x190 front | 1422_01XX | 0xa710 | 0x14220110 | 0x1f7b62000 (0xa536000) | 84504ac2f0ebbdfc6f1312d2f67b2d2de37f927817e1de17b0ddd7673d259642 |
+
+The same switch also covers other generations' sensors (19 more arrays, all carved): 0x237 → 8421/8422/8423 (A8
+rear), 0x314 → 9151 (A10 front), 0x164 → 8121/8122, 0x248 → 1871/1875, 0x229 → 8521/8522, 0x149 → 8721/8723,
+0x5690 → 6221/6222, 0x9760 → 4413_02XX/4441_02XX, 0x9762 → 7151/7152/7153.
+
+### 9.3 How iOS picks the module [V for the code, A for the meaning of the fields]
+- `ISP_GetModuleParams` is user-client method 0xb of AppleH6CamIn (struct out, 0x364 bytes). The kext copies it
+  from its per-channel record (stride 0x468, +0xd0; copy at 0xfffffff006613ea8). The record is filled from the
+  CH_INFO_GET (0x10d, 0xc4 bytes) reply in `ISP_InitialSensorDetection` (0xfffffff006614ac0..b5c):
+  params+4 = present (reply +0x60 != 0), +6 = reply +0x20 (sensor id), +8 = reply +0x14 (u16), +0xa = reply +0x18
+  (u16), +0x358 = reply +0xbc (u16), +0x35c = reply +0xc0 (u32); params+0x2c.. = the module serial (reply +0x9e).
+- Selector call (0x1c26fd7e8..804): sensor = reply +0x20; a = reply +0x18; b = reply +0x14; c = ISP version;
+  d = reply +0xbc; NVM bytes; e = reply +0xc0. Only sensor, a and e are read by the cases that matter here:
+  - sensor 0x247: m = a >> 4. If e == 2: m == 3 → 9613_03XX, else 9611_03XX. Otherwise: m == 3 → 9613_01XX,
+    m == 2 → 9612_01XX, else 9611_01XX.
+  - sensor 0x190: m = a >> 4; m == 2 → 1422_01XX, else 1421_01XX.
+- [A] a >> 4 is the module maker (integrator) from the module's NVM, matching the last digit of the module id;
+  e == 2 marks a second module design of the same sensor (03XX; the firmware serves the 6s, 6s Plus and SE). The
+  6s's own values of reply +0x18 and +0xc0 are not known yet: the next boot should log those two fields (not the
+  serial). The A10 rule in `isp_auto_setfile()` (reply +0x14) does not apply to the A9.
+- [V] iOS edits its copy before CH_SET_FILE_LOAD (kext method 5, 0x1c26fddbc): it looks up commands 0xc003 (LSC
+  configure), 0xa37 (ALS2 profile), 0xa2a and 0xc404 (SNF radial gains) with `FindCommandInSetfile`, and for
+  0x247/0x190 may flip the LSC table (`LSCFlipApple`, per a product value at device+0x30: 0x84 for the rear case,
+  0x25 for the front), compute it from the module NVM (`LSCFlipPerModule`, `LSCComputeFromNVMApple`), rotate the
+  ALS2 profile and derive the radial gains. So the carved blob is the template; per-unit lens shading comes from
+  the NVM at run time. [A] Loading the template as is gives generic shading, still with the module's AE/AWB/colour
+  tuning.
+
+### 9.4 Extraction rule for a recipe step (no file offsets) [V on 19H422]
+Proposed step `isp-setfiles-from-dyld-cache@1`, one output per set-file, params `module` (e.g. `"9611_01XX"`)
+and `data` (name of a second input, like `trx-add-nvram@1`'s `nvram`); the first input is the cache file holding
+the image's `__TEXT`. For 19H422: inputs `dyld_shared_cache_arm64.2` (sha256
+727bcadb1dca349d74a699ad973479fa59c79b464c4882b47079356cc0c15f90, 542015488 bytes) and `dyld_shared_cache_arm64.4`
+(58d3aae7a0e4dd9b5af235433c75526178114e60553bdf03e0bedb2cd1470d2f, 247742464 bytes), both `rootfs`
+`System/Library/Caches/com.apple.dyld/...`. The main file is not needed on iOS 15: every subcache header carries
+the image list and its own mappings.
+1. Each file: magic `dyld_v1` + arch; mappings at header u32 +0x10 (offset) / +0x14 (count), 32-byte entries
+   {u64 address, u64 size, u64 fileOffset, u32 maxProt, u32 initProt}; images at u32 +0x1c0/+0x1c4 when
+   mappingOffset >= 0x1c8 (else the old +0x18/+0x1c), 32-byte entries {u64 address, u64 modTime, u64 inode,
+   u32 pathFileOffset, u32 pad}, path = C string at pathFileOffset of the same file.
+2. Image `/System/Library/MediaCapture/H6ISP.mediacapture` → header VM address; resolve every VM address through
+   the union of the given files' mappings (error naming the address if no file holds it; the subcache array at
+   main header +0x188/+0x18c, 24-byte {uuid, u64 vmOffset} entries, tells which suffix would).
+3. Mach-O 64 (0xfeedfacf), LC_SEGMENT_64: `__TEXT,__text`, `__TEXT,__cstring`, and the sections of segments named
+   `__DATA*`.
+4. Scan `__text` word by word for ADRP Xd (`w & 0x9f000000 == 0x90000000`) followed by ADD Xd, Xd, #imm12
+   (`w & 0xffc00000 == 0x91000000`, Rn = Rd) whose target is a C string equal to
+   `/usr/local/share/firmware/isp/<module>.dat`. In the 8 words before it find: ADRP Xp + ADD Xp, Xp, #imm →
+   pointer P, then STR Xp, [X0] (`0xf9000000 | p`); and MOVZ Wm, #imm16 (`w & 0xffe00000 == 0x52800000`) → size,
+   then STR Wm, [X0, #8] (`0xb9000800 | m`). On 19H422 the case is exactly ADRP, ADD, STR, MOVZ, STR, ADRP, ADD.
+5. Check: exactly one site for the name; P..P+size inside one `__DATA*` section; 0x14 <= size <= 0x20000 (the
+   driver's MAX_SETFILE); bytes 0-1 = the module digits in BCD and byte 2 = the version digits in BCD. Output the
+   bytes; the recipe's output sha256 is the final check. Slide info (v2, `.4` mapping 2) rebases no location
+   inside any set-file on 19H422 (only page 0x1f7bf8000, from 0x1f7bf88d0 = after the last array), so raw bytes
+   are right; a step may also walk the v2 page chains to assert that.
+6. Tool changes needed: these inputs exceed MAX_FILE (256 MiB), so the step needs its own limit (1 GiB) and,
+   like `Kernels`, one parse shared by all outputs of a build; the pending-output check must count `data` as an
+   input read.
