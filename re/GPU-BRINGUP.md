@@ -3772,3 +3772,37 @@ every 200th must-pass test (8468). What the first runs showed and what was fixed
   `DISPATCH[YZ]=`: the bisection harness for the CTS failures.
 CTS compute.pipeline.basic: 9 → **27/81** pass, without device loss. Open in compute: stores that are not one 32-bit
 word (vector stores staged), atomics, image load / store / sampling, shared memory.
+
+### 9.70 Firmware idle power-off through a GPC boot (`fw_idle`, 2026-12-03) [C]/[M]
+OrchardLinux/orchard#454 (the A10 reloads RTKit + init data on every runtime resume) prompted a look at how iOS
+idles the A8. iOS boots in GPC mode: `prepareFirmwareForBoot` records the boot writes (soft reset ×3, META_BOOT,
+CAT_BASE0, SLC ×2, SOFT_RESET 0) as Fender ConfigRAM records (1.5; record format from `0x…850c420/0x…850c47c`:
+`{0xff<<16 | off, val}`, a 64-bit write `{off+4, hi}` then `{0xff<<16 | off, lo}`), sets config +0x250 = 1 and
+root B +0x028 = 1. The firmware then powers the core off when idle and arms SNOOP (Fender +0 bit 29); a host
+MTS kick wakes the core, the Fender replays the script and META restarts from its memory. No host work per wake.
+iOS's kick (`0x…85016dc..`): Fender +0x14 = 7 (read back), kick if perf state ≠ 0, else wake by hand only if the
+Fender is off and idle power-off is disabled, else kick (warning if neither SNOOP nor +0x14 bit 1 "woke").
+
+apple-g4p `fw_idle=1` (experimental, default 0, applies at the next firmware boot) does the same: script boot via
+state 0 → target (no +0x20000 override write), config +0x250 / root B +0x028 = 1, CLTMPerfMax / PPMPerfLimit =
+100 × cap (the thermal cap goes to the firmware's DVFS instead of Fender writes), Apple's kick without MTS read-back,
+no RGX diagnostic reads and no META trigger IRQ (handler reads RGX 0x0ac8); completion is polled; the host
+power-off waits `idle_ms_gpc` (30 s) and only frees memory.
+
+Measured on n61:
+- Boot: script 124 bytes, **firmware ALIVE after 10 ms**, then at once Fender perf 0, ctrl `0x60000000`, next 1:
+  exactly the iOS idle values (8.11). devctl 3 consumed 670 µs after a kick that woke the core by SNOOP.
+- g4pgl triangle: correct (TA + 3D 2.15 ms); 4 kicks, none needed a host wake.
+- The META trigger IRQ (AIC 0x86) never fires in GPC mode (0 IRQs at boot): the firmware signals through the AIC
+  software interrupt (config +0x494/+0x498: SW_SET word 4 bit 10 = IRQ 0x8a, as iOS). Needs a DT interrupt and a
+  SW_CLR (`0x20e104090` = 0x400) ack in the driver; the Linux AIC driver does not clear SW-set interrupts.
+- A post-job RGX dump with the Fender gate (state ≠ 0 read just before) **hung the SoC**: the firmware powers the
+  core off microseconds after its last job. In GPC mode no RGX read is safe.
+- glperf 512: **220 draws/s** (direct boot at 500 MHz: 4231): the firmware powers off after every job and each
+  wake (power-up, replay, META restart, DVFS from state 1) costs ~4.5 ms; Zink submits every draw as a synchronous
+  render. iOS wakes per frame too (8.11 Q3), with a frame's draws in one job. Then render 17 never ran: Fender perf 1,
+  ctrl `0x40000000` (SNOOP clear), TA ring not consumed: a kick lost in a power transition [M]. Open.
+
+Next for fw_idle: the 0x8a interrupt; the lost-kick race (+0x14 bit 1 / +0x8 KICK_STATUS around the kick, as
+`0x…850c2ac` "GPU asleep"); an idle delay or batching so a busy client does not pay a wake per job. Until then the
+direct boot with the host idle power-off (`idle_ms`) stays the default.
