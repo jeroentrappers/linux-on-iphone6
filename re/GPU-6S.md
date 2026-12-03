@@ -976,3 +976,23 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   fault) on every driver tried back to f706033ab85, on both nightly kernels and at both GPU clocks. The hang then
   surfaced later in the process: instanced_grid_100x100 timed out, clipping failed, Zink ran out of memory. Compare
   milestones on the `r2-` lists only. The two transform feedback hangs are an open GPU item.
+
+## 2026-12-03 afternoon: m11 GLES3.1 and Vulkan samples (Mesa b07c47dfcc6, 0bd2594287e)
+
+- **GLES3.1 (`r2-g31v2` lists): 2811 pass / 92 fail / 1 crash** (m9: 2806 / 95 / 1). 4 Fail -> Pass (copy_image
+  rgba32i <-> astc_12x10 cubemap, two sample_mask cases, uniform_location isampler2D_vertex_max), no Pass -> Fail.
+  Device losses: slice 3201 2 -> 0 (likely the USC read-ahead padding), slice 1 still 4.
+- **Vulkan (`vk-s200`): 724 pass / 136 fail / 25 crash of 885** (m1: 720 / 140 / 25). 4 Fail -> Pass (vertex
+  usampler2D textureLodOffset, three spirv_assembly optypeimage_mismatch vertex cases), no Pass -> Fail; device
+  losses 6, as in m1.
+- The first Vulkan run showed two Fail -> Crash, both fixed before the numbers above:
+  - The early render checks for 4x store-with-resolve passes read the render's image views, which a secondary
+    command buffer without a framebuffer does not have (NULL array: dynamic_rendering partial_secondary_cmd_buff
+    unused_clear_attachments). They now wait for job_init when the views are unknown.
+  - The 4x vkCmdClearAttachments quad hung the GPU the first time a render using it ran to the end (renderpass1
+    formats r8g8b8a8_unorm input self_dep_clear_ms "passed", then the GPU hung: geometry job never completed, firmware
+    fault; the next case lost the device and crashed). Every other case that reached the 4x clear was refused
+    elsewhere, so nothing used it successfully: refused again, kept behind G5P_MSAA_CLEAR=1. GLES3 MSAA derivatives
+    (120/120) and fbo.msaa / multisample unchanged.
+- Open from this milestone: the 4x clear hang; the two GLES3 transform_feedback separate.triangles.8 GPU hangs;
+  GLES3.1 slice 1's four losses (dropped Zink batches); Vulkan's six.
