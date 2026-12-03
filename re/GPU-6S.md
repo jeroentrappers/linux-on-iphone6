@@ -912,3 +912,21 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   access (null descriptors), runs the GLES3.1 slice that lost 22 copy_image cases clean with the checks forced on
   for Zink (737 pass, no device lost), and leaves the Vulkan robustness2 null-descriptor and compute lists as they
   were. Zink stays without the checks by default (GLES needs none; G5P_ZINK_ROBUST=1 to test).
+
+## 2026-12-03: vertex texturing (Mesa 14fcb7f059e)
+
+- The GLES3 sample's 18 vertex texture_functions failures stood for **107 of the 276** cases in the full group. All
+  were refused by name (capture stub: nothing drawn): integer results, shadow compares, gradients and 3D offsets
+  were compile-time "not device-qualified" in g5p_vtex.h.
+- Run on the device with each form switched on: integer (cube included), 2D shadow, 2D gradient and 3D offset are
+  right. Turning the gradient form on also stopped NIR lowering 3D / cube gradients to explicit levels, which broke 6
+  passing cases; those (and shadow / array gradients) are now lowered again (lower_txd_3d / _cube_map / _shadow /
+  _array for vertex programs). Shadow cube and shadow array sampling give wrong results (no fault): still refused.
+- Results: GLES3 *_vertex texture_functions 107 -> 5 failures; Vulkan glsl.texture_functions *vertex (335 cases that
+  are not skipped) 115 Fail -> Pass; GLES3 smoke 507 -> 508; nothing lost, no GPU fault.
+- Other GLES3 shader failures of the sample, with the driver's reason: indexing.* dynamic-loop writes in vertex
+  programs (7): register pressure ("no bank-0 register left for the mask stack", "no bank-0 register for a vertex
+  control-flow compare"); derivate.* on MSAA FBOs (6 left of 12 on the current driver): "the pipeline writes 1 colour
+  targets, the pass has 2" then Zink's vkEndCommandBuffer fails (VK_ERROR_OUT_OF_HOST_MEMORY).
+- Housekeeping slip, recovered: deleting the Geekbench chroot with its devtmpfs bind still mounted removed the
+  phone's /dev nodes; `mdev -s` plus the usual modes and symlinks restored them without a reboot.
