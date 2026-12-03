@@ -325,3 +325,8 @@ the front camera on ref clock 1).
 - Warm restart from the published payload does not work: a built-in sensor driver keeps apple_aop loaded, the
   restart tool refuses, and forcing the jump with the AOP running lost the phone (2026-12-03 22:35). Use a cold boot,
   or warm restarts between our own payloads only.
+- The payload now also carries a local WIP commit (dcbdb3971cf9, not for upstream): `powervr.apple_trace=1`
+  (module parameter, off by default) logs each Apple GPU power and reset step with a 20 ms pause, so netconsole
+  shows where a reset stops. Same cold boot, after the camera test: `bin/cts-6s gpu 0` (clock scaling),
+  `echo 1 > /sys/module/powervr/parameters/apple_trace`, then Vulkan slice vk-s200-5301-6300, the one whose compute
+  hang took the 6s down under scaling (re/GPU-6S.md, m12).
