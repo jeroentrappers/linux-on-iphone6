@@ -94,3 +94,30 @@ protection). Upstream fixed both on 2026-12-01 (s8003.dtsi: GPU passive trip at 
 apple-16k config: CPU_THERMAL, CPU_FREQ_THERMAL, DEVFREQ_THERMAL). Checked offline in nightly-20261203: the
 s8003-n71m.dtb has the gpu-passive / cpu-passive trips and the Image has cpufreq cooling. `orchard run` picks it up
 after `orchard data update`; the next multi-core run on it should need no SIGSTOP guard below 74 C.
+
+## Deeper CPU idle on the A9: what the boot chain allows (2026-12-03, read-only study)
+
+Now: `apple_cpuidle` gives two states, WFI (clock gated) and WFI-S2IDLE (the same WFI, for suspend-to-idle). Its
+power-down state (WFI mode 3) is enabled only with architectural state retention (AIDR_EL1 bit 2, A12 and later).
+- The A9 loses everything in a powered-down WFI. m1n1's own `deep_wfi()` says so ("A7 - A11 does not support state
+  retention across deep WFI, i.e. CPU always ends up at rvbar") and on these cores falls back to plain WFI.
+- RVBAR points into m1n1 (m1n1 sets it and locks it; smp.c). A core coming out of reset runs `cpu_reset` ->
+  `_cpu_reset_c` -> `init_cpu()` (chicken bits) -> `smp_secondary_entry()`, which waits for its spin-table target
+  and jumps to it. The kernel's CPU hotplug on the 6s already uses this path (`apple,cpu-start`, PMGR + 0xd4000,
+  smp_spin_table.c): a stopped core powers down and comes back through m1n1 to the holding pen.
+- So a deeper idle state could work like PSCI CPU_SUSPEND: save context (cpu_suspend), write the physical address of
+  cpu_resume into the core's spin-table target, WFI with mode 3, come back through m1n1 into cpu_resume.
+- Obstacles found:
+  1. m1n1's reset path prints to the UART on every entry ("RVBAR entry on secondary CPU", stack, MPIDR, EL) and
+     reruns init_cpu: milliseconds per wake, far too slow for an idle state used thousands of times a second.
+     Needs an m1n1 change (a quiet fast path for a core re-entering with a target set). m1n1 comes from Orchard's
+     published payload; changing it means building our own m1n1 for the 6s payloads.
+  2. `smp_secondary_entry()` takes its index from the global `target_cpu` (the last core m1n1 started), not from
+     MPIDR; fine for CPU1 on a two-core phone, wrong in general.
+  3. CPU0 is the boot CPU: in m1n1 its reset entry is the primary path, not the spin loop. Only CPU1 can use this
+     without m1n1 changes.
+  4. Unknown: whether an interrupt wakes a powered-down A9 core by itself, or only a PMGR start request does (the
+     hotplug path uses the PMGR start). If only PMGR, idle power-down needs a waker (CPU0 starting CPU1 on an IPI),
+     which costs more than it saves at short residencies.
+- First experiment, if pursued: CPU1 only, behind an off-by-default module parameter, with a long target residency
+  (tens of ms), checking (4) first; measurement needs charging paused or a run off USB.
