@@ -135,5 +135,9 @@ power-down state (WFI mode 3) is enabled only with architectural state retention
   the GPU held at 340 MHz most of the time (cooling state 3) and stepped up to 474 / 550 when there was room
   (1626 transitions: 186 s at 340, 64 s at 474, 12 s at 550, 14 s at 723); the CPU trip (70 C) was never reached,
   battery 30.8 -> 31.9 C. A light CTS slice (r2-g3s-1-900) passed 900/900 with scaling on.
-- Still missing: no action on battery temperature (the zone has no trips; charging current is not reduced when
-  the battery is hot), and the CPU has no step before 70 C.
+- Battery temperature is handled by the charger, not the thermal zones: apple_sn2400_charger (1aa4b27efd0e,
+  "Follow the battery temperature") reads the gauge every 5 s against the battery node in s800x-iphone.dtsi
+  (operating-range-celsius 0..45, alert-celsius 10..40, 2 C hysteresis): input cut off outside 0..45 C, held at
+  500 mA outside 10..40 C, reduced (never cut) if the reading goes stale. Boot log: "battery 0..45 C, full input
+  10..40 C". On a 500 mA USB port the reduced step changes nothing; it bites on a 1-2 A charger.
+- Still missing: the CPU has no step before 70 C.
