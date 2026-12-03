@@ -330,3 +330,28 @@ the front camera on ref clock 1).
   shows where a reset stops. Same cold boot, after the camera test: `bin/cts-6s gpu 0` (clock scaling),
   `echo 1 > /sys/module/powervr/parameters/apple_trace`, then Vulkan slice vk-s200-5301-6300, the one whose compute
   hang took the 6s down under scaling (re/GPU-6S.md, m12).
+
+## 8. First hardware run, 2026-12-03 late (kernel s8000-isp + dcbdb3971cf9): both cameras stream
+
+Cold boot of the camera payload; firmware `adc-poseidon.bin` installed as `apple/isp-s8000.bin`; defaults
+(refclk 0x81000018, pad function 1, irq index 0, platform 0x88 from the DT). Every [A] value above held.
+- dart-isp probes (4 streams, 32 -> 36 bit); the ISP driver probes on its own ("3 power domains, platform 0x88").
+- `power`: version **0x500bc** (generation 5, as predicted), reference clocks programmed.
+- `boot`: wake, 7 channels, channel table acked, "booted"; the firmware banner reads POSEIDON, platform 0x88,
+  800 MHz, 4 MB main memory + 19.4 MB extra heap, shared window from 0x400000.
+- Sensors: the firmware's IMX314 and IMX303 drivers attach over its own SMBus. Channel 0: present 0xc, sensor
+  **0x247** (rear); channel 1: present 0x7, sensor **0x190** (front). CH_INFO_GET also returns each camera module's
+  serial string: per-device data, never to be written down or committed.
+- CH_BUFFER_POOL_CONFIG_GET: A8-style pools as assumed. Channel 0: metadata pool 1 (0x2c40 bytes), frames pool 2,
+  full-size pools 0x17a0000; channel 1: pools 16 / 17 (0x28a600). The driver's defaults come from channel 0, so the
+  front camera needs `s8000_meta_pool=16 s8000_preview_pool=17` (to be taken per channel in the driver).
+- Presets (CH_CAMERA_CONFIG_GET): rear 0 4096x3024, 1 4032x3024 (12 MP), 2/3 4096x2304, 4/5 2048x1152;
+  front 0-2 1376x968, 3 2592x1936 (5 MP), 4 1376x776.
+- Streaming with the sequence from the driver's report (CONFIG_SELECT, RECYCLE_MODE_SET/START, CROP_SET,
+  OUTPUT_CONFIG_SET NV12, PREVIEW_STREAM_SET, SIF_PIXEL_FORMAT_SET 0x103, queue metadata + frames, CH_START): every
+  command status 0. Rear preset 4 -> 1024x576 NV12: ~360 buffers returned in 3 s (~60 frames/s). Front preset 0 ->
+  1024x720 NV12: buffers flowing likewise. Frames read through debugfs `frame` are real sensor data in a dark room
+  at night (rear: Y 15-26 around black level, the lens likely on the desk; front: Y 14-44, edges of the scene
+  visible after a contrast stretch). No exposure control yet: no set-file (tuning) loaded.
+- Next: set-file (tuning) for auto exposure/white balance, per-channel pool ids, then V4L2 capture devices for the
+  A9 (sizes from the preset table) and a look in daylight. CH_STOP (0x101) stopped both channels; `power 0` clean.
