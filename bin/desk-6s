@@ -11,7 +11,7 @@
 #   bin/desk-6s fps [S]      page flips per second over S seconds (default 5), from the drm_vblank_event tracepoint
 #   bin/desk-6s kmscube [N]  kmscube for N frames (default 600) on the bare display (stop labwc first)
 #   bin/desk-6s down         stop everything, unmount the chroot's mounts and delete /run/desk
-# The GPU is whatever `bin/cts-6s gpu` loaded (perf state 1 = 340 MHz by default). Watch the temperature.
+# The GPU is whatever `bin/cts-6s gpu` loaded (default: clock scaling, throttled by the thermal zones from 60 C).
 set -eu
 cd "$(dirname "$(readlink -f "$0")")/.."
 ECID=${ECID:-001c602c00d26c26}

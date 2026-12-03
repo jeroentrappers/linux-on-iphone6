@@ -121,3 +121,19 @@ power-down state (WFI mode 3) is enabled only with architectural state retention
      which costs more than it saves at short residencies.
 - First experiment, if pursued: CPU1 only, behind an off-by-default module parameter, with a long target residency
   (tens of ms), checking (4) first; measurement needs charging paused or a run off USB.
+
+## Thermal control of the GPU: on (2026-12-03 evening)
+
+- The kernel side was already there: the s8003 device tree (OrchardLinux/linux #42) maps the GPU to a 60 C passive
+  trip and the CPUs to 70 C, and pvr_apple registers a devfreq cooling device once its devfreq runs. What kept it
+  off was `bin/cts-6s gpu`, which loaded powervr with `apple_perf_state=1`: a pinned perf state disables devfreq,
+  so the GPU never became a cooling device and the 60 C trip had nothing bound to it.
+- `bin/cts-6s gpu` now defaults to state 0 (devfreq simple_ondemand, 340/474/550/723 MHz) and says whether the GPU
+  is under thermal control. The GPU-reset vs clock-change race is fixed in the booted kernel (#70).
+- Check, nightly-20261203: cooling_device1 = devfreq-201000000.gpu (0..3), bound to trip 3 (60 C) of both SoC
+  zones. glmark2 terrain nonstop, fullscreen on labwc, 4 min, no userspace guard acting: SoC 59 -> 62.8 C max,
+  the GPU held at 340 MHz most of the time (cooling state 3) and stepped up to 474 / 550 when there was room
+  (1626 transitions: 186 s at 340, 64 s at 474, 12 s at 550, 14 s at 723); the CPU trip (70 C) was never reached,
+  battery 30.8 -> 31.9 C. A light CTS slice (r2-g3s-1-900) passed 900/900 with scaling on.
+- Still missing: no action on battery temperature (the zone has no trips; charging current is not reduced when
+  the battery is hot), and the CPU has no step before 70 C.

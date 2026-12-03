@@ -24,7 +24,7 @@ Update this table with every result.
 | Light sensor | ✅ | ✅ CT821 (tsl2583 apple path) with the LSCI v3 record ("backlight leakage ..., using the 140 nit point"). Lamp test 2026-11-30: covered 0 lux, lamp 55..620, flashlight up close 3600 lux (both 25489, ir 2284); lux linear in counts (~0.14 lux/count). Not checked against a reference meter; iOS formula in re/ALS-6S.md | compare with a lux meter / iOS reading |
 | Rear / front camera | 🚧 ISP | ❌ isp,s8000 | ISP firmware + setfiles from the 6s |
 | Suspend / resume | 🚧 s2idle | untested | s2idle test (Orchard says N66 works) |
-| GPU | ❌ (research) | untested (Orchard pvr_apple_s8003 + mesa pvr/g5p: desktop on the iPad 5 / N66, GLES2 ~96 %) | desktop payload + live ADT perf-states, re/GPU-6S.md |
+| GPU | ❌ (research) | ✅ pvr/g5p: GLES 3.0 ~99 % / GLES 3.1 96.8 % / Vulkan 81.8 % of the CTS samples (m11), labwc desktop 60 fps, glmark2 585; clock scaling 340-723 MHz, throttled by the thermal zones from 60 C (re/GPU-6S.md, re/CPU-6S.md) | Vulkan long tail; GPU speed vs iOS |
 | Cellular modem | ✅ MDM9625 HSIC: data, calls, SMS | 🚧 Mav13 (17cb:0300) on PCIe port 2: powered (vbat-supply + freed PMU GPIOs 2/14), link 2.5 GT/s x1, MSI works, BHI loads SBL1 (EE SBL); SBL stays in MHI READY and ignores the M0 request (2026-11-30). Next: device-wake doorbell before M0 (iOS does), bb_ldo before power-on | Sahara/Maverick via `bbload -m /dev/wwan0sahara0`, then QMI |
 | Calls / SMS | ✅ | ❌ (no SIM; emergency-only first) | after the modem |
 | GPS | 🚧 | ❌ (in the modem) | after the modem |
