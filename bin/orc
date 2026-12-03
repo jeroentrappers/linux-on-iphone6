@@ -16,7 +16,7 @@ deploy)	# always rebuilds first, so a stale binary can never ship; B=<build dir>
 	(timeout 20 python3 -m http.server 8642 --bind 172.16.43.2 >/dev/null 2>&1 &); sleep 1
 	$P/bin/ph "kill \$(pidof orchard) 2>/dev/null; cd /tmp && wget -q -O orchard http://172.16.43.2:8642/orchard-bin && chmod +x orchard && export TZ=${ORCHARD_TZ:-UTC0} HOME=/root ${ORCHARD_MOTION:+ORCHARD_MOTION=$ORCHARD_MOTION}; mountpoint -q /data && export ORCHARD_DATA=/data/orchard; setsid ./orchard > /tmp/orchard.log 2>&1 < /dev/null & sleep 2; pidof orchard" 12 | tail -1 ;;
 shot)
-	out=${2:-/tmp/orchard-shot.png}
+	out=${2:-var/orchard-shot.png}
 	python3 - "$out.raw" <<'PY' &
 import socket, sys
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

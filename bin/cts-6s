@@ -71,8 +71,8 @@ gpu)
 	   dmesg | grep -i powervr | tail -2
 	   grep -q '^netconsole ' /proc/modules || modprobe netconsole netconsole=@/usb0,6666@172.16.42.2/ && echo netconsole on"
 	# a crash leaves its last kernel lines here (raw socket: ufw does not drop them)
-	pgrep -f 6s-netconsole >/dev/null || { sudo -n python3 -I bin/6s-netconsole >> ${NC_LOG:-/tmp/6s-netconsole.log} 2>&1 &
-		echo "netconsole -> ${NC_LOG:-/tmp/6s-netconsole.log}"; }
+	pgrep -f 6s-netconsole >/dev/null || { sudo -n python3 -I bin/6s-netconsole >> ${NC_LOG:-var/6s-netconsole.log} 2>&1 &
+		echo "netconsole -> ${NC_LOG:-var/6s-netconsole.log}"; }
 	;;
 push)
 	T=300 orchard push --ecid "$ECID" $B/bundle.tgz /run/cts6s.tgz | tail -1
