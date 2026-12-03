@@ -1,0 +1,143 @@
+From 0c8d5c917a38183a56c1fa0122d0481fd8514e13 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Thu, 3 Dec 2026 14:40:38 +0100
+Subject: [PATCH 206/206] arm64: dts: apple: t7000: die temperature zones, CPU
+ cooling on n61
+
+Describe the PMGR die temperature sensors and give the iPhone 6 two
+zones on them: the CPUs throttle from 70 C (apple-soc-cpufreq is the
+cooling device), 90 C is hot and 100 C (the ADT's alarm temperature)
+critical, below the hardware SoCHOT failsafe at 120 / 125 C.
+
+On the phone, two cores busy take the die from 29 to 70 C in about 40 s;
+the zone then steps the CPUs to 1128 / 840 MHz and holds 68-70 C.
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ arch/arm64/boot/dts/apple/t7000-n61.dts | 82 +++++++++++++++++++++++++
+ arch/arm64/boot/dts/apple/t7000.dtsi    | 12 ++++
+ 2 files changed, 94 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/apple/t7000-n61.dts b/arch/arm64/boot/dts/apple/t7000-n61.dts
+index b4aee51a2b28..faf852f210c0 100644
+--- a/arch/arm64/boot/dts/apple/t7000-n61.dts
++++ b/arch/arm64/boot/dts/apple/t7000-n61.dts
+@@ -9,6 +9,7 @@
+ #include "t7000-6.dtsi"
+ #include <dt-bindings/gpio/gpio.h>
+ #include <dt-bindings/input/ti-drv260x.h>
++#include <dt-bindings/thermal/thermal.h>
+ 
+ / {
+ 	compatible = "apple,n61", "apple,t7000", "apple,arm-platform";
+@@ -488,3 +489,84 @@ &ehci_hsic {
+ &gpu {
+ 	status = "okay";
+ };
++
++/*
++ * Die temperature zones. No fan and a small case: the CPUs throttle from
++ * 70 C (apple-soc-cpufreq is the cooling device, step by step down to
++ * 300 MHz), 90 C is "hot" and 100 C (the ADT's alarm-temp) shuts down,
++ * below the hardware SoCHOT failsafe at 120 / 125 C. The GPU runs at its
++ * lowest Fender state for now and is not a cooling device yet.
++ */
++&cpu0 {
++	#cooling-cells = <2>;
++};
++
++&cpu1 {
++	#cooling-cells = <2>;
++};
++
++/ {
++	thermal-zones {
++		soc0-thermal {
++			polling-delay-passive = <250>;
++			polling-delay = <1000>;
++			thermal-sensors = <&die_temp 0>;
++
++			trips {
++				soc0_cpu: cpu-passive {
++					temperature = <70000>;
++					hysteresis = <3000>;
++					type = "passive";
++				};
++				soc0-hot {
++					temperature = <90000>;
++					hysteresis = <3000>;
++					type = "hot";
++				};
++				soc0-critical {
++					temperature = <100000>;
++					hysteresis = <0>;
++					type = "critical";
++				};
++			};
++
++			cooling-maps {
++				map0 {
++					trip = <&soc0_cpu>;
++					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++				};
++			};
++		};
++
++		soc1-thermal {
++			polling-delay-passive = <250>;
++			polling-delay = <1000>;
++			thermal-sensors = <&die_temp 1>;
++
++			trips {
++				soc1_cpu: cpu-passive {
++					temperature = <70000>;
++					hysteresis = <3000>;
++					type = "passive";
++				};
++				soc1-hot {
++					temperature = <90000>;
++					hysteresis = <3000>;
++					type = "hot";
++				};
++				soc1-critical {
++					temperature = <100000>;
++					hysteresis = <0>;
++					type = "critical";
++				};
++			};
++
++			cooling-maps {
++				map0 {
++					trip = <&soc1_cpu>;
++					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++				};
++			};
++		};
++	};
++};
+diff --git a/arch/arm64/boot/dts/apple/t7000.dtsi b/arch/arm64/boot/dts/apple/t7000.dtsi
+index 67c88bccc6f3..af189eb509c1 100644
+--- a/arch/arm64/boot/dts/apple/t7000.dtsi
++++ b/arch/arm64/boot/dts/apple/t7000.dtsi
+@@ -523,6 +523,18 @@ wdt: watchdog@20e027000 {
+ 			interrupts = <AIC_IRQ 4 IRQ_TYPE_LEVEL_HIGH>;
+ 		};
+ 
++		/*
++		 * PMGR SOC die temperature sensors 0 / 1 (tempsensor,t7000). The
++		 * TCC page (0x202230000, TCC sensor 2) is left out until its
++		 * accesses are verified.
++		 */
++		die_temp: thermal-sensor@20e02b000 {
++			compatible = "apple,t7000-thermal";
++			reg = <0x2 0x0e02b000 0x0 0x1000>;
++			reg-names = "soc";
++			#thermal-sensor-cells = <1>;
++		};
++
+ 		aic: interrupt-controller@20e100000 {
+ 			compatible = "apple,t7000-aic", "apple,aic";
+ 			reg = <0x2 0x0e100000 0x0 0x100000>;
+-- 
+2.47.3
+

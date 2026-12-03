@@ -1,0 +1,37 @@
+From fd6e92759b1cba51b4c7f8d4225290062252d09e Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Sun, 29 Nov 2026 21:51:03 +0100
+Subject: [PATCH 204/206] drm/apple-g4p: timeline syncobjs
+
+Advertise DRIVER_SYNCOBJ_TIMELINE. The Vulkan driver then uses the
+kernel's timeline syncobjs for its timeline semaphores instead of
+Mesa's emulation on binary syncobjs, which could not be exported (the
+CTS's external timeline semaphore cases were not supported).
+
+iPhone 6, 142 Vulkan synchronization / semaphore / fence cases, Mesa's
+emulation against the kernel timelines: 72 -> 88 pass; the 29 cases
+not supported before now run (14 pass, 15 fail); no regressions.
+Tested by reloading the module in a running boot.
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p_drm.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drm.c b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+index 9acdb994057d..d0afde243312 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drm.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+@@ -1098,7 +1098,8 @@ static struct drm_gem_object *g4p_gem_prime_import_sg_table(struct drm_device *d
+ }
+ 
+ static const struct drm_driver g4p_drm_driver = {
+-	.driver_features = DRIVER_GEM | DRIVER_RENDER | DRIVER_SYNCOBJ,
++	/* 2026-11-29: timeline syncobjs (the Vulkan driver's timeline semaphores, exportable) */
++	.driver_features = DRIVER_GEM | DRIVER_RENDER | DRIVER_SYNCOBJ | DRIVER_SYNCOBJ_TIMELINE,
+ 	.open = g4p_drm_open,
+ 	.postclose = g4p_drm_postclose,
+ 	.gem_prime_import_sg_table = g4p_gem_prime_import_sg_table,
+-- 
+2.47.3
+

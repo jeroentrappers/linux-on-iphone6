@@ -1,0 +1,837 @@
+From 11b8a6f92354c5f2c6050caa705d5429d2f4dd9b Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Fri, 27 Nov 2026 18:50:47 +0100
+Subject: [PATCH 203/206] drm/apple-g4p: hardened hang / fault recovery
+ (untested on the device)
+
+A job that does not finish already powered the GPU off and the next
+submit booted the firmware again, but without checking that the core
+stopped: ps_gfx was cut and the GPU memory freed while a hung core
+could still write into it, the jobs were failed before the core
+stopped, RGX registers were read on a possibly crashed core, the next
+power-up came at once, and a boot without the alive event stayed
+powered.
+
+Now (module parameter recovery=1, the default; 0: as before): one gated
+register snapshot, firmware IRQ off, the core to Fender state 0 with the
+state read back (a retry once), then ps_gfx off, the memory freed and
+only then the jobs failed; the next power-up at least off_ms (10) later.
+A core that does not stop leaves the GPU wedged: powered, its memory
+kept, every submit -EIO, debugfs 'recover' retries the stop. A boot
+without the alive event is stopped; after max_boot_failures (3) the GPU
+is marked lost. fault_poll_ms (20) sets the fault poll. The probe
+refuses ranges over 0x20e01c300, the fuse block and the prep register.
+The Fender's +0x20000 is never written (a write hung, GPU-BRINGUP 8.14).
+
+Modelled on brkosebay's A8 recovery (MIT) as described in
+re/GPU-RECOVERY.md of linux-on-iphone6; compiles clean (clang 19, W=1).
+The new paths have not run yet: re/GPU-RECOVERY.md section 6 is the
+test plan.
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p.h        |  23 ++-
+ drivers/gpu/drm/apple-g4p/g4p_boot.c   |  66 +++++--
+ drivers/gpu/drm/apple-g4p/g4p_drm.c    |  95 ++++++++--
+ drivers/gpu/drm/apple-g4p/g4p_drv.c    | 234 ++++++++++++++++++++++++-
+ drivers/gpu/drm/apple-g4p/g4p_render.c |   6 +-
+ 5 files changed, 383 insertions(+), 41 deletions(-)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p.h b/drivers/gpu/drm/apple-g4p/g4p.h
+index 6803b2573993..aee4620bbf40 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p.h
++++ b/drivers/gpu/drm/apple-g4p/g4p.h
+@@ -29,6 +29,7 @@ struct seq_file;
+ #define FNDR_PERF_CTL_BUSY	BIT(4)
+ #define FNDR_PERF_NEXT		0x1004	/* read only (iOS dumps it) */
+ #define FNDR_SLEEP_TIMER	0x10000
++/* never touched: +0x20000 (PERF_STATE_OVERRIDE; a write to it hung, GPU-BRINGUP 8.14), whatever brkosebay's stop does */
+ #define FNDR_TIMEOUT_US		100000
+ 
+ /* Rogue core (upstream ROGUE_CR_*) */
+@@ -39,6 +40,8 @@ struct seq_file;
+ 
+ /* PMGR MiscACG (XNU _regGroups[kRegGroupMiscACG]); bit 0 = auto clock gating enable */
+ #define PMGR_MISC_ACG_EN	BIT(0)
++/* PMGR PLL5 (0x20e005004, optional "gpu-pll" range): bit 30 = locked (brkosebay's T7000_PMGR_PLL5, re/GPU-RECOVERY.md) */
++#define PMGR_GPU_PLL_LOCKED	BIT(30)
+ 
+ struct g4p_bo {
+ 	void *cpu;
+@@ -56,6 +59,7 @@ struct g4p {
+ 	void __iomem *bridge10;
+ 	void __iomem *bridge11;
+ 	void __iomem *misc_acg;			/* NULL: not described, RGX access refused */
++	void __iomem *gpu_pll;			/* NULL: not described, diagnostic RGX reads not PLL-gated */
+ 	u32 bridge10_cfg[2];			/* offset, value */
+ 	u32 bridge11_cfg[G4P_BRIDGE11_WORDS];	/* words from offset 0 */
+ 	struct mutex lock;
+@@ -100,6 +104,15 @@ struct g4p {
+ 	bool drm_booted;			/* the running boot was started by the DRM path */
+ 	const void *job_img;			/* set during a DRM submit: C8 job image from memory */
+ 	size_t job_img_size;
++	/*
++	 * Hang / fault recovery (re/GPU-RECOVERY.md). wedged: the Fender did not take the core to state 0, so the
++	 * META may still run in its memory: nothing of it is freed, no register is touched, the power reference is
++	 * kept, until debugfs "recover" stops it or the phone reboots. lost: boots keep failing (no alive event).
++	 */
++	bool wedged, lost;
++	unsigned int recoveries, boot_failures;
++	unsigned long off_at;			/* jiffies of the last power-off (the core stays off >= off_ms) */
++	char last_hang[64];
+ };
+ 
+ /* g4p_mmu.c: GPU MMU and buffers in the firmware heaps (AGXGart heaps 5..8) */
+@@ -252,10 +265,17 @@ void g4p_boot_job_retire(struct g4p *g, u32 n);
+ void g4p_boot_stall_dbg(struct g4p *g);
+ int g4p_boot_mmu_fault(struct g4p *g);
+ 
++bool g4p_boot_fw_alive(struct g4p *g);
++void g4p_boot_hang_report(struct g4p *g);
++void g4p_boot_quiesce(struct g4p *g);
++
+ /* g4p_drv.c */
+ int g4p_ensure_booted_locked(struct g4p *g);
+-void g4p_recover_locked(struct g4p *g);
++void g4p_recover_locked(struct g4p *g, const char *why);
+ void g4p_idle_off_locked(struct g4p *g);
++bool g4p_rgx_running(struct g4p *g);
++bool g4p_rgx_diag_ok(struct g4p *g);
++bool g4p_recovery_on(void);
+ 
+ /* g4p_drm.c */
+ struct g4p *g4p_drm_alloc(struct device *dev);
+@@ -264,6 +284,7 @@ void g4p_drm_unregister(struct g4p *g);
+ void g4p_drm_pool_free(struct g4p *g);
+ void g4p_drm_reap(struct g4p *g);
+ void g4p_drm_irq(struct g4p *g);
++void g4p_drm_cancel_inflight(struct g4p *g, int err);
+ 
+ 
+ #endif
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_boot.c b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+index 2870271c50a6..55f2d134a4df 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_boot.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_boot.c
+@@ -359,8 +359,8 @@ unsigned int g4p_boot_vm_slot(struct g4p *g, unsigned int ctx)
+ void g4p_boot_irq_off(struct g4p *g)
+ {
+ 	if (g->irq_on) {
+-		disable_irq(g->irq);
+-		g->irq_on = false;
++		disable_irq(g->irq);	/* waits for a handler that runs */
++		WRITE_ONCE(g->irq_on, false);
+ 	}
+ }
+ 
+@@ -443,8 +443,8 @@ int g4p_boot_start(struct g4p *g)
+ 	wmb();	/* tables and image in memory before the GPU can fetch them */
+ 	if (g->irq >= 0 && !g->irq_on) {
+ 		atomic_set(&g->irq_count, 0);
++		WRITE_ONCE(g->irq_on, true);	/* before the enable: the handler checks it */
+ 		enable_irq(g->irq);
+-		g->irq_on = true;
+ 	}
+ 
+ 	dev_info(g->dev, "META boot: image %pad (0x%zx), PC %pad, %u boot args\n", &b->image.dma, b->image.size,
+@@ -641,7 +641,7 @@ int g4p_boot_meta_core_read(struct g4p *g, unsigned int thr, unsigned int unit,
+ 	u32 rq = (thr << 12) | (reg << 4) | unit | 0x10000, v;
+ 	int ret;
+ 
+-	if (!g->boot || !g->powered || !g4p_gpu_running(g))
++	if (!g->boot || !g->powered || !g4p_rgx_diag_ok(g))
+ 		return -ENODEV;
+ 	ret = g4p_meta_write(g, 0x0480fff8, rq);
+ 	for (unsigned int i = 0; !ret && i < 1000; i++) {
+@@ -656,7 +656,7 @@ int g4p_boot_meta_core_read(struct g4p *g, unsigned int thr, unsigned int unit,
+ /* 8.90: RGX registers for C9 diagnostics: 64-bit reads, only while the GPU runs, offsets < 0x10000, 8-aligned */
+ int g4p_boot_rgx_read(struct g4p *g, u32 off, u64 *val)
+ {
+-	if (!g->boot || !g->powered || !g4p_gpu_running(g) || off >= 0x10000 || (off & 7))
++	if (!g->boot || !g->powered || !g4p_rgx_diag_ok(g) || off >= 0x10000 || (off & 7))
+ 		return -ENODEV;
+ 	*val = readq(g->rgx + off);
+ 	return 0;
+@@ -859,9 +859,7 @@ void g4p_boot_pool_unmap(struct g4p *g, unsigned int ctx, unsigned int first, un
+  */
+ static bool g4p_gpu_running(struct g4p *g)
+ {
+-	u32 perf = readl(g->fender + 0x1000);
+-
+-	return (perf & 0xf) && !(perf & BIT(4));
++	return g4p_rgx_running(g);	/* Fender state != 0, no request pending, not wedged (g4p_drv.c) */
+ }
+ 
+ /* channel state + channel ring as AGXChannel::init / resetChannelState; no submission */
+@@ -1581,7 +1579,7 @@ int g4p_boot_cl_job(struct g4p *g, unsigned int which)
+ 		dev_info(g->dev, "C%u: word at GPU VA 0x%llx = 0x%08x (kernel stores 0x%x)\n", which,
+ 			 (u64)b->pds.gpuva + G4P_C5_OUT, READ_ONCE(*(u32 *)(b->pds.cpu + G4P_C5_OUT)), G4P_C5_VALUE);
+ 	j->irqs = atomic_read(&g->irq_count) - j->irq0;
+-	if (g4p_gpu_running(g)) {
++	if (g4p_rgx_diag_ok(g)) {
+ 		j->fault[0] = readq(g->rgx + RGX_CR_BIF_FAULT_BANK0_MMU);
+ 		j->fault[1] = readq(g->rgx + RGX_CR_BIF_FAULT_BANK0_REQ);
+ 		j->fault[2] = readq(g->rgx + RGX_CR_BIF_FAULT_BANK1_MMU);
+@@ -1673,7 +1671,7 @@ void g4p_boot_stall_dbg(struct g4p *g)
+ {
+ 	struct g4p_boot *b = g->boot;
+ 
+-	if (!b || !g->powered || !g4p_gpu_running(g))
++	if (!b || !g->powered || !g4p_rgx_diag_ok(g))
+ 		return;
+ 	dev_warn(g->dev, "stall: %u events drained; BIF fault 0x%llx/0x%llx 0x%llx/0x%llx; ring 2 read %u; channel ctl +0x00 %u +0x10 %u +0x40 %u\n",
+ 		 b->events_seen,
+@@ -1691,7 +1689,7 @@ int g4p_boot_mmu_fault(struct g4p *g)
+ {
+ 	u64 v;
+ 
+-	if (!g->boot || !g->powered || !g4p_gpu_running(g))
++	if (!g->boot || !g->powered || !g4p_rgx_diag_ok(g))
+ 		return 0;
+ 	v = readq(g->rgx + RGX_CR_BIF_FAULT_BANK0_MMU);
+ 	if (!(v & 1))
+@@ -1702,6 +1700,52 @@ int g4p_boot_mmu_fault(struct g4p *g)
+ 	return 1 + (v && v < G4P_NR_CTX ? g->boot->slot_vm[v] : 0);
+ }
+ 
++/* re/GPU-RECOVERY.md: did the running boot post its alive event? (memory only) */
++bool g4p_boot_fw_alive(struct g4p *g)
++{
++	return g->boot && g->boot->alive;
++}
++
++/* re/GPU-RECOVERY.md: a wedged GPU takes no more commands: every kick path checks the boot's alive flag */
++void g4p_boot_quiesce(struct g4p *g)
++{
++	if (g->boot)
++		g->boot->alive = false;
++}
++
++/*
++ * re/GPU-RECOVERY.md: one register snapshot at a hang or fault, before the recovery stops the core. Memory first
++ * (stamps, ring indices, events), then EVENT_STATUS once and, only with its MMU page-fault bit (9) set or a fault
++ * latched in bank 0, the two BIF fault banks once each: brkosebay found single reads after an event or at a timeout
++ * safe and a tight poll of these registers during a job freezing the SoC. Gated (g4p_rgx_diag_ok).
++ */
++void g4p_boot_hang_report(struct g4p *g)
++{
++	struct g4p_boot *b = g->boot;
++	u64 ev, m0, r0, m1 = 0, r1 = 0;
++
++	if (!b)
++		return;
++	dev_warn(g->dev, "hang: %u jobs kicked, %u events drained, ring 2 read %u, devctl read %u; Fender perf 0x%08x next 0x%08x ctrl 0x%08x int 0x%08x\n",
++		 b->job_n, b->events_seen, g4p_fwinit_ring_read_index(&b->fi, 2), g4p_fwinit_ring_read_index(&b->fi, 3),
++		 readl(g->fender + FNDR_PERF_CTL), readl(g->fender + FNDR_PERF_NEXT), readl(g->fender + FNDR_CTRL),
++		 readl(g->fender + 0x14));
++	if (!g4p_rgx_diag_ok(g)) {
++		dev_warn(g->dev, "hang: core not in a running state: registers not read\n");
++		return;
++	}
++	ev = readq(g->rgx + RGX_CR_EVENT_STATUS);
++	m0 = readq(g->rgx + RGX_CR_BIF_FAULT_BANK0_MMU);
++	r0 = readq(g->rgx + RGX_CR_BIF_FAULT_BANK0_REQ);
++	if ((ev & BIT(9)) || (m0 & 1)) {
++		m1 = readq(g->rgx + RGX_CR_BIF_FAULT_BANK1_MMU);
++		r1 = readq(g->rgx + RGX_CR_BIF_FAULT_BANK1_REQ);
++	}
++	dev_warn(g->dev, "hang: EVENT_STATUS 0x%llx%s; BIF bank0 %016llx / %016llx (%s slot %llu, %s VA 0x%llx) bank1 %016llx / %016llx\n",
++		 ev, ev & BIT(9) ? " (MMU page fault)" : "", m0, r0, m0 & 1 ? "fault" : "no fault", (m0 >> 12) & 0xf,
++		 r0 & BIT_ULL(50) ? "read" : "write", r0 & GENMASK_ULL(39, 4), m1, r1);
++}
++
+ /* diagnostics for a stuck fence entry: slot state of job n */
+ void g4p_boot_job_dbg(struct g4p *g, u32 n)
+ {
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drm.c b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+index 2c4145022a9b..9acdb994057d 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drm.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drm.c
+@@ -83,6 +83,8 @@ void g4p_drm_reap(struct g4p *g)
+ 	struct g4p_zombie *z, *t;
+ 
+ 	WARN_ON(g->powered);
++	if (g->wedged)	/* re/GPU-RECOVERY.md: never while the core may still write them */
++		return;
+ 	list_for_each_entry_safe(z, t, &g->zombies, node) {
+ 		dma_free_coherent(g->dev, z->mem.size, z->mem.cpu, z->mem.dma);
+ 		list_del(&z->node);
+@@ -90,6 +92,18 @@ void g4p_drm_reap(struct g4p *g)
+ 	}
+ }	/* separate BOs: from here, never reused (bring-up) */
+ 
++/* memory the GPU may still reach: freed by g4p_drm_reap at the next power-off (never while wedged) */
++static bool g4p_park(struct g4p *g, const struct g4p_bo *mem)
++{
++	struct g4p_zombie *z = kmalloc(sizeof(*z), GFP_KERNEL);
++
++	if (!z)
++		return false;	/* leak rather than let the GPU write freed memory */
++	z->mem = *mem;
++	list_add_tail(&z->node, &g->zombies);
++	return true;
++}
++
+ #define to_g4p(d)	container_of(d, struct g4p, drm)
+ #define to_g4p_gem(o)	container_of(o, struct g4p_gem, base)
+ 
+@@ -181,7 +195,13 @@ static void g4p_gem_free(struct drm_gem_object *obj)
+ 			list_del(&bo->node);
+ 			g4p_boot_unmap_range(g, bo->ctx, bo->mem.gpuva, bo->mem.size);
+ 			if (g->powered && g->boot && g4p_flush_ctx_locked(g, bo->ctx))
+-				g4p_recover_locked(g);
++				g4p_recover_locked(g, "flush after an imported buffer's unmap");
++		}
++		if (g->wedged && bo->mapped) {
++			/* re/GPU-RECOVERY.md: the core may still write it: keep the import (and the exporter's pages) */
++			mutex_unlock(&g->lock);
++			dev_warn(g->dev, "GPU wedged: imported buffer kept until a reboot\n");
++			return;
+ 		}
+ 		mutex_unlock(&g->lock);
+ 		drm_prime_gem_destroy(obj, bo->sgt);
+@@ -190,19 +210,23 @@ static void g4p_gem_free(struct drm_gem_object *obj)
+ 		return;
+ 	}
+ 	if (bo->separate && !bo->mapped) {
+-		dma_free_coherent(g->dev, bo->mem.size, bo->mem.cpu, bo->mem.dma);
++		if (!g->wedged)
++			dma_free_coherent(g->dev, bo->mem.size, bo->mem.cpu, bo->mem.dma);
++		else if (!g4p_park(g, &bo->mem))	/* re/GPU-RECOVERY.md: stale translations may remain */
++			dev_warn(g->dev, "GPU wedged: buffer memory leaked\n");
+ 	} else if (bo->separate) {
+ 		list_del(&bo->node);
+ 		g4p_boot_unmap_range(g, bo->ctx, bo->mem.gpuva, bo->mem.size);
+-		if (g->powered && g->boot && g4p_flush_ctx_locked(g, bo->ctx)) {
+-			/* the flush job failed: park the memory until the GPU is off (and recover) */
++		if (g->wedged || (g->powered && g->boot && g4p_flush_ctx_locked(g, bo->ctx))) {
++			/* the flush job failed (or the GPU is wedged): park the memory until the GPU is off (and recover) */
+ 			struct g4p_zombie *z = kmalloc(sizeof(*z), GFP_KERNEL);
+ 
+ 			if (z) {
+ 				z->mem = bo->mem;
+ 				list_add_tail(&z->node, &g->zombies);
+ 			} /* else: leak rather than let the GPU write freed memory */
+-			g4p_recover_locked(g);
++			if (!g->wedged)
++				g4p_recover_locked(g, "flush after a buffer's unmap");
+ 		} else {
+ 			dma_free_coherent(g->dev, bo->mem.size, bo->mem.cpu, bo->mem.dma);
+ 		}
+@@ -210,7 +234,7 @@ static void g4p_gem_free(struct drm_gem_object *obj)
+ 		/* 8.79: out of its context first, so the pages can go to another file */
+ 		g4p_boot_pool_unmap(g, bo->ctx, bo->first, bo->npages);
+ 		if (bo->ctx && g->powered && g->boot && g4p_flush_ctx_locked(g, bo->ctx))
+-			g4p_recover_locked(g);	/* the next boot maps without these pages */
++			g4p_recover_locked(g, "flush after a pool buffer's unmap");	/* the next boot maps without them */
+ 		memset(g->pool_owner + bo->first, 0, bo->npages);
+ 		bitmap_clear(g->pool_map, bo->first, bo->npages);
+ 	}
+@@ -406,7 +430,7 @@ static int g4p_vm_bind_range_locked(struct g4p *g, struct g4p_gem *bo, struct dr
+ 			list_del(&m->node);
+ 			g4p_boot_unmap_range(g, m->ctx, m->va, m->size);
+ 			if (g->powered && g->boot && g4p_flush_ctx_locked(g, m->ctx))
+-				g4p_recover_locked(g);
++				g4p_recover_locked(g, "flush after a VM_BIND unmap");
+ 			drm_gem_object_put(&bo->base);	/* the buffer itself is kept by its handle */
+ 			kfree(m);
+ 			return 0;
+@@ -499,7 +523,7 @@ static int g4p_ioctl_vm_bind(struct drm_device *drm, void *data, struct drm_file
+ 		bo->mapped = false;
+ 		g4p_boot_unmap_range(g, bo->ctx, bo->mem.gpuva, bo->mem.size);
+ 		if (g->powered && g->boot && g4p_flush_ctx_locked(g, bo->ctx))
+-			g4p_recover_locked(g);	/* the flush job failed: power off, the next boot maps without it */
++			g4p_recover_locked(g, "flush after a VM_BIND unmap");	/* the next boot maps without it */
+ 		break;
+ 	default:
+ 		ret = -EINVAL;
+@@ -642,28 +666,53 @@ static void g4p_fail_inflight(struct g4p *g, int err, int rest, int fctx)
+ }
+ 
+ #define G4P_TIMEOUT_MS		1000
+-#define G4P_FAULT_POLL_MS	20	/* 8.83: a faulted job never completes; look for the fault this often */
++
++/*
++ * 8.83: a faulted job never completes; the BIF fault status is read this often while jobs are in flight to fail it
++ * early. re/GPU-RECOVERY.md: brkosebay saw a tight poll of these registers during a job freeze the SoC (single reads
++ * were safe); 0 reads them only once, at the job's timeout.
++ */
++static unsigned int fault_poll_ms = 20;
++module_param(fault_poll_ms, uint, 0644);
++MODULE_PARM_DESC(fault_poll_ms, "BIF fault check period while compute jobs are in flight, ms (default 20; 0 = only at the timeout)");
++
++static unsigned long g4p_poll_delay(struct g4p *g)
++{
++	unsigned int ms = READ_ONCE(fault_poll_ms);
++
++	if (!ms)	/* wake at the deadline only */
++		return time_before(jiffies, g->fq_deadline) ? g->fq_deadline - jiffies : 0;
++	return msecs_to_jiffies(max(ms, 5U));
++}
+ 
+ /* (re)start the oldest job's timeout */
+ static void g4p_arm_timeout(struct g4p *g)
+ {
+ 	g->fq_deadline = jiffies + msecs_to_jiffies(G4P_TIMEOUT_MS);
+-	mod_delayed_work(system_wq, &g->timeout_work, msecs_to_jiffies(G4P_FAULT_POLL_MS));
++	mod_delayed_work(system_wq, &g->timeout_work, g4p_poll_delay(g));
++}
++
++void g4p_drm_cancel_inflight(struct g4p *g, int err)
++{
++	g4p_fail_inflight(g, err, err, 0);
+ }
+ 
+ static void g4p_timeout_work(struct work_struct *w)
+ {
+ 	struct g4p *g = container_of(to_delayed_work(w), struct g4p, timeout_work);
+-	int fctx;
++	bool expired;
++	int fctx = 0;
+ 
+ 	mutex_lock(&g->lock);
+ 	g4p_drm_irq(g);	/* a missed interrupt: check the stamps once more */
+ 	if (g->fq_tail == g->fq_head)
+ 		goto out;
++	expired = !time_before(jiffies, g->fq_deadline);
+ 	/* 8.80/8.83: a job that faulted never completes; the BIF fault status names its context */
+-	fctx = g4p_boot_mmu_fault(g);
+-	if (!fctx && time_before(jiffies, g->fq_deadline)) {
+-		mod_delayed_work(system_wq, &g->timeout_work, msecs_to_jiffies(G4P_FAULT_POLL_MS));
++	if (expired || READ_ONCE(fault_poll_ms))
++		fctx = g4p_boot_mmu_fault(g);
++	if (!fctx && !expired) {
++		mod_delayed_work(system_wq, &g->timeout_work, g4p_poll_delay(g));
+ 		goto out;
+ 	}
+ 	g4p_boot_stall_dbg(g);
+@@ -671,8 +720,14 @@ static void g4p_timeout_work(struct work_struct *w)
+ 		g4p_boot_job_dbg(g, g->fq_job[i % G4P_FQ]);
+ 		g4p_boot_job_dbg(g, g->fq_job[i % G4P_FQ] + 1);
+ 	}
+-	g4p_fail_inflight(g, -ETIMEDOUT, -ECANCELED, fctx);
+-	g4p_recover_locked(g);
++	if (g4p_recovery_on()) {
++		/* re/GPU-RECOVERY.md: the core stops first; only then may user space reuse the jobs' buffers */
++		g4p_recover_locked(g, fctx ? "compute job faulted" : "compute job timed out");
++		g4p_fail_inflight(g, -ETIMEDOUT, -ECANCELED, fctx);
++	} else {
++		g4p_fail_inflight(g, -ETIMEDOUT, -ECANCELED, fctx);
++		g4p_recover_locked(g, fctx ? "compute job faulted" : "compute job timed out");
++	}
+ out:
+ 	mutex_unlock(&g->lock);
+ }
+@@ -833,7 +888,7 @@ static int g4p_ioctl_submit(struct drm_device *drm, void *data, struct drm_file
+ 				ret = g4p_flush_unmap_locked(g);
+ 			a->status = ret ? 1 : 0;
+ 			if (ret)
+-				g4p_recover_locked(g);	/* the next submit boots the firmware again */
++				g4p_recover_locked(g, "compute job did not finish");	/* the next submit boots again */
+ 			ret = 0;
+ 		}
+ 	}
+@@ -909,7 +964,7 @@ static int g4p_ioctl_submit_render(struct drm_device *drm, void *data, struct dr
+ 	if (!ret)
+ 		ret = g4p_render_submit(g, ctx, ta, td, timeout_ms, &a->status, &a->elapsed_us);
+ 	if (!ret && a->status)
+-		g4p_recover_locked(g);	/* the next submit boots the firmware again */
++		g4p_recover_locked(g, a->status == 2 ? "render: 3D did not finish" : "render: TA did not finish");
+ 	if (idle_ms && g->boot)
+ 		mod_delayed_work(system_wq, &g->idle_work, msecs_to_jiffies(idle_ms));
+ 	mutex_unlock(&g->lock);
+@@ -991,7 +1046,7 @@ static void g4p_drm_postclose(struct drm_device *drm, struct drm_file *file)
+ 		}
+ 	}
+ 	if (any && g->powered && g->boot && g4p_flush_ctx_locked(g, gf->ctx))
+-		g4p_recover_locked(g);
++		g4p_recover_locked(g, "flush at a file's close");
+ 	g4p_boot_ctx_detach(g, gf->ctx);
+ 	clear_bit(gf->ctx, &g->ctx_used);
+ 	mutex_unlock(&g->lock);
+@@ -1087,6 +1142,8 @@ void g4p_drm_unregister(struct g4p *g)
+ /* only once the GPU is powered off: until then it may still access the pool */
+ void g4p_drm_pool_free(struct g4p *g)
+ {
++	if (g->wedged)	/* re/GPU-RECOVERY.md: the core may still use it: left allocated */
++		return;
+ 	WARN_ON(g->powered);
+ 	g4p_drm_reap(g);
+ 	if (g->pool.cpu)
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_drv.c b/drivers/gpu/drm/apple-g4p/g4p_drv.c
+index 1fa366092887..5ed78cb959a4 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_drv.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_drv.c
+@@ -64,6 +64,24 @@ static bool read_id = true;
+ module_param(read_id, bool, 0644);
+ MODULE_PARM_DESC(read_id, "read the Rogue core ID at power-up (needs the misc-acg range)");
+ 
++/* re/GPU-RECOVERY.md */
++static bool recovery = true;
++module_param(recovery, bool, 0644);
++MODULE_PARM_DESC(recovery, "hardened hang / fault recovery (default 1): IRQ off, Fender stop checked, GPU memory kept if the core does not stop; 0 = the old unconditional power-off");
++
++static unsigned int off_ms = 10;
++module_param(off_ms, uint, 0644);
++MODULE_PARM_DESC(off_ms, "minimum time the GPU stays powered off before the next power-up, in ms (default 10)");
++
++static unsigned int max_boot_failures = 3;
++module_param(max_boot_failures, uint, 0644);
++MODULE_PARM_DESC(max_boot_failures, "firmware boots without an alive event in a row before the GPU is given up (until debugfs recover; default 3)");
++
++bool g4p_recovery_on(void)
++{
++	return READ_ONCE(recovery);
++}
++
+ /* ------------------------------------------------------------------------------------------------ */
+ /* power layer */
+ 
+@@ -123,16 +141,67 @@ static void g4p_read_id(struct g4p *g)
+ 		dev_warn(g->dev, "unexpected core revision\n");
+ }
+ 
++/*
++ * The core to Fender state 0 (Apple's setGPCPerformanceState(0), 8.11): no request may be pending first (Apple
++ * waits up to 30 s; brkosebay 100 ms), then the request, then its acknowledge, and state 0 read back. One more try
++ * 10 ms later. Fender registers only: no RGX access, so a hung or crashed core stops the same way.
++ */
++static int g4p_fender_stop(struct g4p *g)
++{
++	int ret = -ETIMEDOUT;
++	u32 v;
++
++	for (unsigned int i = 0; i < 2 && ret; i++) {
++		if (i)
++			usleep_range(10000, 11000);
++		if (readl_poll_timeout(g->fender + FNDR_PERF_CTL, v, !(v & FNDR_PERF_CTL_BUSY), 10, FNDR_TIMEOUT_US))
++			continue;	/* an earlier request (the firmware's own) is still pending */
++		ret = g4p_fender_perf(g, FNDR_PERF_CTL_BUSY | 0);
++		v = readl(g->fender + FNDR_PERF_CTL);
++		if (!ret && (v & 0xf))
++			ret = -EIO;	/* acknowledged, but not in state 0 */
++	}
++	if (ret)
++		dev_err(g->dev, "Fender: state 0 not reached (perf ctl 0x%08x next 0x%08x ctrl 0x%08x)\n",
++			readl(g->fender + FNDR_PERF_CTL), readl(g->fender + FNDR_PERF_NEXT), readl(g->fender + FNDR_CTRL));
++	return ret;
++}
++
++/*
++ * re/GPU-RECOVERY.md: the core did not stop. As Apple (it panics: "GPC state transition is stuck") and brkosebay's
++ * t7000_stuck(): leave the GPU as it is. The META may still run and DMA into its page tables, image and job memory,
++ * so none of it is freed; ps_gfx keeps its reference (a pending transition left behind crashed the phone, 8.9); no
++ * kick reaches the firmware. Only debugfs "recover" (a new Fender stop) or a reboot ends it.
++ */
++static void g4p_wedge_locked(struct g4p *g, const char *why)
++{
++	if (g->wedged)
++		return;
++	g->wedged = true;
++	g4p_boot_quiesce(g);	/* the boot's alive flag off: every kick path refuses */
++	dev_err(g->dev, "%s: GPU left powered with its memory until debugfs recover or a reboot\n", why);
++}
++
+ static void g4p_power_off_locked(struct g4p *g)
+ {
+-	if (!g->powered)
++	if (!g->powered || g->wedged)
+ 		return;
+-	if (g4p_fender_perf(g, FNDR_PERF_CTL_BUSY | 0))
+-		dev_warn(g->dev, "Fender: power-down request not acknowledged\n");
++	if (READ_ONCE(recovery)) {
++		/* the handler reads RGX: off before the core goes, and wait for one that runs */
++		g4p_boot_irq_off(g);
++		if (g4p_fender_stop(g)) {
++			g4p_wedge_locked(g, "power-off");
++			return;
++		}
++	} else {
++		if (g4p_fender_perf(g, FNDR_PERF_CTL_BUSY | 0))
++			dev_warn(g->dev, "Fender: power-down request not acknowledged\n");
++		g4p_boot_irq_off(g);	/* before the power goes: the handler reads RGX */
++	}
+ 	/* TODO (8.12): turn GFX DVFM off as gpuprobe "off" does; a stuck transition left on crashes the SoC */
+-	g4p_boot_irq_off(g);	/* before the power goes: the handler reads RGX */
+ 	pm_runtime_put_sync(g->dev);
+ 	g->powered = false;
++	g->off_at = jiffies;
+ 	g4p_boot_free(g);	/* the GPU is off: its memory can go */
+ 	dev_info(g->dev, "powered down\n");
+ }
+@@ -143,6 +212,14 @@ static int g4p_power_on_locked(struct g4p *g)
+ 
+ 	if (g->powered)
+ 		return 0;
++	if (g->wedged)
++		return -EIO;
++	if (g->off_at && READ_ONCE(off_ms)) {	/* brkosebay: the domain stays off a while (gate_off_ms = 10) */
++		unsigned long until = g->off_at + msecs_to_jiffies(min(READ_ONCE(off_ms), 1000U));
++
++		if (time_before(jiffies, until))
++			msleep(jiffies_to_msecs(until - jiffies) + 1);
++	}
+ 	ret = pm_runtime_resume_and_get(g->dev);	/* ps_gfx: target 0xf, wait for actual (genpd) */
+ 	if (ret)
+ 		return ret;
+@@ -170,7 +247,11 @@ static int g4p_power_on_locked(struct g4p *g)
+ static irqreturn_t g4p_irq(int irq, void *data)
+ {
+ 	struct g4p *g = data;
+-	u32 st = readl(g->rgx + 0x0ac8);
++	u32 st;
++
++	if (!READ_ONCE(g->irq_on) || READ_ONCE(g->wedged))
++		return IRQ_NONE;	/* re/GPU-RECOVERY.md: no RGX read outside a running boot */
++	st = readl(g->rgx + 0x0ac8);
+ 
+ 	if (!(st & BIT(2)))
+ 		return IRQ_NONE;
+@@ -217,6 +298,9 @@ static int g4p_status_show(struct seq_file *s, void *unused)
+ 
+ 	mutex_lock(&g->lock);
+ 	seq_printf(s, "powered %d experimental %d read_id %d\n", g->powered, experimental, read_id);
++	seq_printf(s, "recovery %d: %u recoveries (last: %s), wedged %d lost %d, boot failures %u, gpu-pll %s\n",
++		   READ_ONCE(recovery), g->recoveries, g->recoveries ? g->last_hang : "none", g->wedged, g->lost,
++		   g->boot_failures, g->gpu_pll ? "gated" : "not described");
+ 	if (g->misc_acg)
+ 		seq_printf(s, "pmgr misc-acg 0x%08x\n", readl(g->misc_acg));
+ 	if (g->powered) {	/* the Fender reads fine while ps_gfx is on (re/GPU-IOS-READS.md) */
+@@ -291,6 +375,28 @@ static int g4p_boot_set(void *data, u64 val)
+ }
+ DEFINE_DEBUGFS_ATTRIBUTE(g4p_boot_fops, NULL, g4p_boot_set, "%llu\n");
+ 
++/*
++ * RGX access gates (re/GPU-RECOVERY.md). running: a boot's core in a non-zero Fender state with no request pending
++ * (kicks and the job paths, as before). diag: that, and the GPU PLL locked when the "gpu-pll" range is described
++ * (brkosebay: a read with PLL5 unlocked hung the SoC; Apple kicks without that check, so kicks do not take it).
++ */
++bool g4p_rgx_running(struct g4p *g)
++{
++	u32 perf;
++
++	if (!g->powered || g->wedged)
++		return false;
++	perf = readl(g->fender + FNDR_PERF_CTL);
++	return (perf & 0xf) && !(perf & FNDR_PERF_CTL_BUSY);
++}
++
++bool g4p_rgx_diag_ok(struct g4p *g)
++{
++	if (!g4p_rgx_running(g))
++		return false;
++	return !g->gpu_pll || (readl(g->gpu_pll) & PMGR_GPU_PLL_LOCKED);	/* 32-bit PMGR load only */
++}
++
+ /* 8.67: the DRM path's idle power-off (only a boot the DRM path started; debugfs boots stay up) */
+ void g4p_idle_off_locked(struct g4p *g)
+ {
+@@ -298,11 +404,34 @@ void g4p_idle_off_locked(struct g4p *g)
+ 		g4p_power_off_locked(g);
+ }
+ 
+-/* 8.65: after a job that did not complete (fault, hang): power off; the next submit boots again */
+-void g4p_recover_locked(struct g4p *g)
++/*
++ * 8.65, re/GPU-RECOVERY.md: after a job that did not complete (fault, hang). Callers fail the job and anything
++ * still in flight after this returns (not before: their buffers are in use until the core has stopped).
++ * Order: one gated register snapshot, firmware IRQ off, Fender state 0 (checked; else the GPU is wedged and kept),
++ * ps_gfx off, the boot's memory freed; the next submit boots the firmware again, after off_ms.
++ */
++void g4p_recover_locked(struct g4p *g, const char *why)
+ {
+-	dev_warn(g->dev, "job did not complete: powering the GPU off for recovery\n");
++	if (g->wedged) {	/* nothing more to stop; jobs are refused */
++		dev_warn_ratelimited(g->dev, "%s: GPU wedged, no recovery\n", why);
++		return;
++	}
++	g->recoveries++;
++	strscpy(g->last_hang, why, sizeof(g->last_hang));
++	if (!READ_ONCE(recovery)) {
++		dev_warn(g->dev, "job did not complete (%s): powering the GPU off for recovery\n", why);
++		g4p_power_off_locked(g);
++		return;
++	}
++	dev_warn(g->dev, "GPU recovery %u (%s)\n", g->recoveries, why);
++	if (g->powered && !g->wedged)
++		g4p_boot_hang_report(g);	/* once, gated; before the core stops */
+ 	g4p_power_off_locked(g);
++	if (g->wedged)
++		dev_err(g->dev, "GPU recovery %u failed: the GPU is wedged\n", g->recoveries);
++	else
++		dev_info(g->dev, "GPU recovery %u done: GPU off, the next job boots the firmware again\n",
++			 g->recoveries);
+ }
+ 
+ /*
+@@ -315,6 +444,8 @@ int g4p_ensure_booted_locked(struct g4p *g)
+ 
+ 	if (!experimental)
+ 		return -EPERM;
++	if (g->wedged || g->lost)
++		return -EIO;	/* re/GPU-RECOVERY.md: until debugfs recover */
+ 	if (g->boot)
+ 		return g4p_boot_uses_pool(g) ? 0 : -EBUSY;
+ 	ret = g4p_fw_load_locked(g);
+@@ -325,9 +456,54 @@ int g4p_ensure_booted_locked(struct g4p *g)
+ 	if (!ret)
+ 		ret = g4p_boot_start(g);
+ 	g->drm_booted = !ret;
++	if (!ret && READ_ONCE(recovery) && !g4p_boot_fw_alive(g)) {
++		/* no alive event (Apple panics here): stop it now instead of at the idle power-off */
++		g->boot_failures++;
++		dev_err(g->dev, "firmware boot without an alive event (%u in a row)\n", g->boot_failures);
++		g4p_power_off_locked(g);
++		if (!g->wedged && g->boot_failures >= READ_ONCE(max_boot_failures)) {
++			g->lost = true;
++			dev_err(g->dev, "GPU given up after %u failed boots (debugfs recover to retry)\n",
++				g->boot_failures);
++		}
++		return -EIO;
++	}
++	if (!ret)
++		g->boot_failures = 0;
+ 	return ret;
+ }
+ 
++/*
++ * re/GPU-RECOVERY.md: echo 1 > recover. Wedged: try the Fender stop again; if the core stops now, power off and
++ * free as usual. Lost: allow boots again. Otherwise: run a recovery now (a test of the path; jobs in flight are
++ * cancelled).
++ */
++static int g4p_recover_set(void *data, u64 val)
++{
++	struct g4p *g = data;
++
++	if (val != 1)
++		return -EINVAL;
++	mutex_lock(&g->lock);
++	if (g->wedged) {
++		if (g4p_fender_stop(g)) {
++			mutex_unlock(&g->lock);
++			return -EIO;
++		}
++		dev_warn(g->dev, "recover: the core stopped now; powering off\n");
++		g->wedged = false;
++		g4p_power_off_locked(g);
++		g4p_drm_cancel_inflight(g, -ECANCELED);
++	} else if (g->powered) {
++		g4p_recover_locked(g, "debugfs recover");
++	}
++	g->lost = false;
++	g->boot_failures = 0;
++	mutex_unlock(&g->lock);
++	return 0;
++}
++DEFINE_DEBUGFS_ATTRIBUTE(g4p_recover_fops, NULL, g4p_recover_set, "%llu\n");
++
+ /* M5: echo 9 > devctl queues a device-control no-op (types 9..11 only) and waits for the firmware */
+ static int g4p_devctl_set(void *data, u64 val)
+ {
+@@ -429,6 +605,33 @@ static void __iomem *g4p_map(struct platform_device *pdev, const char *name)
+ 	return devm_platform_ioremap_resource_byname(pdev, name);
+ }
+ 
++/*
++ * Project safety rules (re/GPU-RECOVERY.md): never read 0x20e01c300 or the fuse registers, never set "prep"
++ * (0x20e023000 [11:8], ps_debug). None of them may be inside a range this driver maps. PMGR registers are only
++ * read with 32-bit loads (readl) here.
++ */
++static const struct { phys_addr_t start, size; const char *what; } g4p_forbidden[] = {
++	{ 0x20e01c300, 0x4, "PMGR 0x20e01c300" },
++	{ 0x20e02a000, 0x1000, "the fuse registers" },
++	{ 0x20e023000, 0x4, "the prep / ps_debug register" },
++};
++
++static int g4p_check_ranges(struct platform_device *pdev)
++{
++	for (unsigned int i = 0; i < pdev->num_resources; i++) {
++		const struct resource *r = &pdev->resource[i];
++
++		if (resource_type(r) != IORESOURCE_MEM)
++			continue;
++		for (unsigned int k = 0; k < ARRAY_SIZE(g4p_forbidden); k++)
++			if (r->start < g4p_forbidden[k].start + g4p_forbidden[k].size &&
++			    g4p_forbidden[k].start <= r->end)
++				return dev_err_probe(&pdev->dev, -EINVAL, "range %pR covers %s: refused\n", r,
++						     g4p_forbidden[k].what);
++	}
++	return 0;
++}
++
+ static int g4p_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -436,6 +639,9 @@ static int g4p_probe(struct platform_device *pdev)
+ 	struct g4p *g;
+ 	int ret;
+ 
++	ret = g4p_check_ranges(pdev);
++	if (ret)
++		return ret;
+ 	g = g4p_drm_alloc(dev);
+ 	if (IS_ERR(g))
+ 		return PTR_ERR(g);
+@@ -455,6 +661,15 @@ static int g4p_probe(struct platform_device *pdev)
+ 		if (!g->misc_acg)
+ 			return -ENOMEM;
+ 	}
++	/* optional (re/GPU-RECOVERY.md): PMGR PLL5 control, 0x20e005004, one word; gates diagnostic RGX reads */
++	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "gpu-pll");
++	if (res) {
++		if (resource_size(res) != 4)
++			return dev_err_probe(dev, -EINVAL, "gpu-pll range must be one word\n");
++		g->gpu_pll = devm_ioremap(dev, res->start, 4);
++		if (!g->gpu_pll)
++			return -ENOMEM;
++	}
+ 
+ 	ret = of_property_read_u32_array(dev->of_node, "apple,bridge10-settings", g->bridge10_cfg, 2);
+ 	if (!ret)
+@@ -498,6 +713,7 @@ static int g4p_probe(struct platform_device *pdev)
+ 	debugfs_create_file("c8mem", 0400, g->debugfs, g, &g4p_c8mem_fops);
+ 	debugfs_create_file("gfx", 0200, g->debugfs, g, &g4p_gfx_fops);
+ 	debugfs_create_file("gfxout", 0400, g->debugfs, g, &g4p_gfxout_fops);
++	debugfs_create_file("recover", 0200, g->debugfs, g, &g4p_recover_fops);
+ 	ret = g4p_drm_register(g);
+ 	if (ret)
+ 		dev_warn(dev, "DRM device not registered: %d\n", ret);
+@@ -513,6 +729,8 @@ static void g4p_remove(struct platform_device *pdev)
+ 	debugfs_remove_recursive(g->debugfs);
+ 	mutex_lock(&g->lock);
+ 	g4p_power_off_locked(g);
++	if (g->wedged)	/* its memory stays (the core may still use it): leaked until a reboot */
++		dev_err(g->dev, "unbound with the GPU wedged: its memory is left allocated\n");
+ 	g4p_drm_pool_free(g);
+ 	vfree(g->fw_image);
+ 	g4p_fw_release(&g->fw);
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_render.c b/drivers/gpu/drm/apple-g4p/g4p_render.c
+index 03f589a3fcbe..8f531c605be8 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_render.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_render.c
+@@ -441,18 +441,20 @@ int g4p_render_submit(struct g4p *g, unsigned int ctx, const void *ta, const voi
+ 		 install ? ", PB installed" : "", READ_ONCE(st[0]), READ_ONCE(st[1]), us);
+ 	if (*status) {	/* where the firmware is, and how far it read the channel rings */
+ 		u32 v[4] = { 0 };
++		int fault;
+ 
+ 		for (unsigned int t = 0; t < 2; t++) {
+ 			g4p_boot_meta_core_read(g, t, 5, 0, &v[2 * t]);
+ 			g4p_boot_meta_core_read(g, t, 5, 1, &v[2 * t + 1]);
+ 		}
++		fault = g4p_boot_mmu_fault(g);	/* once (re/GPU-RECOVERY.md: single gated reads only) */
+ 		dev_info(g->dev, "render: META T0 PC %08x PCX %08x, T1 PC %08x PCX %08x; TA ring %u %u %u %u / %u, 3D ring %u %u %u %u / %u; MMU fault ctx %d\n",
+ 			 v[0], v[1], v[2], v[3], READ_ONCE(*(u32 *)r->ring[0].cpu), READ_ONCE(*(u32 *)(r->ring[0].cpu + 0x10)),
+ 			 READ_ONCE(*(u32 *)(r->ring[0].cpu + 0x20)), READ_ONCE(*(u32 *)(r->ring[0].cpu + 0x30)), r->wr[0],
+ 			 READ_ONCE(*(u32 *)r->ring[1].cpu), READ_ONCE(*(u32 *)(r->ring[1].cpu + 0x10)),
+ 			 READ_ONCE(*(u32 *)(r->ring[1].cpu + 0x20)), READ_ONCE(*(u32 *)(r->ring[1].cpu + 0x30)), r->wr[1],
+-			 g4p_boot_mmu_fault(g));
+-		if (g4p_boot_mmu_fault(g))	/* 9.53: where (bank MMU status / request: the faulting address) */
++			 fault);
++		if (fault && g4p_rgx_diag_ok(g))	/* 9.53: where (bank MMU status / request: the faulting address) */
+ 			dev_info(g->dev, "render: BIF fault bank0 %016llx / %016llx bank1 %016llx / %016llx\n",
+ 				 readq(g->rgx + 0x12b0), readq(g->rgx + 0x12b8), readq(g->rgx + 0x12c0), readq(g->rgx + 0x12c8));
+ 	}
+-- 
+2.47.3
+

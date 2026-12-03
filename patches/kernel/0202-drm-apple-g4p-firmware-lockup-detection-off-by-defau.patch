@@ -1,0 +1,43 @@
+From 85109aa9091be6c6ccce37bcfa68b3e3d289b57a Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Thu, 26 Nov 2026 14:49:22 +0100
+Subject: [PATCH 202/206] drm/apple-g4p: firmware lockup detection off by
+ default
+
+With it on, the firmware stopped vertex and fragment jobs that ran
+longer than about 22 ms: the TA / 3D never finished and the render
+timed out after 2 s. A vertex-stage loop of 462 ms and the Vulkan CTS
+vertex-stage 128 x 128 image copies (54..69 ms) complete correctly with
+it off. Hung jobs are still caught by the render wait timeout.
+lockup_detect=1 restores it.
+
+Signed-off-by: Jeroen Trappers <jeroen.trappers@gmail.com>
+---
+ drivers/gpu/drm/apple-g4p/g4p_fwinit.c | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/apple-g4p/g4p_fwinit.c b/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
+index b2b9f8953407..701b9e7d9d40 100644
+--- a/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
++++ b/drivers/gpu/drm/apple-g4p/g4p_fwinit.c
+@@ -24,9 +24,15 @@ static unsigned int timer_us = 1000;
+ module_param(timer_us, uint, 0644);
+ MODULE_PARM_DESC(timer_us, "firmware timer period (config +0x280, read at boot; iOS 1000 us); slower = later lockup verdicts");
+ 
+-static unsigned int lockup_detect = 1;
++/*
++ * 9.69: off by default. With it on, the firmware stops a vertex or fragment job that runs longer than about 22 ms
++ * (TA / 3D never finish; the render times out after 2 s): a vertex-stage loop of 678491 iterations (462 ms) and the
++ * Vulkan CTS vertex-stage 128 x 128 image copies (54..69 ms) completed correctly with it off. What the firmware
++ * expects from the host after a lockup verdict is open. Hung jobs are still caught by the render wait timeout.
++ */
++static unsigned int lockup_detect;
+ module_param(lockup_detect, uint, 0644);
+-MODULE_PARM_DESC(lockup_detect, "firmware lockup detection (config +0x254, read at boot): 1 = on (iOS), 0 = off (bring-up)");
++MODULE_PARM_DESC(lockup_detect, "firmware lockup detection (config +0x254, read at boot): 0 = off (default: it stopped graphics jobs of more than ~22 ms), 1 = on (iOS)");
+ 
+ #define LA_ROOT_A	0x0000
+ #define LA_1		0x1140
+-- 
+2.47.3
+
