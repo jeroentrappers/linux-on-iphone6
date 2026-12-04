@@ -34,7 +34,7 @@ cold)
 	# other than the installed ones (e.g. the isp-setfile-dyld tools branch with the n71m-camera-firmware data).
 	# Another CLI gets its own cache (a different version resets ~/.cache/orchard2, RAM SSH key included), so
 	# talk to that boot with the same ORCHARD / ORCHARD_CACHE.
-	[ -n "${ORCHARD:-}" ] && export ORCHARD_CACHE=${ORCHARD_CACHE:-$HOME/Developer/iphone6-linux/var/orchard-cache-dev}
+	if [ -n "${ORCHARD:-}" ]; then export ORCHARD_CACHE=${ORCHARD_CACHE:-$HOME/Developer/iphone6-linux/var/orchard-cache-dev}; fi
 	script -qec "${ORCHARD:-orchard} run --device n71m --ecid $ECID --busy-cpu --kernel '$K' --dtb '$D' \
 		--initramfs '$OUT/initramfs.cpio.gz' --bootargs '$BOOTARGS'${FW:+ --firmware}" /dev/null
 	;;
