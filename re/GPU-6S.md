@@ -1099,3 +1099,14 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
 - **Verified:** the case 3/3 with no fault; 50 self_dep_clear cases: 11 pass (10 before), 0 lost; the Vulkan sample
   with the 4x clear on: 0 lost, 0 resets, one Fail -> Pass, no other change; GLES3 slices 3601-4500 and 901-1800
   (multisample tests): 0 lost, unchanged but one Warn -> Pass. This also closes "the 4x clear hang" from m11.
+
+## 2026-12-04 morning: GLES3.1 slice 1's four losses are two real hangs
+
+- Rerun with today's driver (guard, queue fix, 4x clear): still 4 losses (m12: 4), all `SUBMIT_JOBS errno=5` after
+  GPU hangs where a geometry job never completes and the firmware posts no fault (kernel: "Apple GPU job timed
+  out", then a reset that recovers). Not dropped Zink batches, as m11's note guessed.
+- The cases running at each loss (per-group logs, each group tried twice): `draw_indirect.random.10` and
+  `draw_indirect.compute_interop.large.drawelements_combined_grid_500x500_drawcount_2500`.
+- `random.10` alone passes with no hang: it depends on what ran before it in the group (as the USC read-ahead and
+  the transform feedback hangs did at first). Next: bisect the group's case order before it; run the 2500-draw
+  compute_interop case alone.
