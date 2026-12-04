@@ -80,3 +80,10 @@ and TCS compile (8.8 / 13.2 KB, no spills); the TES as VS needs vertex-stage ato
 untested); with it the test spent > 8 min compiling tess_quad on the phone (268 spill rounds) and was killed.
 Next: encode the driver kernels at build time (or cut their pressure), check G4P_VSATOM on the device, then the
 first tessellated triangle; then GS after tessellation (tes-compute + the GS path).
+Compile time measured: tess_quad on the laptop shim 103 s (424 spills, 268 rounds: pco_ra.c batches stay at 1-2
+because apple_spill_fits limits reload registers per instruction). Options, in order of preference:
+(1) specialise the tessellator kernels: partitioning / points / isolines / COUNT-vs-WITH_COUNTS as compile-time
+constants per variant (poly reads them from poly_tess_params at run time), which prunes most of the code and the
+pressure; (2) encode the driver kernels on the laptop (shim) at build time and embed binary + pco_data (serialise);
+(3) a spill choice that frees more per round under the reload-register limit (helps every big compute shader too:
+opaque_type_indexing compute takes 60-80 s on the phone for the same reason).
