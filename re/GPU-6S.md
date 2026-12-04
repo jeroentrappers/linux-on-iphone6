@@ -1055,3 +1055,10 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   last lines are earlier, recovered resets), the phone off USB, not even DFU. Cause unknown: the guard's branch
   (a9_clamp_ssbo()'s note on select/move under masked lanes), another fault, or something outside the GPU. Next:
   rerun with the GPU pinned and the guard, then the same slice with `G5P_NO_IMAGE_STORE_GUARD=1`.
+- **Next boot (05:00), guard verified:** with the GPU pinned, and twice with scaling, slice 5301-6300 under the
+  guard: no device lost, no reset. So the guard did not kill the 6s; that boot had ~30 recovered resets before it
+  died, so suspect something that accumulates across resets (open). Then loads too: a load outside reads texel 0 and
+  returns 0 (branchless bcsel, `G5P_NO_IMAGE_LOAD_GUARD=1` off). Result, pinned: the four null_descriptor storage
+  image cases Crash/Fail -> Pass, Vulkan slices 5301-6300, 4301-5300, 1301-2300 with 0 lost and no regressions vs
+  m12 (one renderpass case Fail -> Pass); GLES3.1 r2-g31v2-801 (75 image_load_store cases) identical to m12.
+  Commit 'pvr/g9p: bounds-check A9 storage image loads and stores' (local, g5p-null-image-store).
