@@ -105,3 +105,9 @@ opaque_type_indexing compute takes 60-80 s on the phone for the same reason).
   memory (acts as a load). iOS runs vertex atomics correctly (cap1130 c30-a2-vs-atomic-*: vbuf 1 2 3 4), but the
   vertex USC programs were not in the snapshots (code heap pages unreadable). Next: an iOS capture of the vertex
   atomic program (needs the code-heap page routes; iOS boot = DFU), or tess tests without TES atomics first.
+- First tessellation passes on the A8 (2026-12-04, no G4P_VSATOM): dEQP-VK.tessellation.misc_draw.fill_cover_
+  triangles_{equal,fractional_even,fractional_odd}_spacing_draw Pass. The quads_* ones fail on their third level set
+  only (inner 17,14, outer 3,6,9,12; the 9/9 and 8,11 / 13..21 sets match): edges along the top / left wrong and a
+  notch on the right edge, no device loss. Suspects: the quad writing pass's 330 spills (open compute-spill
+  correctness bug) or the stitching transition; check the kernel in tools/g4pisa/a8emu.py against poly's C
+  tessellator before guessing.
