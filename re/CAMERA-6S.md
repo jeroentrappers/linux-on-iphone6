@@ -449,3 +449,15 @@ the image list and its own mappings.
 6. Tool changes needed: these inputs exceed MAX_FILE (256 MiB), so the step needs its own limit (1 GiB) and,
    like `Kernels`, one parse shared by all outputs of a build; the pending-output check must count `data` as an
    input read.
+
+## 2026-12-04: daylight, and AE's rate
+
+- Morning light (08:56), front camera (rear lay face down): a real image of the ceiling (wood, window patch, lamp
+  fitting), but dark: mean 42 of 255. The A9 stream setup sent no AE rate; the firmware held the preset's 30 fps.
+- Through debugfs `cmd` during a stream: CH_AE_FRAME_RATE_MIN_SET (0x20a) to 10 fps and _MAX_SET (0x208) to 30
+  were accepted, AE lengthened the exposure (300 frames at 12.5 fps), and the last frame rose to mean 73 / max 160
+  with natural colour (var/camera-frames/day/front-ae10.png). So AE and AWB run with the set-files loaded; the
+  rate floor was what held the exposure short.
+- Driver (s8000-isp-pr, "Let the A9's AE lower the rate in dim scenes"): after CH_START, AE's rate from the
+  preset's down to half. Same light: front 15 fps, mean 53 (max 135); rear (face down) 30 fps. Module swap on the
+  6s-next boot. Not yet pushed to linux#135.
