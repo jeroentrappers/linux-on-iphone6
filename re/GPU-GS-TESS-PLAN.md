@@ -165,3 +165,16 @@ opaque_type_indexing compute takes 60-80 s on the phone for the same reason).
   uncommitted: breaks whose mask counter pco_ra spilled were encoded as ifs without the break).
 - Next: serialize the writing pass (one workgroup per dispatch via a group-base push constant) to test concurrency;
   or cap the resident workgroups; check usc_unified_size for 128-register kernels.
+
+### M6 status (2026-12-05, mesa 42407dc91c2): the quad fault is concurrency; workaround in place
+
+- Found by bisecting on the device (G4P_TESSBATCH): with 8 or more workgroups of a tessellator pass in one dispatch
+  the quad tessellator corrupts its pointers and stores near VA 0; 1..7 never fail. Batching only the writing pass
+  (memory homes) was not enough: the counting pass needs it too. Not the cause: the spill buffer's size
+  (G4P_SPILLGROUPS), spill store / reload ordering (G4P_MHWAITALL: waits on every group), the jump encoding.
+  G4P_CSTEMPSMIN (more registers per instance) changed the symptom (lost device / wrong image), so residency is
+  involved. Root cause open: suspects are per-task hardware state the encoder relies on with >= 8 resident tasks.
+- Workaround (default): driver kernels carry a workgroup ID base push constant and are dispatched in batches of 4
+  (pvr_apple_poly_kernel_dispatch). tessellation.common_edge 12 / 12 pass.
+- Watch for the same in user compute shaders with many single-invocation workgroups (robustness2 dontunroll compute
+  crashes / timeouts in the Vulkan sample are candidates).
