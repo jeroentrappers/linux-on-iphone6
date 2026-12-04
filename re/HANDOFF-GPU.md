@@ -26,7 +26,7 @@ Where it stands (last complete runs):
 |---|---|---|---|---|---|
 | GLES3 sample | 4370 / 4430 (98.6% of supported) | 31 | 4 | 47 | gles3-23, 2026-12-03, 500 MHz (gles3-12 on 11-28 was 4243 / 148 / 6) |
 | GLES3.1 sample | 3012 / 3061 (98.4% of supported) | 41 | 4 | 718 | gles31-gs3, 2026-12-03, geometry shaders on (default since mesa 8d2a07aa78a), GPUXFER; gles31-23 without them: 2868 / 28 / 6 / 874 |
-| Vulkan sample (filtered) | 1310 / 1405 (93.2% of supported) | 87 | 2 (+6 timeout) | 24 (+ the vk-filter skips) | vkf-18, 2026-12-03 (vkf-4 on 11-28 was 746 / 213 / 23) |
+| Vulkan sample (filtered) | 1606 / 1709 (94.0% of supported) | 94 | 2 (+7 timeout) | the vk-filter skips | vkf-20, 2026-12-04, geometry shaders on, filter regenerated (vk-sample200.run-gs.txt); vkf-18 without them: 1310 / 1429 |
 
 Full unfiltered Vulkan run vk-5 (2026-11-26): 520 pass / 361 fail / 102 crash / 7483 not supported; the filtered
 run that followed (secondary command buffers fixed) is the row above.
