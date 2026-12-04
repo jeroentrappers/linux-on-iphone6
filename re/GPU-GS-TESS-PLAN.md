@@ -111,3 +111,25 @@ opaque_type_indexing compute takes 60-80 s on the phone for the same reason).
   notch on the right edge, no device loss. Suspects: the quad writing pass's 330 spills (open compute-spill
   correctness bug) or the stitching transition; check the kernel in tools/g4pisa/a8emu.py against poly's C
   tessellator before guessing.
+
+### M6 status (2026-12-04 afternoon, mesa f92d4d64fb8 / 16347b01f7b)
+
+- Fixed: the triangle fractional_even DeviceLost was two compiler bugs, not the tessellator: the compute if
+  compare's scratch borrowed live registers past r31 that were never restored (pco_apple.c cf_scratch2), and
+  pco_ra's home store after a predicated spilled definition lost the predicate. fill_cover triangles and quads
+  (fractional even) pass; Vulkan sample 1605 / 1709, no regressions (vkf-21).
+- Full tessellation group (1114 cases, vkt-1, stopped early): pipelines with tessellation and a GS are refused
+  (they take the measure-only pvr_poly_pipeline_check path): tessellation.invariance.* (~190 cases) and
+  geometry_interaction.* all have a GS. Their GS records output with SSBO atomics; poly strips a GS's writes from
+  the rast VS / count program only in global / image form, ours were ssbo / deref: stripped in pvr_poly.c now
+  (pvr_poly_strip_user_writes; G4P_GSKEEPWRITES=1: as before).
+- Next: tessellation + GS. After tessellation every GS count is GPU-side (the tessellator's index count:
+  out_draws), and indirect dispatch was never brought up on the A8. Plan: a submit-time fixup, as the tess index
+  count patch: pre-pass 1 = VS, TCS, tessellator, prefix sum (one compute sub-command); pre-pass 2 = TES-compute
+  (poly_nir_lower_tes(false) + vs_before_gs, the existing "tes-compute" variant) over the tessellated vertices,
+  then the GS main over the tessellated primitives; before pre-pass 2 is submitted the queue reads out_draws and
+  writes the TES / GS grids, poly_geometry_params (input_primitives, grid, draw) and the rast draw's index count.
+  Buffers sized at record time from the heap bound (indices <= heap_B / 4). Alternative if patching compute grids
+  is awkward: upper-bound grids with an early exit past the GPU count in the TES-compute / GS-main variants.
+- TES atomics (user_defined_io etc. count with an SSBO atomic in the TES as VS) still need vertex atomics
+  (G4P_VSATOM acts as a load): iOS capture of a vertex atomic program, DFU, ask first.
