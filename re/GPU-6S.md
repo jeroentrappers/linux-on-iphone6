@@ -1110,3 +1110,15 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
 - `random.10` alone passes with no hang: it depends on what ran before it in the group (as the USC read-ahead and
   the transform feedback hangs did at first). Next: bisect the group's case order before it; run the 2500-draw
   compute_interop case alone.
+- **Bisected (07:00):** `random.10` is a bystander. A hang surfaces as a lost device only after the kernel's job
+  timeout, so it lands on the next case. The hangs are `compute_interop.large.drawelements_{combined,separate}_grid_1200x1200_*`
+  (both hang alone; the 500x500 drawcount_2500 case that "lost" the device is a Skip, hit by its predecessor).
+  combined: the compute job never finishes (stamp 0) and the geometry job waits; separate: compute done, the
+  geometry job stalls, no fault. In the CTS runs both report Pass after ~5.2 s, then the hang lands on the next case.
+- **Why (most likely):** a 1200x1200 grid is ~2.9 M triangles in one scene. The A9's PM pool for a geometry job is
+  sized at submit (Mesa's free-list initial size or the tile count) and capped at S8003_PM_BLOCKS_MAX = 128 blocks
+  x 128 KiB = 16 MiB (one free-list page); the firmware's feedback only raises the next job's pool (no feedback was
+  even logged for this one). There is no partial-render path, so a scene whose parameter data outgrows the pool
+  stalls in the TA without a fault. Fix options: partial renders (store and reload the tiles mid-scene) in the
+  kernel / firmware interface, a free list larger than one page, or Mesa splitting a render whose primitive count
+  is huge. Not started.
