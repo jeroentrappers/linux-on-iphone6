@@ -1122,3 +1122,12 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   stalls in the TA without a fault. Fix options: partial renders (store and reload the tiles mid-scene) in the
   kernel / firmware interface, a free list larger than one page, or Mesa splitting a render whose primitive count
   is huge. Not started.
+- **How iOS handles it (static analysis of AGXG5P, notes in ~/Developer/iphone6-linux/var/tmp/pm-oom-re.md):** a
+  mid-scene grow. The firmware posts event type 7, and the kext adds up to 10 blocks of 128 KiB and sends firmware
+  command 9 (new first block, old tail, two event words). The control page carries limits Linux does not use:
+  +0x58 soft (NeverMemless, 64.5 MiB) and +0x54 hard (MaxSize, 193.5 MiB) versus Linux's current pool for both.
+  The free list is sized for the maximum pool (903 blocks), and "Memless Render Failed" (event 8) is fatal.
+- **Cheap test (test-only powervr param, not committed):** +0x58 = pool + 64 blocks, +0x54 = pool + 192 blocks, on
+  separate_grid_1200x1200: still a geometry stall, no event of any type. So the limits alone do not make this
+  firmware ask. Next: whether it is attempting a partial render (the 3D record's eot_resume / restore / ZLS
+  fields) or the limits live elsewhere: firmware disassembly or an iOS trace of a heavy scene. Stock module back.
