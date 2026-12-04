@@ -1,7 +1,7 @@
 #!/bin/bash
 # 6s-warm - iPhone 6s RAM payloads with warm restarts (kexec) instead of one DFU per kernel iteration.
 #   bin/6s-warm cold [DIR]    DFU boot of DIR's last build with the warm profile (both CPUs, GPU; no NVMe);
-#                             the person puts the 6s in DFU first, one attempt
+#                             the person puts the 6s in DFU first, one attempt. FW=1 adds the peripheral firmware.
 #   bin/6s-warm kexec [DIR]   push DIR's last build (Image + initramfs) to the running 6s and kexec into it
 #   bin/6s-warm wait          wait for the 6s's USB network to come back, then print uname / uptime
 # DIR: an orchard payload directory after `orchard build` (default ~/Developer/iphone6-linux/var/hardware-check-modem).
@@ -29,8 +29,14 @@ cold)
 	lsusb -d 05ac:1227 >/dev/null || { echo "no device in DFU (05ac:1227)"; exit 1; }
 	echo "booting $K with: $BOOTARGS"
 	# orchard asks y/N on a TTY: give it one
-	script -qec "orchard run --device n71m --ecid $ECID --busy-cpu --kernel '$K' --dtb '$D' \
-		--initramfs '$OUT/initramfs.cpio.gz' --bootargs '$BOOTARGS'" /dev/null
+	# FW=1: append the board's peripheral firmware (SmartIO for audio, the cameras' ISP firmware and set-files,
+	# AOP, VXD ...) to the initramfs. ORCHARD=<binary> and ORCHARD_DATA=<orchard checkout> pick a CLI and recipes
+	# other than the installed ones (e.g. the isp-setfile-dyld tools branch with the n71m-camera-firmware data).
+	# Another CLI gets its own cache (a different version resets ~/.cache/orchard2, RAM SSH key included), so
+	# talk to that boot with the same ORCHARD / ORCHARD_CACHE.
+	[ -n "${ORCHARD:-}" ] && export ORCHARD_CACHE=${ORCHARD_CACHE:-$HOME/Developer/iphone6-linux/var/orchard-cache-dev}
+	script -qec "${ORCHARD:-orchard} run --device n71m --ecid $ECID --busy-cpu --kernel '$K' --dtb '$D' \
+		--initramfs '$OUT/initramfs.cpio.gz' --bootargs '$BOOTARGS'${FW:+ --firmware}" /dev/null
 	;;
 kexec)
 	K=$(kernel_gz)
