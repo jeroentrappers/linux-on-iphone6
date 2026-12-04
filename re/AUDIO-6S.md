@@ -41,3 +41,25 @@
 - Next for the earpiece: the RX output's power-up and gain sequence from iOS 15.8.8's AppleCS42L71Audio (the
   route function that turns `rx-receiver` on), then a "Receiver" DAPM output on the 6s (a widget plus routing in
   s800x-6s.dtsi's card, or the codec choosing it when the board has `rx-receiver`).
+
+## Earpiece: iOS's sequence, a hand test, and a driver change (2026-12-04)
+
+- **iOS 15.8.8 AppleCS42L71Audio** (static analysis; full notes with addresses in
+  ~/Developer/iphone6-linux/var/tmp/earpiece-re.md, kept out of git): all routing is in that kext. The ADT parse
+  stores rx-receiver / rx-hac / hpout-hp; with rx-receiver it looks up `function-pdm_rx_control`, and its absence
+  (the 6s) selects the analog receiver. Receiver on (route function, analog branch): 0x200003/4 = 0x40, 0x010001
+  bit 1 = 1 (HP down), bit 2 = 0 (receiver up), 33 ms if receiver and HAC were both down else 12 ms, 0x010007
+  bit 0 = 0 (DAC up), 0x300000 = 62 - v, 0xa0000c = 2v - 0x7c, HAC (bit 3) down. Off: bit 2 = 1; with HP and HAC
+  off, 0x300000/02 = 0x3f and the DAC down. 0x010001 power bits (1 = down): 1 HP, 2 receiver, 3 HAC, 5 PDM. The
+  iPhone 7 PDM path in cs42l71.c also carries iOS's HAC branch steps (bit 3 up, 0x300002 = 0x3e).
+- **By hand on the 6s** (cs42l71-reg debugfs, during a 4 s tone on hw:1,0): clearing 0x010001 bit 2 and setting
+  0x300000 = 6 put the tone in Mic 1 at 0.6-0.7 (1 kHz Goertzel) only while on, 0.0-0.1 before and after: 10-20x.
+  0x210003 already reads iOS's 0x05; 0x210004 bit 4 (cleared by the Linux init, untouched by iOS on the 6s) makes
+  no difference.
+- **Driver** (orchard-linux-isp9, branch cs42l71-analog-receiver on main: binding `cirrus,analog-receiver`, the
+  "Earpiece" output with iOS's sequence and an "Earpiece Switch", the 6s DT property). First module test oopsed:
+  SOC_DAPM_PIN_SWITCH is a card control, and on a component it dereferenced NULL in
+  snd_soc_dapm_get_pin_switch (the sound stack then hung, arecord in D state). Fixed with the component pin-switch
+  handlers; not yet run. Next boot: the 6s-next payload (camera series + these three commits).
+- Side finding: after rmmod snd_soc_cs42l71, "debugfs: 'cs42l71-jack-regs' already exists": the seqfile is not
+  removed on unbind (debugfs_create_devm_seqfile on cs->dev); harmless, worth a fix.
