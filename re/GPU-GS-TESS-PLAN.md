@@ -87,3 +87,21 @@ constants per variant (poly reads them from poly_tess_params at run time), which
 pressure; (2) encode the driver kernels on the laptop (shim) at build time and embed binary + pco_data (serialise);
 (3) a spill choice that frees more per round under the reload-register limit (helps every big compute shader too:
 opaque_type_indexing compute takes 60-80 s on the phone for the same reason).
+
+### M6 status (2026-12-04 night, mesa 9b4671b8882): kernels specialised and prebuilt
+
+- Specialised tessellators (per pass x partitioning x points mode, loops not unrolled), laptop compile:
+  count pass ~1 s (quad 10-22 spills, tri 0); writing pass with points 2-3 s; writing pass, triangles: quad 31-48 s
+  (330-380 spills, 433 KB), tri 11-17 s (~220 spills). The writing pass's pressure is pco_ra (option 3), not code.
+- Prebuilt kernels: `tools/shim/poly-prebuild.sh DIR` (42 kernels, 3 MB, 45 s at PAR=8) -> ship DIR as
+  `pvr_poly_kernels/` next to libvulkan_powervr_mesa.so (phone: /tmp/vks, from var/batch/poly_kernels.tar). Keys
+  are the build-time source hash: rebuild mesa-x86 and mesa-arm from the same tree and rerun the script after any
+  compiler change, or the phone compiles the variant itself once (quad writing pass: 392 s there) and stores it.
+- First tessellation draw on the device (user_defined_io.per_patch_array.vertex_io_array_size_shader_builtin.quads,
+  G4P_POLYTESS=1 G4P_VSATOM=1): VS-compute, TCS, both tessellator passes and the prefix sum ran; 108 indices patched
+  into the draw; then the render faulted (BIF write VA 0x39e307fc0, 3D did not finish, recovery clean).
+- Cause: the TES counts vertices with an SSBO atomic, run in the vertex stage. G4P_VSATOM is wrong: alone
+  (dEQP-VK.glsl.atomic_operations.add_unsigned_vertex) the vertex atomic returns the old value but does not modify
+  memory (acts as a load). iOS runs vertex atomics correctly (cap1130 c30-a2-vs-atomic-*: vbuf 1 2 3 4), but the
+  vertex USC programs were not in the snapshots (code heap pages unreadable). Next: an iOS capture of the vertex
+  atomic program (needs the code-heap page routes; iOS boot = DFU), or tess tests without TES atomics first.
