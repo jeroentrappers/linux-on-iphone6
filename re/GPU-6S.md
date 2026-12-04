@@ -1062,3 +1062,12 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   image cases Crash/Fail -> Pass, Vulkan slices 5301-6300, 4301-5300, 1301-2300 with 0 lost and no regressions vs
   m12 (one renderpass case Fail -> Pass); GLES3.1 r2-g31v2-801 (75 image_load_store cases) identical to m12.
   Commit 'pvr/g9p: bounds-check A9 storage image loads and stores' (local, g5p-null-image-store).
+- **Resets do not kill it, warm or cold (05:14-05:35, same boot):** the null-image fault re-enabled
+  (`G5P_NO_IMAGE_STORE_GUARD=1`, hang-comp list, 4 faults per round), clock scaling on: 56 resets with the trace,
+  60 without, then 80 with the SoC held at 58-60 C by CPU loops and the GPU cooling device moving (cur_state 1-3).
+  196 resets, every one recovered. The 12-03 and 12-04 deaths stay unexplained (the 12-03 kernel was main +
+  charge-limit, not this one; netconsole showed nothing either time). Side finding: SUnreclaim grows ~5 kB per
+  reset (22384 -> 23424 kB over ~196): a small leak in the reset path, not a cause.
+- **Heat-test lessons:** the payload's busybox has no pgrep/pkill, and a `pkill -f PATTERN` guard whose own
+  command line holds PATTERN kills itself first: the first heat run reached 70.4 C for ~7 min (the 70 C CPU trip
+  held it). The second used a heater script that exits by itself above 64 C (peak 60.2 C).
