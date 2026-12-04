@@ -1,0 +1,164 @@
+#version 450
+layout(local_size_x_id = 0) in;
+layout(set = 0, binding = 0, std140) readonly buffer A { uint values[1024]; } sb_in;
+layout(set = 0, binding = 1, std140) buffer O { uint values[1024]; } sb_out;
+layout(push_constant) uniform PC { uint k; } pc;
+void main()
+{
+	uint k = gl_GlobalInvocationID.x;
+	/* bits of a hash; the low levels taken by about half the lanes, the deep ones by fewer */
+	uint h = k * 2654435761u;
+	uint g = ((h >> 3u) & 7u) == 7u ? 0xffffffffu : h; /* 1 / 8 of the lanes take every level */
+	uint acc = 0u, els = 0u;
+	if (((g >> 3u) & 1u) != 0u) {
+		acc |= 1u;
+		sb_out.values[k] = acc;
+		if (((g >> 4u) & 1u) != 0u) {
+			acc |= 2u;
+			sb_out.values[k] = acc;
+			if (((g >> 5u) & 1u) != 0u) {
+				acc |= 4u;
+				sb_out.values[k] = acc;
+				if (((g >> 6u) & 1u) != 0u) {
+					acc |= 8u;
+					sb_out.values[k] = acc;
+					if (((g >> 7u) & 1u) != 0u) {
+						acc |= 16u;
+						sb_out.values[k] = acc;
+						if (((g >> 8u) & 1u) != 0u) {
+							acc |= 32u;
+							sb_out.values[k] = acc;
+							if (((g >> 9u) & 1u) != 0u) {
+								acc |= 64u;
+								sb_out.values[k] = acc;
+								if (((g >> 10u) & 1u) != 0u) {
+									acc |= 128u;
+									sb_out.values[k] = acc;
+									if (((g >> 11u) & 1u) != 0u) {
+										acc |= 256u;
+										sb_out.values[k] = acc;
+										if (((g >> 12u) & 1u) != 0u) {
+											acc |= 512u;
+											sb_out.values[k] = acc;
+											if (((g >> 13u) & 1u) != 0u) {
+												acc |= 1024u;
+												sb_out.values[k] = acc;
+												if (((g >> 14u) & 1u) != 0u) {
+													acc |= 2048u;
+													sb_out.values[k] = acc;
+													if (((g >> 15u) & 1u) != 0u) {
+														acc |= 4096u;
+														sb_out.values[k] = acc;
+														if (((g >> 16u) & 1u) != 0u) {
+															acc |= 8192u;
+															sb_out.values[k] = acc;
+															if (((g >> 17u) & 1u) != 0u) {
+																acc |= 16384u;
+																sb_out.values[k] = acc;
+																if (((g >> 18u) & 1u) != 0u) {
+																	acc |= 32768u;
+																	sb_out.values[k] = acc;
+																	if (((g >> 19u) & 1u) != 0u) {
+																		acc |= 65536u;
+																		sb_out.values[k] = acc;
+																		if (((g >> 20u) & 1u) != 0u) {
+																			acc |= 131072u;
+																			sb_out.values[k] = acc;
+																			if (((g >> 21u) & 1u) != 0u) {
+																				acc |= 262144u;
+																				sb_out.values[k] = acc;
+																				if (((g >> 22u) & 1u) != 0u) {
+																					acc |= 524288u;
+																					sb_out.values[k] = acc;
+																					if (((g >> 23u) & 1u) != 0u) {
+																						acc |= 1048576u;
+																						sb_out.values[k] = acc;
+																						if (((g >> 24u) & 1u) != 0u) {
+																							acc |= 2097152u;
+																							sb_out.values[k] = acc;
+																							if (((g >> 25u) & 1u) != 0u) {
+																								acc |= 4194304u;
+																								sb_out.values[k] = acc;
+																								if (((g >> 26u) & 1u) != 0u) {
+																									acc |= 8388608u;
+																									sb_out.values[k] = acc;
+																									acc |= 0x80000000u;
+																								} else {
+																									els += 24u;
+																								}
+																							} else {
+																								els += 23u;
+																							}
+																						} else {
+																							els += 22u;
+																						}
+																					} else {
+																						els += 21u;
+																					}
+																				} else {
+																					els += 20u;
+																				}
+																			} else {
+																				els += 19u;
+																			}
+																		} else {
+																			els += 18u;
+																		}
+																	} else {
+																		els += 17u;
+																	}
+																} else {
+																	els += 16u;
+																}
+															} else {
+																els += 15u;
+															}
+														} else {
+															els += 14u;
+														}
+													} else {
+														els += 13u;
+													}
+												} else {
+													els += 12u;
+												}
+											} else {
+												els += 11u;
+											}
+										} else {
+											els += 10u;
+										}
+									} else {
+										els += 9u;
+									}
+								} else {
+									els += 8u;
+								}
+							} else {
+								els += 7u;
+							}
+						} else {
+							els += 6u;
+						}
+					} else {
+						els += 5u;
+					}
+				} else {
+					els += 4u;
+				}
+			} else {
+				els += 3u;
+			}
+		} else {
+			els += 2u;
+		}
+	} else {
+		els += 1u;
+	}
+	uint run = 0u;
+	while (run < 24u && ((g >> (run % 29u + 3u)) & 1u) != 0u)
+		run++;
+	uint want_acc = run >= 24u ? (16777215u | 0x80000000u) : ((1u << run) - 1u);
+	uint want_els = run >= 24u ? 0u : run + 1u;
+	sb_out.values[k] = ~sb_in.values[k] ^ (acc ^ want_acc) ^ ((els ^ want_els) << 16);
+}

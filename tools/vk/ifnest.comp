@@ -1,0 +1,93 @@
+#version 450
+// ifnest: D nested lane-dependent if/else on the index bits; out = ~in when the nesting executed right
+layout(local_size_x_id = 0) in;
+layout(set = 0, binding = 0, std140) readonly buffer A { uint values[1024]; } sb_in;
+layout(set = 0, binding = 1, std140) buffer O { uint values[1024]; } sb_out;
+layout(push_constant) uniform PC { uint k; } pc;
+void main()
+{
+	{
+		uint k = gl_GlobalInvocationID.x; /* g4pvkcomp 4 64: values 0..255 (std140: every 4th word) */
+		uint h = k * 2654435761u;
+		uint acc = 0u, els = 0u;
+		if (((h >> 3u) & 1u) != 0u) {
+			acc |= 1u;
+			sb_out.values[k] = acc; /* a store: the if stays an if */
+			if (((h >> 4u) & 1u) != 0u) {
+				acc |= 2u;
+				sb_out.values[k] = acc; /* a store: the if stays an if */
+				if (((h >> 5u) & 1u) != 0u) {
+					acc |= 4u;
+					sb_out.values[k] = acc; /* a store: the if stays an if */
+					if (((h >> 6u) & 1u) != 0u) {
+						acc |= 8u;
+						sb_out.values[k] = acc; /* a store: the if stays an if */
+						if (((h >> 7u) & 1u) != 0u) {
+							acc |= 16u;
+							sb_out.values[k] = acc; /* a store: the if stays an if */
+							if (((h >> 8u) & 1u) != 0u) {
+								acc |= 32u;
+								sb_out.values[k] = acc; /* a store: the if stays an if */
+								if (((h >> 9u) & 1u) != 0u) {
+									acc |= 64u;
+									sb_out.values[k] = acc; /* a store: the if stays an if */
+									if (((h >> 10u) & 1u) != 0u) {
+										acc |= 128u;
+										sb_out.values[k] = acc; /* a store: the if stays an if */
+										if (((h >> 11u) & 1u) != 0u) {
+											acc |= 256u;
+											sb_out.values[k] = acc; /* a store: the if stays an if */
+											if (((h >> 12u) & 1u) != 0u) {
+												acc |= 512u;
+												sb_out.values[k] = acc; /* a store: the if stays an if */
+												if (((h >> 13u) & 1u) != 0u) {
+													acc |= 1024u;
+													sb_out.values[k] = acc; /* a store: the if stays an if */
+													if (((h >> 14u) & 1u) != 0u) {
+														acc |= 2048u;
+														sb_out.values[k] = acc; /* a store: the if stays an if */
+														acc |= 0x80000000u;
+													} else {
+														els += 12u;
+													}
+												} else {
+													els += 11u;
+												}
+											} else {
+												els += 10u;
+											}
+										} else {
+											els += 9u;
+										}
+									} else {
+										els += 8u;
+									}
+								} else {
+									els += 7u;
+								}
+							} else {
+								els += 6u;
+							}
+						} else {
+							els += 5u;
+						}
+					} else {
+						els += 4u;
+					}
+				} else {
+					els += 3u;
+				}
+			} else {
+				els += 2u;
+			}
+		} else {
+			els += 1u;
+		}
+		/* straight-line: the run of set bits from bit 3 of h, levels taken, then the else of the first clear level */
+		uint t = (h >> 3u) & 4095u;
+		uint run = uint(findLSB(~t));
+		uint want_acc = (run >= 12u) ? (4095u | 0x80000000u) : ((1u << run) - 1u);
+		uint want_els = (run >= 12u) ? 0u : run + 1u;
+		sb_out.values[k] = ~sb_in.values[k] ^ (acc ^ want_acc) ^ ((els ^ want_els) << 16);
+	}
+}
