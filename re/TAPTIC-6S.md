@@ -241,3 +241,52 @@ table, fault watchdog active.
 - Unknown: exact `Tap` segment semantics (needs `libVibeSynthEngine.dylib` from the dyld cache); i2s-switch merge
   of MCA1+MCA2 on pad 2; whether the actuator reset GPIO 116 is held low by iBoot at Linux boot (read its state
   before touching it); iOS's runtime `Haptic` digital volume (property 0x131 path, not in the static data).
+
+## 7. Kernel series (2026-12-04)
+
+Branch **`taptic-6s`** of `orchard-linux-isp9` (worktree `~/Developer/iphone6-linux/orchard-linux-taptic`), on
+`origin/main` 974c8eb742e8. Build-only so far (nothing run on the phone):
+| commit | what |
+|---|---|
+| 89916ab50b70 | dt-bindings: `apple,s8000-mca-tdm2` (MCA2 link, 2 slots) |
+| e593d0127d75 | s8000-mca: `s8000_tdm2_mca_hw` = `s8000_tdm_mca_hw` with 2 channels, TX slots 0x3; -12 dB cap kept on both channels; the 1-channel `apple,s8000-mca-tdm` is untouched (6s Plus) |
+| dd77a5cc96c6 | cs35l19: `0x17=5a 0x18=cfg[19] 0x17=00` after power-up (only from a DT record; speaker 0x40 = reset value, no-op) |
+| 78cc30d250fe | cs35l19: reset requested as-is, its state read and logged, then released as before |
+| a2c5cc60b369 | dt-bindings: `cirrus,initial-volume-db` |
+| 6722ed6d3e5c | cs35l19: write that volume to DIG_VOL at probe (actuator: -102 dB) |
+| bc3707fce8f8 | `s800x-n71.dtsi` only (6s Plus not verified, keeps its 1-amp card): `haptic_amp@41` (reset AP GPIO 116 active low, IPSW `speaker-config` record, prefix "Haptic"), MCA2 -> `apple,s8000-mca-tdm2`, the speaker card replaced by an `audio-graph-card2` with two codecs (haptic slot 0, speaker slot 1), same label "iPhone Speaker" |
+
+Consequences: card "iPhone Speaker" is now **stereo S16_LE 48 kHz only** (ch 0 = actuator, ch 1 = speaker; mono
+playback to `hw:` fails, use a 2-channel stream with ch 0 = 0 for speaker-only audio). Any stream powers **both** amps.
+Controls: `Speaker Volume` (unchanged) and `Haptic Speaker Volume` (0..204, dB = -102 + v/2; probe sets 0).
+
+### 7.1 Silent check (section 5.4 step 1; nothing moves)
+Payload: this kernel + `s8003-n71m.dtb` + modules + the SmartIO firmware (as for the speaker, AUDIO-6S.md).
+```
+dmesg | grep -e cs35l19 -e 1-0040 -e 1-0041 -e s8000-mca -e 'iPhone Speaker'
+#  expect: cs35l19 1-0040: CS35L21 revision b0, reset was ...      (speaker, as before)
+#          cs35l19 1-0041: CS35L19 (or 21) revision b0, reset was held|released  <- record which (open item of 6)
+#  failure modes: "no answer" (0x41 not there / held in reset), "device ID ..." (not a CS35L19/21)
+cat /proc/asound/cards                       # card N "iPhone Speaker"
+amixer -c N controls                         # 'Speaker Volume' and 'Haptic Speaker Volume'
+amixer -c N cget name='Haptic Speaker Volume'   # 0 (-102 dB) after boot
+amixer -c N cset name='Speaker Volume' 0         # speaker to -102 dB (no mute switch exists)
+```
+Optional silent stream (both amps power up, all samples zero, both volumes at -102 dB):
+`aplay -D hw:N,0 -f S16_LE -r 48000 -c 2 -d 2 /dev/zero & sleep 1; cat /proc/asound/cardN/pcm0p/sub0/hw_params`
+(channels 2, rate 48000), then `dmesg | tail` must show no "still powered down" (no MCLK) and no
+over-temperature/short warning for 1-0041.
+
+### 7.2 First pulse (section 5.4 step 2; only with the user's go-ahead, phone on a table, not at night)
+```
+# host: 100 ms sine at F0 (TCal; fallback 170 Hz), 10 ms ramps, -30 dBFS, ch 0 only
+sox -n -r 48000 -b 16 pulse.wav synth 0.1 sine 170 gain -30 fade q 0.01 0.1 0.01 remix 1 0
+# phone:
+amixer -c N cset name='Speaker Volume' 0           # speaker -102 dB (and ch 1 is zero anyway)
+amixer -c N cset name='Haptic Speaker Volume' 164  # -20 dB
+aplay -D hw:N,0 pulse.wav
+dmesg | tail                                       # no OTW/OTE/short from 1-0041
+```
+Total about -62 dB below full scale (-30 dBFS, MCA -12 dB, amp -20 dB). Then step 4: `Haptic Speaker Volume` +12
+per step (6 dB) up to 204 (0 dB), then the PCM level, stop at the first clear tap; never above the MCA cap, never
+longer than 1 s, zero-mean and ramped only.
