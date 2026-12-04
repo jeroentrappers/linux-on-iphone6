@@ -1131,3 +1131,14 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   separate_grid_1200x1200: still a geometry stall, no event of any type. So the limits alone do not make this
   firmware ask. Next: whether it is attempting a partial render (the 3D record's eot_resume / restore / ZLS
   fields) or the limits live elsewhere: firmware disassembly or an iOS trace of a heavy scene. Stock module back.
+
+## 2026-12-04: warm restart and AOP
+
+- `bin/6s-warm kexec` into a new payload refused twice: the payload's /usr/bin/warm-restart (var/hardware-check-modem
+  rootfs, local) unloads powervr / apple_vxd / apple_aop, and apple_aop would not go. First its sensor drivers hold
+  it (fixed in the local script: unload /sys/module/apple_aop/holders first). Then it still has one reference: by
+  design, drivers/soc/apple/aop.c takes `__module_get(THIS_MODULE)` once it has started the firmware ("consumed
+  until the next boot", and it removes the ECID from the tree), and suppress_bind_attrs blocks an unbind. So a
+  warm restart needs a session cold-booted with AOP kept out (WARM_ARGS="module_blacklist=nvme,nvme_apple,apple_aop
+  ..."): no accelerometer / gyro / barometer in that session. The refusal itself is right: a forced kexec with AOP
+  running lost the phone on 12-03. Modules reloaded afterwards, the session kept.
