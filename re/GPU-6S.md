@@ -1071,3 +1071,5 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
 - **Heat-test lessons:** the payload's busybox has no pgrep/pkill, and a `pkill -f PATTERN` guard whose own
   command line holds PATTERN kills itself first: the first heat run reached 70.4 C for ~7 min (the 70 C CPU trip
   held it). The second used a heater script that exits by itself above 64 C (peak 60.2 C).
+- **Vulkan sample with the guard (05:35-05:43, pinned):** all ten vk-s200 slices: 0 device lost (m12: 6, all of them
+  the null storage image faults); the other seven slices identical to m12.
