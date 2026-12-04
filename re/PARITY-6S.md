@@ -6,7 +6,7 @@ Update this table with every result.
 
 | Block | iPhone 6 (Linux) | 6s now | Next step |
 |---|---|---|---|
-| Display (simpledrm / display pipe) | ✅ adp-t7000, 60 Hz flips | ✅ console + DRM card1-eDP-1 (Orchard drm/adbe) | screen off/on, page flips at 60 Hz |
+| Display (simpledrm / display pipe) | ✅ adp-t7000, 60 Hz flips | ✅ console + DRM card1-eDP-1 (Orchard drm/adbe) | screen off/on: fbdev power-down blank (fb0 blank=4) handles the backlight inconsistently (2026-12-04, apple-dwi-bl on adbe): once it went off and the level was lost (0 after unblank), later it stayed on through the blank; blank=1 leaves it on. Suspect the backlight core's use_count (fb registered before the backlight probed). Trace on a fresh boot; page flips at 60 Hz |
 | Backlight | ✅ | ✅ | |
 | Touchscreen | ✅ N1 z2 | ✅ apple-z2, 2 fingers | report rate, calibration check |
 | Buttons | ✅ | ✅ Power, Volume up/down, Home (KEY_HOMEPAGE), mute switch (KEY_MUTE 1/0) | |
