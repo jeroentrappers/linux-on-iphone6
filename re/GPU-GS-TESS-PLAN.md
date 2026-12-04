@@ -48,3 +48,27 @@ dropped draws logged.
 
 Build note: mesa-x86 / mesa-arm need the host tools in PATH to reconfigure: source ../mesa-tools-env.sh
 (mesa_clc, vtn_bindgen2, pco_clc, pdsc_precomp from mesa-build).
+
+## M6 tessellation: design as of 2026-12-04 (GS M3/M4/M7 done: geometry shaders default, GS xfb, secondaries)
+Unblocked: all 9 poly kernels encode (mesa 2995b5a4fd9: compute nesting 24 deep, proven on the A8 with
+tools/vk/ifnest*.comp; breaks not predicated on the A8). tess_tri / tess_quad: 343 / 489 KB, 258 / 424 spills
+(the A8 compute spill path is suspect: check results).
+Per draw (as honeykrisp hk_launch_tess / hk_upload_tess_params, direct draws first):
+1. CPU: poly_tess_params in the general heap: heap = a fresh poly_heap per draw (bottom 0: prefix_sum_tess
+   allocates the index buffer first, so out_draws first_index = 0), patch_coord_buffer = heap base, tcs_buffer /
+   coord_allocs / counts / out_draws carved per draw (unrolled patches = count / patch_control_points x instances),
+   input / output patch size, tcs_stride_el = poly_tcs_output_stride(tcs) / 4, tcs_patch_constants =
+   util_last_bit(patch_outputs_written), tcs_per_vertex_outputs = poly_tcs_per_vertex_outputs(tcs), partitioning
+   from tes spacing, points, isolines, ccw (^ domain origin lower-left). Heap size: patches x worst case at level 64
+   (cap, log and drop above it; poly_heap_alloc writes past the end otherwise).
+2. Pre-pass (compute sub-command before the render, as the GS one): VS as compute (grid count x instances), TCS
+   (grid patches x output patch size, workgroup = output patch size), tess_<mode>(COUNT) (one patch per workgroup,
+   scratch), prefix_sum_tess (1 x 1), tess_<mode>(WITH_COUNTS).
+3. Draw: tes-vs (poly_nir_lower_tes) as the pipeline's vertex shader, indexed, U32 indices at the heap base, instance
+   count 1, index count unknown at record time -> **submit-time patch**: record the CPU address of the
+   VDMCTRL_INDEX_LIST2 word (csb->next minus the words after it, after the relocation mark is cleared) and the
+   out_draws address; pvr_arch_queue.c, before a graphics sub-command is submitted (the A8's jobs are synchronous:
+   the pre-pass ran), copies out_draws[0] into the word (apple_cpu_ptr). Zero indices: a 0 count (check the VDM
+   takes it) or skip.
+4. Driver kernels as device-level compute pipelines, compiled on first use (pvr_poly_build_kernel + the
+   pvr_poly_compile_compute path), arguments as push constants (pvr_poly_kernel_info push_B / scratch_pc).
