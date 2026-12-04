@@ -148,3 +148,20 @@ opaque_type_indexing compute takes 60-80 s on the phone for the same reason).
 - Open: invariance.outer_edge_division.* hang the compute job ("did not finish", no recovery), likely high levels x
   many patches past the job timeout; user_defined_io image mismatch; inner_triangle_set 2 "Invalid set of
   primitives"; geometry_interaction passthrough 2 image mismatches.
+
+### M6 status (2026-12-04 night): the quad writing pass fault (open)
+
+- tessellation.common_edge.quads_* (16 indexed quad patches, varied levels) lose the device: the pre-pass job faults
+  with GPU writes near VA 0 (0xbc0, 0x3c0, 0x800). G4P_TESSSKIP (mask: 1 VS, 2 TCS, 4 count, 8 prefix, 16 writing
+  pass) bisects it to the tess_quad writing pass (variant 11, 394 KB, memory homes 18688 B a workgroup);
+  fill_cover_quads_* (1 patch, same kernel) pass, common_edge triangles pass.
+- Laptop replay (scratchpad replay.py, G4P_TESSDUMP now also dumps the tess params and every buffer's GPU address):
+  all 16 workgroups with the device's own inputs run the same on the A8 emulator and on the pco IR, and store only
+  inside the heap / blob / scratch / spill; workgroups' scratch and spill areas are disjoint, the heap allocations are
+  atomic. So each workgroup alone is right; the fault needs something the one-invocation emulator does not model
+  (concurrent workgroups, the hardware's register limits, memory-home timing).
+- Ruled out on the way: the jump encoding (tools/vk/bigloop.comp: a 250 KB loop is right on the device with our
+  word-2 layout; the emulator's decoding was wrong and is fixed), the break detection (pco_apple.c is_emc_move,
+  uncommitted: breaks whose mask counter pco_ra spilled were encoded as ifs without the break).
+- Next: serialize the writing pass (one workgroup per dispatch via a group-base push constant) to test concurrency;
+  or cap the resident workgroups; check usc_unified_size for 128-register kernels.
