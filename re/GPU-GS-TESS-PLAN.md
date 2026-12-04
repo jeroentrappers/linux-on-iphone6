@@ -72,3 +72,11 @@ Per draw (as honeykrisp hk_launch_tess / hk_upload_tess_params, direct draws fir
    takes it) or skip.
 4. Driver kernels as device-level compute pipelines, compiled on first use (pvr_poly_build_kernel + the
    pvr_poly_compile_compute path), arguments as push constants (pvr_poly_kernel_info push_B / scratch_pc).
+
+### M6 status (2026-12-04, mesa after 2995b5a4fd9)
+Code in place behind G4P_POLYTESS=1 (pipeline, kernel cache, draw, submit-time index-count patch). First device
+run (dEQP-VK.tessellation.user_defined_io.per_patch_array.vertex_io_array_size_shader_builtin.quads): VS-as-compute
+and TCS compile (8.8 / 13.2 KB, no spills); the TES as VS needs vertex-stage atomics (refused; G4P_VSATOM=1
+untested); with it the test spent > 8 min compiling tess_quad on the phone (268 spill rounds) and was killed.
+Next: encode the driver kernels at build time (or cut their pressure), check G4P_VSATOM on the device, then the
+first tessellated triangle; then GS after tessellation (tes-compute + the GS path).
