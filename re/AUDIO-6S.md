@@ -20,3 +20,14 @@
     mics pick it up acoustically.
 - **Open:** mic levels are low (no built-in mic gain control), which mic sits where, the headset path, the
   receiver (earpiece), and a payload or install that ships s8000-smartio.bin so the cards come up at boot.
+
+## Earpiece (receiver): not routed on the 6s yet
+
+- Test (same boot): a 1 s 1 kHz tone at -26 dBFS on card 1 (hw:1,0, 'Receiver' 56 = -6 dB, nothing plugged in),
+  recorded by Mic 1 at the same time: no 1 kHz energy at all (0.0-0.1 throughout). The playback stream runs.
+- Why: cs42l71.c's receiver path is the iPhone 7's (DAC data out as PDM on "PDMOUT" to a separate earpiece amp,
+  powered "only when the board routes it"), and the 6s card (s800x-6s.dtsi sound-headset) is a plain
+  simple-audio-card with no widgets or routing, so nothing selects the receiver; playback goes to the headphone
+  driver (off with nothing plugged in).
+- Next: how iOS 15.8.8's AppleCS42L71Audio drives the 6s earpiece (its ADT audio nodes: an analog receiver output
+  of the CS42L71, or a PDM amp as on the iPhone 7), as re/CODEC-EARPIECE.md did for the iPhone 6's CS42L67.
