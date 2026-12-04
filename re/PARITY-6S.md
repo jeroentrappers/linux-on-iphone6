@@ -10,8 +10,8 @@ Update this table with every result.
 | Backlight | ✅ | ✅ | |
 | Touchscreen | ✅ N1 z2 | ✅ apple-z2, 2 fingers | report rate, calibration check |
 | Buttons | ✅ | ✅ Power, Volume up/down, Home (KEY_HOMEPAGE), mute switch (KEY_MUTE 1/0) | |
-| Speaker | ✅ CS35L19 + MCA | untested (Orchard: speaker on, capped -12 dB) | play test tone (desktop payload) |
-| Microphones | ✅ CS42L67 | ❌ CS42L71 driver landed upstream 11-27, input untested | CS42L71 capture; iOS register capture |
+| Speaker | ✅ CS35L19 + MCA | ✅ plays (2026-12-04: a 1 kHz tone at -26 dBFS through card 0 "iPhone Speaker", heard by the built-in mics); needs apple/s8000-smartio.bin (SmartIO DMA), which the hardware-check payload lacks | volume / loudness check, a desktop sound server |
+| Microphones | ✅ CS42L67 | ✅ CS42L71: card 1 "iPhone Headphones" captures from Mic 1-4 (Capture Source), the speaker's tone 15-30x over the noise floor; levels low (tone ~-63 dBFS, no built-in mic gain control) | mic gain, headset mic, which mic is where |
 | Headphones | 🚧 | ❌ | CS42L71 playback + jack detect |
 | Haptics | ✅ DRV2604 | ❌ Taptic = 2nd CS35L19 (i2c1 @0x41, reset GPIO 116) fed 48 kHz PCM on slot 0 of the pad-2 TDM bus; no amp waveform mode; TCal is userspace-only (re/TAPTIC-6S.md) | s8000-mca 2-slot TX (mask 0x3), cs35l19 haptic node + diag write, uinput FF daemon; first pulse only when the user allows vibration |
 | Charger | ✅ SN2400 | ✅ 500 mA grant; follows battery temperature (off outside 0..45 C, 500 mA outside 10..40 C); opt-in charge limit (battery charge_control_{start,end}_threshold, e.g. 75..80 %, for UPower / desktop settings; off by default; local kernel 1ced6163ff78) | wake-on-plug; upstream the charge hold |
