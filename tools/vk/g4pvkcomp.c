@@ -98,7 +98,7 @@ int main(int argc, char **argv)
 					 .pCode = getenv("LST2") ? lst2_comp_spv : getenv("LST") ? lst_comp_spv : getenv("PROBE") ? probe_comp_spv : getenv("DIV") ? div_comp_spv : getenv("UNORM") ? unorm_comp_spv : getenv("MUL2") ? mul2_comp_spv : getenv("MUL") ? mul_comp_spv : getenv("NEST") ? nest_comp_spv : getenv("LOOP") ? loop_comp_spv : getenv("BRANCH") ? branch_comp_spv : getenv("SEL") ? sel_comp_spv : getenv("MINMAX") ? minmax_comp_spv :
 						  tg ? map_comp_spv : comp_comp_spv };
 	/* SPV=file: the shader from a SPIR-V file (bisecting variants without a rebuild); the check is then LST2's */
-	static uint32_t spv_file[65536];
+	static uint32_t spv_file[1 << 20]; /* 4 MiB: big-loop probes (2026-12-04) */
 	size_t spv_size = 0;
 	if (getenv("SPV")) {
 		FILE *f = fopen(getenv("SPV"), "rb");

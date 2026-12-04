@@ -59,9 +59,10 @@ def put(ws, chunks, v):
 # --- field helpers -------------------------------------------------------------------------------------------
 def r6(w):                  # a register number in bits 1-6 of word w (the destination word, ISA.md)
     return [(w, 1, 6)]
-# a jump's byte offset / 2: word bits 1-7 = offset bits 1-7, bit 0 = offset bit 8, bits 9-15 = 9-15; word 2 the
-# same for bits 16-31 (ISA.md "Jump offsets")
-JUMP_OFF = [(1, 1, 7), (1, 0, 1), (1, 9, 7), (2, 1, 7), (2, 0, 1), (2, 9, 7)]
+# a jump's byte offset / 2: word bits 1-7 = offset bits 1-7, bit 0 = offset bit 8, bits 9-15 = 9-15 (ISA.md "Jump
+# offsets"); word 2 bits 0-7 = offset bits 16-23, bits 9-15 = 24-30 (2026-12-04, verified on the device with a 250 KB
+# loop, tools/vk/bigloop.comp: ISA.md's "word 2 the same as word 1" hung it)
+JUMP_OFF = [(1, 1, 7), (1, 0, 1), (1, 9, 7), (2, 0, 8), (2, 9, 7)]
 # move-immediate value bits (ISA.md "Move immediate"): 0-5 W2[1..6], 6-8 W3[1..3], 9 W0[13], 10 W3[4],
 # 11-13 W3[12..14], 14-15 W3[6..7], 16-23 W4[0..7], 24 W3[15], 25-31 W4[9..15]
 IMM32 = [(2, 1, 6), (3, 1, 3), (0, 13, 1), (3, 4, 1), (3, 12, 3), (3, 6, 2), (4, 0, 8), (3, 15, 1), (4, 9, 7)]

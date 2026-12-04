@@ -710,9 +710,13 @@ class IR:
         if size != 2 or not 1 <= n <= 16 or (len(a) > 5 and a[5] != '_'):
             raise IRError('st form: size %d count %d' % (size, n))
         data = self.vec(g, a[0], True)
+        # 2026-12-04: a data operand printed as its first register (`s0 = r7` with count 2): the count's registers
+        mr = re.fullmatch(r'r(\d+)', g.map.get(a[0], ''))
+        if len(data) < n and mr:
+            data = self.vec(g, 'r%d..%d' % (int(mr.group(1)), int(mr.group(1)) + n - 1), True)
         ad = self.vec(g, a[4], True)
         if len(data) < n or len(ad) < 2:
-            raise IRError('st operands')
+            raise IRError('st operands: ' + g.text.strip()[:120])
         for c in range(n):
             self.mem.store(((ad[0] + 4 * c) & M32) | ad[1] << 32, data[c])
         return None
@@ -865,7 +869,15 @@ class IR:
                 raise IRError('node ' + n[0])
 
     def is_break(self, n):
-        ops = [op[1].split('.')[0] for b in n[2] if b[0] == 'block' for g in b[1] for op in g.ops]
+        # 2026-12-04: pco_ra's reload / spill of the execution mask counter around the cndsm (`mbyp r0 = r<home>;
+        # cndsm r1, r0; mbyp r<home> = r1`) is bookkeeping, as pco_apple.c is_emc_move: not work
+        grps = [g for b in n[2] if b[0] == 'block' for g in b[1]]
+        sm = [g for g in grps if any(op[1].split('.')[0] == 'cndsm' for op in g.ops)]
+        def emc_move(g):
+            if len(sm) != 1 or [op[1].split('.')[0] for op in g.ops] != ['mbyp']:
+                return False
+            return g.dests.get('w0') == sm[0].map.get('s0') or g.map.get('s0') == sm[0].dests.get('w0')
+        ops = [op[1].split('.')[0] for g in grps if not emc_move(g) for op in g.ops]
         if 'cndsm' in ops:
             if n[3] or any(b[0] != 'block' for b in n[2]):
                 raise IRError('cndsm with other work (not a plain break)')
