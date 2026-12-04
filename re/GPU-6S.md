@@ -1073,3 +1073,19 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   held it). The second used a heater script that exits by itself above 64 C (peak 60.2 C).
 - **Vulkan sample with the guard (05:35-05:43, pinned):** all ten vk-s200 slices: 0 device lost (m12: 6, all of them
   the null storage image faults); the other seven slices identical to m12.
+
+## 2026-12-04 morning: the 4x clear "hang" is a job that outlives its wait
+
+- Reproduced alone (renderpass1 suballocation formats r8g8b8a8_unorm input load dont_care self_dep_clear_ms,
+  `G5P_MSAA_CLEAR=1`, GPU pinned, guard driver): the case reports **Pass** in ~150 ms, and 146 ms in, while deqp is
+  exiting, the GPU faults: `GPU MMU fault va=0x8001f8040 read page-invalid requestor=VDMM`, geometry job 1 of the
+  context (stamps 0: never completed), reset recovers.
+- With a temporary dump (G5P_DUMP_VDM, not committed: the job's stream address and every VDM block):
+  the render's control stream is one 128-byte block at **0x8001f8000**; the VDM faults at +0x40 inside it. Every
+  pointer the clear draw emits (PPP blocks at 0x8000_5b4c0.., 0x800178040..) is valid. So nothing in the clear's
+  words is wrong: the stream's own buffer is unmapped while the job is still queued or running.
+- So the wait the test does returned before this geometry job finished, and teardown freed the command buffer's
+  control stream under it. The self-validating case never reads the image (store DONT_CARE), hence "Pass".
+- Next: why this render's geometry job is not covered by the submit's fence (the 4x path, its dual / sample-rate
+  setup, or a geometry job submitted without the fragment job's syncobj), e.g. by printing the job's in/out
+  syncobjs at submit and the fence the app waits on; then whether the job itself stalls (stamps 0 after 146 ms).
