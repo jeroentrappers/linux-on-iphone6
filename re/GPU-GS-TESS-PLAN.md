@@ -133,3 +133,18 @@ opaque_type_indexing compute takes 60-80 s on the phone for the same reason).
   is awkward: upper-bound grids with an early exit past the GPU count in the TES-compute / GS-main variants.
 - TES atomics (user_defined_io etc. count with an SSBO atomic in the TES as VS) still need vertex atomics
   (G4P_VSATOM acts as a load): iOS capture of a vertex atomic program, DFU, ask first.
+
+### M6 status (2026-12-04 evening, mesa 84c0fca20a6): tessellation + GS, TES side effects
+
+- Tessellation + GS works: second compute pre-pass per render, a CPU fixup before it from the tessellator's index
+  count (poly set_draw helpers into the TES poly_vertex_params / GS poly_geometry_params), dispatch grids patched
+  at submission (CDMCTRL_KERNEL3 + num-workgroups push constants), the GS rast draw's count patched before the
+  render. invariance + geometry_interaction partial run (vktg-1, heat stop): 69 / 118 pass, from 0.
+- A TES that writes memory gets poly's passthrough GS, so it runs as compute: TES atomics no longer need vertex
+  atomics (one_minus_tess_coord_component passes; user_defined_io...quads now runs: image mismatch, open).
+  The VSATOM iOS capture is no longer needed for tessellation (still for plain vertex shaders with atomics).
+- The CTS runner's G4P_REFUSEPIPE was in the prebuilt kernel key: every run compiled the tessellators on the
+  phone (minutes, 120 s test timeout, endless group restarts). Fixed (benign list).
+- Open: invariance.outer_edge_division.* hang the compute job ("did not finish", no recovery), likely high levels x
+  many patches past the job timeout; user_defined_io image mismatch; inner_triangle_set 2 "Invalid set of
+  primitives"; geometry_interaction passthrough 2 image mismatches.
