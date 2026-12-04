@@ -63,3 +63,9 @@
   handlers; not yet run. Next boot: the 6s-next payload (camera series + these three commits).
 - Side finding: after rmmod snd_soc_cs42l71, "debugfs: 'cs42l71-jack-regs' already exists": the seqfile is not
   removed on unbind (debugfs_create_devm_seqfile on cs->dev); harmless, worth a fix.
+- **Driver verified (2026-12-04 ~06:40, payload 6s-next: camera series + cs42l71 analog receiver + debugfs fix,
+  `FW=1 bin/6s-warm cold`):** both cards up at boot (SmartIO firmware in the initramfs), no deferred probes, no
+  oops. var/runs/audio-test.sh, 1 kHz Goertzel in Mic 1 per 0.5 s: speaker 13.4-14.5 during the tone (0.03-0.06
+  around it); "Earpiece Switch" on: 0.54-0.73 for the whole 4 s tone (0.04-0.08 around it); off: 0.02-0.09
+  throughout (playback goes to the unplugged headphones). The cameras on the same boot: as before (rear 60 fps,
+  front 30 fps, set-files 9613_01 / 1421_01).
