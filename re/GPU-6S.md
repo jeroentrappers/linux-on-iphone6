@@ -1089,3 +1089,13 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
 - Next: why this render's geometry job is not covered by the submit's fence (the 4x path, its dual / sample-rate
   setup, or a geometry job submitted without the fragment job's syncobj), e.g. by printing the job's in/out
   syncobjs at submit and the fence the app waits on; then whether the job itself stalls (stamps 0 after 146 ms).
+- **Found and fixed (06:15):** a temporary synchronous wait after each render submit made the fault go away (geometry
+  7.8 ms, fragment 0.3 ms), so the job was fine and the app's fence signalled early. The pass's second subpass is
+  a G5P no-op render (`job->g5p.noop`, not submitted): its syncs were signalled on the CPU after its own waits and
+  then replaced the queue's last geometry / fragment syncs, so the submission's fence no longer covered the 4x
+  clear's render, deqp freed the command buffer, and the VDM read a freed control stream. Fix (Mesa 2f3f284fc0b,
+  branch g5p-null-image-store): the no-op render's syncs are a null-job merge of the last job of their kind and its
+  waits. Then the 4x clear is on by default (b14f458c2b2, `G5P_NO_MSAA_CLEAR=1` refuses it).
+- **Verified:** the case 3/3 with no fault; 50 self_dep_clear cases: 11 pass (10 before), 0 lost; the Vulkan sample
+  with the 4x clear on: 0 lost, 0 resets, one Fail -> Pass, no other change; GLES3 slices 3601-4500 and 901-1800
+  (multisample tests): 0 lost, unchanged but one Warn -> Pass. This also closes "the 4x clear hang" from m11.
