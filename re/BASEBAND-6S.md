@@ -250,3 +250,22 @@ Next: the N61 stack on top (libqmi or our own CTL sync + DMS/NAS reads, bbact ac
   RSSI -128 dBm, `--nas-network-scan` -> `abort`. The receiver hears nothing: next is what iOS's CommCenter sends
   after boot on the 6s (BSP 0xB0xx order, RF/antenna setup), from an iOS QMI capture (Frida on CommCenter, as N61's
   replay), and BSP error 58's meaning. Put back to low-power after the test.
+
+## Activation on Mav13 is a different BSP sequence (static RE 2026-12-04)
+
+From the 6s's iOS 15.8.8 dyld cache (`libCommCenterMCommandDrivers.dylib`; notes in
+var/tmp/mav13-activation-re.md, local):
+- CommCenter has two activation drivers. The legacy one (`QMIActivationCommandDriver`: 0xB001, 0xB003,
+  0xB002 = ticket) is what bbact copied from the iPhone 6. `QMIActivationCommandDriver::create` builds the
+  **Mav13** driver instead when a RadioPersonality flag is set (the 6s; the flag's setter is in the
+  CommCenter executable, not in the cache).
+- The Mav13 driver: **0xB00C "Activation Register"** (TLV 0x01 u8 = 1, 25 s) when the BSP client starts,
+  then 0xB001. The activation state arrives as a **0xB00C indication**, TLV 0x01 u8: 0 activated, 1 ready,
+  2 not ready, 3 error, 4 max. States 2-4: wait for the next indication. State 1: **0xB00D "Activation Set
+  Ticket"**, TLV 0x01 = the same ticket bytes as 0xB002, 60 s; the new state follows as an indication.
+  No 0xB003 at all on this driver, no nonce or wrapping step.
+- QMI error 58 = QMI_ERR_ENCODING (Apple's qmi::asString table): our 0xB002/0xB003 hit handlers the Mav13
+  firmware no longer serves properly.
+- bbact `activate13` implements this order (tools/bbact). Untested on the phone yet. Open risks: with no
+  SIM the state may stay at 2 (not ready); and check the RF calibration gates (abm's BSP 0xE009/0xE018 both
+  1), which were the real gate on the iPhone 6.

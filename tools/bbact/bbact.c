@@ -14,6 +14,8 @@
 // usage: bbact [-d DEV] [-t TICKET.der] [-f DIR] [-w SEC] [-s LOG] CMD [args]
 //   activate           full sequence: CTL sync -> get BSP client -> 0xB003 -> 0xB001 -> 0xB002 -> 0xB004
 //                      -> 0xB003 -> release
+//   activate13         Mav13 (iPhone 6s, iOS 15 order): 0xB00C register -> 0xB001 -> wait for the 0xB00C
+//                      state indication -> 0xB00D ticket when "ready" -> wait for "activated"
 //   b000|b001|b003|b004|b005|b008  single BSP query, no TLVs (still opens/releases a client):
 //                      nonce, chip id/serial, activation state, manifest status, manifest, PK hash
 //   b002               send the stored ticket (TLV 0x01)
@@ -58,6 +60,10 @@
 #define BSP_MANIFEST_STATUS 0xb004  // Get Manifest Status
 #define BSP_GET_MANIFEST 0xb005
 #define BSP_GET_PK_HASH 0xb008
+// Mav13 (iPhone 6s, iOS 15): libCommCenterMCommandDrivers' QMIMav13ActivationCommandDriver uses these
+// instead of 0xB002/0xB003 (which answer QMI_ERR_ENCODING 58 there)
+#define BSP_ACT_REGISTER 0xb00c     // "Activation Register": TLV 0x01 u8 1; its indication carries the state
+#define BSP_ACT_SET_TICKET 0xb00d   // "Activation Set Ticket": TLV 0x01 = ticket bytes, 60 s
 
 #define TLV_RESULT 0x02
 
@@ -215,6 +221,25 @@ static int mk_qmux(unsigned char *out, unsigned svc, unsigned client, unsigned t
 
 // send a frame and wait for its response (service/client/txn matched); other frames are logged as
 // indications. copies the response over buf and returns its length, or a negative errno.
+static int act_state = -1; // last BSP 0xB00C indication's state (Mav13), -1 none yet
+static const char *act_state_name(int st)
+{
+	static const char *n[] = { "activated", "ready", "not ready", "error", "max" };
+	return st >= 0 && st <= 4 ? n[st] : "?";
+}
+
+// a frame that is not the awaited response: note Mav13 activation-state indications, log everything
+static void note_indication(const unsigned char *rbuf, unsigned fsvc, unsigned fmsg, unsigned tlvo, unsigned tlvl)
+{
+	if (fsvc != QMI_BSP || fmsg != BSP_ACT_REGISTER)
+		return;
+	for (unsigned off = tlvo; off + 3 <= tlvo + tlvl; off += 3 + get16(rbuf + off + 1))
+		if (rbuf[off] == 0x01 && get16(rbuf + off + 1) >= 1) {
+			act_state = rbuf[off + 3];
+			log("bbact: activation state %d (%s)\n", act_state, act_state_name(act_state));
+		}
+}
+
 static int qmi_xfer(unsigned char *buf, int bufsz, int len, unsigned svc, unsigned client, unsigned txn,
 	double timeout)
 {
@@ -255,7 +280,36 @@ static int qmi_xfer(unsigned char *buf, int bufsz, int len, unsigned svc, unsign
 			fclient, fflags, fmsg);
 		dump_tlvs(rbuf + tlvo, tlvl);
 		hexdump("rx", rbuf, r);
+		note_indication(rbuf, fsvc, fmsg, tlvo, tlvl);
 	}
+}
+
+// read frames (logging them) until the 0xB00C indication reports a state other than `skip`, or timeout
+static int wait_act_state(int skip, double timeout)
+{
+	double end = now() + timeout;
+	act_state = skip;
+	while (act_state == skip) {
+		double left = end - now();
+		if (left <= 0)
+			return -ETIMEDOUT;
+		unsigned char rbuf[16384];
+		int r = qmi_read(rbuf, sizeof rbuf, left);
+		if (r < 0)
+			return r;
+		unsigned fsvc = rbuf[4], fmsg, tlvo, tlvl;
+		if (fsvc != QMI_CTL) {
+			fmsg = get16(rbuf + 9); tlvo = 13; tlvl = get16(rbuf + 11);
+		} else {
+			fmsg = get16(rbuf + 8); tlvo = 12; tlvl = get16(rbuf + 10);
+		}
+		log("bbact: [%7.3f] frame svc 0x%02x client %u flags 0x%02x msg 0x%04x\n", now() - t0, fsvc,
+			rbuf[5], rbuf[6], fmsg);
+		dump_tlvs(rbuf + tlvo, tlvl);
+		hexdump("rx", rbuf, r);
+		note_indication(rbuf, fsvc, fmsg, tlvo, tlvl);
+	}
+	return act_state;
 }
 
 // TLV builder: fixed buffer, appends type/len/value
@@ -420,6 +474,78 @@ static int cmd_activate(int argc, char **argv)
 	bsp_client = 0;
 	log("bbact: done - try: qmicli -d %s --dms-set-operating-mode=online\n", dev);
 	return 0;
+}
+
+// Mav13 (iPhone 6s): iOS 15's order (QMIMav13ActivationCommandDriver). Register for activation
+// indications (0xB00C, TLV 0x01 = 1), read chip id / serial (0xB001), then wait for the 0xB00C indication:
+// 0 activated (done), 1 ready (send the ticket with 0xB00D, then wait for the next state), 2 not ready /
+// 3 error / 4: wait for another indication. -w SEC bounds each wait (default 60 s).
+static int cmd_activate13(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	unsigned txn = ++ctl_txn;
+	log("bbact: CTL sync\n");
+	int slen = mk_qmux(xfer_buf, QMI_CTL, 0, txn, CTL_SYNC, 0, 0);
+	qmi_xfer(xfer_buf, sizeof xfer_buf, slen, QMI_CTL, 0, txn, 2);
+	if (ctl_get_client(QMI_BSP, &bsp_client) < 0)
+		return 1;
+	int ret = 1;
+	unsigned char one = 1;
+	struct tlv reg = { 0 };
+	tlv_add(&reg, 0x01, &one, 1); // bsp::tlv::Register = 1
+	log("bbact: BSP 0xb00c activation register\n");
+	if (bsp_txn(BSP_ACT_REGISTER, reg.b, reg.n, 1, 25) < 0)
+		goto out;
+	log("bbact: BSP 0xb001 chip id / serial\n");
+	if (bsp_txn(BSP_CHIP_SERIAL, 0, 0, 2, 25) < 0)
+		goto out;
+	unsigned t = 3;
+	int seen = act_state; // an indication may already have come in with a response
+	for (int round = 0; round < 8; round++) {
+		int st = seen >= 0 ? seen : wait_act_state(-1, bsp_timeout);
+		seen = -1;
+		if (st < 0) {
+			log("bbact: no activation-state indication within %.0f s\n", bsp_timeout);
+			goto out;
+		}
+		if (st == 0) {
+			log("bbact: activated\n");
+			ret = 0;
+			goto out;
+		}
+		if (st != 1) { // not ready / error: iOS waits for another indication
+			if (wait_act_state(st, bsp_timeout) < 0) {
+				log("bbact: still %s after %.0f s\n", act_state_name(st), bsp_timeout);
+				goto out;
+			}
+			seen = act_state;
+			continue;
+		}
+		int n = load_ticket();
+		if (n < 0)
+			goto out;
+		struct tlv tk = { 0 };
+		tlv_add(&tk, 0x01, ticket, n);
+		log("bbact: BSP 0xb00d set activation ticket (%d bytes)\n", n);
+		act_state = 1;
+		if (bsp_txn(BSP_ACT_SET_TICKET, tk.b, tk.n, t++, bsp_timeout) < 0)
+			goto out;
+		if (act_state != 1) { // the new state came with the response
+			seen = act_state;
+			continue;
+		}
+		if (wait_act_state(1, bsp_timeout) < 0) {
+			log("bbact: no new state after the ticket within %.0f s\n", bsp_timeout);
+			goto out;
+		}
+		seen = act_state;
+	}
+out:
+	ctl_release_client(QMI_BSP, bsp_client);
+	bsp_client = 0;
+	if (!ret)
+		log("bbact: done - try: qmicli -d %s --dms-set-operating-mode=online\n", dev);
+	return ret;
 }
 
 static unsigned query_msg; // set by the bNNN command word
@@ -599,6 +725,8 @@ int main(int argc, char **argv)
 				perror(argv[i]);
 		} else if (!strcmp(argv[i], "activate")) {
 			cmd = cmd_activate; ci = i + 1;
+		} else if (!strcmp(argv[i], "activate13")) {
+			cmd = cmd_activate13; ci = i + 1;
 		} else if (!strcmp(argv[i], "b000") || !strcmp(argv[i], "b001") || !strcmp(argv[i], "b003") ||
 			   !strcmp(argv[i], "b004") || !strcmp(argv[i], "b005") || !strcmp(argv[i], "b008")) {
 			query_msg = strtoul(argv[i], 0, 16);
@@ -621,7 +749,7 @@ int main(int argc, char **argv)
 	if (!cmd) {
 		fprintf(stderr,
 			"usage: bbact [-d DEV] [-t TICKET.der] [-f DIR] [-w SEC] [-s LOG] [-k] "
-			"activate|keep|release SVC CLIENT|b000|b001|b002|b003|b004|b005|b008|replay FILE|raw SVC MSG [TLVFILE]\n");
+			"activate|activate13|keep|release SVC CLIENT|b000|b001|b002|b003|b004|b005|b008|replay FILE|raw SVC MSG [TLVFILE]\n");
 		return 2;
 	}
 	if (!devbuf[0]) {
