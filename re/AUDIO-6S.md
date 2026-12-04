@@ -31,3 +31,13 @@
   driver (off with nothing plugged in).
 - Next: how iOS 15.8.8's AppleCS42L71Audio drives the 6s earpiece (its ADT audio nodes: an analog receiver output
   of the CS42L71, or a PDM amp as on the iPhone 7), as re/CODEC-EARPIECE.md did for the iPhone 6's CS42L67.
+- **What the 6s ADT says** (/arm-io/spi1/audio-codec, `audio-control,cs42l71`; structure only, no calibration
+  values copied): the codec node has `rx-receiver` and `rx-hac` beside `hpout-hp` and `hpin-extmic`. So on the 6s the
+  earpiece (and the hearing-aid coil) hang off the CS42L71's own receiver (RX) output, an analog driver path as on
+  the iPhone 6's CS42L67 (output C, re/CODEC-EARPIECE.md), not the iPhone 7's PDMOUT to a separate amp. Four
+  built-in mics with their bias lines: imic (micbias 1), lmic (2), smic (3), fmic (4); the codec has functions
+  for its main port (msp) and the shared ASP. MCA0 carries the codec's data (audio-data,cs42l71); MCA2 the speaker
+  and the codec reference; MCA3 / MCA4 baseband and codec voice (calls).
+- Next for the earpiece: the RX output's power-up and gain sequence from iOS 15.8.8's AppleCS42L71Audio (the
+  route function that turns `rx-receiver` on), then a "Receiver" DAPM output on the 6s (a widget plus routing in
+  s800x-6s.dtsi's card, or the codec choosing it when the board has `rx-receiver`).
