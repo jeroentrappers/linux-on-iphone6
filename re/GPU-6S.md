@@ -1030,3 +1030,28 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   change on main since 12-01), so the difference is clock scaling during a compute-hang reset. Test runs pin the clock
   again (bin/cts-6s gpu default 1). Open: trace pvr_apple_reset() with scaling on (the 12-01 APPLE_TRACE switches in
   orchard-linux-n71m) to find where it stops; the compute hang itself (robustness2 / compute cases in that slice).
+
+## 2026-12-04 early: the compute "hang" is an MMU fault from null storage images; resets under scaling
+
+- **Setup:** camera payload (main + s8000-isp + the local `powervr.apple_trace` WIP), `bin/cts-6s gpu 0` (devfreq,
+  simple_ondemand), netconsole to var/6s-netconsole-trace.log. The local var/cts6s bundle (12-02) predates m12's
+  Mesa: with it slice 5301-6300 never hangs (4 clean runs). With m12's driver (mesa-orchard-pr-build, g5p-rebase)
+  pushed into /run/cts6s/vk it hangs every run (4 lost).
+- **Not a hang: a GPU MMU fault.** Each loss is a page-invalid *write* by the pixel back end (`PBE0_TEXAS0/1/2`) at
+  0xfc80, 0x3ffe40, 0x3ffec0, 0x10280: near address 0. Cases: robustness2 `...rgba32ui...storage_image...
+  null_descriptor.samples_1.{2d,cube_array}.comp`. A null storage image descriptor is all zeroes
+  (pvr_arch_descriptor_set.c write_storage_image()), the A9 compute image store has no bounds check of its own,
+  so the store lands at 0 + texel offset. m12's Mesa compiles these shaders (image_deref_size now lowered), the
+  12-02 bundle refused them: that is why only m12 faults.
+- **Resets under scaling recovered:** 28 resets with scaling, trace on (2 full slices, 16 resets) and off (3 x the
+  two cases, 2 full slices): every one recovered, the phone stayed up. The trace adds ~21 ms per step; no
+  difference seen. Not reproduced: the 12-03 crash had the SoC at 62-65 C, over the 60 C GPU trip (the thermal
+  cooling device moving devfreq's limits during a reset); tonight 54-57 C, the trip never fired.
+- **Mesa guard (local, g5p-null-image-store in mesa-orchard-pr):** `a9_guard_image_store()` in g9p_a9_compute.h
+  wraps each storage image store in `if (coord < imageSize)` (the G9P_IMAGE_SIZE upload, 0 for a null descriptor).
+  `G5P_NO_IMAGE_STORE_GUARD=1` turns it off. The two cases: no fault, no reset, Crash -> Fail (they still fail:
+  next, null loads should read 0).
+- **Then the 6s died** during the full slice with the guard (04:37-04:40): netconsole silent after 04:26 (the
+  last lines are earlier, recovered resets), the phone off USB, not even DFU. Cause unknown: the guard's branch
+  (a9_clamp_ssbo()'s note on select/move under masked lanes), another fault, or something outside the GPU. Next:
+  rerun with the GPU pinned and the guard, then the same slice with `G5P_NO_IMAGE_STORE_GUARD=1`.
