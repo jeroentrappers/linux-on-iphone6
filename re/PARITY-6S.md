@@ -15,7 +15,7 @@ Update this table with every result.
 | Headphones / earpiece | 🚧 | ✅ earpiece: CS42L71 analog receiver ("Earpiece Switch", local branch cs42l71-analog-receiver, verified 2026-12-04); jack detection works; headphone playback and headset mic untested (nothing plugged in yet) | headphones and headset mic with a plug; earpiece PR |
 | Haptics | ✅ DRV2604 | ❌ Taptic = 2nd CS35L19 (i2c1 @0x41, reset GPIO 116) fed 48 kHz PCM on slot 0 of the pad-2 TDM bus; no amp waveform mode; TCal is userspace-only (re/TAPTIC-6S.md) | s8000-mca 2-slot TX (mask 0x3), cs35l19 haptic node + diag write, uinput FF daemon; first pulse only when the user allows vibration |
 | Charger | ✅ SN2400 | ✅ 500 mA grant; follows battery temperature (off outside 0..45 C, 500 mA outside 10..40 C); opt-in charge limit (battery charge_control_{start,end}_threshold, e.g. 75..80 %, for UPower / desktop settings; off by default; local kernel 1ced6163ff78) | wake-on-plug; upstream the charge hold |
-| Battery | ✅ | ✅ bq27540 | cycle count / health fields |
+| Battery | ✅ | ✅ bq27540 over HDQ: capacity, cycle_count (727), charge_full / charge_full_design (1424 / 1715 mAh = 83 %, iOS's "maximum capacity"), health, temperature, power_avg, voltage (checked 2026-12-04) | a desktop battery-health view of these |
 | Bluetooth | ✅ pair + audio | 🚧 controller + patchram OK | pair, A2DP (BlueZ/BlueALSA) |
 | Wi-Fi | ✅ | ✅ WPA2 + DHCP + internet | 5 GHz, throughput |
 | Internal storage read | ✅ | ✅ NVMe 1 GiB/2 s | |
