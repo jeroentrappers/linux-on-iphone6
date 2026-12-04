@@ -69,3 +69,12 @@
   around it); "Earpiece Switch" on: 0.54-0.73 for the whole 4 s tone (0.04-0.08 around it); off: 0.02-0.09
   throughout (playback goes to the unplugged headphones). The cameras on the same boot: as before (rear 60 fps,
   front 30 fps, set-files 9613_01 / 1421_01).
+- **Review (Fable) and v2 (branch cs42l71-earpiece, 5 commits on main):** a real lock-order inversion, the jack
+  worker calling snd_soc_jack_report() (dapm_mutex) under cs->lock while DAPM events take cs->lock under
+  dapm_mutex, reachable on the 6s once the receiver widget exists: fixed in its own commit ("Report the jack
+  outside cs->lock"). Also: Earpiece Switch off during playback goes back to the headphones; the off path always
+  runs (a failed power-up could leave the driver on); binding text describes the wiring; debugfs fix first;
+  imperative DT subject. checkpatch --strict clean, W=1 clean.
+- **v2 on the 6s (module swap on the 6s-next boot):** rebind without "already exists"; earpiece tone 0.59-0.71
+  while on, stops at once when switched off mid-playback; a forced jack re-detect during earpiece playback
+  completed (no deadlock); streams end normally.
