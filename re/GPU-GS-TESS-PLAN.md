@@ -194,3 +194,15 @@ opaque_type_indexing compute takes 60-80 s on the phone for the same reason).
   - invariance 13 (inner_triangle_set quads "Invalid set of primitives"), misc_draw 6, tesscoord 3,
     geometry_interaction 4 (isolines + GS rast VS refused: vertex shaders cannot spill to memory; scatter_layers needs
     layers > 0), matrix_multiplication 2.
+
+### 2026-12-05 later (mesa e6a5abed45f)
+
+- Fixed: a store's data from its address vector's tail (TES-as-compute gl_Position had only x; Vulkan sample 1607,
+  +1); the passthrough GS carries the TES's output variables. user_defined_io still renders nothing through the
+  passthrough GS (indices, TES outputs and the VS / FS interface checked: all right); no passing test renders
+  through that path yet. Open.
+- shader_input_output.barrier (one 32-vertex quad patch at level 32): the quad writing pass faults near VA 0 with a
+  single workgroup, so the "8+ concurrent workgroups" finding is a symptom. Replayed in the emulator with the
+  device's inputs: correct. Ruled out as well: code size (tools/vk/bigloop2.comp: 411 KB, 64 / 64 on the device),
+  the context-switch shared register count. Next: device probes of what only these kernels use heavily (wide-form
+  ALU on registers r42..r62, memory-home spill / reload sequences, borrowed registers above the homes).
