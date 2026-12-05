@@ -225,3 +225,19 @@ opaque_type_indexing compute takes 60-80 s on the phone for the same reason).
 - Note for the points-mode writing kernels: tess_quad:1,x,1 use 79..81 registers (homes to r65) because a program
   whose homes fit the registers is not held to the r63 ceiling; tess_tri / tess_isoline points 67..71. Not seen to
   fail yet; watch them.
+
+### 2026-12-05 evening: 462 / 477 (vkt-seq3), then the TCS modes
+
+- Passthrough GS: the TES's output variables cloned onto it (f13236ffb22) were copied, never written, over its
+  store_output values at every vertex by output lowering: undefined rast positions. Found by forcing the
+  passthrough GS behind passing pipelines (G4P_TESPASSALL=1: winding / common_edge failed) and diffing the rast VS
+  NIR against a user GS's. Now the clones only describe the rast VS's outputs. user_defined_io and
+  primitive_discard pass.
+- One tessellation heap per command buffer, GPU-allocated (honeykrisp's model); the prefix sum culls a draw that
+  would not fit; the index list's address word is patched with the draw's first index.
+- TCS-declared modes merged into the TES (tesscoord.*_execution_mode_in_tesc pass).
+- Left (run cases): VS memory spills (geometry_interaction isolines passthrough, limits max invocations; gs rast
+  117-141 spilled values) and a TCS whose allocation fails (matrix_multiplication tesc_1/2, 166 spilled);
+  scatter_layers (layers > 0); misc_draw non_zero_vertex_instance x2 and tess_factor_barrier_bug;
+  primitive_discard quads fractional_odd valid_levels x2; cross_invocation mat4x3 x2. Not run: 631 NotSupported
+  (568 need multiViewport).
