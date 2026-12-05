@@ -178,3 +178,19 @@ opaque_type_indexing compute takes 60-80 s on the phone for the same reason).
   (pvr_apple_poly_kernel_dispatch). tessellation.common_edge 12 / 12 pass.
 - Watch for the same in user compute shaders with many single-invocation workgroups (robustness2 dontunroll compute
   crashes / timeouts in the Vulkan sample are candidates).
+
+### Full tessellation run (2026-12-05, vkt-seq1, mesa 42407dc91c2 + cdc56634fa2)
+
+- 1108 cases: 631 NotSupported (568 tess_io need multiViewport; 50 GPL / shader objects; 13 point size), 477 run:
+  312 pass (65%), then the winding fix (cdc56634fa2: front face flipped by the domain's winding) took winding from
+  24 / 48 to 48 / 48 -> 336 / 477.
+- Open, by size:
+  - user_defined_io 54 image mismatches (all; e.g. per_patch.vertex_io_array_size_implicit.*).
+  - primitive_discard 44: draws of 729 patches are dropped (heap 729 x 160 KiB past the 48 MiB cap; 128 MiB runs out
+    of device memory). Fix: size the heap from the real counts: VS, TCS and the counting pass in pre-pass 1; the CPU
+    fixup reads the per-patch counts, allocates a heap of the needed size (indices 4 B + coordinates 8 B each, plus
+    alignment) and patches heap base / size and patch_coord_buffer; prefix sum and the writing pass in pre-pass 2.
+  - shader_input_output 11 device losses (barrier, cross_invocation_*: TCS barriers / shared outputs).
+  - invariance 13 (inner_triangle_set quads "Invalid set of primitives"), misc_draw 6, tesscoord 3,
+    geometry_interaction 4 (isolines + GS rast VS refused: vertex shaders cannot spill to memory; scatter_layers needs
+    layers > 0), matrix_multiplication 2.
