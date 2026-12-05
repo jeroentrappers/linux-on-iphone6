@@ -241,3 +241,11 @@ opaque_type_indexing compute takes 60-80 s on the phone for the same reason).
   scatter_layers (layers > 0); misc_draw non_zero_vertex_instance x2 and tess_factor_barrier_bug;
   primitive_discard quads fractional_odd valid_levels x2; cross_invocation mat4x3 x2. Not run: 631 NotSupported
   (568 need multiViewport).
+- (later, 78a1eb77132 + chunks) gl_InstanceIndex includes the base instance in the VS as compute (misc_draw
+  non_zero_vertex_instance x2 pass). Instanced tessellated draws past one grid run in chunks of instances;
+  tess_factor_barrier_bug (524288 instances) then runs out of device memory (ResourceError: ~120 MB of VS / TCS
+  buffers; would need per-chunk buffer reuse).
+- primitive_discard quads fractional_odd valid_levels x2: tess + passthrough GS, the TES-compute grid (one per
+  tessellated index) is cut at 65536 groups at submit (pvr_arch_queue.c grid patch): 65536 TES invocations of the
+  expected 26244 distinct vertices x ~2.5. Fix: k dispatches of <= 65536 with a first-vertex base each (grids
+  patched per chunk), or a y dimension the TES-compute linearises.
