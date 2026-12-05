@@ -202,3 +202,20 @@ git), the §1 capture, Qualcomm's public XTRA servers.
 - ModemManager QMI location: https://gitlab.freedesktop.org/mobile-broadband/ModemManager/-/merge_requests/8
 - MDM9625M (IZat gpsOneGen 8B) in the iPhone 6: https://theapplewiki.com/wiki/MDM9625M ,
   https://medium.com/@ilyakorogodin/where-is-a-navigation-chip-in-my-iphone-92ab55a61863
+
+## iPhone 6s (Mav13): what iOS 15 does (2026-12-05)
+Source: the 6s's own iOS 15 syslog of one 3-minute GNSS session (local, linux-on-iphone6/var/ios6s/20261129-jb1),
+mapped through the format strings to the iOS 12 locationd disassembly; full notes in var/tmp/mav13-gps-re.md (local).
+- Still QMI PDS (0x06), CLQmiPdsManager; no QMI LOC, no separate GPS chip. 0x5557..0x5559 are Apple additions
+  inside PDS (SV-in-fix report, DPO report, Wi-Fi blanking) and do not gate output.
+- Session: 0x0021 on, 0x002a, 0x0031 on, 0x003d time, 0x0038 coarse position, 0x002d + 0x0037 XTRA, then sensor
+  and motion messages. Event Report with NMEA (0x10), parsed position (0x12), satellite info (0x16), XTRA/time
+  requests.
+- NMEA mask: iOS sets 0x0027 to 0xef at every init. The Mav13 under Linux sends only GPGSV + GLGSV, which is
+  mask 0x84: that is why there was never a GGA/RMC [A, strong].
+- XTRA: iOS never sends 0x002b (Get XTRA Parameters returns 0x5e = QMI_ERR_NOT_SUPPORTED on the Mav13). On the
+  6s it injects an XTRA version-3 file (24015 B, accepted), same 0x002d + 998-byte 0x0037 framing: xtra3gr.bin.
+- gnssd -d (6s): 0x0027 mask 0xef, Event Report 0x12/0x16 (counted in /tmp/gps/status, never logged: positions),
+  XTRA3 from xtrapath3.izatcloud.net/xtra3gr.bin with a v3 header check (byte 0 in {0,1}, byte 6 >= 3). Not run
+  on the phone yet. Open: whether Qualcomm's public xtra3gr.bin is accepted (Apple's mirror needs its CA);
+  coarse position injection (0x0038) for a faster first fix.

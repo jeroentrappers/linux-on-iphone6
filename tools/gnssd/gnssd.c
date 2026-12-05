@@ -43,12 +43,17 @@
  * rejected by the MDM9625 with QMI error 0x30), xtrapath2 = GLONASS only (0x04), xtrapath3 = GPS + GLONASS (0x06, ~61.7 KB,
  * the kind iOS injects) */
 #define XTRA_URL "http://xtrapath3.izatcloud.net/xtra2.bin"
+/* The iPhone 6s's Mav13 takes version-3 files: iOS 15 injects xtra3gr.bin (GPS + GLONASS, ~24 KB) from Apple's
+ * mirror of Qualcomm's servers (var/tmp/mav13-gps-re.md); this is Qualcomm's public copy of the same name */
+#define XTRA3_URL "http://xtrapath3.izatcloud.net/xtra3gr.bin"
 #define XTRA_MAX 65535	/* the part header's total length is 16 bits */
 #define XTRA_PART 998	/* iOS's part size (locationd: 0x3e6) */
 #define XTRA_AGE (12 * 3600)
 
 static int fd = -1, intf = 5, intr_ep = 0x87;
 static int chardev;	/* -d: a QMI character device (wwan), not usbfs */
+static int xtra_v3;	/* the modem takes XTRA version 3 (the 6s's Mav13: set with -d) */
+static unsigned pos_reports, sat_reports;	/* parsed position / satellite info indications */
 static unsigned pds_cid, txns[256];
 static volatile sig_atomic_t quit;	/* 1 = signal, 2 = modem gone */
 
@@ -287,8 +292,9 @@ static char time_note[64] = "-", xtra_note[96] = "-";
 static void status(const char *state, const char *err)
 {
 	char b[512];
-	int n = snprintf(b, sizeof b, "state=%s\nerror=%s\nsentences=%d\nepochs=%d\ntime=%s\nxtra=%s\n", state,
-			 err ? err : "", sentences, epochs, time_note, xtra_note);
+	int n = snprintf(b, sizeof b, "state=%s\nerror=%s\nsentences=%d\nepochs=%d\ntime=%s\nxtra=%s\n"
+			 "position_reports=%u\nsatellite_reports=%u\n", state, err ? err : "", sentences, epochs,
+			 time_note, xtra_note, pos_reports, sat_reports);
 	write_file(DIR_ "/status", b, n);
 }
 static void flush_epoch(void)
@@ -339,6 +345,14 @@ static void indication(unsigned svc, unsigned msg, const uint8_t *tlv, int tl)
 		for (unsigned t = 0x11; t <= 0x1b; t++) {
 			if (t == 0x11 || !(v = tlv_find(tlv, tl, t, &l)))
 				continue;
+			if (t == 0x12 || t == 0x16) {	/* parsed position / satellites, every second: counted, never
+							 * logged (a position is the user's location) */
+				if (t == 0x12)
+					pos_reports++;
+				else
+					sat_reports++;
+				continue;
+			}
 			char h[200];
 			hex(h, sizeof h, v, l < 90 ? l : 90);
 			LOG("pds event report TLV 0x%02x (%u bytes): %s", t, l, h);
@@ -423,6 +437,13 @@ static int xtra_check(const uint8_t *b, long n, char *why, size_t wsz)
 	if (n < 32 || n > XTRA_MAX) {
 		snprintf(why, wsz, "size %ld", n);
 		return -1;
+	}
+	if (xtra_v3) {	/* XTRA3: byte 0 is 0 or 1, byte 6 the version; sections carry their own CRCs */
+		if (b[0] > 1 || b[6] < 3) {
+			snprintf(why, wsz, "not an XTRA3 file (byte 0 %02x, version %u)", b[0], b[6]);
+			return -1;
+		}
+		return 0;
 	}
 	uint32_t declared = (uint32_t)b[11] << 24 | b[12] << 16 | b[13] << 8 | b[14];
 	if (b[0] != 0x01 || declared != (uint32_t)n) {
@@ -530,12 +551,12 @@ static void xtra_fetch_maybe(void)
 	snprintf(tmp, sizeof tmp, "%s.tmp", xtra_path);
 	pid_t p = fork();
 	if (p == 0) {
-		execlp("wget", "wget", "-q", "-T", "30", "-O", tmp, XTRA_URL, (char *)NULL);
+		execlp("wget", "wget", "-q", "-T", "30", "-O", tmp, xtra_v3 ? XTRA3_URL : XTRA_URL, (char *)NULL);
 		_exit(127);
 	}
 	if (p > 0) {
 		xtra_pid = p;
-		LOG("xtra: fetching %s", XTRA_URL);
+		LOG("xtra: fetching %s", xtra_v3 ? XTRA3_URL : XTRA_URL);
 	}
 }
 
@@ -545,7 +566,6 @@ static int probe(void)
 		{ 0x0020, "Get GPS Service State" },
 		{ 0x0029, "Get Default Tracking Session" },
 		{ 0x0030, "Get Auto Tracking State" },
-		{ 0x002b, "Get XTRA Parameters" },
 		{ 0x0044, "Get GPS State Info" },
 		{ 0x0036, "Get GPS Service Version" },
 	};
@@ -568,10 +588,22 @@ static int engine_start(void)
 	tlvbuf_t t = { .n = 0 };
 	status("starting", NULL);
 	tlv_u8(&t, 0x10, 1);	/* NMEA position reporting */
+	tlv_u8(&t, 0x12, 1);	/* parsed position reports (iOS sets it) */
+	tlv_u8(&t, 0x16, 1);	/* satellite info (iOS sets it) */
 	tlv_u8(&t, 0x13, 1);	/* the modem's XTRA requests (indication TLV 0x14) */
 	tlv_u8(&t, 0x14, 1);	/* the modem's time injection requests (indication TLV 0x15) */
 	if (pds("set event report", 0x0001, &t, NULL))
 		return -1;
+	/*
+	 * iOS's NMEA config (re/GPS.md §1, 0x0027): sentence mask ef 00 00, 10:0000, 11:01. The MDM9625 sends
+	 * GGA/RMC/GSA/VTG without it; the iPhone 6s's Mav13 sends only GSV. Not fatal.
+	 */
+	static const uint8_t nmea_mask[] = { 0xef, 0x00, 0x00 }, nmea_ext[] = { 0x00, 0x00 };
+	t.n = 0;
+	tlv_add(&t, 0x01, nmea_mask, sizeof nmea_mask);
+	tlv_add(&t, 0x10, nmea_ext, sizeof nmea_ext);
+	tlv_u8(&t, 0x11, 1);
+	pds("set nmea config", 0x0027, &t, NULL);
 	t.n = 0;
 	tlv_u8(&t, 0x01, 1);
 	if (pds("gps service on", 0x0021, &t, NULL))
@@ -645,6 +677,7 @@ int main(int argc, char **argv)
 		} else if (!strcmp(argv[i], "-d") && i + 1 < argc) {
 			snprintf(path, sizeof path, "%s", argv[++i]);
 			chardev = 1;
+			xtra_v3 = 1;
 		} else if (!strcmp(argv[i], "-f"))
 			force = 1;
 		else if (!strcmp(argv[i], "probe"))
