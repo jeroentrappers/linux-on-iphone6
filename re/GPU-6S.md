@@ -1149,3 +1149,11 @@ Orchard mesa main a2aeba00 (the #57 merge), 6s-next5 kernel, GPU pinned at perf 
 9b6191de + the same fix, earlier boot): no Pass -> Fail/Crash; 30 Fail -> Pass, 8 Crash -> Pass, 3 Crash -> Fail
 (binding_model storage_image / immutable samplers, robustness2 null descriptors, renderpass self_dep input
 attachments, synchronization r32g32b32a32 image writes). Part of that is likely run-to-run variance across boots.
+
+## 1200x1200 compute_interop on the A9 PM pool commits (2026-12-05 17:30)
+isp9 6s-next7 (the four PM commits: lists sized for a 64 MiB pool, named PM events, iOS's +0x54/+0x58 limits, growth
+past the shared pool), same CTS bundle: `var/cts6s/lists/pm-1200.txt` (separate_grid drawcount_8, combined_grid
+drawcount_1) both Crash: G5P device lost on the render submit, then Zink's allocation fails. Kernel: geometry stamp 0,
+fragment waits, `events 0x0/0x0`, "firmware posted no fault": the firmware still raises no PM event (no type 7 grow
+request) for this scene, so the pool commits do not reach it. Not fixed. Next as before: whether the TA is attempting a
+partial render (eot_resume / ZLS fields of the 3D record) or an iOS trace of a heavy scene.

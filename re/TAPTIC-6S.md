@@ -278,6 +278,12 @@ Controls: `Speaker Volume` (unchanged) and `Haptic Speaker Volume` (0..204, dB =
   needed), while its BCLK/FSYNC/data are pad 2 from MCA2, as before. Fix: MCA1 node (b56022ac88b4), enabled on
   N71m as the actuator's MCLK provider only, `clocks = <&mca1>` on `haptic_amp` (folded into 41d0acee5581).
   Built as isp9 `6s-next6`; recheck on the next boot (the silent stream must log nothing for 1-0041).
+- **Recheck passed (2026-12-05 17:00, isp9 `6s-next7`, FW=1 cold boot):** 1-0041 now lists
+  `supplier:platform:20a0a4000.mca`; a 2 s zero stream at S16_LE 48 kHz stereo on hw:0,0 (both volumes 0 = -102 dB)
+  logged nothing at all, no "still powered down". Nothing vibrated. Next: the first pulse (7.2), with the user's OK.
+- Caution: on this kernel channel 0 of the speaker card is the actuator, so a speaker tone test on hw:0,0 (e.g.
+  var/runs/audio-test.sh) would drive the Taptic Engine; keep `Haptic Speaker Volume` at 0 or the samples in channel
+  0 zero until the first pulse is approved.
 
 ### 7.1 Silent check (section 5.4 step 1; nothing moves)
 Payload: this kernel + `s8003-n71m.dtb` + modules + the SmartIO firmware (as for the speaker, AUDIO-6S.md).

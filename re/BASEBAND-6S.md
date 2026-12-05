@@ -309,3 +309,11 @@ Hypothesis [A]: a transfer buffer mapped below the 16 MiB MHI window (pci_generi
 the DART aperture, 0xbefff000..0xbfffefff, but the IOVA allocator does not guarantee top-down placement under
 churn). Fix to test: isp9 6s-next7 a0053d7320c7 reserves 0x80000000..0xbeffefff for the modem with an
 iommu-addresses region. Test: the same 12-minute gnssd run must keep producing sentences, no BAD_TRE.
+- **First test (2026-12-05 17:05, 6s-next7 = 7bc4ceefbbbc): not a test of the fix.** BAD_TRE again, now ~110 s after
+  the engine start (gnssd with the iOS NMEA mask 0xef also gets a TLV 0x17 report every second, more traffic than
+  before). /sys/kernel/iommu_groups/2/reserved_regions showed `0x8000000000000000 0xbefff00000000002 reserved`: the
+  region was misparsed. The modem node sits under a PCI bridge (#address-cells 3, #size-cells 2), and
+  of_translate_dma_region reads the iommu-addresses entry with those cells, so `0x0 0x80000000 0x0 0x3efff000` was
+  wrong. Fixed in 128c67dd84aa: `<&baseband 0x02000000 0x0 0x80000000 0x0 0x3efff000>` (phys.hi = 32-bit memory
+  space); the rebuilt payload (build-6s-next7d.log) still needs a cold boot (a warm restart is refused with AOP
+  running). Check on that boot first: reserved_regions must read `0x80000000 0xbeffefff reserved`.
