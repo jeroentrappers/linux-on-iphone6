@@ -1,8 +1,9 @@
 // gnssd - GPS for Orchard's GPS app: the MDM9625's GNSS engine through QMI PDS (service 0x06), as iOS's locationd
 // drives it (re/GPS.md §1). Speaks QMI on its own control channel (USB interface 5 through usbfs; celld uses 3 =
-// cdc-wdm0, telephonyd 7, bbact keep 9) with one PDS client.
+// cdc-wdm0, telephonyd 7, bbact keep 9) with one PDS client. On the iPhone 6s the Mav13 is a PCIe modem: -d names
+// its QMI character device (/dev/wwan0qmi0, MHI + wwan), which carries the same QMUX frames.
 //
-//   gnssd [-u /dev/bus/usb/BBB/DDD:IF] probe   read-only: PDS client, GPS service state, default tracking session,
+//   gnssd [-u /dev/bus/usb/BBB/DDD:IF | -d /dev/wwan0qmi0] probe   read-only: PDS client, GPS service state, default tracking session,
 //                                              auto tracking state; nothing is changed
 //   gnssd [-u ...] [-f]                        daemon: while /tmp/gps/want exists (-f: always) the engine runs:
 //       PDS Set Event Report (NMEA) -> Set GPS Service State on -> Set Default Tracking Session (iOS's values:
@@ -47,6 +48,7 @@
 #define XTRA_AGE (12 * 3600)
 
 static int fd = -1, intf = 5, intr_ep = 0x87;
+static int chardev;	/* -d: a QMI character device (wwan), not usbfs */
 static unsigned pds_cid, txns[256];
 static volatile sig_atomic_t quit;	/* 1 = signal, 2 = modem gone */
 
@@ -74,6 +76,12 @@ static unsigned get16(const uint8_t *p) { return p[0] | p[1] << 8; }
 /* ---------------- usbfs QMUX transport (as tools/telephonyd) ---------------- */
 static int usb_write(const uint8_t *b, int n)
 {
+	if (chardev) {
+		int r = write(fd, b, n);
+		if (r < 0 && (errno == ENODEV || errno == EIO))
+			quit = 2;
+		return r == n ? 0 : -1;
+	}
 	struct usbdevfs_ctrltransfer c = { .bRequestType = 0x21, .bRequest = 0x00, .wIndex = intf, .wLength = n,
 					   .timeout = 1000, .data = (void *)b };
 	int r = ioctl(fd, USBDEVFS_CONTROL, &c);
@@ -83,6 +91,19 @@ static int usb_write(const uint8_t *b, int n)
 }
 static int usb_read(uint8_t *b, int max)
 {
+	if (chardev) {
+		struct pollfd p = { .fd = fd, .events = POLLIN };
+		if (poll(&p, 1, 300) <= 0)
+			return 0;
+		if (p.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+			quit = 2;
+			return 0;
+		}
+		int n = read(fd, b, max);
+		if (n < 0 && (errno == ENODEV || errno == EIO))
+			quit = 2;
+		return n < 0 ? 0 : n;
+	}
 	struct usbdevfs_ctrltransfer c = { .bRequestType = 0xa1, .bRequest = 0x01, .wIndex = intf,
 					   .wLength = max > 4096 ? 4096 : max, .timeout = 300, .data = b };
 	int n = ioctl(fd, USBDEVFS_CONTROL, &c);
@@ -199,7 +220,7 @@ static int request(unsigned svc, unsigned cid, unsigned msg, const tlvbuf_t *t, 
 	if (usb_write(o, n))
 		return -1;
 	double end = now() + timeout;
-	while (now() < end && !quit) {
+	while (now() < end && quit != 2) {	/* a signal still lets engine_stop() finish */
 		int r = pump(svc, cid, txn, resp, sizeof resp);
 		if (r > 0) {
 			frame_t f;
@@ -621,6 +642,9 @@ int main(int argc, char **argv)
 			snprintf(path, sizeof path, "%s", argv[++i]);
 			char *c = strrchr(path, ':');
 			if (c) { intf = atoi(c + 1); *c = 0; }
+		} else if (!strcmp(argv[i], "-d") && i + 1 < argc) {
+			snprintf(path, sizeof path, "%s", argv[++i]);
+			chardev = 1;
 		} else if (!strcmp(argv[i], "-f"))
 			force = 1;
 		else if (!strcmp(argv[i], "probe"))
@@ -644,7 +668,7 @@ int main(int argc, char **argv)
 			return 0;
 		}
 		else {
-			fprintf(stderr, "usage: gnssd [-u /dev/bus/usb/BBB/DDD:IF] [-f] [probe]\n");
+			fprintf(stderr, "usage: gnssd [-u /dev/bus/usb/BBB/DDD:IF | -d /dev/wwan0qmi0] [-f] [probe]\n");
 			return 2;
 		}
 	}
@@ -657,7 +681,7 @@ int main(int argc, char **argv)
 	signal(SIGTERM, stop);
 	signal(SIGINT, stop);
 	fd = open(path, O_RDWR);
-	if (fd < 0 || ioctl(fd, USBDEVFS_CLAIMINTERFACE, &intf) < 0) {
+	if (fd < 0 || (!chardev && ioctl(fd, USBDEVFS_CLAIMINTERFACE, &intf) < 0)) {
 		LOG("gnssd: %s interface %d: %s", path, intf, strerror(errno));
 		if (!probe_mode)
 			status("error", "modem control channel not available");
@@ -665,7 +689,8 @@ int main(int argc, char **argv)
 	}
 	struct usbdevfs_ctrltransfer dtr = { .bRequestType = 0x21, .bRequest = 0x22, .wValue = 1, .wIndex = intf,
 					     .timeout = 1000 };
-	ioctl(fd, USBDEVFS_CONTROL, &dtr);
+	if (!chardev)
+		ioctl(fd, USBDEVFS_CONTROL, &dtr);
 	while (usb_read(rbuf, sizeof rbuf) > 0)
 		;	/* stale responses */
 	int e = get_client(SVC_PDS, &pds_cid);
@@ -724,11 +749,12 @@ int main(int argc, char **argv)
 		snprintf(xtra_path, sizeof xtra_path, DIR_ "/xtra2.bin");
 	}
 	status("off", NULL);
-	intr_submit();
+	if (!chardev)
+		intr_submit();
 	double next_try = 0;
 	while (!quit) {
 		struct pollfd p = { .fd = fd, .events = POLLOUT };
-		int r = poll(&p, 1, 250);
+		int r = chardev ? 0 : poll(&p, 1, 250);
 		if (r > 0 && (p.revents & (POLLERR | POLLHUP | POLLNVAL)) && !intr_live)
 			usleep(200000);
 		if (r > 0 && p.revents && intr_live) {
