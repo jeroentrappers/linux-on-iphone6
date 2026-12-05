@@ -285,3 +285,16 @@ then `bbact activate13` (0xB00C register, 0xB001, state indications, 0xB00D tick
   (antenna tuner / RFFE setup is not done by Linux); CTL 0x0001 (set instance ID) answers error 71 at the start; harmless so far, bbact goes on.
 - modem-act13.sh: qmicli `-p` removed (no qmi-proxy in the payload).
 Logs: var/modem-act13/20261205-0841 (local only: they contain the modem's serial).
+
+### Receive path: what iOS sends, and a calibration check (2026-12-05 09:30)
+Static RE of iOS 15 (notes in var/tmp/mav13-rf-re.md, local): iOS sends the Mav13 no antenna-tuner, RFFE, band or
+receive-antenna setup; abm's Mav13 radio driver logs "not supported" for antenna Tx port, MCC/region and RFFE
+scan (those exist from Mav20 on). The antenna module (BSP 0xE000..0xE020) is Tx power (SAR) and Tx antenna only.
+The one device input is calibration (BBUpdater sends the whole bbcl object for radio 3, as fdr2mbn.py builds).
+On the phone, same boot, read-only:
+- BSP 0xE009 and 0xE018: TLV 0x01 = 1 in both (calibrated); 0xE009 also returns per-RAT masks in TLVs 0x03..0x07.
+  So the CAL image is applied on the 6s (on the iPhone 6 it once was not).
+- NAS: cell-location-info InvalidQmiCommand (71), signal-info InformationUnavailable (74), rf-band-info without
+  its list TLV, network scan Internal (3). Signal strength stays at exactly -125 dBm / ECIO -2.5 / SINR 9.0 across
+  four online sessions in 50 minutes: probably a fixed "no measurement" value in limited service, not a real level [A].
+Next: a SIM test (registration; needs the user's SIM and go-ahead), then compare levels with iOS.
