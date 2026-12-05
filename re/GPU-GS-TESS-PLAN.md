@@ -206,3 +206,22 @@ opaque_type_indexing compute takes 60-80 s on the phone for the same reason).
   device's inputs: correct. Ruled out as well: code size (tools/vk/bigloop2.comp: 411 KB, 64 / 64 on the device),
   the context-switch shared register count. Next: device probes of what only these kernels use heavily (wide-form
   ALU on registers r42..r62, memory-home spill / reload sequences, borrowed registers above the homes).
+
+### 2026-12-05: the quad fault was a missing fence between the emulation's dispatches (fixed)
+
+- The writing pass's store at VA 0xb00 (BIF fault 0x1001 / 0xae0000000b00) is index 704 written at 0 + offset: the
+  pass read poly_tess_params.index_buffer before the prefix sum stored it (the uploaded value is 0). The heap dump
+  showed it: heap bottom 0x6010 = the index allocation alone (size + align), no coordinate allocation, nothing
+  stored. G4P_TESSSKIP=4 (no counting pass) made the writing pass run its full work without a fault, which ruled
+  out the kernel itself: the dispatches overlapped. The CDM runs the kernels of one compute stream concurrently
+  unless a fence kernel separates them; the pre-pass had one only at its end.
+- Fix: pvr_apple_poly_dispatch_patched emits a compute fence (pvr_arch_compute_generate_fence) before every
+  dispatch of the pre-passes (VS -> TCS -> count -> prefix sum -> writing -> TES / GS). G4P_NOPOLYFENCE=1: as before.
+- Results: shader_input_output 38 / 40 (all 11 device losses pass, primitive_id_tcs / _tes pass; the two mat4x3
+  cross_invocation fail as before), common_edge 12 / 12 without batching, so the batches-of-4 workaround is off by
+  default again (G4P_TESSBATCH=k still batches). Register ceiling (G4P_MEMREGS=52) and a rematerialised scratch base
+  were tried first and changed nothing: the "8+ workgroups", residency and register-limit theories were symptoms of
+  the same race (more workgroups = a longer counting pass, more overlap).
+- Note for the points-mode writing kernels: tess_quad:1,x,1 use 79..81 registers (homes to r65) because a program
+  whose homes fit the registers is not held to the r63 ceiling; tess_tri / tess_isoline points 67..71. Not seen to
+  fail yet; watch them.
