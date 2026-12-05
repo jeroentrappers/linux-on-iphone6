@@ -254,11 +254,30 @@ Branch **`taptic-6s`** of `orchard-linux-isp9` (worktree `~/Developer/iphone6-li
 | 78cc30d250fe | cs35l19: reset requested as-is, its state read and logged, then released as before |
 | a2c5cc60b369 | dt-bindings: `cirrus,initial-volume-db` |
 | 6722ed6d3e5c | cs35l19: write that volume to DIG_VOL at probe (actuator: -102 dB) |
-| bc3707fce8f8 | `s800x-n71.dtsi` only (6s Plus not verified, keeps its 1-amp card): `haptic_amp@41` (reset AP GPIO 116 active low, IPSW `speaker-config` record, prefix "Haptic"), MCA2 -> `apple,s8000-mca-tdm2`, the speaker card replaced by an `audio-graph-card2` with two codecs (haptic slot 0, speaker slot 1), same label "iPhone Speaker" |
+| b56022ac88b4 | `s800-0-3.dtsi`: MCA1 node (regs 0x20a0a4000 + MCLK word 0x20a002004, IRQ 202, `ps_mca1`, SmartIO 0x2a/0x2b), disabled |
+| 41d0acee5581 (was bc3707fce8f8) | `s800x-n71.dtsi` only (6s Plus not verified, keeps its 1-amp card): `haptic_amp@41` (reset AP GPIO 116 active low, IPSW `speaker-config` record, prefix "Haptic"), MCA2 -> `apple,s8000-mca-tdm2`, the speaker card replaced by an `audio-graph-card2` with two codecs (haptic slot 0, speaker slot 1), same label "iPhone Speaker" |
 
 Consequences: card "iPhone Speaker" is now **stereo S16_LE 48 kHz only** (ch 0 = actuator, ch 1 = speaker; mono
 playback to `hw:` fails, use a 2-channel stream with ch 0 = 0 for speaker-only audio). Any stream powers **both** amps.
 Controls: `Speaker Volume` (unchanged) and `Haptic Speaker Volume` (0..204, dB = -102 + v/2; probe sets 0).
+
+### 7.0 Result of the silent check (2026-12-05, payload 6s-next5 = bc3707fce8f8)
+- Probe: `cs35l19 1-0040: CS35L21 revision b0, reset was held` and `cs35l19 1-0041: CS35L21 revision b0, reset
+  was held`. So the actuator amp is a CS35L21 too, and iBoot leaves its reset asserted.
+- Card 0 "iPhone Speaker": controls `Haptic Speaker Volume` (0 = -102 dB after boot) and `Speaker Volume`; a
+  2-channel zero stream opens at S16_LE 48 kHz.
+- But 1-0041 logged `still powered down after power-up (status 20 01): no MCLK?` at stream start; 1-0040 did not.
+  Test with devmem on the running phone, zeros only:
+  | MCA1 MCLK word 0x20a002004 | NCO ch 1 | ps_mca1 | 1-0041 at stream start |
+  |---|---|---|---|
+  | 0 (boot state) | off | off | still powered down (status 00 01) |
+  | 0x58 (MCA2's value: refclk/2, output enable) | on, copied from ch 2 | on | powers up |
+  | 0x58 | stopped | on | powers up |
+  | 0x58 | stopped | off | powers up |
+  So the actuator amp's MCLK pin is MCA1's MCLK output (12 MHz from the fixed reference; no NCO, no MCA1 power
+  needed), while its BCLK/FSYNC/data are pad 2 from MCA2, as before. Fix: MCA1 node (b56022ac88b4), enabled on
+  N71m as the actuator's MCLK provider only, `clocks = <&mca1>` on `haptic_amp` (folded into 41d0acee5581).
+  Built as isp9 `6s-next6`; recheck on the next boot (the silent stream must log nothing for 1-0041).
 
 ### 7.1 Silent check (section 5.4 step 1; nothing moves)
 Payload: this kernel + `s8003-n71m.dtb` + modules + the SmartIO firmware (as for the speaker, AUDIO-6S.md).
