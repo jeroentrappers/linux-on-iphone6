@@ -298,3 +298,14 @@ On the phone, same boot, read-only:
   its list TLV, network scan Internal (3). Signal strength stays at exactly -125 dBm / ECIO -2.5 / SINR 9.0 across
   four online sessions in 50 minutes: probably a fixed "no measurement" value in limited service, not a real level [A].
 Next: a SIM test (registration; needs the user's SIM and go-ahead), then compare levels with iOS.
+
+### The QMI link dies after ~4.5 min of steady indications (2026-12-05 10:00)
+A 12-minute GNSS run (gnssd, NMEA indications ~4/s) stopped producing sentences after ~270 s; the kernel logged
+`mhi mhi0: Unknown event 0x11` at that moment. 0x11 is the transfer-event completion code MHI_EV_CC_BAD_TRE (the
+host driver groups it with unknown codes). After it, RESET/START channel commands for QMI 14/15 time out and
+/dev/wwan0qmi0 returns EIO: the modem link is gone until a reboot. Earlier QMI sessions of an hour with little
+traffic never hit it.
+Hypothesis [A]: a transfer buffer mapped below the 16 MiB MHI window (pci_generic places the window at the top of
+the DART aperture, 0xbefff000..0xbfffefff, but the IOVA allocator does not guarantee top-down placement under
+churn). Fix to test: isp9 6s-next7 a0053d7320c7 reserves 0x80000000..0xbeffefff for the modem with an
+iommu-addresses region. Test: the same 12-minute gnssd run must keep producing sentences, no BAD_TRE.
