@@ -262,3 +262,15 @@ opaque_type_indexing compute takes 60-80 s on the phone for the same reason).
 - multiViewport + maxViewports 16 by default (G4P_NOMULTIVP=1: off): tess_io.max_in_out / level_io (568) run.
 - Prebuilt-kernel keys: every new G4P_* experiment switch must go on the benign list (pvr_arch_pipeline.c) or the
   phone compiles the tessellator kernels itself (minutes: looked like a hang).
+
+### 2026-12-06: full tessellation group with multiViewport (vkt-seq4) and the TES-as-compute retry
+
+- 1045 cases: 534 pass, 480 NotSupported (400 need float64 / int64 / int16, 80 shaderFloat16), 30 Fail,
+  1 ResourceError (tess_factor_barrier_bug: out of device memory).
+- 25 of the fails were pipelines refused: the TES as the rast VS past the registers (a vertex program cannot spill
+  to memory). A tessellation pipeline (no GS) refused that way is now compiled again with the TES as compute behind
+  the passthrough GS (pvr_poly_force_tes_passthrough; the retry also clears the refused attempt's stand-in mark,
+  else its draws were skipped). The 21 tess_io.max_in_out cases among them: 21 / 21 pass.
+- Expected after the retry: 555 / 565 runnable. Left: geometry_interaction 3 (GS rast VS refused: VS memory spills;
+  scatter_layers), matrix_multiplication tesc 2 (TCS allocation fails: "nothing left to spill"), primitive_discard 2
+  (65536-group grid cut), mat4x3 cross_invocation 2, tess_factor_barrier_bug (memory).
