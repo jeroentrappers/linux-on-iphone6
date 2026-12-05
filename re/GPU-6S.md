@@ -1142,3 +1142,10 @@ usbmux SSH, Frida 17.28.1 in SpringBoard (user space only; no kernel reads, neve
   warm restart needs a session cold-booted with AOP kept out (WARM_ARGS="module_blacklist=nvme,nvme_apple,apple_aop
   ..."): no accelerometer / gyro / barometer in that session. The refusal itself is right: a forced kexec with AOP
   running lost the phone on 12-03. Modules reloaded afterwards, the session kept.
+
+## Vulkan sample on main after mesa#57 (2026-12-05)
+Orchard mesa main a2aeba00 (the #57 merge), 6s-next5 kernel, GPU pinned at perf state 1, the ten vk-s200 slices
+(`var/runs/vk-slices.sh`, results main57-*): lost=0 in every slice; 133 Fail, 22 Crash in total. Against mainG-* (main
+9b6191de + the same fix, earlier boot): no Pass -> Fail/Crash; 30 Fail -> Pass, 8 Crash -> Pass, 3 Crash -> Fail
+(binding_model storage_image / immutable samplers, robustness2 null descriptors, renderpass self_dep input
+attachments, synchronization r32g32b32a32 image writes). Part of that is likely run-to-run variance across boots.
