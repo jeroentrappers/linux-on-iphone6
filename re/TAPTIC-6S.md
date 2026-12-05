@@ -309,3 +309,17 @@ dmesg | tail                                       # no OTW/OTE/short from 1-004
 Total about -62 dB below full scale (-30 dBFS, MCA -12 dB, amp -20 dB). Then step 4: `Haptic Speaker Volume` +12
 per step (6 dB) up to 204 (0 dB), then the PCM level, stop at the first clear tap; never above the MCA cap, never
 longer than 1 s, zero-mean and ramped only.
+
+## 8. Userspace: tools/tapticd (2026-12-05)
+A daemon as planned in section 5 (step 5): uinput force-feedback device "Taptic Engine" (FF_RUMBLE, FF_PERIODIC
+sine only, FF_CONSTANT, FF_GAIN; 16 effects), the interface feedbackd and fftest use. Each play renders a sine
+burst at F0 (default 170 Hz until TCal is read; `-f`) in channel 0, channel 1 zero, rounded to whole cycles
+(zero-mean), 10 ms raised-cosine ramps, through `aplay -D hw:0,0` (S16_LE 48 kHz stereo).
+Limits in the daemon: peak -30 dBFS by default (`-p`, refused above -12 dBFS), at most 1000 ms per effect, 50 % duty
+in any 10 s. It never writes the mixer: "Haptic Speaker Volume" stays at the user's value (-102 dB after boot).
+Tests: `tools/tapticd/build.sh` runs the synth unit test (ASan/UBSan) on the host; on the phone (2026-12-05,
+6s-next5 boot) `tapticd -n` + `ffpoke`: upload/play/erase of rumble, sine and constant, gain scaling, square refused,
+duty limit shortening and dropping effects under 900 ms repeats. Nothing has been played into the amp yet: the first
+real burst is section 7.2 and needs the user's go-ahead.
+Open: aplay on hw:0,0 holds the card while a burst plays (a speaker stream at the same time fails, and the other way
+round); with PipeWire the daemon should open a PipeWire/ALSA "default" PCM with a channel map instead (`-D`).
