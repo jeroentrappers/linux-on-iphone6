@@ -269,3 +269,19 @@ var/tmp/mav13-activation-re.md, local):
 - bbact `activate13` implements this order (tools/bbact). Untested on the phone yet. Open risks: with no
   SIM the state may stay at 2 (not ready); and check the RF calibration gates (abm's BSP 0xE009/0xE018 both
   1), which were the real gate on the iPhone 6.
+
+## Activation works; the radio camps with limited service (2026-12-05 08:41)
+Payload 6s-next5 (modem commits of n71m-warm, FW=1), `var/runs/modem-act13.sh`: modem-check to mission mode,
+then `bbact activate13` (0xB00C register, 0xB001, state indications, 0xB00D ticket):
+- indications: state 2 (not ready), then state 1 (ready); bbact sent the 678-byte ticket with 0xB00D (result ok);
+  then state 0 (activated). The order from the static RE above is right.
+- `--dms-set-operating-mode=online` accepted (mode reads online). NAS over 3 minutes: the first three
+  serving-system queries returned InformationUnavailable (74), then `not-registered-searching`, radio interface
+  gsm, current PLMN 206/10, detailed status `limited`, CS/PS detached, roaming on; signal GSM RSSI -125 dBm,
+  ECIO -2.5, SINR 9.0 dB. No SIM in the phone, so limited (emergency-only) service is the most it can reach.
+  The run before activation (2026-12-01) saw RSSI -128 dBm and reported no PLMN.
+- Back to low-power after (the first set took a few seconds; a second returned NoEffect).
+- Open: a SIM test for real registration (needs the user's SIM and OK); the weak RSSI against iOS on the same spot
+  (antenna tuner / RFFE setup is not done by Linux); CTL 0x0001 (set instance ID) answers error 71 at the start; harmless so far, bbact goes on.
+- modem-act13.sh: qmicli `-p` removed (no qmi-proxy in the payload).
+Logs: var/modem-act13/20261205-0841 (local only: they contain the modem's serial).
