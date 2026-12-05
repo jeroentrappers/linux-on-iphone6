@@ -249,3 +249,16 @@ opaque_type_indexing compute takes 60-80 s on the phone for the same reason).
   tessellated index) is cut at 65536 groups at submit (pvr_arch_queue.c grid patch): 65536 TES invocations of the
   expected 26244 distinct vertices x ~2.5. Fix: k dispatches of <= 65536 with a first-vertex base each (grids
   patched per chunk), or a y dimension the TES-compute linearises.
+
+### 2026-12-05 night: multiViewport (mesa a13eb0c4d83)
+
+- The A8's TA takes no per-vertex viewport target: with vpt_tgt_pres a GS strip drew only its first triangle
+  (fragment_operations.scissor.multi_viewport.scissor_1: one viewport, one scissor); without it the same test passes.
+  Not the vertex size (G4P_VPTSIZE: viewport word outside vtxsize also fails). Apple's Metal has no viewport arrays on
+  A8 either.
+- Emulated for a GS (the only stage that may write gl_ViewportIndex without shaderOutputViewportIndex): the rast draw
+  runs once per viewport with that viewport / scissor as the only ones; the rast VS culls primitives of other viewports
+  (PVR_POLY_PC_VIEWPORT, the layer cull generalised) and drops the index store. scissor.multi_viewport 16 / 16.
+- multiViewport + maxViewports 16 by default (G4P_NOMULTIVP=1: off): tess_io.max_in_out / level_io (568) run.
+- Prebuilt-kernel keys: every new G4P_* experiment switch must go on the benign list (pvr_arch_pipeline.c) or the
+  phone compiles the tessellator kernels itself (minutes: looked like a hang).
