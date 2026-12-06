@@ -106,3 +106,17 @@ and ENCODE (layout study under way: var/tmp/ave-h8-cmds.md).
   (Constrained Baseline 192x96) at 46.6 dB luma PSNR, chroma exact. The section 7 recipe of var/tmp/ave-h8-cmds.md
   works as written. Next: P pictures (reference swap), then the V4L2 path (A9 builders in place of the AVE2 INIT /
   ENCODE, ids and answer handling per variant).
+- **P pictures and real sizes (22:30-22:50):** IDR + P sequences of a moving gradient at QP 26, decoded in ffmpeg
+  (stream in debugfs apple-ave-test.h264; wt-pm 085e185f330c, 8c668824d1b3, and the 4K commit after them):
+
+  | size | pictures | time / picture | fps capacity | luma PSNR avg / worst |
+  |---|---|---|---|---|
+  | 192x96 | 8 | - | - | 46.6..51.6 |
+  | 1280x720 | 60 | 4.1 ms | ~245 | 50.2 / 40.9 dB |
+  | 1920x1088 | 60 | 8.2 ms | ~122 | 49.6 / 43.0 dB |
+  | 3840x2160 | 30 | 30.7 ms | ~32.6 | 49.1 / 43.0 dB |
+
+  The neighbour buffers must take iOS's width-dependent sizes (NbrInfo max(0x4000, W*16 & ~0xff), NbrPixels
+  max(0x4000, W*64 & ~0x3ff), NbrData max(0x4000, (W>>4)*0x38)); a fixed 0x4000 corrupts pictures wider than 256
+  pixels. Remaining for a usable encoder: the V4L2 stateful path for the s8000 variant (the A9 INIT/ENCODE builders
+  in place of AVE2's, answer handling per variant, coded-buffer slots, B pictures), runtime PM, rate control.
