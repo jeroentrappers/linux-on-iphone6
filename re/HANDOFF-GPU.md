@@ -128,6 +128,24 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
 - Transfers (74a7de81729): a 1024² copy 53 -> 20 ms (glperf upload 163 MB/s, readback 115, copies 32 / 142 per s).
   Cached host-visible memory measured no gain (the cost was the texel loop): kept as patches/cachedmem/, not merged.
 
+## Night of 2026-12-06 / 07: state
+
+- Mesa (all phone-gated, Vulkan regression list 911 / 1012 each time): fcdcbcf368c (64-bit pack loop fix, 16-bit
+  memory, float16 conversions), 5802b9eb6ef (vreg copy propagation + loop constant CSE: the FMA kernel runs, was a
+  GPU hang), 2078b7f7ecc (64-bit slt / sge / seq / sne / flrp before soft-fp64), b99f3fa0a8b (five assertions from
+  the full-suite triage: output without registers, z_replicate without depth source, empty end-of-tile, multi-planar
+  render targets), 0c1f40417ea (G4P_CSSDNONE probe).
+- Graphics-stage 32-bit atomics (glsl.atomic_operations *_vertex / *_fragment): 32 run and return wrong values, with
+  or without G4P_FSATOM / G4P_VSATOM (the probes do not change them: the path taken is not the probe's): next to
+  investigate on the shim (which encoding they get) before any device probe.
+- Kernel: CPU frequency scaling (schedutil) in the Dec 6 kernel: same draw rate under performance / schedutil, but
+  draws 2000 / s vs 3260 / s on the Nov 20 kernel with the same Mesa and either GPU module: bisect the kernel image.
+  The sleeping waits (C8 and render paths) did not change power or rate measurably; uncommitted in hoolock-linux
+  (drivers/gpu/drm/apple-g4p/g4p_boot.c, g4p_render.c) pending that bisect.
+- Phone runs: run-vk.sh skips var/cts-lists/vk-skips.txt (hangers + the 36 int64/fp64 tess timeouts); NIR
+  validation off saved only ~2 % (23:18 -> 22:56).
+- Full Vulkan mustpass triage (3.2 M cases) running on ryzen into var/full/vk-full-a (results by the morning).
+
 ## Compute throughput (2026-12-06 night, glperf compute: 65536 x 4 vec4 FMA chains x 1024)
 
 - Before mesa 5802b9eb6ef the kernel hung the GPU (loop-carried copies: 5 instructions an FMA, spills past the reload
