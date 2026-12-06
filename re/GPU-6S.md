@@ -1206,3 +1206,7 @@ perf state 1, `bin/cts-6s gles gles31 var/cts6s/lists/gles31-sample10.txt night-
 - The 26 regressed/flaky cases all pass alone (one per process). The 206 ssbo cases of the sample pass as one batch
   both with the floor at 0 and forced to 384: the floor is not the cause; the flakes depend on what ran before them in
   a 500-case group (order-dependent, as earlier hangs). Not chased further.
+- Follow-up (23:40): the 96 image_load_store + sample_variables cases of the sample give 36 Fail both as one batch and
+  one case per process (GROUP=1): those failures are consistent (the known image load/store gaps), not order effects.
+  The four "Pass -> Fail" cases of the night run pass in both: they failed once, intermittently, in the 3781-case run,
+  and are not regressions. Net change vs a2: +26 passes, -2 crashes, intermittent flakes in long runs.
