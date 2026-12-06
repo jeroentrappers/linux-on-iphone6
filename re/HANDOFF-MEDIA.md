@@ -89,3 +89,8 @@ the payload (local; orchard-tools aveh8-firmware-from-kernelcache@1 on branch av
 `modprobe apple_ave boot_check=1`: "firmware up: 7 channels, window 26 MiB": the A10 driver's boot, handshake and
 channel table work unchanged with those three differences. Next: the A9 command header and CONFIG/START, then INIT
 and ENCODE (layout study under way: var/tmp/ave-h8-cmds.md).
+- Next code step (checked against var/tmp/ave-h8-cmds.md 3.3/3.4): the A9 SPS struct has every A10 SPS_* field at the
+  same offset relative to the struct, but its NAL buffer is 0x100 (A10 0x200); the A9 PPS starts 0x5ac after the
+  SPS (A10 0x6ac). So `avc_headers()` takes separate SPS and PPS base pointers (A10 init+0x32c0 / +0x396c, A9
+  init+0x968 / +0xf14) and a per-chip SPS byte limit; the slice header struct (A9 ENCODE+0x14) likewise. Then the
+  192x96 IDR test in the boot check (recipe: ave-h8-cmds.md section 7).
