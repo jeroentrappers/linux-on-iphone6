@@ -366,3 +366,21 @@ iommu-addresses region. Test: the same 12-minute gnssd run must keep producing s
   measured. Script pitfalls fixed: a reused rmnet0 keeps the old address (flush it), Current Settings right after
   start can be empty (retry), mhi_hwip0 must be up. thinkbroadband / otenet answer 403 to this host.
 - Removing the SIM while running (13:40, call still up) killed the QMI link the same way as inserting one (EIO).
+
+## ModemManager on the Mav13 (2026-12-06)
+Alpine edge ModemManager 1.25.95 + libqmi 1.36 in a chroot on the 6s payload (var/runs/mm-6s.sh, var/alpine/mm.tgz;
+local), modem activated by modem-act13, no SIM.
+- MM finds the device (17cb:0300, mhi-pci-generic: wwan0qmi0, wwan0at0, wwan0qcdm0, mhi_hwip0) but drops it: libqmi
+  opens the QMI port with version-info, and the Mav13 answers **CTL Get Version Info (0x0021) with InvalidQmiCommand
+  (71)** (`qmicli --get-service-version-info` too), so MM decides the port is not QMI and then fails for want of an AT
+  port (the AT port never answers, as before).
+- libqmi patch (var/libqmi-version-info.diff, local; not sent upstream): on InvalidQmiCommand / NotSupported, open
+  without a service list, as for a device that reports none. With it MM creates the modem (Modem/0) and the QMI
+  probe passes.
+- Then initialization fails on three more requests this firmware does not support:
+  - WDA Set Data Format: InvalidServiceType (31). There is no WDA; iOS sets the format with CTL 0x0026 (data-6s.sh).
+  - **DMS Get Capabilities: InvalidQmiCommand (71)**: fatal, "Modem in failed state: unknown-capabilities".
+  - revision unknown; Location Get SUPL server: NotSupported (94), harmless.
+- Next: a ModemManager quirk for this modem (udev tag or plugin): data format through CTL Set Data Format, fixed
+  capabilities GSM/UMTS/LTE when DMS Get Capabilities is unsupported, revision from DMS Get Revision / Software
+  Version; then the bearer (WDS bind mux, QMAP mux 1 and the rmnet apple_trailer) with a SIM.
