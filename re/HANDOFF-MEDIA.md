@@ -94,3 +94,7 @@ and ENCODE (layout study under way: var/tmp/ave-h8-cmds.md).
   SPS (A10 0x6ac). So `avc_headers()` takes separate SPS and PPS base pointers (A10 init+0x32c0 / +0x396c, A9
   init+0x968 / +0xf14) and a per-chip SPS byte limit; the slice header struct (A9 ENCODE+0x14) likewise. Then the
   192x96 IDR test in the boot check (recipe: ave-h8-cmds.md section 7).
+- **2026-12-06 22:30, 6s-next8i (wt-pm 2d362430afb7 + 1b81fcd15b52): CONFIG and STOP answered OK** (CONFIG -> 0xe0a,
+  STOP -> 0xe0e, status 0xee0000; POWERDOWN acknowledged, no warning). The A9 header (0x14 bytes, plane +0xc, key
+  +0x10), the ids, the answer offsets and iOS's CONFIG body (useMCPUs 1, transcode overlap 1, PMGR page, cadence
+  0x418937) are right. Next: INIT + ENCODE for one 192x96 IDR.
