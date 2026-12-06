@@ -365,3 +365,4 @@ iommu-addresses region. Test: the same 12-minute gnssd run must keep producing s
   starvation with 2 KiB buffers. Not isolated yet which of the bind and the buffer size was decisive. Upload not
   measured. Script pitfalls fixed: a reused rmnet0 keeps the old address (flush it), Current Settings right after
   start can be empty (retry), mhi_hwip0 must be up. thinkbroadband / otenet answer 403 to this host.
+- Removing the SIM while running (13:40, call still up) killed the QMI link the same way as inserting one (EIO).
