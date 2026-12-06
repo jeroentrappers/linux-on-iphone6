@@ -98,3 +98,11 @@ and ENCODE (layout study under way: var/tmp/ave-h8-cmds.md).
   STOP -> 0xe0e, status 0xee0000; POWERDOWN acknowledged, no warning). The A9 header (0x14 bytes, plane +0xc, key
   +0x10), the ids, the answer offsets and iOS's CONFIG body (useMCPUs 1, transcode overlap 1, PMGR page, cadence
   0x418937) are right. Next: INIT + ENCODE for one 192x96 IDR.
+- **2026-12-06 22:28: first A9 hardware-encoded picture** (wt-pm, boot check `insmod apple-ave.ko boot_check=1`):
+  CONFIG -> INIT (0xe0c OK) -> ENCODE (0xe09 OK) for a 192x96 gradient at QP 26, iOS buffer sizes (8 CAVLC buffers
+  of 0x180000, coded 0x71000, offset/scale tables in shared memory). The coded-data header reports one slice of 393
+  bytes, 72 I macroblocks, type 3, SPS/PPS bits 296. The coded buffer holds a full NAL (00 00 00 01 25 ...): the
+  firmware writes the start code, NAL header and first_mb itself. Our SPS/PPS + that slice decode in ffmpeg
+  (Constrained Baseline 192x96) at 46.6 dB luma PSNR, chroma exact. The section 7 recipe of var/tmp/ave-h8-cmds.md
+  works as written. Next: P pictures (reference swap), then the V4L2 path (A9 builders in place of the AVE2 INIT /
+  ENCODE, ids and answer handling per variant).
