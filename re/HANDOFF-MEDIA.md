@@ -148,3 +148,17 @@ and ENCODE (layout study under way: var/tmp/ave-h8-cmds.md).
     1. VENC powers off when the encoder is idle (pm_genpd_summary).
     2. Compliance gives 54/54 again.
     3. GStreamer Main with video_b_frames=2 is refused or clamped, not hung.
+- **B pictures, the likely switch** (static study var/tmp/ave-h8-bframes.md, including the first disassembly of the AVE
+  firmware itself):
+  - **VideoParams +0x318 = 1** is iOS's B (and multi-ref P) switch. The firmware programs L1 and the second motion
+    estimator's registers only with it (fw b1c6, af78, be78..c0fa).
+  - wt-pm commit "media: apple-ave: Turn on the A8/A9's second motion estimator for B pictures" sets it with B.
+  - B pictures stay off unless `h8_bframes=1`.
+  - Also from the study:
+    - coded slots are max(BFrames + 2, n) (cmds.md said min);
+    - iOS's default is BFrames 1;
+    - pictures go in coding order, anchor first;
+    - the firmware checks references against the recon list.
+  - **Morning test** (after the DFU, encoder fresh):
+    `insmod apple-ave.ko h8_bframes=1`, then GStreamer Main with `extra-controls="controls,video_b_frames=1"`
+    (then 2). Check the B frames with `ffprobe -show_frames`.
