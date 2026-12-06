@@ -160,6 +160,7 @@ def parse_slice(b, s, p, nal_unit_type, nal_ref_idc):
 
 
 R_REF_Y, R_REF_UV = 8, 9
+UV_PACKED = '--uv-packed' in sys.argv	# chroma right after luma (plain NV12) instead of page-aligned
 
 
 def build_job(sps, pps, sh, slice_bytes, hdr_bits, nal_ref_idc, P, pic, ref_pic):
@@ -167,7 +168,7 @@ def build_job(sps, pps, sh, slice_bytes, hdr_bits, nal_ref_idc, P, pic, ref_pic)
     w_mb, h_mb = sps['w_mb'], sps['h_mb']
     W, H = w_mb * 16, h_mb * 16
     stride = (W + 63) & ~63
-    uv_off = (stride * H + 0xfff) & ~0xfff
+    uv_off = stride * H if UV_PACKED else (stride * H + 0xfff) & ~0xfff
     surface = uv_off + stride * H // 2
     coloc = (w_mb * h_mb * 128 + 0x41ff) & ~0xfff
     is_p = sh['slice_type'] == 0
