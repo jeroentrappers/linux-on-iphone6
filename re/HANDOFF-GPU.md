@@ -142,7 +142,8 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
   code (compute throughput) and shared-memory atomics (the "mutex" refusals, memory_model).
 - Draw rate: 2000 / s measured early in the Dec 6 kernel's boot was NOT a kernel regression: later in the same boot
   glperf 1024² draws 3270 / s again (the A8 decoder had been booted and kept powered through debugfs at the time of
-  the low numbers; not proven to be the cause). CPU frequency scaling (schedutil) is new in that kernel; performance
+  the low numbers, but decoder on vs off later measured 3199 vs 3227 / s: not the cause; unexplained, early in the
+  boot). CPU frequency scaling (schedutil) is new in that kernel; performance
   vs schedutil made no difference.
   The sleeping waits (C8 and render paths) did not change power or rate measurably; uncommitted in hoolock-linux
   (drivers/gpu/drm/apple-g4p/g4p_boot.c, g4p_render.c) pending that bisect.
