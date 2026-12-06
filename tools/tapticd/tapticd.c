@@ -5,14 +5,17 @@
 // Engine": FF_RUMBLE, FF_PERIODIC sine, FF_CONSTANT, FF_GAIN), the interface feedbackd and fftest drive, and plays
 // each effect as a zero-mean, ramped sine burst at the actuator's resonance through aplay.
 //
-// Limits it enforces whatever the client asks: peak (default -30 dBFS, never above the MCA's -12 dBFS cap), one
+// Limits it enforces whatever the client asks: peak (default and cap -12 dBFS, the MCA's cap and the
+// level at which the actuator moves), one
 // effect at most max-ms (1000), and a duty cycle (50 % of any 10 s). It never touches the mixer: the amplifier's
-// "Haptic Speaker Volume" stays where the user put it (the driver starts it at -102 dB).
+// "Haptic Speaker Volume" stays where the user put it (the driver starts it at -102 dB; set it to 204 = 0 dB, e.g.
+// amixer -c 0 cset name='Haptic Speaker Volume' 204, or nothing is felt).
 //
-//   tapticd [-D PCM] [-f F0_HZ] [-p PEAK_DBFS] [-m MAX_MS] [-n]
+//   tapticd [-D PCM] [-f F0_HZ] [-p PEAK_DBFS] [-l FLOOR_DBFS] [-m MAX_MS] [-n]
 //     -D   ALSA PCM for aplay (default hw:0,0; stereo S16_LE 48 kHz)
 //     -f   resonance in Hz (default 170; TCal's value once it is read)
-//     -p   peak in dBFS (default -30; refused above -12)
+//     -p   peak in dBFS (default -12; refused above -12)
+//     -l   threshold in dBFS: the level of the weakest effect (default -14, the actuator's threshold; 0 = linear)
 //     -n   dry run: log what would play, play nothing
 #include <errno.h>
 #include <fcntl.h>
@@ -169,7 +172,7 @@ int main(int argc, char **argv)
 {
 	synth_cfg_default(&cfg);
 	int c;
-	while ((c = getopt(argc, argv, "D:f:p:m:n")) != -1) {
+	while ((c = getopt(argc, argv, "D:f:p:l:m:n")) != -1) {
 		switch (c) {
 		case 'D': pcm = optarg; break;
 		case 'f': cfg.f0 = atof(optarg); break;
@@ -182,10 +185,15 @@ int main(int argc, char **argv)
 			cfg.peak = pow(10, db / 20);
 			break;
 		}
+		case 'l': {
+			double db = atof(optarg);
+			cfg.floor = db < 0 ? pow(10, db / 20) : 0;
+			break;
+		}
 		case 'm': cfg.max_ms = atoi(optarg); break;
 		case 'n': dry = 1; break;
 		default:
-			fprintf(stderr, "usage: tapticd [-D PCM] [-f F0_HZ] [-p PEAK_DBFS] [-m MAX_MS] [-n]\n");
+			fprintf(stderr, "usage: tapticd [-D PCM] [-f F0_HZ] [-p PEAK_DBFS] [-l FLOOR_DBFS] [-m MAX_MS] [-n]\n");
 			return 2;
 		}
 	}
@@ -215,8 +223,8 @@ int main(int argc, char **argv)
 	signal(SIGTERM, on_signal);
 	signal(SIGINT, on_signal);
 	signal(SIGPIPE, SIG_IGN);
-	fprintf(stderr, "tapticd: up: F0 %.0f Hz, peak %.1f dBFS, max %d ms, duty %.0f%% of %d s, PCM %s%s\n",
-		cfg.f0, 20 * log10(cfg.peak), cfg.max_ms, cfg.duty * 100, cfg.window_ms / 1000, pcm,
+	fprintf(stderr, "tapticd: up: F0 %.0f Hz, peak %.1f dBFS, floor %.1f dBFS, max %d ms, duty %.0f%% of %d s, PCM %s%s\n",
+		cfg.f0, 20 * log10(cfg.peak), cfg.floor > 0 ? 20 * log10(cfg.floor) : -INFINITY, cfg.max_ms, cfg.duty * 100, cfg.window_ms / 1000, pcm,
 		dry ? ", dry run" : "");
 
 	while (!quit) {

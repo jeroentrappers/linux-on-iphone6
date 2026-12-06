@@ -7,6 +7,7 @@ void synth_cfg_default(struct synth_cfg *c)
 {
 	c->f0 = 170.0;
 	c->peak = SYNTH_PEAK_DEFAULT;
+	c->floor = SYNTH_PEAK_FLOOR;
 	c->max_ms = 1000;
 	c->duty = 0.5;
 	c->window_ms = 10000;
@@ -31,7 +32,10 @@ int synth_burst(int16_t *out, int max_frames, const struct synth_cfg *cfg, doubl
 	int ramp = SYNTH_RAMP_MS * SYNTH_RATE / 1000;
 	if (ramp > frames / 2)
 		ramp = frames / 2;
-	double w = 2 * M_PI * cfg->f0 / SYNTH_RATE, a = amp * peak * 32767.0;
+	double level = amp * peak;
+	if (cfg->floor > 0 && cfg->floor < peak)	/* in dB from the threshold to the peak */
+		level = cfg->floor * pow(peak / cfg->floor, amp);
+	double w = 2 * M_PI * cfg->f0 / SYNTH_RATE, a = level * 32767.0;
 	for (int i = 0; i < frames; i++) {
 		double env = 1.0;
 		if (i < ramp)

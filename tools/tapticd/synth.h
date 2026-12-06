@@ -8,7 +8,8 @@
 
 struct synth_cfg {
 	double f0;		/* actuator resonance, Hz (TCal; 170 until it is read) */
-	double peak;		/* largest sample, fraction of full scale (never above SYNTH_PEAK_MAX) */
+	double peak;		/* largest sample at amp 1, fraction of full scale (never above SYNTH_PEAK_MAX) */
+	double floor;		/* largest sample at the smallest amp > 0: the actuator's threshold (0: linear) */
 	int max_ms;		/* longest single effect */
 	double duty;		/* most on-time per window, fraction */
 	int window_ms;		/* duty window */
@@ -16,13 +17,22 @@ struct synth_cfg {
 
 /* -12 dBFS: the MCA's own attenuation cap; the daemon refuses a higher peak */
 #define SYNTH_PEAK_MAX	0.2512
-/* -30 dBFS, iOS-independent conservative start (TAPTIC-6S.md 5.4 step 2) */
-#define SYNTH_PEAK_DEFAULT 0.0316
+/*
+ * -12 dBFS: with "Haptic Speaker Volume" at 204 (0 dB) the actuator moves at -12 dBFS and not at -18 dBFS
+ * (TAPTIC-6S.md 7.3), so the working level is the cap itself; effect magnitudes much below full give no motion.
+ */
+#define SYNTH_PEAK_DEFAULT SYNTH_PEAK_MAX
+/*
+ * -14 dBFS: the lowest level that moves the actuator (nothing at -15 dBFS, then a sharp step, TAPTIC-6S.md 7.3).
+ * An effect's magnitude maps to floor..peak in dB, so a weak effect is a weak tap, not silence.
+ */
+#define SYNTH_PEAK_FLOOR 0.1995
 
 void synth_cfg_default(struct synth_cfg *c);
 
 /*
- * Render a burst at the actuator resonance: amp (0..1, scaled by cfg->peak) for about ms milliseconds,
+ * Render a burst at the actuator resonance: amp (0..1; 1 = cfg->peak, the smallest amp > 0 = cfg->floor, in dB
+ * between them; linear in peak when floor is 0 or not below peak) for about ms milliseconds,
  * rounded to whole cycles so it is zero-mean, raised-cosine ramps, interleaved stereo S16 with the actuator
  * in channel 0 and channel 1 (the loudspeaker) silent. Returns frames written (0 for nothing to play).
  */

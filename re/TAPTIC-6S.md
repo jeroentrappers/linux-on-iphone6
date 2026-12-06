@@ -333,6 +333,14 @@ longer than 1 s, zero-mean and ramped only.
   level that works. Next: whether the user feels it at -12 dBFS; read the amp's noise-gate setting (to decide
   between gate and stiction); then set tapticd's default peak and ship it with the mixer at 0 dB.
   Recordings stay local (var/taptic/, room audio).
+- **Felt (2026-12-06 11:53):** three 100 ms taps and two 300 ms buzzes at -12 dBFS, amp at 0 dB: the user felt them
+  ("it's working"); the bottom mic shows all five (170 Hz peak ~50-95 against a median of 0.17), no amp faults, 43 C.
+  tapticd's default peak is now -12 dBFS (= its cap); the mixer must be at 204.
+- **Threshold (11:58, 1 dB steps, bottom mic):** -18..-15 dBFS 0.3 (noise), -14 dBFS 23.9, -13 dBFS 42.4, -12 dBFS
+  46.8. A step that sharp looks like a digital gate rather than the actuator's mechanics (the register dump of 0x41
+  shows no documented gate field; open). Consequence: tapticd's linear magnitude scaling made ffpoke's effects
+  (magnitude 0.5/0.25/0.13 = -18/-24/-30 dBFS) silent. tapticd now maps an effect's magnitude to -14..-12 dBFS in
+  dB (`-l` sets the floor, 0 = linear); retest through ffpoke: all three effects (rumble, sine, constant) heard.
 
 ## 8. Userspace: tools/tapticd (2026-12-05)
 A daemon as planned in section 5 (step 5): uinput force-feedback device "Taptic Engine" (FF_RUMBLE, FF_PERIODIC

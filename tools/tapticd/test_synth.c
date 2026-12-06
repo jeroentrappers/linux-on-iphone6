@@ -22,8 +22,10 @@ static void burst_checks(const struct synth_cfg *c, double amp, int ms)
 		if (abs(buf[2 * i]) > peak)
 			peak = abs(buf[2 * i]);
 	}
-	double lim = (c->peak > SYNTH_PEAK_MAX ? SYNTH_PEAK_MAX : c->peak) * 32767 * (amp > 1 ? 1 : amp) + 1;
-	CHECK(peak <= lim, "peak %.0f above %.0f", peak, lim);
+	double pk = c->peak > SYNTH_PEAK_MAX ? SYNTH_PEAK_MAX : c->peak, a = amp > 1 ? 1 : amp;
+	double want = c->floor > 0 && c->floor < pk ? c->floor * pow(pk / c->floor, a) : a * pk;
+	CHECK(peak <= want * 32767 + 1, "peak %.0f above %.0f", peak, want * 32767);
+	CHECK(peak >= want * 32767 * (want_ms < 2 * SYNTH_RAMP_MS + 10 ? 0.9 : 0.98) - 1, "peak %.0f below %.0f", peak, want * 32767);
 	CHECK(fabs(sum / n) < 1.0, "mean %.3f not zero", sum / n);
 	CHECK(abs(buf[0]) <= 1 && abs(buf[2 * (n - 1)]) <= 2, "ends not at zero: %d %d", buf[0], buf[2 * (n - 1)]);
 }
@@ -35,6 +37,10 @@ int main(void)
 
 	burst_checks(&c, 1.0, 100);
 	burst_checks(&c, 0.5, 20);
+	burst_checks(&c, 0.01, 100);	/* a weak effect stays at the threshold, not silence */
+	c.floor = 0;			/* linear */
+	burst_checks(&c, 0.25, 100);
+	synth_cfg_default(&c);
 	burst_checks(&c, 1.0, 5000);	/* capped at max_ms */
 	c.peak = 1.0;			/* above the MCA cap: clamped */
 	burst_checks(&c, 2.0, 100);
