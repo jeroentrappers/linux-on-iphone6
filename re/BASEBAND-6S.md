@@ -357,3 +357,11 @@ iommu-addresses region. Test: the same 12-minute gnssd run must keep producing s
   and QMI can no longer map its buffers: that is what kills the link after a data test. 6s-next8b: MRU 2 KiB (at
   most 4 MiB; mhi_net chains overflow buffers for larger packets) and the data script binds the WDS client to mux 1
   on the PCIe endpoint (WDS Bind Mux Data Port) before the call.
+- **Mobile data works (2026-12-06 13:33, 6s-next8b):** var/runs/data-6s.sh (IPv6 off, rmnet0 = QMAP mux 1 with
+  deaggregation on mhi_hwip0, rmnet apple_trailer=Y, CTL Set Data Format raw IP, WDS Bind Mux Data Port mux 1 /
+  PCIe / iface 4, start network APN iphone.mobistar): ping 1.1.1.1 4/4 at 24-46 ms, DNS through the carrier
+  resolver. Speed: two 10 MB downloads (cachefly.cachefly.net/10mb.test, plain HTTP, busybox wget) **32.8 and 33.7
+  Mbit/s**, rx_errors 0 on both interfaces, SoC 39 C. (The iPhone 6 under Linux: 6.6-7.2 Mbit/s.) No QMI
+  starvation with 2 KiB buffers. Not isolated yet which of the bind and the buffer size was decisive. Upload not
+  measured. Script pitfalls fixed: a reused rmnet0 keeps the old address (flush it), Current Settings right after
+  start can be empty (retry), mhi_hwip0 must be up. thinkbroadband / otenet answer 403 to this host.
