@@ -317,3 +317,9 @@ iommu-addresses region. Test: the same 12-minute gnssd run must keep producing s
   wrong. Fixed in 128c67dd84aa: `<&baseband 0x02000000 0x0 0x80000000 0x0 0x3efff000>` (phys.hi = 32-bit memory
   space); the rebuilt payload (build-6s-next7d.log) still needs a cold boot (a warm restart is refused with AOP
   running). Check on that boot first: reserved_regions must read `0x80000000 0xbeffefff reserved`.
+- **Fix confirmed (2026-12-06 10:20, payload build-6s-next7d = 128c67dd84aa, cold boot):** reserved_regions of the
+  modem's group reads `0x0000000080000000 0x00000000beffefff reserved`. Activation as before. 12-minute gnssd run: 724
+  PDS event reports (one per second; indoors with 0 satellites, so no NMEA this time), no BAD_TRE, the engine stopped
+  cleanly at the end. Then 5 minutes of back-to-back qmicli requests (a new client each, ~30 transactions/s, much more
+  churn than the runs that died at 110 s and 270 s): 8856 ok, 0 failed, no "Unknown event", the modem answers after.
+  So the MHI window reservation fixes the link drop. The modem series (wt-mav13 832db24caeeb) has the corrected cells.
