@@ -128,6 +128,19 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
 - Transfers (74a7de81729): a 1024² copy 53 -> 20 ms (glperf upload 163 MB/s, readback 115, copies 32 / 142 per s).
   Cached host-visible memory measured no gain (the cost was the texel loop): kept as patches/cachedmem/, not merged.
 
+## Full-suite triage on the shim (2026-12-06, tools/shim/full-shim.sh)
+
+Every 20th case of the full Vulkan mustpass (3 215 124 cases; vk-full-f20: 160 756) on ryzen, 14 jobs, 38 min,
+driver = mesa fcdcbcf368c's tree before the vreg passes, G4P_REFUSEABORT=1: 136 151 not supported, 9 457 ran
+(pass on the shim = compiled and ran, not correct), 303 crashes / refusals, 12 timeouts. Refusals by the encoder's
+last message (logs, ~2x: deqp-runner reruns a group after a crash): atomic 100, fragment control-flow scratch 80,
+RA "nothing left to spill" 78, compute homes > 96 registers 74, smp forms 44, mutex 40, fragment if 38, mbyp form 36,
+depthf 28, add64_32 18, st 10, imadd32 6, fragment loop 2, home reuse 2. Assertions: trans_load_output_fs component
+range 18, z_replicate depth_feedback_src 6, pvr_single_plane_const plane_count 4, trans_alu unsupported op 4,
+util_vma_heap_free 2, pvr_usc_eot last_emit 2. By group: robustness2 124, descriptorset_random 110, spirv_assembly
+86, ssbo 42, glsl.atomic_operations 32, renderpasses 52, memory_model 44, pipeline 28, glsl.builtin 18,
+opaque_type_indexing 14. Next: the 136 k not-supported split into "by design" vs missing features; the full run.
+
 ## iPhone 6: Linux vs iOS, same phone (2026-12-06, tools/glperf)
 
 Linux: mesa g4p 0f-pack fix build, Zink GLES, perf_state 3 (500 MHz), screen off. iOS 12.5.8 (checkra1n), SpringBoard
