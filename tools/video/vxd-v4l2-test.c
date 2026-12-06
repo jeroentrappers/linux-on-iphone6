@@ -11,10 +11,11 @@
  *   Compare with: ffmpeg -i IN.h264 -f rawvideo -pix_fmt nv12 ref.nv12; cmp OUT.nv12 ref.nv12
  *
  * The program parses SPS / PPS / slice headers itself, keeps the DPB (sliding window and MMCO), computes the
- * picture order counts, and per picture fills the SPS, PPS, SCALING_MATRIX (flat) and DECODE_PARAMS controls of a
- * request together with one OUTPUT buffer holding the picture's slice NAL units. Decoding is synchronous, one
- * picture at a time; the time printed per frame runs from queueing the request to its completion. Output order is
- * decode order (fine for streams without B frames, which is what the driver decodes for now).
+ * picture order counts and the scaling lists (fall-back rules A / B, raster order), and per picture fills the SPS,
+ * PPS, SCALING_MATRIX and DECODE_PARAMS controls of a request together with one OUTPUT buffer holding the picture's
+ * slice NAL units (in frame-based mode the driver parses slice headers, weights and list modifications itself).
+ * Decoding is synchronous, one picture at a time; the time printed per frame runs from queueing the request to its
+ * completion. Pictures are written in display (POC) order, as FFmpeg's raw output is.
  *
  * Build (aarch64 musl, static), from linux-on-iphone6:
  *   SR=var/mesa-sysroot; RD=$(ls -d $SR/usr/lib/llvm??/lib/clang/?? | head -1)
@@ -150,24 +151,98 @@ struct sps {
 	bool valid;
 	struct v4l2_ctrl_h264_sps v;
 	unsigned int crop_left, crop_right, crop_top, crop_bottom;
+	bool matrix;					/* seq_scaling_matrix_present_flag */
+	struct v4l2_ctrl_h264_scaling_matrix m;		/* effective lists, raster order (flat without) */
 };
 
 struct pps {
 	bool valid;
 	struct v4l2_ctrl_h264_pps v;
+	bool matrix;					/* pic_scaling_matrix_present_flag */
+	struct v4l2_ctrl_h264_scaling_matrix m;		/* effective lists when matrix */
 };
 
 static struct sps spss[32];
 static struct pps ppss[256];
 
-static void skip_scaling_list(struct bits *b, int size)
+/* Tables 7-3 / 7-4 (scan order), and the frame zig-zag scans (scan index -> raster position) */
+static const uint8_t default_4x4[2][16] = {
+	{ 6, 13, 13, 20, 20, 20, 28, 28, 28, 28, 32, 32, 32, 37, 37, 42 },
+	{ 10, 14, 14, 20, 20, 20, 24, 24, 24, 24, 27, 27, 27, 30, 30, 34 },
+};
+static const uint8_t default_8x8[2][64] = {
+	{ 6, 10, 10, 13, 11, 13, 16, 16, 16, 16, 18, 18, 18, 18, 18, 23, 23, 23, 23, 23, 23, 25, 25, 25, 25, 25, 25,
+	  25, 27, 27, 27, 27, 27, 27, 27, 27, 29, 29, 29, 29, 29, 29, 29, 31, 31, 31, 31, 31, 31, 33, 33, 33, 33, 33,
+	  36, 36, 36, 36, 38, 38, 38, 40, 40, 42 },
+	{ 9, 13, 13, 15, 13, 15, 17, 17, 17, 17, 19, 19, 19, 19, 19, 21, 21, 21, 21, 21, 21, 22, 22, 22, 22, 22, 22,
+	  22, 24, 24, 24, 24, 24, 24, 24, 24, 25, 25, 25, 25, 25, 25, 25, 27, 27, 27, 27, 27, 27, 28, 28, 28, 28, 28,
+	  30, 30, 30, 30, 32, 32, 32, 33, 33, 35 },
+};
+static const uint8_t zigzag_4x4[16] = { 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15 };
+static const uint8_t zigzag_8x8[64] = {
+	0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14,
+	21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60,
+	61, 54, 47, 55, 62, 63,
+};
+
+/* scaling_list(): into @out in raster order; false when useDefaultScalingMatrixFlag */
+static bool scaling_list(struct bits *b, uint8_t *out, int size)
 {
 	int last = 8, next = 8, j;
 
 	for (j = 0; j < size; j++) {
-		if (next)
+		if (next) {
 			next = (last + se(b) + 256) % 256;
+			if (!j && !next)
+				return false;
+		}
 		last = next ? next : last;
+		out[size == 16 ? zigzag_4x4[j] : zigzag_8x8[j]] = last;
+	}
+	return true;
+}
+
+static void default_list(uint8_t *out, int i)
+{
+	int j;
+
+	for (j = 0; j < (i < 6 ? 16 : 64); j++)
+		if (i < 6)
+			out[zigzag_4x4[j]] = default_4x4[i >= 3][j];
+		else
+			out[zigzag_8x8[j]] = default_8x8[(i - 6) & 1][j];
+}
+
+static uint8_t *list_of(struct v4l2_ctrl_h264_scaling_matrix *m, int i)
+{
+	return i < 6 ? m->scaling_list_4x4[i] : m->scaling_list_8x8[i - 6];
+}
+
+/*
+ * The scaling lists of an SPS or a PPS: fall-back rule A (@seq NULL: the default tables) or B (the SPS's lists),
+ * 4:2:0: six 4x4 lists and @n8 8x8 lists (intra Y, inter Y).
+ */
+static void parse_matrix(struct bits *b, struct v4l2_ctrl_h264_scaling_matrix *m,
+			 const struct v4l2_ctrl_h264_scaling_matrix *seq, int n8)
+{
+	int i;
+
+	memset(m, 16, sizeof(*m));
+	for (i = 0; i < 6 + n8; i++) {
+		uint8_t *l = list_of(m, i);
+		int size = i < 6 ? 16 : 64;
+
+		if (u1(b)) {
+			if (!scaling_list(b, l, size))
+				default_list(l, i);
+		} else if (i == 0 || i == 3 || i == 6 || i == 7) {	/* 0, 3, 6, 7: the defaults or the SPS */
+			if (seq)
+				memcpy(l, list_of((struct v4l2_ctrl_h264_scaling_matrix *)seq, i), size);
+			else
+				default_list(l, i);
+		} else {
+			memcpy(l, list_of(m, i - (i < 6 ? 1 : 2)), size);	/* the previous list of its kind */
+		}
 	}
 }
 
@@ -177,6 +252,10 @@ static void parse_sps(const uint8_t *nal, size_t n)
 	struct bits b;
 	struct sps *out;
 	unsigned int i, cl = 0, cr = 0, ct = 0, cb = 0;
+	struct v4l2_ctrl_h264_scaling_matrix m;
+	bool matrix = false;
+
+	memset(&m, 16, sizeof(m));
 
 	bits_init(&b, nal, n);
 	s.profile_idc = un(&b, 8);
@@ -198,11 +277,10 @@ static void parse_sps(const uint8_t *nal, size_t n)
 		if (u1(&b))
 			s.flags |= V4L2_H264_SPS_FLAG_QPPRIME_Y_ZERO_TRANSFORM_BYPASS;
 		if (u1(&b)) {
-			fprintf(stderr, "vxd-v4l2-test: SPS %u has scaling lists: the driver refuses them for now\n",
-				s.seq_parameter_set_id);
-			for (i = 0; i < (s.chroma_format_idc != 3 ? 8u : 12u); i++)
-				if (u1(&b))
-					skip_scaling_list(&b, i < 6 ? 16 : 64);
+			if (s.chroma_format_idc == 3)
+				die("SPS %u: 4:4:4 scaling lists not supported", s.seq_parameter_set_id);
+			matrix = true;
+			parse_matrix(&b, &m, NULL, 2);
 		}
 	}
 	s.log2_max_frame_num_minus4 = ue(&b);
@@ -239,6 +317,8 @@ static void parse_sps(const uint8_t *nal, size_t n)
 	out = &spss[s.seq_parameter_set_id];
 	out->valid = true;
 	out->v = s;
+	out->matrix = matrix;
+	out->m = m;
 	/* frame cropping in luma samples (4:2:0 frames: units of 2) */
 	out->crop_left = 2 * cl;
 	out->crop_right = 2 * cr;
@@ -254,6 +334,9 @@ static void parse_pps(const uint8_t *nal, size_t n)
 
 	bits_init(&b, nal, n);
 	p.pic_parameter_set_id = ue(&b);
+	if (p.pic_parameter_set_id > 255)
+		die("pps id %u", p.pic_parameter_set_id);
+	ppss[p.pic_parameter_set_id].matrix = false;
 	p.seq_parameter_set_id = ue(&b);
 	if (p.seq_parameter_set_id > 31)
 		die("pps references sps %u", p.seq_parameter_set_id);
@@ -283,16 +366,13 @@ static void parse_pps(const uint8_t *nal, size_t n)
 		if (u1(&b))
 			p.flags |= V4L2_H264_PPS_FLAG_TRANSFORM_8X8_MODE;
 		if (u1(&b)) {
-			p.flags |= V4L2_H264_PPS_FLAG_SCALING_MATRIX_PRESENT;
-			fprintf(stderr, "vxd-v4l2-test: PPS %u has scaling lists: the driver refuses them for now\n",
-				p.pic_parameter_set_id);
-		}
-		if (p.flags & V4L2_H264_PPS_FLAG_SCALING_MATRIX_PRESENT) {
-			unsigned int i, chroma = spss[p.seq_parameter_set_id].v.chroma_format_idc;
-
-			for (i = 0; i < 6 + ((chroma != 3) ? 2u : 6u) * !!(p.flags & V4L2_H264_PPS_FLAG_TRANSFORM_8X8_MODE); i++)
-				if (u1(&b))
-					skip_scaling_list(&b, i < 6 ? 16 : 64);
+			if (spss[p.seq_parameter_set_id].v.chroma_format_idc == 3)
+				die("PPS %u: 4:4:4 scaling lists not supported", p.pic_parameter_set_id);
+			ppss[p.pic_parameter_set_id].matrix = true;
+			/* Table 7-2: rule B (to the SPS's lists) only when the SPS has lists, else rule A (defaults) */
+			parse_matrix(&b, &ppss[p.pic_parameter_set_id].m,
+				     spss[p.seq_parameter_set_id].matrix ? &spss[p.seq_parameter_set_id].m : NULL,
+				     p.flags & V4L2_H264_PPS_FLAG_TRANSFORM_8X8_MODE ? 2 : 0);
 		}
 		p.second_chroma_qp_index_offset = se(&b);
 	}
@@ -741,6 +821,42 @@ static void set_ctrl_now(int fd, uint32_t id, int32_t val)
 		die("S_EXT_CTRLS 0x%x: %s", id, strerror(errno));
 }
 
+/* ---- display order -------------------------------------------------------------------------------------------- */
+
+/*
+ * Decoded pictures wait here (copied out of their CAPTURE buffer) and leave in POC order: all of them at an IDR or
+ * a memory_management_control_operation 5 (the POC restarts), else the lowest POC once more than 16 (the largest
+ * DPB, so no picture can still come before it) are waiting.
+ */
+#define REORDER_MAX	16
+
+struct pending {
+	int poc;
+	uint8_t *data;
+	size_t size;
+};
+
+static struct pending pend[REORDER_MAX + 1];
+static unsigned int npend;
+
+static void emit_lowest(FILE *out)
+{
+	unsigned int i, lo = 0;
+
+	for (i = 1; i < npend; i++)
+		if (pend[i].poc < pend[lo].poc)
+			lo = i;
+	fwrite(pend[lo].data, 1, pend[lo].size, out);
+	free(pend[lo].data);
+	pend[lo] = pend[--npend];
+}
+
+static void flush_pending(FILE *out)
+{
+	while (npend)
+		emit_lowest(out);
+}
+
 /* ---- main ------------------------------------------------------------------------------------------------------ */
 
 struct nal {
@@ -1037,10 +1153,16 @@ int main(int argc, char **argv)
 			refs++;
 		}
 
+		/* the picture's scaling lists: the PPS's, else the SPS's, else flat */
+		struct v4l2_ctrl_h264_pps pps_ctl = pp->v;
+		const struct v4l2_ctrl_h264_scaling_matrix *mat = pp->matrix ? &pp->m : sp->matrix ? &sp->m : &flat;
+
+		if (pp->matrix || sp->matrix)
+			pps_ctl.flags |= V4L2_H264_PPS_FLAG_SCALING_MATRIX_PRESENT;
 		struct v4l2_ext_control ctl[4] = {
 			{ .id = V4L2_CID_STATELESS_H264_SPS, .size = sizeof(sp->v), .ptr = (void *)&sp->v },
-			{ .id = V4L2_CID_STATELESS_H264_PPS, .size = sizeof(pp->v), .ptr = (void *)&pp->v },
-			{ .id = V4L2_CID_STATELESS_H264_SCALING_MATRIX, .size = sizeof(flat), .ptr = &flat },
+			{ .id = V4L2_CID_STATELESS_H264_PPS, .size = sizeof(pps_ctl), .ptr = &pps_ctl },
+			{ .id = V4L2_CID_STATELESS_H264_SCALING_MATRIX, .size = sizeof(*mat), .ptr = (void *)mat },
 			{ .id = V4L2_CID_STATELESS_H264_DECODE_PARAMS, .size = sizeof(dp), .ptr = &dp },
 		};
 
@@ -1092,9 +1214,11 @@ int main(int argc, char **argv)
 		if (d.flags & V4L2_BUF_FLAG_ERROR)
 			fprintf(stderr, "vxd-v4l2-test: frame %u: decode error (see the kernel log)\n", frame);
 
-		/* write the picture: cropping window (or coded size), Y then interleaved CbCr */
+		/* keep the picture: cropping window (or coded size), Y then interleaved CbCr; out in POC order */
 		{
 			const uint8_t *y = capb[d.index].p, *uv = y + (size_t)stride * cap_h;
+			bool mmco5 = false;
+			uint8_t *o;
 			unsigned int x0 = opt_coded ? 0 : sp->crop_left, y0 = opt_coded ? 0 : sp->crop_top;
 			unsigned int w = (sp->v.pic_width_in_mbs_minus1 + 1) * 16, h = (sp->v.pic_height_in_map_units_minus1 + 1) * 16;
 			unsigned int r;
@@ -1103,10 +1227,22 @@ int main(int argc, char **argv)
 				w -= sp->crop_left + sp->crop_right;
 				h -= sp->crop_top + sp->crop_bottom;
 			}
+			for (i = 0; i < sl.nmmco; i++)
+				mmco5 |= sl.mmco[i].op == 5;
+			if (sl.nal_type == 5 || mmco5)
+				flush_pending(out);
+			o = malloc((size_t)w * h * 3 / 2);
+			if (!o)
+				die("out of memory");
 			for (r = 0; r < h; r++)
-				fwrite(y + (size_t)(y0 + r) * stride + x0, 1, w, out);
+				memcpy(o + (size_t)r * w, y + (size_t)(y0 + r) * stride + x0, w);
 			for (r = 0; r < h / 2; r++)
-				fwrite(uv + (size_t)(y0 / 2 + r) * stride + x0, 1, w, out);
+				memcpy(o + (size_t)(h + r) * w, uv + (size_t)(y0 / 2 + r) * stride + x0, w);
+			pend[npend].poc = mmco5 ? 0 : (top < bottom ? top : bottom);
+			pend[npend].data = o;
+			pend[npend].size = (size_t)w * h * 3 / 2;
+			if (++npend > REORDER_MAX)
+				emit_lowest(out);
 		}
 
 		mark_refs(&sp->v, &sl, top, bottom, ts, cap);
@@ -1121,6 +1257,7 @@ int main(int argc, char **argv)
 		frames_since_idr++;
 		k = last;
 	}
+	flush_pending(out);
 	fclose(out);
 	if (frame)
 		printf("%u frames in %.1f ms wall: decode %.3f ms average (min %.3f, max %.3f), %.1f fps decode-only\n",
