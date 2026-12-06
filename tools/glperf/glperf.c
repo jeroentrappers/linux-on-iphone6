@@ -1,14 +1,17 @@
 // glperf - GL (Zink) path timings on a surfaceless EGL context, for the 6s's performance baseline
 // (re/GPU-6S.md): textured full-screen draws per second, texture upload and read-back throughput, scaled
 // framebuffer blits and copies per second. Each test runs for about a second; results are printed one per line.
-//   glperf [SIZE]   (SIZE: the render target's side, default 1024)
+//   glperf [SIZE]               (SIZE: the render target's side, default 1024)
+//   glperf compute              FMA compute kernel (GLES 3.1), GFLOPS: the same kernel as mtlperf-ios.js's
+//   glperf sustain SECONDS [SIZE] textured draws for SECONDS: rate and battery every 10 s, 30 s idle before / after
 // Build: tools/glperf/build.sh
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <EGL/egl.h>
-#include <GLES3/gl3.h>
+#include <GLES3/gl31.h>
+#include <unistd.h>
 
 static double now(void)
 {
@@ -46,15 +49,78 @@ static GLuint tex2d(int w, int h, const void *data)
 	return t;
 }
 
+/* battery from sysfs: current (uA, negative: discharging on this kernel's sign), voltage (uV), temperature (0.1 C) */
+static void battery(char *out, size_t len)
+{
+	static const char *const keys[] = { "current_now", "voltage_now", "temp", "capacity", "status" };
+	size_t o = 0;
+	for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]) && o < len; i++) {
+		char path[128], v[64] = "?";
+		snprintf(path, sizeof(path), "/sys/class/power_supply/battery/%s", keys[i]);
+		FILE *f = fopen(path, "r");
+		if (f) {
+			if (fgets(v, sizeof(v), f))
+				v[strcspn(v, "\n")] = 0;
+			fclose(f);
+		}
+		o += snprintf(out + o, len - o, "%s%s=%s", i ? " " : "", keys[i], v);
+	}
+}
+
+static const char *const CS =
+	"#version 310 es\nlayout(local_size_x = 64) in;\n"
+	"layout(std430, binding = 0) buffer B { vec4 o[]; };\n"
+	"void main() {\n"
+	"  uint id = gl_GlobalInvocationID.x;\n"
+	"  vec4 a = vec4(float(id) * 1e-6), b = a + 1.0, c = a + 2.0, d = a + 3.0;\n"
+	"  const vec4 m = vec4(0.9999), k = vec4(1e-4);\n"
+	"  for (int i = 0; i < 1024; i++) { a = a * m + k; b = b * m + k; c = c * m + k; d = d * m + k; }\n"
+	"  o[id] = a + b + c + d;\n"
+	"}\n";
+
+/* 65536 invocations x 4 vec4 FMA chains x 1024 steps = 32768 FLOP each (mtlperf-ios.js compute) */
+static int compute_test(void)
+{
+	GLuint p = glCreateProgram();
+	glAttachShader(p, shader(GL_COMPUTE_SHADER, CS));
+	glLinkProgram(p);
+	GLint ok;
+	glGetProgramiv(p, GL_LINK_STATUS, &ok);
+	if (!ok) {
+		fprintf(stderr, "compute link failed\n");
+		return 1;
+	}
+	glUseProgram(p);
+	GLuint buf;
+	glGenBuffers(1, &buf);
+	glBindBuffer(GL_SHADER_STORAGE_BUFFER, buf);
+	glBufferData(GL_SHADER_STORAGE_BUFFER, 65536 * 16, NULL, GL_DYNAMIC_COPY);
+	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buf);
+	glDispatchCompute(1024, 1, 1);
+	glFinish(); /* compile / first run outside the timing */
+	int n = 0;
+	double t0 = now(), t;
+	do {
+		glDispatchCompute(1024, 1, 1);
+		glFinish();
+		n++;
+	} while ((t = now()) - t0 < 2.0);
+	printf("compute fma: %.1f dispatches/s, %.2f GFLOPS\n", n / (t - t0), n * 65536.0 * 32768.0 / (t - t0) / 1e9);
+	printf("gl error %#x\n", glGetError());
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
-	const int S = argc > 1 ? atoi(argv[1]) : 1024;
+	const int compute = argc > 1 && !strcmp(argv[1], "compute");
+	const int sustain = argc > 2 && !strcmp(argv[1], "sustain") ? atoi(argv[2]) : 0;
+	const int S = sustain ? (argc > 3 ? atoi(argv[3]) : 1024) : (argc > 1 && !compute ? atoi(argv[1]) : 1024);
 	EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
 	EGLint n;
 	EGLConfig cfg;
 	const EGLint cattr[] = { EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
 				 EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE };
-	const EGLint ctx_attr[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
+	const EGLint ctx_attr[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, compute ? 1 : 0, EGL_NONE };
 	const EGLint pb[] = { EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE };
 
 	if (!eglInitialize(dpy, NULL, NULL) || !eglChooseConfig(dpy, cattr, &cfg, 1, &n) || n < 1)
@@ -64,6 +130,9 @@ int main(int argc, char **argv)
 	EGLSurface surf = eglCreatePbufferSurface(dpy, cfg, pb);
 	if (!eglMakeCurrent(dpy, surf, surf, ctx))
 		return 1;
+
+	if (compute)
+		return compute_test();
 
 	/* the render target: an S x S RGBA8 texture in an FBO */
 	GLuint rt = tex2d(S, S, NULL), fbo;
@@ -96,6 +165,37 @@ int main(int argc, char **argv)
 	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, 0);
 	glEnableVertexAttribArray(0);
 	glBindTexture(GL_TEXTURE_2D, src);
+
+	if (sustain) {
+		char b[256];
+		for (int i = 0; i < 6; i++) {
+			battery(b, sizeof(b));
+			printf("idle %s\n", b);
+			fflush(stdout);
+			sleep(5);
+		}
+		double t00 = now(), t1, tw;
+		while (now() - t00 < sustain) {
+			int nd = 0;
+			tw = now();
+			do {
+				for (int i = 0; i < 16; i++)
+					glDrawArrays(GL_TRIANGLES, 0, 3);
+				glFinish();
+				nd += 16;
+			} while ((t1 = now()) - tw < 10.0);
+			battery(b, sizeof(b));
+			printf("t=%.0fs draw %dx%d textured: %.0f draws/s batt %s\n", t1 - t00, S, S, nd / (t1 - tw), b);
+			fflush(stdout);
+		}
+		for (int i = 0; i < 6; i++) {
+			battery(b, sizeof(b));
+			printf("after %s\n", b);
+			fflush(stdout);
+			sleep(5);
+		}
+		return 0;
+	}
 
 	/* 1. textured full-screen draws: one per frame, finished in batches of 16 */
 	double t0 = now(), t;

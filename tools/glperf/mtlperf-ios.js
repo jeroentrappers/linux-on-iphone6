@@ -33,7 +33,8 @@ fragment half4 fs(V in [[stage_in]], texture2d<half> t [[texture(0)]]) {
 	return t.sample(s, in.uv) * 0.9h + half4(0.05h);
 }`;
 
-function run(dev, S) {
+function run(dev, S, dur) {
+	dur = dur || 1.0;
 	const err = Memory.alloc(8); err.writePointer(NULL);
 	const lib = msg(dev, 'newLibraryWithSource:options:error:', [p, p, p], nsstr(SRC), NULL, err);
 	if (lib.isNull()) return [`metal: compile failed`];
@@ -63,8 +64,99 @@ function run(dev, S) {
 		msg(enc, 'endEncoding', []); msg(cb, 'commit', []); msg(cb, 'waitUntilCompleted', []);
 		poolPop(pool);
 		n += 16;
-	} while ((t = Date.now() / 1000) - t0 < 1.0);
+	} while ((t = Date.now() / 1000) - t0 < dur);
 	return [`metal draw ${S}x${S} textured: ${(n / (t - t0)).toFixed(0)} draws/s`];
+}
+
+
+// compute: 65536 threads (1024 groups of 64), each 4 float4 FMA chains of 1024 steps = 32768 FLOP; the same kernel
+// as glperf.c's compute test (GLES 3.1 there)
+const CSRC = `
+#include <metal_stdlib>
+using namespace metal;
+kernel void fmak(device float4 *o [[buffer(0)]], uint id [[thread_position_in_grid]]) {
+	float4 a = float4(float(id) * 1e-6), b = a + 1.0, c = a + 2.0, d = a + 3.0;
+	const float4 m = float4(0.9999), k = float4(1e-4);
+	for (int i = 0; i < 1024; i++) { a = a * m + k; b = b * m + k; c = c * m + k; d = d * m + k; }
+	o[id] = a + b + c + d;
+}`;
+function compute(dev) {
+	const err = Memory.alloc(8); err.writePointer(NULL);
+	const lib = msg(dev, 'newLibraryWithSource:options:error:', [p, p, p], nsstr(CSRC), NULL, err);
+	if (lib.isNull()) return ['metal compute: compile failed'];
+	const pso = msg(dev, 'newComputePipelineStateWithFunction:error:', [p, p],
+		msg(lib, 'newFunctionWithName:', [p], nsstr('fmak')), err);
+	if (pso.isNull()) return ['metal compute: pipeline failed'];
+	const buf = msg(dev, 'newBufferWithLength:options:', [ul, ul], 65536 * 16, 0);
+	const q = msg(dev, 'newCommandQueue', []);
+	const grid = Memory.alloc(24), tg = Memory.alloc(24);
+	[1024, 1, 1].forEach((v, i) => grid.add(8 * i).writeU64(v));
+	[64, 1, 1].forEach((v, i) => tg.add(8 * i).writeU64(v));
+	// MTLSize by value (3 x NSUInteger): arm64 passes it in memory as a pointer for > 16 bytes
+	const disp = new NativeFunction(M, 'void', [p, p, p, p]);
+	const dsel = sel(Memory.allocUtf8String('dispatchThreadgroups:threadsPerThreadgroup:'));
+	let n = 0;
+	const t0 = Date.now() / 1000; let t;
+	do {
+		const pool = poolPush();
+		const cb = msg(q, 'commandBuffer', []);
+		const enc = msg(cb, 'computeCommandEncoder', []);
+		msg(enc, 'setComputePipelineState:', [p], pso);
+		msg(enc, 'setBuffer:offset:atIndex:', [p, ul, ul], buf, 0, 0);
+		disp(enc, dsel, grid, tg);
+		msg(enc, 'endEncoding', []); msg(cb, 'commit', []); msg(cb, 'waitUntilCompleted', []);
+		poolPop(pool);
+		n++;
+	} while ((t = Date.now() / 1000) - t0 < 2.0);
+	const flop = n * 65536 * 32768;
+	return [`metal compute fma: ${(n / (t - t0)).toFixed(1)} dispatches/s, ${(flop / (t - t0) / 1e9).toFixed(2)} GFLOPS`];
+}
+
+// battery (AppleSmartBattery): InstantAmperage mA (negative: discharging), Voltage mV, Temperature 0.01 C
+const IOKit = Process.getModuleByName('IOKit'), CF = Process.getModuleByName('CoreFoundation');
+const ioMatch = new NativeFunction(IOKit.getExportByName('IOServiceMatching'), p, [p]);
+const ioGet = new NativeFunction(IOKit.getExportByName('IOServiceGetMatchingService'), 'uint', ['uint', p]);
+const ioProp = new NativeFunction(IOKit.getExportByName('IORegistryEntryCreateCFProperty'), p, ['uint', p, p, 'uint']);
+const cfStr = new NativeFunction(CF.getExportByName('CFStringCreateWithCString'), p, [p, p, 'uint']);
+const cfNum = new NativeFunction(CF.getExportByName('CFNumberGetValue'), 'bool', [p, 'long', p]);
+const cfRel = new NativeFunction(CF.getExportByName('CFRelease'), 'void', [p]);
+let batt = 0, battClass = '';
+function battery() {
+	for (const c of ['AppleSmartBattery', 'IOPMPowerSource', 'AppleARMPMUCharger']) {
+		if (batt) break;
+		batt = ioGet(0, ioMatch(Memory.allocUtf8String(c)));
+		if (batt) battClass = c;
+	}
+	const r = { service: battClass + ':' + batt };
+	for (const k of ['InstantAmperage', 'Amperage', 'Voltage', 'Temperature', 'CurrentCapacity', 'ExternalConnected']) {
+		const key = cfStr(NULL, Memory.allocUtf8String(k), 0x08000100);
+		const v = ioProp(batt, key, NULL, 0);
+		cfRel(key);
+		if (v.isNull()) continue;
+		const out = Memory.alloc(8); out.writeS64(0);
+		if (cfNum(v, 4, out)) r[k] = out.readS64().toNumber(); else r[k] = '?';
+		cfRel(v);
+	}
+	return r;
+}
+
+// sustained: draws at S x S for dur seconds, one sample every 10 s (draw rate, battery); idle 30 s first
+function sustain(dev, S, dur) {
+	const idle = [];
+	for (let i = 0; i < 6; i++) { idle.push(battery()); Thread.sleep(5); }
+	send({ phase: 'idle', samples: idle });
+	const out = [];
+	const t00 = Date.now() / 1000;
+	while (Date.now() / 1000 - t00 < dur) {
+		const r = run(dev, S, 10.0)[0];
+		const b = battery();
+		const line = `t=${(Date.now() / 1000 - t00).toFixed(0)}s ${r} batt ${JSON.stringify(b)}`;
+		send({ phase: 'load', line });
+		out.push(line);
+	}
+	for (let i = 0; i < 6; i++) { idle.push(battery()); Thread.sleep(5); }
+	out.push('after: ' + JSON.stringify(idle.slice(6)));
+	return out;
 }
 
 rpc.exports = {
@@ -74,6 +166,9 @@ rpc.exports = {
 		for (const S of sizes) res = res.concat(run(dev, S));
 		return res;
 	},
+	compute() { return compute(MTLCreateSystemDefaultDevice()); },
+	battery() { return battery(); },
+	sustain(S, dur) { return sustain(MTLCreateSystemDefaultDevice(), S, dur); },
 };
 function ObjCName(nsstring) { this.s = msg(nsstring, 'UTF8String', []).readUtf8String(); }
 ObjCName.prototype.toString = function () { return this.s; };

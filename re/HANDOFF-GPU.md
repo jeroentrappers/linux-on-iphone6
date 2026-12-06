@@ -128,6 +128,33 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
 - Transfers (74a7de81729): a 1024² copy 53 -> 20 ms (glperf upload 163 MB/s, readback 115, copies 32 / 142 per s).
   Cached host-visible memory measured no gain (the cost was the texel loop): kept as patches/cachedmem/, not merged.
 
+## iPhone 6: Linux vs iOS, same phone (2026-12-06, tools/glperf)
+
+Linux: mesa g4p 0f-pack fix build, Zink GLES, perf_state 3 (500 MHz), screen off. iOS 12.5.8 (checkra1n), SpringBoard
+over Frida (glperf-ios.py), screen on. Both on the same USB cable, battery 27-28 %. Raw output:
+var/glperf-linux-sustain-20261206.txt, var/glperf-ios-20261206.txt.
+
+| test | Linux | iOS GL ES 3.0 | iOS Metal | Linux / best iOS |
+|---|---|---|---|---|
+| textured draws 1024² (1 s) | 3263 /s | 3612 | 3155 | 0.90 |
+| textured draws 1024², 180 s sustained | **3425 /s flat** | | ~2600 flat | **1.3** |
+| textured draws 512² | 4377 /s | 8272 | 3733 | 0.53 (per-draw cost) |
+| glTexSubImage2D 1024² / 512² | 181 / 114 MB/s | 1061 / 545 | | 0.17 / 0.21 |
+| glReadPixels 1024² / 512² | 165 / 100 MB/s | 360 / 278 | | 0.46 / 0.36 |
+| blit 1024²->512² / 512²->256² | 12 / 47 /s | **544 / 788** | | **0.02 / 0.06** |
+| glCopyTexSubImage2D 1024² / 512² | 38 / 140 /s | 107 / 470 | | 0.36 / 0.30 |
+| compute: 65536 x 4 vec4 FMA chains x 1024 | **GPU hang** (spills past the reload registers, re-encoded, job never finishes) | | **87.9 GFLOPS** | — |
+| throttling over 180 s | none (battery 32 C) | | none (28 C) | = |
+
+Power (battery current, USB-powered on both; iOS reads IOPMPowerSource InstantAmperage, slow to update): Linux idle
++370 mA charging, under the 180 s draw load -280 mA (load costs ~650 mA, ~2.4 W); iOS idle +80..157 mA, under load
++55..206 mA (load costs little; screen on). Suspects on our side: CPU busy-waiting on fences under Zink, GPU at the
+top state while iOS keeps state 1 (365 MHz).
+
+Order of work this sets: compute (the hang, then code quality: ~6x behind), blits / copies as GPU draws (vk_meta,
+as Orchard's A9), power under load (fence waits on interrupts, DVFM policy instead of a fixed top state), per-draw
+overhead at small sizes.
+
 ## Performance baseline (2026-12-03, tools/glperf, from the 6s track; GPU fixed at perf state 1, 365 MHz)
 
 | test | iPhone 6 Linux | 6s Linux (A9, 340 MHz) | 6s iOS 15 |
