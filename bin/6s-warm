@@ -15,7 +15,9 @@ DIR=${2:-$HOME/Developer/iphone6-linux/var/hardware-check-modem}
 OUT=$DIR/out/apple-16k
 WARM_ARGS=${WARM_ARGS-"module_blacklist=nvme,nvme_apple"}
 NC=${NC_LOG:-$(dirname "$(readlink -f "$0")")/../var/6s-netconsole.log}	# outgoing kernel's netconsole (UDP 6666) during a kexec
-BOOTARGS="console=tty0 loglevel=7 rdinit=/init $WARM_ARGS${EXTRA_ARGS:+ $EXTRA_ARGS}"	# e.g. EXTRA_ARGS=pci_pwrctrl_apple_baseband.use_ldo=1
+# cma=320M: a 4K video stream through apple-vxd needs more contiguous memory than the DT's 128 MiB leaves
+# unfragmented (re/PARITY-6S.md, video decode); CMA pages serve movable allocations while unused.
+BOOTARGS="console=tty0 loglevel=7 rdinit=/init cma=${CMA:-320M} $WARM_ARGS${EXTRA_ARGS:+ $EXTRA_ARGS}"	# e.g. EXTRA_ARGS=pci_pwrctrl_apple_baseband.use_ldo=1
 
 kernel_gz() {	# the Image.gz the last build assembled
 	grep -o -- "--kernel [^ ]*" $OUT/commands.sh | tail -1 | cut -d' ' -f2
