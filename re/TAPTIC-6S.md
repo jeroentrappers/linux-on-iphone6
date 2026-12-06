@@ -341,6 +341,11 @@ longer than 1 s, zero-mean and ramped only.
   shows no documented gate field; open). Consequence: tapticd's linear magnitude scaling made ffpoke's effects
   (magnitude 0.5/0.25/0.13 = -18/-24/-30 dBFS) silent. tapticd now maps an effect's magnitude to -14..-12 dBFS in
   dB (`-l` sets the floor, 0 = linear); retest through ffpoke: all three effects (rumble, sine, constant) heard.
+- **In the 6s payload (2026-12-06, local var/hardware-check-modem):** /usr/bin/tapticd + ffpoke, the musl ALSA tools
+  (/opt/alsa, aplay/amixer wrappers, ld-musl), and /usr/libexec/tapticd-start, run from init after the USB session:
+  it waits for card 0 "Speaker", sets `Haptic Speaker Volume` 204 and starts tapticd (log /run/tapticd.log). Checked
+  on the running phone (daemon up, "Taptic Engine" input device) and in the rebuilt initramfs; a cold boot with it
+  is still to come.
 
 ## 8. Userspace: tools/tapticd (2026-12-05)
 A daemon as planned in section 5 (step 5): uinput force-feedback device "Taptic Engine" (FF_RUMBLE, FF_PERIODIC

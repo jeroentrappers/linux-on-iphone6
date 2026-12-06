@@ -1157,3 +1157,17 @@ drawcount_1) both Crash: G5P device lost on the render submit, then Zink's alloc
 fragment waits, `events 0x0/0x0`, "firmware posted no fault": the firmware still raises no PM event (no type 7 grow
 request) for this scene, so the pool commits do not reach it. Not fixed. Next as before: whether the TA is attempting a
 partial render (eot_resume / ZLS fields of the 3D record) or an iOS trace of a heavy scene.
+
+## 1200x1200: it is the PM pool, and the firmware never asks for more (2026-12-06 14:30)
+On the running 6s-next8b boot, powervr reloaded with test builds (cts lists pm-1200.txt, di.txt):
+- A test-only first-pool size showed it: 64 MiB lets combined_grid pass (the hang is pool exhaustion), but a set's
+  first scene could never get more than the shared 128 blocks: s8003_prepare_job() gave a first scene the shared pool
+  and `continue`d without preparing its own, so the submit's pool build failed with -ENOMEM. Fixed (isp9 wt-pm,
+  "let a large first A9 scene have its own PM pool").
+- With that fix: 192 and 256 blocks still hang (geometry stamp 0, events 0x0/0x0); 384 (48 MiB) and 512 pass both. So
+  the scene needs 33..48 MiB and the firmware posts no grow request (type 7) on the way.
+- New powervr parameter `a9_pm_blocks` (floor per scene, default 0 = as before). At 384: pm-1200 2/2 Pass, di.txt
+  (21 large compute_interop cases) 21/21 Pass, 0 hangs; at 0: 20 Pass, 1 Skip, 1 hang. Cost: two sets per VM, so
+  up to 96 MiB per GPU client at 384.
+- Still open, the proper fix: why this firmware never requests a mid-scene grow (iOS: event 7 + command 9). With a
+  request, pools could start small as in iOS.
