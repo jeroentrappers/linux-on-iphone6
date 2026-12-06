@@ -1190,3 +1190,7 @@ the diff is var/tmp/pm-grow-test.diff, local).
 - Stopped here. Without the firmware's own grow request the remaining routes are firmware disassembly (what makes
   it post event 7 / what +0x04 = 8 waits for) or an iOS trace of a heavy scene. Until then the fix is the pool floor
   (a9_pm_blocks).
+- **Fix in place (wt-pm a5b2d336714a, not in a PR):** a timed-out geometry job on a set whose high-water mark got
+  within 64 pages of the pool's end raises a module-wide floor to 3x that pool (128 -> 384 blocks, cap 512). On the
+  6s: run 1 of separate_grid stalls at 4044/4096 and sets the floor (deqp-runner's retry passes: Flake), runs 2 and 3
+  Pass in 0.12 s; the 384-block pools are freed when the client exits. a9_pm_blocks still sets a floor up front.
