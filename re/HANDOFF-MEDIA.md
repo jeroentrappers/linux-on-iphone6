@@ -81,3 +81,11 @@ expect the AVE (H8-era or older) and JPEG (`s5l8920x` lineage) to be close to th
   powers the block down when idle.
 - JPEG: round trip enc → ffmpeg decode, PSNR recorded; 4032x3024 encode time measured.
 - Record results in re/PARITY-6S.md and tell `snapshot-6s-b4` when the encoder or JPEG lands.
+
+## A9 AVE: the firmware boots (2026-12-06, 6s-next8g)
+wt-pm abb1bbfd579d (per-chip variant: mailbox +4, CPU window 0x30000000, power domains sys/pipe/me0/me1; no video
+device yet) + 63a43fe5919f (DT: ave@207c80000, dart-ave@207c30000, enabled on the 6s), firmware apple/ave-s8000.bin in
+the payload (local; orchard-tools aveh8-firmware-from-kernelcache@1 on branch aveh8-firmware extracts it).
+`modprobe apple_ave boot_check=1`: "firmware up: 7 channels, window 26 MiB": the A10 driver's boot, handshake and
+channel table work unchanged with those three differences. Next: the A9 command header and CONFIG/START, then INIT
+and ENCODE (layout study under way: var/tmp/ave-h8-cmds.md).
