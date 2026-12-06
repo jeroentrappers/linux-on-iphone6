@@ -381,6 +381,12 @@ local), modem activated by modem-act13, no SIM.
   - WDA Set Data Format: InvalidServiceType (31). There is no WDA; iOS sets the format with CTL 0x0026 (data-6s.sh).
   - **DMS Get Capabilities: InvalidQmiCommand (71)**: fatal, "Modem in failed state: unknown-capabilities".
   - revision unknown; Location Get SUPL server: NotSupported (94), harmless.
-- Next: a ModemManager quirk for this modem (udev tag or plugin): data format through CTL Set Data Format, fixed
-  capabilities GSM/UMTS/LTE when DMS Get Capabilities is unsupported, revision from DMS Get Revision / Software
-  Version; then the bearer (WDS bind mux, QMAP mux 1 and the rmnet apple_trailer) with a SIM.
+- ModemManager patch (var/mm-dms-capabilities.diff, local; MM main 2c0ecd7 + libqmi main 1cad485 with the patch
+  above, cross-built against an Alpine edge sysroot, var/qmi-sysroot): when DMS Get Capabilities is unsupported,
+  assume GSM/UMTS/LTE. With both, MM initializes the modem fully: firmware revision, supported/current gsm-umts +
+  lte, all 2G/3G/4G mode combinations, IPv4/IPv6, primary port wwan0qmi0 + net mhi_hwip0, and stops at
+  **state failed, reason sim-missing**: the correct state with no SIM (2026-12-06).
+- Next, with a SIM: unlock / registration through MM, then the bearer. MM's data format setup uses WDA, which this
+  modem lacks (InvalidServiceType, a warning at init); the bearer needs CTL Set Data Format (0x0026, as iOS and
+  data-6s.sh), WDS Bind Mux Data Port and QMAP mux 1 with the rmnet apple_trailer. Neither patch is upstream; ask
+  before sending (libqmi, ModemManager on gitlab.freedesktop.org).
