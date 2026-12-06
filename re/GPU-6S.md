@@ -1171,3 +1171,22 @@ On the running 6s-next8b boot, powervr reloaded with test builds (cts lists pm-1
   up to 96 MiB per GPU client at 384.
 - Still open, the proper fix: why this firmware never requests a mid-scene grow (iOS: event 7 + command 9). With a
   request, pools could start small as in iOS.
+
+## 1200x1200: what the firmware writes when the pool runs out; command 9 is not taken (2026-12-06 20:45)
+Same boot (6s-next8b), test builds of powervr only (raw dumps in debugfs and the hang report, not committed;
+the diff is var/tmp/pm-grow-test.diff, local).
+- The PM control page is live. **+0x13c** (record +0xbc) is the scene's page high-water mark; at the end of a scene
+  the firmware copies it to the list's feedback word (+0x40). **+0x00 / +0x0c** count scenes. With
+  a9_pm_blocks=384 the separate_grid scene peaked at 0x1ff0 = 8176 pages (32 MiB) and passed in 0.12 s, with
+  +0x04 / +0x08 = 0x0c / 5.
+- With 128 blocks (4096 pages) the stall: +0x13c stops at 4044 (52 pages short of the end, a reserve) and
+  +0x04 / +0x08 / +0x48 = 8 / 1 / 1 (a second set: 0x0a / 3), no event of any type, nothing else changes until the
+  job timeout. So the TA is parked on an empty pool and the firmware tells nobody.
+- Host-driven grow (test): at the timeout, 10 blocks appended to the set's list and free list (chain first..last,
+  last link 0) and iOS's command 9 `{9, META(first new entry), META(old tail = block 0), 0, 0}` as a 20-byte entry
+  on the device-control ring. The firmware never consumed it (device control 3/4, -ETIMEDOUT after 3 s), the high
+  water stayed at 4044; GPU reset as before, case Crash. With the TA parked the firmware does not service that
+  ring, or takes command 9 only after its own event 7.
+- Stopped here. Without the firmware's own grow request the remaining routes are firmware disassembly (what makes
+  it post event 7 / what +0x04 = 8 waits for) or an iOS trace of a heavy scene. Until then the fix is the pool floor
+  (a9_pm_blocks).

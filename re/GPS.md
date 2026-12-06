@@ -234,7 +234,7 @@ double glazing. Scripts var/runs/gps-run4.sh / gps-run5.sh (local).
   `--dms-set-operating-mode=online` before gnssd starts (never while gnssd holds a PDS client: that reset the modem
   on 12-06 12:16), type-07 0x17 reports start and GSV sentences follow from minute 4 (run5). With no SIM, online mode
   only searches.
-- **No fix: reception.** Every run so far tracked 1..3 satellites (run5: GLONASS 84 only, ~25 dB-Hz, no
+- **No fix: reception.** Every run so far tracked 1..3 satellites (run5: GLONASS 84 and 68, at most 27 dB-Hz, no
   elevation/azimuth; earlier runs GL 78/87, GP 04/11 + GL 72), never the four a fix needs. Double glazing (often a
   low-E metal coating) costs 10-20 dB. Next: a run with a sky view (open window or outside), radio online, XTRA3
   injected; expected time to first fix with XTRA is 1-2 minutes. Not yet sent: coarse position (0x0038).
