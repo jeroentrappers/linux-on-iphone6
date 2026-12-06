@@ -90,3 +90,4 @@ tools/vkfmt/vkfmt
 tools/glperf/glperf
 tools/tapticd/tapticd
 tools/tapticd/ffpoke
+tools/rmnetlink/rmnetlink

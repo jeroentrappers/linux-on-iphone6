@@ -333,3 +333,20 @@ iommu-addresses region. Test: the same 12-minute gnssd run must keep producing s
   capability cs-ps, not forbidden. Signal: RSSI -79 dBm, RSRP -108 dBm, RSRQ -11 dB, SINR 9 dB. Radio back to
   low-power afterwards. No call, SMS or data session was made. Next (each needs the user's go-ahead): a data bearer
   (WDS start network + QMAP on IP_HW0), then SMS/voice through IMS or CS fallback.
+- **Second session (2026-12-06 12:00-13:30), new boots with the SIM in:** registration took longer (3 min searching
+  on one boot; 135 s on the next). Same pattern as the iPhone 6 (linux-on-iphone6 re/BASEBAND.md 5k): Linux loads
+  the 2026-11-29 iOS copy of efs1.bin at every boot and never writes the modem's EFS back (REFS not implemented),
+  so each Linux attach leaves the network with newer state than the next boot's EFS. Open: REFS write-back.
+- Setting the radio online while gnssd held a PDS client reset the modem once ("modem gone"); the link recovered
+  this time, but the dead gnssd's clients plus a no-release WDS client exhausted the client IDs (NAS:
+  `ClientIdsExhausted`); releasing CIDs 1-20 per service fixed it.
+- **SMS sent (13:25, user's request, their number and text):** QMI WMS Raw Send (0x0020), TLV 0x01 = format 6 (GW
+  point-to-point) + a GSM 7-bit SMS-SUBMIT PDU (no SMSC in the PDU: the SIM's SMSC is used, reported in a WMS 0x0046
+  indication), via `bbact replay` (var/sms6s, local). Result ok in 0.42 s, message reference 56. The AT port never
+  answers, so QMI is the SMS path.
+- First data test on 6s-next7d: the WDS call comes up (IPv4 /30 + DNS from Orange without an APN), but raw IP on
+  mhi_hwip0 gets no reply (TX 8, RX 0), `mhi_hwip0: Failed to queue RX buf (-12)` (32 KiB x 1024 RX buffers do not
+  fit the 16 MiB window), and a minute later the QMI channel died (START channel timeouts). The iPhone 6 found that
+  this firmware drops raw IP, wants QMAP mux 1 with Apple's 16-byte uplink trailer, and crashes on non-QMAP frames.
+  isp9 6s-next8 (db24e3d684cc 8 KiB MRU, f4028c90a7fb rmnet apple_trailer, 28ec51e0ced8 RMNET) +
+  tools/rmnetlink + var/runs/data-6s.sh for the next boot.
