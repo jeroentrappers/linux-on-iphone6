@@ -134,3 +134,17 @@ and ENCODE (layout study under way: var/tmp/ave-h8-cmds.md).
     (v4l2-test-buffers.cpp:1596: the control value must stay below the buffers allocated).
   Open: B pictures (L1 layout per study 4.2.1), two in flight (transcode overlap is on), runtime PM check, remove the
   boot-check test scaffolding before a PR, ISP firmware in the payload.
+- **Later that night (wt-pm 7296e09554c3 .. 0253afbe39d9):**
+  - v4l2-compliance -s 54/54 (shared V4L2 fixes, also for AVE2).
+  - Two pictures in flight: bit-identical stream.
+  - Main profile (CABAC) with P pictures: 120 frames of 720p, 0 decode errors.
+  - **B pictures:** the firmware never answers the first B picture, and the encoder stays wedged until the next boot.
+    Even the known-good module then times out on plain P pictures, and compliance drops to 50/54. That is the AVE2
+    symptom without VP_DUAL_ME; the A9's switch is unknown. B_FRAMES is now capped at 0 on the s8000 variant.
+  - The wedge survives module reloads because VENC never powers off: dart-ave lacked apple,runtime-pm and held the
+    domain (pm_genpd: venc on, pipe/me off). The DT fix is committed (0253afbe39d9) and built into the payload, but
+    untested.
+  - **Morning checks after the DFU:**
+    1. VENC powers off when the encoder is idle (pm_genpd_summary).
+    2. Compliance gives 54/54 again.
+    3. GStreamer Main with video_b_frames=2 is refused or clamped, not hung.
