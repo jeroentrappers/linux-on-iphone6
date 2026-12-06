@@ -323,3 +323,8 @@ iommu-addresses region. Test: the same 12-minute gnssd run must keep producing s
   cleanly at the end. Then 5 minutes of back-to-back qmicli requests (a new client each, ~30 transactions/s, much more
   churn than the runs that died at 110 s and 270 s): 8856 ok, 0 failed, no "Unknown event", the modem answers after.
   So the MHI window reservation fixes the link drop. The modem series (wt-mav13 832db24caeeb) has the corrected cells.
+- **SIM hot insert (2026-12-06 ~12:40):** inserting a SIM (no PIN) into the running phone (modem activated, radio
+  low-power) left the MHI QMI channel dead: `mhi0_QMI: 14: Failed to receive START channel command completion`,
+  /dev/wwan0qmi0 EIO. The ring buffer had already lost the moment itself. MHI soc_reset did not bring it back. Likely
+  the modem resets on the SIM tray event (SYS_ERR / a crash the host does not recover from). Open: MHI SYS_ERR
+  recovery on this modem; until then a SIM goes in before the cold boot.
