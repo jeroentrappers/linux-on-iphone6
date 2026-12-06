@@ -135,9 +135,11 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
   GPU hang), 2078b7f7ecc (64-bit slt / sge / seq / sne / flrp before soft-fp64), b99f3fa0a8b (five assertions from
   the full-suite triage: output without registers, z_replicate without depth source, empty end-of-tile, multi-planar
   render targets), 0c1f40417ea (G4P_CSSDNONE probe).
-- Graphics-stage 32-bit atomics (glsl.atomic_operations *_vertex / *_fragment): 32 run and return wrong values, with
-  or without G4P_FSATOM / G4P_VSATOM (the probes do not change them: the path taken is not the probe's): next to
-  investigate on the shim (which encoding they get) before any device probe.
+- Graphics-stage 32-bit atomics (glsl.atomic_operations *_vertex / *_fragment, 32 of the 208): without
+  G4P_FSATOM / G4P_VSATOM the shaders are refused (fail at pipeline creation); with them they encode, run and return
+  wrong values: the probe encodings are wrong. iOS's fragment / vertex atomic forms are needed (the 2026-12-02
+  capture of a1 fragment stores / atomics aborted inside Metal): next iOS session, together with the FMA kernel's
+  code (compute throughput) and shared-memory atomics (the "mutex" refusals, memory_model).
 - Kernel: CPU frequency scaling (schedutil) in the Dec 6 kernel: same draw rate under performance / schedutil, but
   draws 2000 / s vs 3260 / s on the Nov 20 kernel with the same Mesa and either GPU module: bisect the kernel image.
   The sleeping waits (C8 and render paths) did not change power or rate measurably; uncommitted in hoolock-linux
