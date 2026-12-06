@@ -128,6 +128,19 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
 - Transfers (74a7de81729): a 1024² copy 53 -> 20 ms (glperf upload 163 MB/s, readback 115, copies 32 / 142 per s).
   Cached host-visible memory measured no gain (the cost was the texel loop): kept as patches/cachedmem/, not merged.
 
+## Compute throughput (2026-12-06 night, glperf compute: 65536 x 4 vec4 FMA chains x 1024)
+
+- Before mesa 5802b9eb6ef the kernel hung the GPU (loop-carried copies: 5 instructions an FMA, spills past the reload
+  registers). Now: 9.6 GFLOPS (iOS Metal 87.9 on the same phone), 22 instructions per iteration, 20 temps, no spills.
+- Probes (G4P_* env, per run): SD_TYPE NONE instead of USC (G4P_CSSDNONE=1): no change. KERNEL8 max instances
+  32 / 16 / 8: 9.7 / 4.8 / 2.4 GFLOPS (throughput proportional to instances per task). Temps per instance 20 / 40 / 80
+  (G4P_CSTEMPSMIN): 9.7 / 9.7 / 4.8. So residency only limits at 80 temps; at 20 each task runs at a fixed, latency-
+  bound pace and too few tasks overlap (~11-12 instructions a clock vs iOS's ~4 clusters x 16 lanes). iOS's compute
+  blocks all use KERNEL8 max instances 8 (8.45) and still reach 88 GFLOPS.
+- Suspects: instruction grouping / dependency waits in our encoding (iOS may issue independent FMAs back to back),
+  or how the CDM spreads our workgroups (kick program, common-store size per workgroup). Next iOS session: capture
+  the code of mtlperf-ios.js's FMA kernel (gpucodeheap tools) and compare encodings word by word.
+
 ## Full-suite triage on the shim (2026-12-06, tools/shim/full-shim.sh)
 
 Every 20th case of the full Vulkan mustpass (3 215 124 cases; vk-full-f20: 160 756) on ryzen, 14 jobs, 38 min,
