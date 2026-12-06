@@ -1194,3 +1194,15 @@ the diff is var/tmp/pm-grow-test.diff, local).
   within 64 pages of the pool's end raises a module-wide floor to 3x that pool (128 -> 384 blocks, cap 512). On the
   6s: run 1 of separate_grid stalls at 4044/4096 and sets the floor (deqp-runner's retry passes: Flake), runs 2 and 3
   Pass in 0.12 s; the 384-block pools are freed when the client exits. a9_pm_blocks still sets a floor up front.
+
+## GLES 3.1 sample on 6s-next8i (2026-12-06 23:00)
+Same CTS bundle as the 12-02 runs (a2-g31v2-*: Mesa unchanged), kernel wt-pm 6193b566c288 (pool floor from stalls),
+perf state 1, `bin/cts-6s gles gles31 var/cts6s/lists/gles31-sample10.txt night-g31` (3781 cases, groups of 500):
+**2767 Pass, 115 Fail, 23 Flake, 875 Skip, 1 Warn, 0 Crash** (a2 on 12-02: 2763 / 135 / 5 / 876 / 0 / 2 Crash).
+- vs a2: 26 Fail -> Pass, both crashes gone (Crash -> Pass, Crash -> Flake), 4 Pass -> Fail (image_load_store
+  2d_array r32f / rgba32i, 3d format_reinterpret rgba32i_rgba32f, sample_mask_in bit_count_per_two_samples
+  multisample_rbo_2), 22 Pass -> Flake (20 ssbo.layout, 2 ssbo.atomic) and the 1200x1200 draw_indirect case Flake
+  (its first scene stalls and raises the floor; the retry passes, as designed).
+- The 26 regressed/flaky cases all pass alone (one per process). The 206 ssbo cases of the sample pass as one batch
+  both with the floor at 0 and forced to 384: the floor is not the cause; the flakes depend on what ran before them in
+  a 500-case group (order-dependent, as earlier hangs). Not chased further.
