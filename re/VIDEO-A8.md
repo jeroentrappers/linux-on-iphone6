@@ -4,6 +4,17 @@ Started 2026-12-06 (user: "Let's do it now first"). Goal: hardware video decode 
 iPhone 6 under Linux, as part of "beat iOS on every level". Static findings below; Apple-made material (firmware,
 disassembly) stays in var/video-re/ (gitignored); users extract the firmware from their own kernelcache.
 
+## Status
+
+- 2026-12-06, first on-device run (kernel e7425a30ea57 apple-vxd-t7000, blob var/m1n1-vxd.bin, user OK): the MTX
+  firmware boots on the first try. vdec power domain on, bridge-settings-5 written, MSVDXReset, MMU page tables, firmware
+  DMA, PC 0x80900000, MTX_ENABLE: CORE_ID 0x0303cbc7, CORE_REV 0x00060003, MTX_DEBUG 0x0b0c0404; signature 0xA5A5A5A5,
+  FW_STATUS 1, to-MTX ring at RAM +0x60cc (460 words), to-host ring +0x6000 (51 words); INIT (5 words) consumed
+  (to-MTX rd = wr = 5), no reply message (as AppleVXD393, which sends INIT without waiting). No hang, no MMU fault.
+  Register dump after boot: var/video-re/regs-after-boot-20261206.txt.
+- Next: the per-picture H.264 command buffer (RENDER message + REGVALPAIR / RENDEC / LLDMA stream), from a deeper
+  static pass over CH264Decoder::BuildRegister / ProcessBitStream or one iOS capture (section 8), then the first frame.
+
 ## Plan
 1. VXD decoder (H.264 first, then MPEG-4 Part 2), V4L2 stateless (request API), so GStreamer / FFmpeg / mpv use it.
    - Hardware layer written for the A8's MSVDX generation from the sequences below (closest public reference: Intel
