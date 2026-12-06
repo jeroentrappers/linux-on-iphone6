@@ -328,3 +328,8 @@ iommu-addresses region. Test: the same 12-minute gnssd run must keep producing s
   /dev/wwan0qmi0 EIO. The ring buffer had already lost the moment itself. MHI soc_reset did not bring it back. Likely
   the modem resets on the SIM tray event (SYS_ERR / a crash the host does not recover from). Open: MHI SYS_ERR
   recovery on this modem; until then a SIM goes in before the cold boot.
+- **Registered with a SIM (2026-12-06 13:05, cold boot with the SIM in, no PIN):** modem-act13.sh: activation state
+  0, radio online; after ~60 s of searching NAS reports `registered` on LTE, PLMN 206/10 (Orange B), roaming off,
+  capability cs-ps, not forbidden. Signal: RSSI -79 dBm, RSRP -108 dBm, RSRQ -11 dB, SINR 9 dB. Radio back to
+  low-power afterwards. No call, SMS or data session was made. Next (each needs the user's go-ahead): a data bearer
+  (WDS start network + QMAP on IP_HW0), then SMS/voice through IMS or CS fallback.
