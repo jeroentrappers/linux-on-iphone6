@@ -129,7 +129,7 @@ and ENCODE (layout study under way: var/tmp/ave-h8-cmds.md).
     v4l2h264enc ! h264parse`): 150 frames in 5.95 s, Constrained Baseline level 4.2, 0 decode errors (the recording was
     checked by ffprobe only and deleted: it is a photo of the room). The ISP firmware had to be pushed by hand
     (var/n71m-peripheral-fw; this payload does not carry it).
-  - v4l2-compliance -s: 49/54. Failures are in the shared V4L2 layer (also AVE2's, not A9-specific): VIDIOC_G/S_PARM
+  - v4l2-compliance -s: 49/54 at first; **54/54 after wt-pm "media: apple-ave: Pass v4l2-compliance's stateful encoder checks"** (G/S_PARM on OUTPUT only, MIN_BUFFERS_FOR_OUTPUT 2 + B, field NONE, OUTPUT sequence reset at STREAMOFF). The failures were: VIDIOC_G/S_PARM
     (v4l2-test-formats.cpp:1424) and the MIN_BUFFERS_FOR_OUTPUT check in the four MMAP streaming tests
     (v4l2-test-buffers.cpp:1596: the control value must stay below the buffers allocated).
   Open: B pictures (L1 layout per study 4.2.1), two in flight (transcode overlap is on), runtime PM check, remove the
