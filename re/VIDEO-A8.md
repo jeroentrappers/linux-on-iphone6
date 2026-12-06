@@ -34,7 +34,11 @@ disassembly) stays in var/video-re/ (gitignored); users extract the firmware fro
   main weighted prediction (30, 3.45 ms), 1920x1080 main (5, 7.55 ms) and 3 slices (10, 7.62 ms): ~130 fps at 1080p.
   Modules: videobuf2-common / -memops / -v4l2 / -dma-contig, v4l2-mem2mem, v4l2-h264 (=m in config-n61), then
   apple-vxd-t7000.
-- Next: B frames (POC 0x0a50, colocated 0x0af4), high profile (8x8 transform,
+- 2026-12-07 early: B slices and high profile (hoolock-linux after 66c159817851): bit-exact on the phone for 480p main
+  B (spatial and temporal direct, 1.4 ms), 720p high 3 B frames with / without pyramid, weighted (3.7-3.8 ms), JVT and
+  custom scaling matrices (3.8-3.9 ms), 1080p high B (8.4 ms, ~119 fps); earlier I / P clips unchanged.
+- Next: interlaced (field / MBAFF), MPEG-4 Part 2; GStreamer / FFmpeg v4l2-request on the phone; power (decoder
+  domain off between streams); then the scaler, JPEG, encoder. Before: B frames, high profile (8x8 transform,
   scaling lists), interlaced; then the V4L2 stateless interface (request API) with Orchard's H.264 layers as the model;
   then the V4L2 stateless interface (request API) with Orchard's H.264 layers as the model.
 - Before: the per-picture H.264 command buffer (RENDER message + REGVALPAIR / RENDEC / LLDMA stream), from a deeper
