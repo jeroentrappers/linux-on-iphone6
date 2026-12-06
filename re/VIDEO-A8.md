@@ -26,7 +26,15 @@ disassembly) stays in var/video-re/ (gitignored); users extract the firmware fro
   0x58000000 | 2N<<16 | 0x1100 with the reference's luma / chroma (its output surface; 0xdeadbeef for unused slots),
   SLICE0 code_type 1 + cabac_init_idc, SLICE1 l0. Verified bit-exact: 320x240 baseline (IDR + 4 P), 1280x720 baseline
   IDR, 1920x1080 main CABAC IDR and IDR + 4 P. Decode time 1080p ~7.3 ms a frame (~135 fps), 320x240 < 0.5 ms.
-- Next: multiple slices, B frames (POC 0x0a50, colocated 0x0af4), weighted prediction, high profile (8x8 transform,
+- 2026-12-06 night: **V4L2 stateless decoder** (hoolock-linux 66c159817851: mem2mem + request API, frame-based,
+  Annex-B, NV12; V4L2 / H.264 control / ref-list / slice-parser layers adapted from Orchard's apple-vxd, A8 MSVDX
+  hardware layer ours; firmware boot on first use via runtime PM, bitmap VA allocator, per-slice segments, watchdog).
+  Bit-exact against FFmpeg through tools/video/vxd-v4l2-test: 320x240 baseline (5 frames, 0.48 ms each), 320x240 main
+  CABAC (30, 0.47 ms), 640x480 baseline 4 slices (30, 1.36 ms), 1280x720 main 3 references (60, 3.47 ms), 1280x720
+  main weighted prediction (30, 3.45 ms), 1920x1080 main (5, 7.55 ms) and 3 slices (10, 7.62 ms): ~130 fps at 1080p.
+  Modules: videobuf2-common / -memops / -v4l2 / -dma-contig, v4l2-mem2mem, v4l2-h264 (=m in config-n61), then
+  apple-vxd-t7000.
+- Next: B frames (POC 0x0a50, colocated 0x0af4), high profile (8x8 transform,
   scaling lists), interlaced; then the V4L2 stateless interface (request API) with Orchard's H.264 layers as the model;
   then the V4L2 stateless interface (request API) with Orchard's H.264 layers as the model.
 - Before: the per-picture H.264 command buffer (RENDER message + REGVALPAIR / RENDEC / LLDMA stream), from a deeper
