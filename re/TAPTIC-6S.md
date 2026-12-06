@@ -316,6 +316,24 @@ Total about -62 dB below full scale (-30 dBFS, MCA -12 dB, amp -20 dB). Then ste
 per step (6 dB) up to 204 (0 dB), then the PCM level, stop at the first clear tap; never above the MCA cap, never
 longer than 1 s, zero-mean and ramped only.
 
+### 7.3 Result of the first pulses (2026-12-06 11:10-11:20, isp9 6s-next7d cold boot, user's go-ahead)
+100 ms sine at 170 Hz, 10 ms raised-cosine ramps, channel 0 only, `Speaker Volume` 0, through `aplay -D hw:0,0`.
+- `Haptic Speaker Volume` 164/176/188/200/204 (-20..0 dB) with the pulse at -30 dBFS: no fault, over-temperature or
+  short message from 1-0041. The accelerometer (AOP, at most 100 Hz) cannot show a 170 Hz motion: inconclusive.
+- Detector: the phone's own microphones (card 1 hw:1,0, 2 s recordings, Goertzel at 170 Hz in 100 ms windows).
+  `Capture Source` 'Mic 4' (item 5) hears it best (likely the bottom mic, next to the actuator); 'Mic 1' barely.
+  | Haptic vol | pulse | Mic 4: 170 Hz peak / median, at |
+  |---|---|---|
+  | 0 (-102 dB) | -12 dBFS | 0.2 / 0.08 (control: nothing) |
+  | 204 (0 dB) | -30, -24, -18 dBFS | 0.4 / 0.07, not at the pulse (noise) |
+  | 204 (0 dB) | -12 dBFS | 21.7 / 0.12 at 0.95 s (the pulse starts at ~1.0 s); 21.5 in an earlier run |
+  So the actuator moves at -12 dBFS with the amp at 0 dB (about -24 dB below full scale after the MCA's -12 dB cap),
+  and nothing is heard 6 dB lower: a threshold (the CS35L21's noise gate, or the actuator's stiction), not a linear
+  response. tapticd's default peak (-30 dBFS) is therefore too low to be felt; its cap (-12 dBFS) is exactly the
+  level that works. Next: whether the user feels it at -12 dBFS; read the amp's noise-gate setting (to decide
+  between gate and stiction); then set tapticd's default peak and ship it with the mixer at 0 dB.
+  Recordings stay local (var/taptic/, room audio).
+
 ## 8. Userspace: tools/tapticd (2026-12-05)
 A daemon as planned in section 5 (step 5): uinput force-feedback device "Taptic Engine" (FF_RUMBLE, FF_PERIODIC
 sine only, FF_CONSTANT, FF_GAIN; 16 effects), the interface feedbackd and fftest use. Each play renders a sine
