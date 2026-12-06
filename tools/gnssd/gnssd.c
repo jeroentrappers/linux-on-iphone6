@@ -44,8 +44,9 @@
  * the kind iOS injects) */
 #define XTRA_URL "http://xtrapath3.izatcloud.net/xtra2.bin"
 /* The iPhone 6s's Mav13 takes version-3 files: iOS 15 injects xtra3gr.bin (GPS + GLONASS, ~24 KB) from Apple's
- * mirror of Qualcomm's servers (var/tmp/mav13-gps-re.md); this is Qualcomm's public copy of the same name */
-#define XTRA3_URL "http://xtrapath3.izatcloud.net/xtra3gr.bin"
+ * mirror of Qualcomm's servers (var/tmp/mav13-gps-re.md). Of Qualcomm's public copies of that name only xtrapath2's is
+ * version 3 (2026-12-06: 22528 B, byte 6 = 03); xtrapath1 and xtrapath3 serve version-2 files under it */
+#define XTRA3_URL "http://xtrapath2.izatcloud.net/xtra3gr.bin"
 #define XTRA_MAX 65535	/* the part header's total length is 16 bits */
 #define XTRA_PART 998	/* iOS's part size (locationd: 0x3e6) */
 #define XTRA_AGE (12 * 3600)

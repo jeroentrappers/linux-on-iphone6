@@ -219,3 +219,22 @@ mapped through the format strings to the iOS 12 locationd disassembly; full note
   XTRA3 from xtrapath3.izatcloud.net/xtra3gr.bin with a v3 header check (byte 0 in {0,1}, byte 6 >= 3). Not run
   on the phone yet. Open: whether Qualcomm's public xtra3gr.bin is accepted (Apple's mirror needs its CA);
   coarse position injection (0x0038) for a faster first fix.
+
+## iPhone 6s: XTRA3 accepted, the engine needs the radio online (2026-12-06)
+6s-next8b cold boot, no SIM, modem activated (modem-act13) and left in low-power mode; phone on a windowsill behind
+double glazing. Scripts var/runs/gps-run4.sh / gps-run5.sh (local).
+- **XTRA3 source.** Of Qualcomm's public `xtra3gr.bin` copies only xtrapath2's is version 3 (22528 B, byte 6 = 03).
+  xtrapath3 (gnssd's old URL) serves a 34335 B version-2 GPS-only file under that name, xtrapath1 a 27504 B
+  version-2 GLONASS-only one, so gnssd never had a file it accepted. gnssd now fetches from xtrapath2. Pushed from the
+  host, the file was injected: 0x002d ok, 23 x 0x0037 parts ok, `xtra=injected 22528 bytes`. First XTRA the Mav13
+  has taken under Linux. The modem's own XTRA request (Event Report TLV 0x14) lists the xtrapath1..3 xtra3gr.bin
+  URLs.
+- **Radio mode matters.** In low-power mode the engine runs (service state indication 0x0020 `01 02 00 01 02`)
+  but only sends TLV 0x17 `03 00 00 00 01 00` once a second and no NMEA in 5 minutes (run4). With
+  `--dms-set-operating-mode=online` before gnssd starts (never while gnssd holds a PDS client: that reset the modem
+  on 12-06 12:16), type-07 0x17 reports start and GSV sentences follow from minute 4 (run5). With no SIM, online mode
+  only searches.
+- **No fix: reception.** Every run so far tracked 1..3 satellites (run5: GLONASS 84 only, ~25 dB-Hz, no
+  elevation/azimuth; earlier runs GL 78/87, GP 04/11 + GL 72), never the four a fix needs. Double glazing (often a
+  low-E metal coating) costs 10-20 dB. Next: a run with a sky view (open window or outside), radio online, XTRA3
+  injected; expected time to first fix with XTRA is 1-2 minutes. Not yet sent: coarse position (0x0038).
