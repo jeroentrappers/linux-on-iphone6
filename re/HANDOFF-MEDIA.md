@@ -120,3 +120,17 @@ and ENCODE (layout study under way: var/tmp/ave-h8-cmds.md).
   max(0x4000, W*64 & ~0x3ff), NbrData max(0x4000, (W>>4)*0x38)); a fixed 0x4000 corrupts pictures wider than 256
   pixels. Remaining for a usable encoder: the V4L2 stateful path for the s8000 variant (the A9 INIT/ENCODE builders
   in place of AVE2's, answer handling per variant, coded-buffer slots, B pictures), runtime PM, rate control.
+- **2026-12-06 23:00: the A9 encoder is a V4L2 device** (wt-pm 6193b566c288 "media: apple-ave: Encode H.264 on the
+  A8/A9 (AppleAVEH8)"): /dev/video3 "apple-ave", H.264 only, no B pictures, one picture in flight. GStreamer
+  `v4l2h264enc` (Alpine edge gst 1.28):
+  - videotestsrc 1280x720 x 60 frames: 0.40 s, 26 KB, all 60 frames decode in ffmpeg without errors.
+  - videotestsrc SMPTE 1920x1080 x 300: 2.48 s (the source alone 1.28 s), all frames decode, colours checked.
+  - **rear camera -> encoder** (`v4l2src device=/dev/video0 ! video/x-raw,format=NV12,width=1920,height=1080 !
+    v4l2h264enc ! h264parse`): 150 frames in 5.95 s, Constrained Baseline level 4.2, 0 decode errors (the recording was
+    checked by ffprobe only and deleted: it is a photo of the room). The ISP firmware had to be pushed by hand
+    (var/n71m-peripheral-fw; this payload does not carry it).
+  - v4l2-compliance -s: 49/54. Failures are in the shared V4L2 layer (also AVE2's, not A9-specific): VIDIOC_G/S_PARM
+    (v4l2-test-formats.cpp:1424) and the MIN_BUFFERS_FOR_OUTPUT check in the four MMAP streaming tests
+    (v4l2-test-buffers.cpp:1596: the control value must stay below the buffers allocated).
+  Open: B pictures (L1 layout per study 4.2.1), two in flight (transcode overlap is on), runtime PM check, remove the
+  boot-check test scaffolding before a PR, ISP firmware in the payload.
