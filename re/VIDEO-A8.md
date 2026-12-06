@@ -12,7 +12,16 @@ disassembly) stays in var/video-re/ (gitignored); users extract the firmware fro
   FW_STATUS 1, to-MTX ring at RAM +0x60cc (460 words), to-host ring +0x6000 (51 words); INIT (5 words) consumed
   (to-MTX rd = wr = 5), no reply message (as AppleVXD393, which sends INIT without waiting). No hang, no MMU fault.
   Register dump after boot: var/video-re/regs-after-boot-20261206.txt.
-- Next: the per-picture H.264 command buffer (RENDER message + REGVALPAIR / RENDEC / LLDMA stream), from a deeper
+- 2026-12-06 22:27, first hardware-decoded picture: the first IDR of a 320x240 baseline CAVLC stream (FFmpeg testsrc,
+  libx264, QP 5, one slice, deblocking on) decodes **bit-exact** (Y and UV identical to FFmpeg's decode). Job built by
+  tools/video/h264-job.py from the command-buffer layout read out of AppleVXD393 (var/video-re/H264-CMDBUF.md: psb_video's
+  psb_H264.c with Apple's 9-word picture header, VLC table + registers, SPS0 bit 14, EXT_ROW_STRIDE 0x1040, 0x11b4);
+  slice data handed from the NAL header byte with the bit offset of the slice data (8 + header bits); the firmware
+  replied CMD_COMPLETED (0xc0) fence 1, last MB 0x12b (all 300), flags 0x604644c5 (no error bit). RENDER flags
+  0x4005, OPERATING_MODE 0x10011000, NV12 stride 320, UV at 0x13000.
+- Next: P frames (DPB / reference lists / colocated), CABAC (main profile), larger sizes (1080p), multiple slices;
+  then the V4L2 stateless interface (request API) with Orchard's H.264 layers as the model.
+- Before: the per-picture H.264 command buffer (RENDER message + REGVALPAIR / RENDEC / LLDMA stream), from a deeper
   static pass over CH264Decoder::BuildRegister / ProcessBitStream or one iOS capture (section 8), then the first frame.
 
 ## Plan
