@@ -350,3 +350,10 @@ iommu-addresses region. Test: the same 12-minute gnssd run must keep producing s
   this firmware drops raw IP, wants QMAP mux 1 with Apple's 16-byte uplink trailer, and crashes on non-QMAP frames.
   isp9 6s-next8 (db24e3d684cc 8 KiB MRU, f4028c90a7fb rmnet apple_trailer, 28ec51e0ced8 RMNET) +
   tools/rmnetlink + var/runs/data-6s.sh for the next boot.
+- **6s-next8 (13:24):** rmnet0 (mux 1, deaggregation) on mhi_hwip0 with apple_trailer=Y, IPv6 off first, CTL Set Data
+  Format raw IP + 0x002A accepted, call on APN iphone.mobistar up (IPv4 /30). Ping: TX 8 QMAP packets, RX 0. Then
+  `mhi_hwip0: Failed to queue RX buf (-12)` and `mhi_wwan_ctrl mhi0_QMI: Failed to queue buffer`: the IP_HW0 refill
+  fills the 16 MiB window (an 8 KiB buffer that is not page aligned spans three 4 KiB DART pages: ~12 MiB for 1024)
+  and QMI can no longer map its buffers: that is what kills the link after a data test. 6s-next8b: MRU 2 KiB (at
+  most 4 MiB; mhi_net chains overflow buffers for larger packets) and the data script binds the WDS client to mux 1
+  on the PCIe endpoint (WDS Bind Mux Data Port) before the call.
