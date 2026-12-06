@@ -19,7 +19,15 @@ disassembly) stays in var/video-re/ (gitignored); users extract the firmware fro
   slice data handed from the NAL header byte with the bit offset of the slice data (8 + header bits); the firmware
   replied CMD_COMPLETED (0xc0) fence 1, last MB 0x12b (all 300), flags 0x604644c5 (no error bit). RENDER flags
   0x4005, OPERATING_MODE 0x10011000, NV12 stride 320, UV at 0x13000.
-- Next: P frames (DPB / reference lists / colocated), CABAC (main profile), larger sizes (1080p), multiple slices;
+- 2026-12-06 late: CABAC / main profile bit-exact once the job uses Apple's "high" decode mode for every stream (P 3:
+  FE / BE_CTRL 0x11, SPS0 profile bits 3 with DEFAULT_MATRIX off, a flat IQ RAM chunk 0x50380700 of 56 words each
+  slice, OPERATING_MODE profile 2 = 0x10211000); with P 1 and no IQ chunk the inverse quantiser read garbage. P frames
+  bit-exact: list0 chunk 0x0b3c (DPB slot per byte, 0xff unused: one reference = 0xffffff00), DPB chunk
+  0x58000000 | 2N<<16 | 0x1100 with the reference's luma / chroma (its output surface; 0xdeadbeef for unused slots),
+  SLICE0 code_type 1 + cabac_init_idc, SLICE1 l0. Verified bit-exact: 320x240 baseline (IDR + 4 P), 1280x720 baseline
+  IDR, 1920x1080 main CABAC IDR and IDR + 4 P. Decode time 1080p ~7.3 ms a frame (~135 fps), 320x240 < 0.5 ms.
+- Next: multiple slices, B frames (POC 0x0a50, colocated 0x0af4), weighted prediction, high profile (8x8 transform,
+  scaling lists), interlaced; then the V4L2 stateless interface (request API) with Orchard's H.264 layers as the model;
   then the V4L2 stateless interface (request API) with Orchard's H.264 layers as the model.
 - Before: the per-picture H.264 command buffer (RENDER message + REGVALPAIR / RENDEC / LLDMA stream), from a deeper
   static pass over CH264Decoder::BuildRegister / ProcessBitStream or one iOS capture (section 8), then the first frame.
