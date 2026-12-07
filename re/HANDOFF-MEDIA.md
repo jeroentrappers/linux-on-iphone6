@@ -162,3 +162,19 @@ and ENCODE (layout study under way: var/tmp/ave-h8-cmds.md).
   - **Morning test** (after the DFU, encoder fresh):
     `insmod apple-ave.ko h8_bframes=1`, then GStreamer Main with `extra-controls="controls,video_b_frames=1"`
     (then 2). Check the B frames with `ffprobe -show_frames`.
+- **2026-12-07 morning (fresh boot, payload 6s-next9j, then wt-pm 621f2cc82694 and d14254cb0056):**
+  - VENC powers off when the encoder is idle (pm_genpd_summary: venc off-0), so the dart-ave runtime-PM DT works.
+  - v4l2-compliance -s 54/54 (eight runs, with and without B pictures).
+  - **B pictures work on the A9** with VideoParams +0x318:
+    - videotestsrc 720p, B=1 and B=2: IBPBP / IBBPBBP, 0 decode errors, every decoded picture 64-80 dB against
+      its source in display order.
+    - Rear camera 1080p, B=2, 40 pictures: I 42.5 dB, P 40.9 dB, B 40.3 dB, 0 decode errors. The camera frames were
+      only measured, then deleted on the phone and the host.
+    - 1080p 600 pictures (a request for B=3 is clamped to 2), 4K High B=2: 0 decode errors.
+    - 1080p 300 pictures: 2.37 s with B=0, 1 or 2.
+    - wt-pm d14254cb0056 offers B on every chip and drops the h8_bframes parameter.
+  - **DART fault storm fixed** (wt-pm 621f2cc82694): VideoParams +0x08 (EnableSelStatsFlags, iOS 0xf) makes the
+    firmware write per-MB statistics to PictureMeta +0x7b0's StatsMapBuffer. We passed none, so it wrote from IOVA 0 up
+    to PAGE_ALIGN(W/16 * H/16 * 0x140), about 190000 fault interrupts per 300 pictures of 1080p. With the flags at 0
+    there are no faults and the stream is bit-identical (md5 of the decoded pictures, B=0 and B=2).
+  - Left for a PR: drop the boot-check test path, the ISP firmware in the payload.
