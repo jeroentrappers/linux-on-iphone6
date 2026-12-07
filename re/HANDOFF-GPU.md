@@ -182,6 +182,11 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
     retries step 4 / 6 / 8 (G4P_RETRYSTEP4=1). Shim, 120-case sample of the scratch refusals: 0 -> 34 compile;
     GLES samples: refused 27 -> 26 (pbo.native.triangles), no new crashes. The rest: fragment programs needing ~22
     temporaries plus the pair (fragment memory homes, above).
+    (f) also pending: up to 31 low image-state copies (was 16; capped by the 32 sampler + image slots and the PDS
+    buffer list; G4P_IMG16=1: 16). Shim: 240 of the 366 "smp (40)" triage cases compile (the rest: images at a
+    dynamic index, whose state the sample cannot take from a temporary as far as we know); GLES samples unchanged.
+    Ready for the phone, not code: var/cts-lists/vk-fsatom.txt (40 "atomic (39)" fragment cases, all encode on the
+    shim with the 11-28 probe G4P_FSATOM=1); "mutex (79)" is the workgroup barrier (memory_model, 324 of 480).
 - GLES3.1 geometry failures (g31geo-gs3's 13, now 6 pass at default). With G4P_NOFLATINT=1 4 more fail: the int
   split matters for GS flat ints. The integer *_geometry cases still failing (usubborrow uvec4, bitfieldinsert
   ivec3 / uvec4) are not transport: poly's vs-compute is the stand-in, "register allocation failed (nothing left
