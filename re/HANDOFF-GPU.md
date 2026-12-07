@@ -204,6 +204,9 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
     sr45 cluster_num / slot_num, which the A8 encoder does not model. On the A8 shared memory is threadgroup memory
     (1514 / 1515, 16-bit address), so the spill is probably not needed up to the advertised 16 KB; needs the kick's
     local memory size field and the coefficient range checked on the phone before turning it off for apple_usc.
+    Phone list var/cts-lists/vk-fsifdepth.txt (30 "fragment if (8)" cases): 9 of 10 encode on the shim with
+    G4P_IFDEPTH=12 (0 at the default 7). Run with G4P_IFDEPTH=12 on the phone; exact results -> raise the
+    fragment / vertex default in apple_if_depth_max.
 - GLES3.1 geometry failures (g31geo-gs3's 13, now 6 pass at default). With G4P_NOFLATINT=1 4 more fail: the int
   split matters for GS flat ints. The integer *_geometry cases still failing (usubborrow uvec4, bitfieldinsert
   ivec3 / uvec4) are not transport: poly's vs-compute is the stand-in, "register allocation failed (nothing left
