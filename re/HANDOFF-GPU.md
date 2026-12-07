@@ -141,6 +141,13 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
   poly pass-through GS for VS-only pipelines; TODO). The memory.allocation count_12 crash is the drm-shim's own
   (drm_shim_bo_put on a failed big BO). pipeline_library dynamic_sample_shading crashes in a NULL-layout library
   (GPL not advertised; left). Rerun on the current tree: var/full/vk-full-b.
+- GLES3.1 geometry failures (g31geo-gs3's 13, now 6 pass at default). With G4P_NOFLATINT=1 4 more fail: the int
+  split matters for GS flat ints. The integer *_geometry cases still failing (usubborrow uvec4, bitfieldinsert
+  ivec3 / uvec4) are not transport: poly's vs-compute is the stand-in, "register allocation failed (nothing left
+  to spill)" (116 / 124 temps spilled on the retry), a ~570-instruction kernel (vertex id / instance by a udiv of a
+  push constant through 16 x 16 products, three vertex buffers, three 4-word stores). Not the budget (G4P_CSTEMPS
+  19 / 22, MEMHOMES, VECSPILL_* no change): compute's 13 allocable registers while spilling and unspillable vectors.
+  Folding the leftover bcsel(false) / shifts by 0 did not help (var/patches-latefold.diff, not applied). Open.
 - Full-suite triage on ryzen (vk-full-a, mesa before b99f3fa0a8b): 1.22M / 3.2M cases at 02:30, 2360 crashes. Top
   refusal "savmsk (45)" was a stale reason (fixed: cleared per pipeline); the real one there is `smp (40)` with the texture state in
   temporaries (descriptorset_random *.ialimitlow / sampledimg*: 16 texel buffers + images overflow the shared
