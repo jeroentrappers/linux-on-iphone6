@@ -310,6 +310,15 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
   or how the CDM spreads our workgroups (kick program, common-store size per workgroup). Next iOS session: capture
   the code of mtlperf-ios.js's FMA kernel (gpucodeheap tools) and compare encodings word by word.
 
+## Pending batch on the full-suite shim sample (2026-12-08, var/patches-1207-pending.diff)
+
+vk-full-f20 (160 756 cases) on ryzen with the twelve uncommitted fixes (var/drv-x86-batch1207.so; committed tree =
+var/drv-x86-head1207.so), compared with vk-f20-a (12-06): crashes + timeouts 315 -> 180; 137 cases no longer crash,
+2 newly crash (robustness2 ...no_fmt_qual.null_descriptor...vert, "mbyp form (11)"), and both refuse the same way
+with the committed-tree driver, so they come from commits after 12-06, not from the batch. No new assertions (only
+the old util_vma_heap_free x2). Refusals left: atomic 100, mutex 40, fragment if 38, RA 26, mbyp 24, fragment CF
+scratch ~48, smp 14, pck.prog 12, depthf 8. Result: var/full/vk-f20-batch. The batch still needs the phone gate.
+
 ## Full-suite triage on the shim (2026-12-06, tools/shim/full-shim.sh)
 
 Every 20th case of the full Vulkan mustpass (3 215 124 cases; vk-full-f20: 160 756) on ryzen, 14 jobs, 38 min,
