@@ -187,6 +187,10 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
     dynamic index, whose state the sample cannot take from a temporary as far as we know); GLES samples unchanged.
     Ready for the phone, not code: var/cts-lists/vk-fsatom.txt (40 "atomic (39)" fragment cases, all encode on the
     shim with the 11-28 probe G4P_FSATOM=1); "mutex (79)" is the workgroup barrier (memory_model, 324 of 480).
+    (g) also pending: a constant fragment depth (depthf from sc<n>) loaded into scratch first (G4P_NODEPTHFCONST=1:
+    off): 182 of the 341 "depthf (44)" triage cases compile, GLES3 fragdepth write.const / compare.const encode.
+    The rest: depth feedback in a program with a discard (the final store predicated on the survivors), refused
+    by design (enc_depthf_group: one feedback); needs the A8's combined discard + depth form from an iOS capture.
 - GLES3.1 geometry failures (g31geo-gs3's 13, now 6 pass at default). With G4P_NOFLATINT=1 4 more fail: the int
   split matters for GS flat ints. The integer *_geometry cases still failing (usubborrow uvec4, bitfieldinsert
   ivec3 / uvec4) are not transport: poly's vs-compute is the stand-in, "register allocation failed (nothing left
