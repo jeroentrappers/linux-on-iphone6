@@ -103,6 +103,17 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
   integer-source blits refused (03ebac8a72e: the meta blit reads source row 0 for every row, cause unproven; G4P_NOTAO
   or G4P_NOINTUNORM also fix 32-bit cases; tools/glperf/intprobe.c); 64 / 128-bit uploads refused (b01395506cb:
   device lost in long runs, bisected to b2i; copy_image.mixed 12 crashes -> 358 / 358).
+  2026-12-07 GLES3 sample with G4P_GPUXFER=1 (gles3-xfer36, mesa b99f3fa0a8b): chunks caa..cae 2771 pass, 13
+  regressions against gles3-23 (teximage3d_pbo / texsubimage3d_pbo 3D and 2D-array: 10 Fail, 3 Crash), then the
+  **phone hard-hung** at 01:08 seconds into chunk caf (stencil_ops; no network, no serial; DFU needed). On the shim
+  the only GPU transfer in those cases is the final readback (i2b compute, 11x20 / 26x25 targets, 3D / array uploads
+  stay on the CPU), so the suspect is i2b wearing the GPU down over a long run (as b2i did). Not the default. Next:
+  chunk cae with G4P_GPUXFER_SKIP=i2b, then the reverse, before any longer run.
+- Full-suite triage on ryzen (vk-full-a, mesa before b99f3fa0a8b): 1.22M / 3.2M cases at 02:30, 2360 crashes. Top
+  refusal "savmsk (45)" was a stale reason (fixed: cleared per pipeline); the real one there is `smp (40)` with the texture state in
+  temporaries (descriptorset_random *.ialimitlow / sampledimg*: 16 texel buffers + images overflow the shared
+  registers, the states past them are loaded into temps; the dynamic-index ladder is fine). Needs the A8 sample form
+  with a state in temporaries: iOS capture of a Metal fragment shader sampling more textures than fit in shareds.
 - Open: Vulkan geometry cube_array.64_64_12 x5 device lost, output_vary_by_attribute_instancing Fail,
   primitive_id_in_restarted Crash (gsm4 153 / 160); hang candidates clr-layers / lyr-geo-load / lyr-rp-gs (DFU);
   G4P_POLYGS default (shim census running); GPUXFER default; the int-blit root cause.
