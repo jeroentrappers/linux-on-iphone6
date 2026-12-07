@@ -158,6 +158,12 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
   all 4096 pixels right in every mode (phone, pvr-1207e). The flat int transport and the GS's primitive ID are fine:
   the st_pbo layer bug lives in the late-added layer slot (pvr_poly_link_fs_layer's variable made after the rast
   outputs), and the VS primitive ID attempt's empty draw in the synthesized pass-through, not in the varying path.
+  Fixed the latter: the synthesized GS is in store_output form, so its variables must go before lowering (as
+  12-05's TES pass-through: else the rast VS's outputs, POS too, were overwritten as undefined and dropped by
+  preprocess: nothing drawn); it now writes gl_PrimitiveIDIn to a free user slot (the emulation's moved
+  gl_PrimitiveID output also lost the FS input). Zink's topology is dynamic: the class from the create info.
+  gsflatprobe mode 4 (VS-only, FS gl_PrimitiveID) 4096 / 4096; VK 3 of the 6 pass (implicit_primitive_id,
+  culling.primitive_id, sample_locations samples_1; no_attachments x2 and samples_4 fail otherwise).
 - Full-suite triage on ryzen (vk-full-a, mesa before b99f3fa0a8b): 1.22M / 3.2M cases at 02:30, 2360 crashes. Top
   refusal "savmsk (45)" was a stale reason (fixed: cleared per pipeline); the real one there is `smp (40)` with the texture state in
   temporaries (descriptorset_random *.ialimitlow / sampledimg*: 16 texel buffers + images overflow the shared

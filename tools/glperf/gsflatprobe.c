@@ -5,6 +5,7 @@
 //   MODE 1: as 0, the FS also reads a smooth float (added to the output's second channel)
 //   MODE 2: no GS: the VS writes v (control)
 //   MODE 3: as 0, v = VALUE + gl_PrimitiveIDIn (two triangles: VALUE and VALUE + 1)
+//   MODE 4: no GS: the FS outputs VALUE + gl_PrimitiveID (the driver supplies the ID without a GS)
 // Renders a 64x64 R32UI target (two triangles covering it), reads it back exactly and prints the mismatches as a
 // map (one character per 4x4 block: '.' all right, 'x' some wrong) and the first wrong values.
 #include <stdio.h>
@@ -62,6 +63,11 @@ static const char *fs_only =
 	"flat in uint v;\n"
 	"layout(location = 0) out uvec4 o;\n"
 	"void main() { o = uvec4(v, 0u, 0u, 1u); }\n";
+static const char *fs_primid =
+	"#version 310 es\n#extension GL_EXT_geometry_shader : enable\n"
+	"uniform highp uint val;\n"
+	"layout(location = 0) out uvec4 o;\n"
+	"void main() { o = uvec4(val + uint(gl_PrimitiveID), 0u, 0u, 1u); }\n";
 static const char *fs_smooth =
 	"#version 310 es\n#extension GL_EXT_geometry_shader : enable\n"
 	"flat in uint v;\n"
@@ -91,9 +97,9 @@ int main(int argc, char **argv)
 	}
 
 	GLuint prog = glCreateProgram();
-	if (mode == 2) {
+	if (mode == 2 || mode == 4) {
 		glAttachShader(prog, sh(GL_VERTEX_SHADER, vs_flat));
-		glAttachShader(prog, sh(GL_FRAGMENT_SHADER, fs_only));
+		glAttachShader(prog, sh(GL_FRAGMENT_SHADER, mode == 4 ? fs_primid : fs_only));
 	} else {
 		glAttachShader(prog, sh(GL_VERTEX_SHADER, vs_gs));
 		glAttachShader(prog, sh(GL_GEOMETRY_SHADER, gs_src));
@@ -110,7 +116,7 @@ int main(int argc, char **argv)
 	}
 	glUseProgram(prog);
 	glUniform1ui(glGetUniformLocation(prog, "val"), val);
-	if (mode != 2)
+	if (mode != 2 && mode != 4)
 		glUniform1i(glGetUniformLocation(prog, "addprim"), mode == 3);
 
 	GLuint t, fbo, vao;
@@ -142,9 +148,9 @@ int main(int argc, char **argv)
 		for (int x = 0; x < W; x++) {
 			/* two triangles split along x + y = W: the upper right one is the second (primitive 1) */
 			const unsigned prim = (x + y + 1 > W) ? 1 : 0;
-			const unsigned e = val + (mode == 3 ? prim : 0);
+			const unsigned e = val + (mode == 3 || mode == 4 ? prim : 0);
 			const unsigned g = out[((size_t)y * W + x) * 4];
-			if (g != e && !(mode == 3 && x + y + 1 == W)) {
+			if (g != e && !((mode == 3 || mode == 4) && x + y + 1 == W)) {
 				bad++;
 				map[y / 4][x / 4] = 'x';
 				if (shown++ < 12)
