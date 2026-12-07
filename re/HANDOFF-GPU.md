@@ -109,6 +109,38 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
   the only GPU transfer in those cases is the final readback (i2b compute, 11x20 / 26x25 targets, 3D / array uploads
   stay on the CPU), so the suspect is i2b wearing the GPU down over a long run (as b2i did). Not the default. Next:
   chunk cae with G4P_GPUXFER_SKIP=i2b, then the reverse, before any longer run.
+  07:43 (fresh boot, Dec 6 mesa-arm build, apple-g4p-1203.ko): chunk cae with G4P_GPUXFER=1 G4P_GPUXFER_SKIP=i2b
+  hard-hung the phone after ~2.5 min (network gone 07:45:58, serial silent). So the read-back is not the (only)
+  cause. Next: cae with GPUXFER off entirely on a fresh boot (is it GPUXFER at all, or this chunk / a cold boot?).
+  08:11 cae with GPUXFER off: no hang (5 min), and the same 13 PBO regressions: **they are not GPUXFER**. They pass
+  with G4P_NOPOLYGS=1: since geometry shaders are on (8d2a07aa78a), st_pbo uploads 3D / array textures through its
+  layer-selecting GS (instanced 4-vertex triangle strip, GS in = triangles, out = 3-vertex strip, gl_Layer =
+  instance). On the phone (qpa images): each slice has the top-right triangle of the quad, the bottom-left one is
+  never written. Shim: layer replay 8 layers, FS gl_Layer linked (pvr_poly_link_fs_layer, slot VAR0), poly draw 2
+  prims x 8 instances, rast indexed strip 64 indices with restart. Suspects: the second input triangle of each
+  instance (strip decomposition / winding / cull of the odd triangle) or the rast strip's restart. The hang then
+  tracks GPUXFER (2 of 2 runs with it hung, 0 of 1 without).
+  **Fixed 2026-12-07** (13 / 13 pass, pbo13-d): two bugs, neither in the strip / restart (both proven right by
+  dumps: G4P_POLYDUMP=N now dumps the dynamic index buffer too; each triangle alone covers its half). (1) The FS's
+  gl_Layer came through the flat int varying (pvr_poly_link_fs_layer, VAR0, apple_split_int_flat high / low pair)
+  wrong in a 4x4-block pattern (wrong where, from the upload origin, y > x within a block or block row > column),
+  although the rast VS stored the exact layer (also with the push-constant layer stored); invariant to layer count,
+  instance, z, ones-W, tile buffers. Not root-caused: the FS now reads the render's layer from its own push
+  constants (PVR_POLY_PC_LAYER of the FRAGMENT block, rewritten per replayed render with the rast VS's word);
+  G4P_FSLAYERVAR=1 restores the varying for the transport bug's sake. (2) The replay's load of a 2D-array view
+  sampled normalised (pixel x 1/width from the meta words) and read garbage for 16 / 64-bit integer targets (r16ui,
+  rgba16i: x = 0 got texel 13 of 26, x >= 1 the last: as if the scale were 1); array views now sample unnormalised
+  (sampler word 1 bit 17, meta scale 1.0); G4P_LOADNORMARRAY=1 restores. GPUXFER hang still unbisected.
+  Mesa da6c7419759; Vulkan gate vkf-37 910 pass, no regression (attachment.1.75 is a flake: failed on every
+  earlier build, passed once in vkf-36x).
+- Full triage vk-full-a (13h19m, build of 12-06 21:33) is stale: savmsk no longer reproduces and the big assertion
+  clusters were fixed by b99f3fa0a8b / 92b8d1da791. New fixes for what was left (phone: 21 of 27 crash -> pass):
+  subgroups of one invocation lowered again after nir_lower_subgroups (ballot bit counts read
+  gl_SubgroupInvocationID), num_subgroups from the fixed workgroup size, executable properties report the pre-raster
+  stages under the vertex executable, FS gl_PrimitiveID with no producer reads 0 (6 still Fail: a real ID needs the
+  poly pass-through GS for VS-only pipelines; TODO). The memory.allocation count_12 crash is the drm-shim's own
+  (drm_shim_bo_put on a failed big BO). pipeline_library dynamic_sample_shading crashes in a NULL-layout library
+  (GPL not advertised; left). Rerun on the current tree: var/full/vk-full-b.
 - Full-suite triage on ryzen (vk-full-a, mesa before b99f3fa0a8b): 1.22M / 3.2M cases at 02:30, 2360 crashes. Top
   refusal "savmsk (45)" was a stale reason (fixed: cleared per pipeline); the real one there is `smp (40)` with the texture state in
   temporaries (descriptorset_random *.ialimitlow / sampledimg*: 16 texel buffers + images overflow the shared
