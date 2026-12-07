@@ -147,7 +147,14 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
   to spill)" (116 / 124 temps spilled on the retry), a ~570-instruction kernel (vertex id / instance by a udiv of a
   push constant through 16 x 16 products, three vertex buffers, three 4-word stores). Not the budget (G4P_CSTEMPS
   19 / 22, MEMHOMES, VECSPILL_* no change): compute's 13 allocable registers while spilling and unspillable vectors.
-  Folding the leftover bcsel(false) / shifts by 0 did not help (var/patches-latefold.diff, not applied). Open.
+  Folding the leftover bcsel(false) / shifts by 0 did not help (var/patches-latefold.diff, not applied).
+  FIXED 12-07 (mesa a13bbefadad): the cause was a load result (4 words) coalesced as a vec source into each store
+  vector, so two 6-register store vectors were live from their loads on across a third; spill_vec_home only moved
+  scalar vec sources. vspill_src_home now moves vector (and nested vec) sources too. Phone: the 10 GLES31 cases
+  taking that path (var/cts-lists/gles31-vecsrc.txt, all Fail before) 11 / 12 pass with the ra4 highp variants;
+  opaque_type_indexing.sampler.dynamically_uniform.geometry.isamplercube still fails with the old path too
+  (separate bug). Gate vkf-40 identical to vkf-39. Still not allocating (old too): precision matrixcompmult
+  lowp_compute.mat4, outerproduct mediump_compute.mat2x4 (G4P_RADBG=2 dumps the IR at the failure).
 - VS + FS gl_PrimitiveID through a synthesized pass-through GS (var/patches-vsprimid-gs.diff, not applied: SPIR-V
   pre-scan for BuiltIn PrimitiveId, poly_nir_passthrough_gs with the ID from gl_PrimitiveIDIn). Shim clean, but on
   the phone implicit_primitive_id draws almost nothing (2x2 verification: one opaque black pixel; without it all
