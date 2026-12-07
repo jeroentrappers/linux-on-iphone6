@@ -198,6 +198,12 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
     75 "z replicate without a depth source" cases compile. GLES samples unchanged for both. Committed separately:
     mesa 375e2ed5262, drm-shim BO_CREATE failure path (memory.allocation crashed the shim). The other triage
     assertions (cs sysvals, load_input_fs, executable properties) already pass on today's build.
+    Small groups rechecked (80 cases: frame mask, imadd32, shift, fragment loop): 62 compile on today's build.
+    "shift (54)" (compute.pipeline.zero_initialize_workgroup_memory.max_workgroup_memory.*): shared memory past
+    PCO_SHMEM_THRESHOLD of cdm_max_local_mem_size_regs goes global (pco_nir_lower_shared_io_to_global), indexed by
+    sr45 cluster_num / slot_num, which the A8 encoder does not model. On the A8 shared memory is threadgroup memory
+    (1514 / 1515, 16-bit address), so the spill is probably not needed up to the advertised 16 KB; needs the kick's
+    local memory size field and the coefficient range checked on the phone before turning it off for apple_usc.
 - GLES3.1 geometry failures (g31geo-gs3's 13, now 6 pass at default). With G4P_NOFLATINT=1 4 more fail: the int
   split matters for GS flat ints. The integer *_geometry cases still failing (usubborrow uvec4, bitfieldinsert
   ivec3 / uvec4) are not transport: poly's vs-compute is the stand-in, "register allocation failed (nothing left
