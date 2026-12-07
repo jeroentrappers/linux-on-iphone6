@@ -168,6 +168,13 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
     refusals 26 -> 27 (GLES31 opaque_type_indexing...dynamically_uniform.compute.isampler2d: smp out of scratch
     after the new layout; it never passed on the phone). robustness2 frag 248 -> 220 homes: still past 96 (more
     than 96 live at once with loop extension): needs fragment memory homes.
+    Fragment memory homes, design (not started; phone needed): compute keys a slot on group ID x padded group
+    size + local index (pco_apple.c prologue, spill_info shareds = buffer address). A fragment has no linear
+    index: key on pixel position (+ sample) into a buffer sized to the render area x samples x slots x 4, set up
+    per render (pvr_arch_cmd_buffer), address in spill_info as compute's. Open questions for the phone: can two
+    fragments of one pixel be in flight at once on the A8 (they would race on the words; then key on something
+    per instance, or serialise), and whether the 12-01 compute-home hang (81 homes + 38 words) has a fragment
+    equivalent. Gains: robustness2 *.frag / spirv_assembly.type (about 120 crash logs in the 243-case list).
 - GLES3.1 geometry failures (g31geo-gs3's 13, now 6 pass at default). With G4P_NOFLATINT=1 4 more fail: the int
   split matters for GS flat ints. The integer *_geometry cases still failing (usubborrow uvec4, bitfieldinsert
   ivec3 / uvec4) are not transport: poly's vs-compute is the stand-in, "register allocation failed (nothing left
