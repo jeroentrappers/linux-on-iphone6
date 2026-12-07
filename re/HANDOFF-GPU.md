@@ -153,6 +153,11 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
   the phone implicit_primitive_id draws almost nothing (2x2 verification: one opaque black pixel; without it all
   red = ID 0); NOONES / NOFLATONES / NOFLATINT change nothing. The FS's only input is then the flat VAR0 int, as in
   the st_pbo layer bug; geometry.builtin_variable.in_block.primitive_id (FS with more inputs) passes. Open.
+- tools/glperf/gsflatprobe.c (ES 3.1 + EXT_geometry_shader, R32UI read back exactly): a GS's flat uint to an FS
+  whose only input it is, with / without a smooth varying, the VS-only control and v = VALUE + gl_PrimitiveIDIn:
+  all 4096 pixels right in every mode (phone, pvr-1207e). The flat int transport and the GS's primitive ID are fine:
+  the st_pbo layer bug lives in the late-added layer slot (pvr_poly_link_fs_layer's variable made after the rast
+  outputs), and the VS primitive ID attempt's empty draw in the synthesized pass-through, not in the varying path.
 - Full-suite triage on ryzen (vk-full-a, mesa before b99f3fa0a8b): 1.22M / 3.2M cases at 02:30, 2360 crashes. Top
   refusal "savmsk (45)" was a stale reason (fixed: cleared per pipeline); the real one there is `smp (40)` with the texture state in
   temporaries (descriptorset_random *.ialimitlow / sampledimg*: 16 texel buffers + images overflow the shared
