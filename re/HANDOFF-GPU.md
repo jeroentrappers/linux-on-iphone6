@@ -148,6 +148,11 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
   push constant through 16 x 16 products, three vertex buffers, three 4-word stores). Not the budget (G4P_CSTEMPS
   19 / 22, MEMHOMES, VECSPILL_* no change): compute's 13 allocable registers while spilling and unspillable vectors.
   Folding the leftover bcsel(false) / shifts by 0 did not help (var/patches-latefold.diff, not applied). Open.
+- VS + FS gl_PrimitiveID through a synthesized pass-through GS (var/patches-vsprimid-gs.diff, not applied: SPIR-V
+  pre-scan for BuiltIn PrimitiveId, poly_nir_passthrough_gs with the ID from gl_PrimitiveIDIn). Shim clean, but on
+  the phone implicit_primitive_id draws almost nothing (2x2 verification: one opaque black pixel; without it all
+  red = ID 0); NOONES / NOFLATONES / NOFLATINT change nothing. The FS's only input is then the flat VAR0 int, as in
+  the st_pbo layer bug; geometry.builtin_variable.in_block.primitive_id (FS with more inputs) passes. Open.
 - Full-suite triage on ryzen (vk-full-a, mesa before b99f3fa0a8b): 1.22M / 3.2M cases at 02:30, 2360 crashes. Top
   refusal "savmsk (45)" was a stale reason (fixed: cleared per pipeline); the real one there is `smp (40)` with the texture state in
   temporaries (descriptorset_random *.ialimitlow / sampledimg*: 16 texel buffers + images overflow the shared
