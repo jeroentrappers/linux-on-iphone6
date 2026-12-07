@@ -17,8 +17,11 @@ WARM_ARGS=${WARM_ARGS:-"cma=256M nr_cpus=1 noadp noisp nocodec nomotion module_b
 case "$1" in
 build)
 	grep -q '^CONFIG_KEXEC_FILE=y' $KB/.config || { echo "$KB has no CONFIG_KEXEC_FILE=y" >&2; exit 1; }
+	# stage 1 (2026-12-07): the first warm-profile boot left USB 29 s in, before any kexec; the boot services
+	# (modem daemon, UI, Wi-Fi, Bluetooth, ...) are now no-ops in this blob (tools/kexecf/warm-overlay)
 	PATH=$PATH:/usr/sbin:/sbin M1N1=${M1N1:-$PWD/m1n1-src/build/m1n1.bin} OUT=var/m1n1-warm.bin \
-		RDOUT=var/initramfs-warm.gz BOOTARGS_EXTRA="$WARM_ARGS" KB=$KB bin/mkblob 2>&1 | tail -3
+		RDOUT=var/initramfs-warm.gz RD_OVERLAY=${RD_OVERLAY:-tools/kexecf/warm-overlay} BOOTARGS_EXTRA="$WARM_ARGS" \
+		KB=$KB bin/mkblob 2>&1 | tail -3
 	ls -l var/m1n1-warm.bin var/initramfs-warm.gz $KB/arch/arm64/boot/Image
 	;;
 cold)
