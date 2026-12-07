@@ -191,6 +191,9 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
     off): 182 of the 341 "depthf (44)" triage cases compile, GLES3 fragdepth write.const / compare.const encode.
     The rest: depth feedback in a program with a discard (the final store predicated on the survivors), refused
     by design (enc_depthf_group: one feedback); needs the A8's combined discard + depth form from an iOS capture.
+    The plain depth feedback word is confirmed: Apple's B-depthout (var/gpu-cap/gfx-usc.jsonl) has `2104 0004`
+    (depth from r2). The gfx corpus has no program with both discard and a depth write: capture one (Metal
+    fragment function with discard_fragment() and [[depth(any)]]) in the next iOS session.
     (h) also pending: 16-bit packed input attachments (r5g6b5) read with the colour-output packed16 decode
     (pco_nir_pvfio.c lower_pfo_load; G4P_NOIAPACKED16=1): all 150 "fragment output 2 read without registers"
     triage cases compile. (i) z_replicate without a depth write: gl_FragCoord.z stored to the replicate target in
