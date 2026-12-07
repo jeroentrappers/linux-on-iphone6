@@ -318,6 +318,14 @@ var/drv-x86-head1207.so), compared with vk-f20-a (12-06): crashes + timeouts 315
 with the committed-tree driver, so they come from commits after 12-06, not from the batch. No new assertions (only
 the old util_vma_heap_free x2). Refusals left: atomic 100, mutex 40, fragment if 38, RA 26, mbyp 24, fragment CF
 scratch ~48, smp 14, pck.prog 12, depthf 8. Result: var/full/vk-f20-batch. The batch still needs the phone gate.
+The 12 "mbyp form (11)" cases, by cause: 11 are vertex shaders (robustness2 sampled_image no_fmt_qual
+null_descriptor *.vert, spirv_assembly type.vec2.{i,u}64.div_vert, graphicsfuzz cov-integer-minus-one... in FS)
+whose spills need more than 96 homes (home index up to h 279): only compute has memory homes, so these need vertex /
+fragment memory homes (design above, phone). 1 compute case (float_controls2 fp64 normalize) spills 1984 values,
+past the home index table (1900; at most 1920 within pco's 11-bit register fields), so homes past it are legalised
+through idx0: needs home-index reuse by lifetime in pco_ra (the encoder packs by lifetime already). The two new
+timeouts (precision_double.normalize.compute.vec2, robustness2 ...rgba32ui.unroll...2d_array.comp) are compile-time
+heavy fp64 / unrolled compute near the 120 s limit; rerun with a longer TIMEOUT before treating them as hangs.
 
 ## Full-suite triage on the shim (2026-12-06, tools/shim/full-shim.sh)
 
