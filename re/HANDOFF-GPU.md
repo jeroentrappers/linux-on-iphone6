@@ -163,6 +163,11 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
     mov_offset (idx0). Shim: of the 243 "mbyp form" triage cases 81 now compile (12 before), descriptorset_random
     nearly clear; GLES samples: identical refusals (26), no new crashes. Switches: G4P_DESCRESV=n, G4P_NOIUBMEM=1,
     G4P_NOSHSEL=1, G4P_NOSINKBUF=1. Left: robustness2 / spirv_assembly.type fragment programs past 96 homes.
+    (d) also pending: pco_ra apple_remat, a constant (movi32) picked for spilling is made again before each use
+    (spill cost x0.25, remade moves never spilled; G4P_NOREMAT=1: off). GLES samples: spilled values 8886 -> 6450,
+    refusals 26 -> 27 (GLES31 opaque_type_indexing...dynamically_uniform.compute.isampler2d: smp out of scratch
+    after the new layout; it never passed on the phone). robustness2 frag 248 -> 220 homes: still past 96 (more
+    than 96 live at once with loop extension): needs fragment memory homes.
 - GLES3.1 geometry failures (g31geo-gs3's 13, now 6 pass at default). With G4P_NOFLATINT=1 4 more fail: the int
   split matters for GS flat ints. The integer *_geometry cases still failing (usubborrow uvec4, bitfieldinsert
   ivec3 / uvec4) are not transport: poly's vs-compute is the stand-in, "register allocation failed (nothing left
