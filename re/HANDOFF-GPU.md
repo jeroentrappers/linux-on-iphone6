@@ -191,6 +191,13 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
     off): 182 of the 341 "depthf (44)" triage cases compile, GLES3 fragdepth write.const / compare.const encode.
     The rest: depth feedback in a program with a discard (the final store predicated on the survivors), refused
     by design (enc_depthf_group: one feedback); needs the A8's combined discard + depth form from an iOS capture.
+    (h) also pending: 16-bit packed input attachments (r5g6b5) read with the colour-output packed16 decode
+    (pco_nir_pvfio.c lower_pfo_load; G4P_NOIAPACKED16=1): all 150 "fragment output 2 read without registers"
+    triage cases compile. (i) z_replicate without a depth write: gl_FragCoord.z stored to the replicate target in
+    pvr_preprocess_shader_data (before varying allocation; position varying no-perspective; G4P_NOZREPFC=1): all
+    75 "z replicate without a depth source" cases compile. GLES samples unchanged for both. Committed separately:
+    mesa 375e2ed5262, drm-shim BO_CREATE failure path (memory.allocation crashed the shim). The other triage
+    assertions (cs sysvals, load_input_fs, executable properties) already pass on today's build.
 - GLES3.1 geometry failures (g31geo-gs3's 13, now 6 pass at default). With G4P_NOFLATINT=1 4 more fail: the int
   split matters for GS flat ints. The integer *_geometry cases still failing (usubborrow uvec4, bitfieldinsert
   ivec3 / uvec4) are not transport: poly's vs-compute is the stand-in, "register allocation failed (nothing left
