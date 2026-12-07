@@ -4,6 +4,12 @@
 cd "$(dirname "$0")/../.."
 U=http://172.16.43.2:8642
 # screen off for test runs (the user: only light it when something is shown); echo N > that file to light it again
+# the GPU firmware (from your own iOS, re/tools/agxfw.py; never committed): var/batch/agx-g4p-b0.ldr and
+# agx-g4p-c7-usc.bin are copies of var/agxfw/payload.ldr and usc-store-c7.bin. Images without it in /lib/firmware
+# (m1n1-linux.bin) otherwise time out every GPU open after 60 s.
+[ -f var/batch/agx-g4p-b0.ldr ] || cp var/agxfw/payload.ldr var/batch/agx-g4p-b0.ldr
+[ -f var/batch/agx-g4p-c7-usc.bin ] || cp var/agxfw/usc-store-c7.bin var/batch/agx-g4p-c7-usc.bin
+bin/ph "[ -s /lib/firmware/apple/agx-g4p-b0.ldr ] || { mkdir -p /lib/firmware/apple && wget -q -O /lib/firmware/apple/agx-g4p-b0.ldr $U/agx-g4p-b0.ldr && wget -q -O /lib/firmware/agx-g4p-c7-usc.bin $U/agx-g4p-c7-usc.bin && echo FW_INSTALLED; }" 30
 bin/ph "for b in /sys/class/backlight/*/brightness; do echo 0 > \$b; done; cd /tmp && wget -q -O apple-g4p.ko $U/apple-g4p.ko && (lsmod | grep -q apple_g4p || insmod /tmp/apple-g4p.ko experimental=1) \
  && echo 1 > /sys/module/apple_g4p/parameters/raw_jobs; mkdir -p /tmp/vk && cd /tmp/vk && \
  for f in libvulkan_powervr_mesa.so powervr_icd.json libEGL.so.1 libGLESv2.so.2 libgallium-27.0.0-devel.so libgbm.so.1 \

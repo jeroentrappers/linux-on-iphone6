@@ -9,6 +9,7 @@
 # unexpected passes; G4P_REFUSEABORT=1 turns each encoder refusal into a crash whose log names the reason
 # ("G4P-REFUSED: ..."). OUT gets failures.csv, results.csv.gz and the crash logs; summary on stdout.
 #   JOBS: parallel deqp-vk processes (default nproc - 2). TIMEOUT (default 120 s), TPG (default 300).
+#   DRV=path: this driver instead of mesa-x86's (finishing a run with the build it started with).
 set -e
 H=$1; list=$2; out=$3; jobs=$4
 [ -n "$out" ] || { echo "usage: $0 HOST LIST OUT [JOBS]" >&2; exit 2; }
@@ -34,7 +35,7 @@ fi
 $R "rm -rf $rbase/full/$tag && mkdir -p $rbase/full/$tag/lib"
 d=$( [ "$H" = local ] && echo "$base/full/$tag" || echo "g4pshim/full/$tag" )
 cp_to "$top/cts/deqp-runner/target/release/deqp-runner" "$d/deqp-runner"
-cp_to "$top/mesa-x86/src/imagination/vulkan/libvulkan_powervr_mesa.so" "$d/lib/libvulkan_powervr_mesa.so"
+cp_to "${DRV:-$top/mesa-x86/src/imagination/vulkan/libvulkan_powervr_mesa.so}" "$d/lib/libvulkan_powervr_mesa.so"
 cp_to "$polyk/" "$d/lib/pvr_poly_kernels/"
 cp_to "$list" "$d/list.txt"
 $R "cd $rbase/full/$tag && L=\$PWD/lib && printf '{\"ICD\":{\"api_version\":\"1.4.368\",\"library_arch\":\"64\",\"library_path\":\"%s/libvulkan_powervr_mesa.so\"},\"file_format_version\":\"1.0.1\"}' \$L > \$L/icd.json && \
