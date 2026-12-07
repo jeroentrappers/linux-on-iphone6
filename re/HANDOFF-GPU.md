@@ -175,6 +175,13 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
     fragments of one pixel be in flight at once on the A8 (they would race on the words; then key on something
     per instance, or serialise), and whether the 12-01 compute-home hang (81 homes + 38 words) has a fragment
     equivalent. Gains: robustness2 *.frag / spirv_assembly.type (about 120 crash logs in the 243-case list).
+  - Merged triage (var/full/vk-full-merged-reasons.txt, crash-log cases): register allocation 1727, fragment
+    control-flow scratch 31..38 ~1070 together, atomic 849, mutex 480, mbyp form 413, smp 366, depthf 341, fragment
+    if 282. (e) also pending: control-flow compares take their pair from the group scratch start (fs_cmp_scratch_c;
+    G4P_CFSCRATCHOLD=1), a retry lowers the fragment growth ceiling with its cut (G4P_NOGROWCUT=1) and graphics
+    retries step 4 / 6 / 8 (G4P_RETRYSTEP4=1). Shim, 120-case sample of the scratch refusals: 0 -> 34 compile;
+    GLES samples: refused 27 -> 26 (pbo.native.triangles), no new crashes. The rest: fragment programs needing ~22
+    temporaries plus the pair (fragment memory homes, above).
 - GLES3.1 geometry failures (g31geo-gs3's 13, now 6 pass at default). With G4P_NOFLATINT=1 4 more fail: the int
   split matters for GS flat ints. The integer *_geometry cases still failing (usubborrow uvec4, bitfieldinsert
   ivec3 / uvec4) are not transport: poly's vs-compute is the stand-in, "register allocation failed (nothing left
