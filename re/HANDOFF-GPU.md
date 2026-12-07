@@ -155,6 +155,14 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
   - robustness2.push "mbyp form" r228: a fragment program past 96 homes (only compute has memory homes).
   - glsl.atomic_operations.*_compute_shared: fixed by load sinking (uncommitted, var/patches-sinkbuf.diff,
     pco_nir.c apple_sink_buffer_loads; shim GLES samples: identical refusals and code): needs a phone gate.
+  - Later 12-07, also uncommitted (all in var/patches-1207-pending.diff, mesa-arm built with it; needs a phone
+    gate before commit): (a) pvr_setup_descriptors' reserve counts the tail it allocates (ia / point sampler
+    states, scratch) instead of a flat 8; (b) inline uniform blocks in a set kept in memory are loaded
+    (apple_desc_ref / apple_dyn_word) instead of moved from sh1024+; (c) dynamic shared-register reads
+    (push constants, inline blocks in the shareds) become a bcmp/bcsel chain (<= 64 words) instead of
+    mov_offset (idx0). Shim: of the 243 "mbyp form" triage cases 81 now compile (12 before), descriptorset_random
+    nearly clear; GLES samples: identical refusals (26), no new crashes. Switches: G4P_DESCRESV=n, G4P_NOIUBMEM=1,
+    G4P_NOSHSEL=1, G4P_NOSINKBUF=1. Left: robustness2 / spirv_assembly.type fragment programs past 96 homes.
 - GLES3.1 geometry failures (g31geo-gs3's 13, now 6 pass at default). With G4P_NOFLATINT=1 4 more fail: the int
   split matters for GS flat ints. The integer *_geometry cases still failing (usubborrow uvec4, bitfieldinsert
   ivec3 / uvec4) are not transport: poly's vs-compute is the stand-in, "register allocation failed (nothing left
