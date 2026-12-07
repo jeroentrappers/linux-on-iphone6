@@ -141,6 +141,20 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
   poly pass-through GS for VS-only pipelines; TODO). The memory.allocation count_12 crash is the drm-shim's own
   (drm_shim_bo_put on a failed big BO). pipeline_library dynamic_sample_shading crashes in a NULL-layout library
   (GPL not advertised; left). Rerun on the current tree: var/full/vk-full-b.
+- Full Vulkan triage 12-07 (vk-full-b first third on ryzen + vk-full-c-{r,l,i}, all on the 12-07 morning driver:
+  var/full/vk-full-b-lib): top refusals register allocation, atomic (39), mutex, mbyp form (11), fragment
+  control-flow scratch (31-36), depthf, smp. Re-checked on the shim with today's driver (182-case RA sample,
+  var/full/ra-sample-sink): 87 now compile. What is left, by cause:
+  - robustness2 *.dontunroll.*.no_fmt_qual.*.comp (98 crash logs, "pck.prog (17)"): allocation now succeeds and
+    the formatless store falls back to pck.prog (no A8 form) because pco_nir_tex.c keeps the memory path
+    (apple_fmtless_mem) out of compute loops: those stores lost the device on 12-01. Needs the compute-loop store
+    hang root-caused on the phone (with the user there).
+  - binding_model.descriptorset_random.sets4.* "mbyp form" sh0[idx0]: more than 256 shared registers (the A8
+    limit, enc_shared_move); Rogue legalises sh256+ through idx0 = movi32 base. Needs the driver to fetch descriptor
+    state past sh255 from memory. A select chain for dynamic push-constant reads did nothing here (reverted).
+  - robustness2.push "mbyp form" r228: a fragment program past 96 homes (only compute has memory homes).
+  - glsl.atomic_operations.*_compute_shared: fixed by load sinking (uncommitted, var/patches-sinkbuf.diff,
+    pco_nir.c apple_sink_buffer_loads; shim GLES samples: identical refusals and code): needs a phone gate.
 - GLES3.1 geometry failures (g31geo-gs3's 13, now 6 pass at default). With G4P_NOFLATINT=1 4 more fail: the int
   split matters for GS flat ints. The integer *_geometry cases still failing (usubborrow uvec4, bitfieldinsert
   ivec3 / uvec4) are not transport: poly's vs-compute is the stand-in, "register allocation failed (nothing left

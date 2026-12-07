@@ -82,3 +82,4 @@ tools/ios-l2p/*.tbd
 
 # local upstream-series worktrees and output
 upstream/
+tools/kexecf/kexecf

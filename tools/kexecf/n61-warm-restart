@@ -1,0 +1,20 @@
+#!/bin/sh
+# n61-warm-restart IMAGE INITRD [CMDLINE]: the phone side of bin/n61-warm kexec (iPhone 6, stage 1).
+# Refuses unless the boot is the warm profile: one CPU and none of the firmware / DMA drivers loaded (their
+# shutdown paths are not written yet). CMDLINE defaults to this boot's. Log: /run/n61-warm.txt (lost on the jump).
+set -u
+IMG=$1; INITRD=$2; CMD=${3:-$(cat /proc/cmdline)}
+L=/run/n61-warm.txt
+log() { echo "[$(cut -d' ' -f1 /proc/uptime)] $*" | tee -a $L; }
+[ "$(grep -c ^processor /proc/cpuinfo)" = 1 ] || { log "more than one CPU online: boot with nr_cpus=1, refusing"; exit 1; }
+for m in asp adp_t7000 apple_isp snd_soc_cs42l67 pcie_apple apple_dart brcmfmac ehci_apple_hsic qmi_wwan apple_g4p \
+	apple_vxd_t7000; do
+	grep -q "^$m " /proc/modules && { log "$m is loaded: no shutdown path for it yet, refusing"; exit 1; }
+done
+killall orchard oscard celld btup 2>/dev/null
+log "loading $IMG + $INITRD"
+/tmp/kexecf load "$IMG" "$INITRD" "$CMD" 2>&1 | tee -a $L
+grep -q 1 /sys/kernel/kexec_loaded || { log "kexec_file_load failed"; exit 1; }
+log "jumping (cmdline: $CMD)"
+sleep 1
+exec /tmp/kexecf exec
