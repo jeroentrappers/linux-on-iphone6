@@ -210,6 +210,10 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
     Phone list var/cts-lists/vk-fsifdepth.txt (30 "fragment if (8)" cases): 9 of 10 encode on the shim with
     G4P_IFDEPTH=12 (0 at the default 7). Run with G4P_IFDEPTH=12 on the phone; exact results -> raise the
     fragment / vertex default in apple_if_depth_max.
+    Remaining "smp (40)" after (f): image.load_store.without_any_format.{2d,3d}, robustness2 *.3d, pipeline_library
+    vert: all refused at the 3D explicit-level path (pco_apple.c, "a 2D view of a 3D slice": u, v, level copied to
+    3 scratch below r32, none free). G4P_SMPDBG=1 now names every refusing line. Check on the phone: that path drops
+    the third coordinate; right for Zink's 2D-as-3D slices, suspect for real 3D images (texelFetch on a 3D image).
 - GLES3.1 geometry failures (g31geo-gs3's 13, now 6 pass at default). With G4P_NOFLATINT=1 4 more fail: the int
   split matters for GS flat ints. The integer *_geometry cases still failing (usubborrow uvec4, bitfieldinsert
   ivec3 / uvec4) are not transport: poly's vs-compute is the stand-in, "register allocation failed (nothing left
