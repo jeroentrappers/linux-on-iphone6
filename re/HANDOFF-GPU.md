@@ -373,6 +373,25 @@ vreg spilling for vertex / fragment after a failed allocation (pco_ra.c apple_tr
 (G4P_VREGSPILL_GFX=1): the 7 vertex "nothing left to spill" cases then allocate, but each needs more than 96 live
 homes (encoder: "home reuse failed", then CF scratch), and robustness2 r32ui...cube_array.vert takes 118 s instead of
 14 s to be refused. Turn it on together with vertex / fragment memory homes.
+Home index compaction (pco_ra.c apple_compact_homes, same day): the table (1900) filled while few homes were live
+at once (homes live from the store to the reloads: 1841 indices -> 37 in the robustness2 unroll frag). 64 indices
+before the end, homes whose lifetimes (the encoder's rule: program order, whole outermost loop) are two
+instructions apart share an index; refused as before only if that frees less than a quarter
+(G4P_NOHOMECOMPACT=1: off). The encoder then sees a shared index as one interval, so early compaction costs
+registers (G4P_HOMECOMPACT_AT=8 test: large compute programs went to memory homes), hence only at the table's end.
+Also: vertex / fragment allocation stops once more than 96 homes are live at once (counted per instruction, never
+above the encoder's per-group count, and never falling over rounds): "register allocation (more than 96 homes
+live)" instead of the slow road to mbyp / CF scratch / home reuse failure (G4P_NOLIVEHOMECAP=1: off).
+Emulator check without the phone: tools/g4pisa/a8pair.py emulates two code dumps of one list (paired programs,
+same inputs) and compares vertex outputs and memory words (compute memory-home traffic left out). 998 vertex /
+compute cases of the RA list, G4P_HOMECOMPACT_AT=8 vs off: 261 changed programs, all equal outputs (fragment
+programs are not emulated by it). Sensitivity: a deliberately broken compaction (overlapping homes share) was
+flagged on all 47 changed programs of the first two chunks.
+f20 on ryzen (var/full/vk-f20-hc) vs vk-f20-mv4: crashes 159 -> 156; compile now: precision_double div.vec4 /
+normalize.vec2 / refract.vec3 compute, float_controls2 fp64 normalize ..._exec (smoothstep.vec3 compiles in 51 s
+alone: a timeout under the parallel run); 20 refusals now say "more than 96 homes live" (were mbyp / CF scratch).
+graphicsfuzz cov-nested-loops-sample-opposite-corners compiled in the mv4 run only: CF scratch with every driver
+locally (a one-off).
 
 ## Full-suite triage on the shim (2026-12-06, tools/shim/full-shim.sh)
 
