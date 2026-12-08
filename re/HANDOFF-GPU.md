@@ -67,10 +67,21 @@ samples, Vulkan sample200, var/cts-lists/vk-ra-quick.txt; on a snapshot of the b
 - ee9be2ce2dd: all remaining variables in mesa src/imagination/common/pvr_apple_options.h (224, kind + one line
   each), read once, `g4p_opt(NAME)`. `G4P_HELP=1` prints them; an unknown G4P_* variable is reported (a retired
   switch in an old script shows up that way).
-Plan, in order: the A8 limits as named constants (pco_apple_hw.h); pco_apple.c split by concern; the A8 encodings
-generated from one ISA description (tools/g4pisa/a8isa.py's forms, as pco_isa.py does for Rogue); comments that say
-why (history to commits); clang-format; warning-free build. Kernel side (apple-g4p): checkpatch --strict / sparse /
-W=1 clean, kernel-doc; its uncommitted spin-to-sleep change in g4p_boot.c / g4p_render.c needs a phone test first.
+- 03246228cd7: pco_apple_hw.h, the A8 register model (operand limit, 128 temporaries, reload registers, homes).
+- a04e75df82b: pco_apple.c split into pco_apple{,_regs,_alu,_tex,_mem,_homes,_frag,_cf}.c behind pco_apple_priv.h.
+- b407935a814, 0de870d0824: pco_apple_isa.h, named instruction words (A8_END / A8_PAD / A8_WAIT, A8_ALU2_W0,
+  A8_MOV_TAIL, the ALU op codes), only what a8isa.py's form table names.
+Next, in order: more of the encodings named (register words, source pairs, loads / stores, samples) and then
+generated from one ISA description shared with tools/g4pisa/a8isa.py (as pco_isa.py does for Rogue); the five
+250-530 line functions (enc_int, enc_tex, enc_igrp_ops, enc_movc_group_inner, pco_encode_ir_apple) broken up;
+comments that say why (history to commits); clang-format (pip clang-format in .venv-mesa; src/imagination's
+.clang-format is 80 columns, the A8 code is at 120: decide); warning-free build (4 old warnings: pvr_g4p.c
+frame-address / ST_EOT_CODE, pvr_arch_queue.c vk_sync_wait result, a log.h maybe-uninitialized). Kernel side (apple-g4p): checkpatch --strict / sparse /
+W=1 clean, kernel-doc; its uncommitted spin-to-sleep change in g4p_boot.c / g4p_render.c needs a phone test first
+(2026-12-08: its poll loops now measure the time with ktime: counted per iteration, a usleep_range loop ran several
+times its timeout). Module state: W=1 build without a warning; checkpatch --strict: 607 long lines (100 cols), 9
+memory barriers without a comment, 9 kmalloc(n * sizeof) -> kcalloc / kmalloc_array, 2 assignments in if, 1
+volatile, 2 comment styles.
 Open found on the way: a8pair.py case 693 (64bit_compare comp_opfunordequal_nonan_vector): both encodings save
 r28..r31 before anything wrote them (a borrow's save of unwritten registers: harmless unless restored into live
 values; check).
