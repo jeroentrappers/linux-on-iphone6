@@ -82,9 +82,12 @@ W=1 clean, kernel-doc; its uncommitted spin-to-sleep change in g4p_boot.c / g4p_
 times its timeout). Module state: W=1 build without a warning; checkpatch --strict: 607 long lines (100 cols), 9
 memory barriers without a comment, 9 kmalloc(n * sizeof) -> kcalloc / kmalloc_array, 2 assignments in if, 1
 volatile, 2 comment styles.
-Open found on the way: a8pair.py case 693 (64bit_compare comp_opfunordequal_nonan_vector): both encodings save
-r28..r31 before anything wrote them (a borrow's save of unwritten registers: harmless unless restored into live
-values; check).
+Checked (2026-12-08): a8pair.py case 693 (64bit_compare comp_opfunordequal_nonan_vector) saves r28..r31 before
+anything wrote them: register borrowing's save (restored after the group), harmless; a8diff: binary = IR on all
+seeds. Not a bug.
+Phone session prepared: var/drv-arm-g4p-pending-a300665.so (the branch tip), poly kernels rebuilt for it
+(var/poly_kernels-1208, var/batch/poly_kernels-1208.tar: the prebuilt keys hash the compiler sources, so every
+commit to pco needs a rebuild), compare against var/cts-results/vkf-40.
 
 ## 2026-12-03 status
 
