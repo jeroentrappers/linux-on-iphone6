@@ -99,7 +99,11 @@ rebuild; kernel module still apple-g4p.ko of 12-06): vkf-41-tip 913 Pass / 72 Fa
 910 / 74 / 2 / 31, 1 Flake, 1 Timeout). 3 Fail -> Pass, Flake -> Pass, the vkf-40 timeout (descriptorset_random
 sets4 ... noia.7) passes in 21 s on a rerun; the one Pass -> Fail (renderpass1.suballocation.attachment.1.70,
 Crash 7x / Fail 2x in the history) passes on a rerun (vkf-41-re). No regression. GLES samples: gles3-tip /
-gles31-tip against gles3-23 / gles31-23 (both without GPUXFER).
+gles31-tip against gles3-23 / gles31-23 (both without GPUXFER). GLES3 chunks caa..cad: 2227 cases, all
+identical to gles3-23. Then the **phone hung** in chunk cae (texture.format.sized.cube ...; USB device present, no
+network, cdc_ncm transmit timeouts at ~22:2x), without GPUXFER and with the 12-06 module: the second hard hang in
+a long GLES3 sample (the 12-07 one was in caf with GPUXFER), so not GPUXFER alone. Needs a DFU; next: rerun cae on
+its own (with the 12-08 module, var/batch/apple-g4p-1208.ko) to see whether it reproduces.
 
 ## 2026-12-03 status
 
