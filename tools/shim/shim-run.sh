@@ -5,8 +5,10 @@
 # results are garbage, but refusals ("not encodable"), encoder crashes and the emitted code (G4P_CODEDUMP) are real.
 #   tools/shim/shim-run.sh vulkaninfo --summary
 #   G4P_CODEDUMP=/tmp/code.jsonl tools/shim/shim-run.sh deqp-gles3 --deqp-case=...
+# MESA_X86=DIR: a copy of the build's libraries in the same layout instead of mesa-x86 (samecode.sh's snapshot, so a
+# rebuild during a long run does not change the driver under it).
 top=$(cd "$(dirname "$0")/../../.." && pwd)
-M=$top/mesa-x86
+M=${MESA_X86:-$top/mesa-x86}
 export LD_PRELOAD=$M/src/imagination/drm-shim/libapple_g4p_noop_drm_shim.so
 export VK_DRIVER_FILES=$M/src/imagination/vulkan/powervr_mesa_devenv_icd.x86_64.json
 export PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 MESA_SHADER_CACHE_DISABLE=true

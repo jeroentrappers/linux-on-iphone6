@@ -7,6 +7,9 @@
 # numbering) without the phone.
 #
 #   a8pair.py A.jsonl B.jsonl [--seeds N] [-v]
+#   a8pair.py DIR_A DIR_B [--seeds N] [-v]   one dump per case (same file names): programs paired by order within a
+#                                         case; cases whose program counts differ (a refusal on one side) are
+#                                         counted as 'unpaired' and left out
 #
 # Per pair: 'same' (identical bytes), 'ok' (every seed: equal vertex outputs and memory words), 'diff' (a seed with
 # different outputs: a candidate bug), 'skip' (either side could not run in the emulator: unsupported form, step
@@ -93,6 +96,23 @@ def main():
         seeds = int(sys.argv[sys.argv.index('--seeds') + 1])
         args.remove(str(seeds))
     verbose = '-v' in sys.argv
+    if os.path.isdir(args[0]):
+        counts = {}
+        for f in sorted(os.listdir(args[0]), key=lambda x: (len(x), x)):
+            fb = os.path.join(args[1], f)
+            if not os.path.exists(fb):
+                continue
+            A, B = load(os.path.join(args[0], f)), load(fb)
+            if len(A) != len(B):
+                counts['unpaired'] = counts.get('unpaired', 0) + 1
+                continue
+            for i, (a, b) in enumerate(zip(A, B)):
+                r, why = compare(a, b, seeds)
+                counts[r] = counts.get(r, 0) + 1
+                if r == 'diff' or (verbose and r == 'skip'):
+                    print('%-8s %s #%d stage %d %s' % (r, f, i, a['stage'], why))
+        print(' '.join('%s %d' % kv for kv in sorted(counts.items())))
+        return
     A, B = load(args[0]), load(args[1])
     counts = {}
     # byte-identical programs anywhere in the other file first (threaded compilers reorder them), then the rest in order
