@@ -326,6 +326,28 @@ past the home index table (1900; at most 1920 within pco's 11-bit register field
 through idx0: needs home-index reuse by lifetime in pco_ra (the encoder packs by lifetime already). The two new
 timeouts (precision_double.normalize.compute.vec2, robustness2 ...rgba32ui.unroll...2d_array.comp) are compile-time
 heavy fp64 / unrolled compute near the 120 s limit; rerun with a longer TIMEOUT before treating them as hangs.
+Correction (same day): normalize.vec2 compiles in 58 s alone (slow only), but robustness2 ...rgba32ui.unroll...
+2d_array.comp is a 27.7 min RA loop (also at the committed tree): ra_get_best_spill_node offers only the nodes
+coloured before the failure, so each round spills about one value, and it ends at 5997 spilled with an mbyp refusal.
+
+## Pco RA on top of the batch (2026-12-08, var/patches-1208-pending.diff = batch + these)
+
+Three pco_ra.c changes, checked on the shim:
+- Interference: a sort-and-sweep over live ranges replaces the pairwise O(n^2) loop (37k-value programs). Edges are
+  added in the pairwise loop's order (Mesa's allocator depends on adjacency order: an unordered sweep changed the
+  registers of 3 FS programs). Same code as the old loop (G4P_RAOLDINTF=1) on 4519/4519 programs of 2223 cases +
+  the 285 programs of the chunks that held the 3. robustness2 case: 1661 s -> 1175 s.
+- Home cap: a compute shader whose spills reach the home index table (1900) is refused at once ("register
+  allocation (home indices full)", G4P_NOHOMECAP=1: off) instead of spilling on toward the mbyp refusal.
+  robustness2 case: 396 s. GLES compute census: identical refusals.
+- Batch fill (fill the spill batch from nodes the allocator never reached, longest range per use): robustness2 case
+  48 s, but on f20 it broke 6 cases that allocate without it (64bit_compare comp_opfunord*, ssbo.layout
+  column_major_mat3x2, precision_double.mod.vec2, opaque_type_indexing samplercubeshadow vert, float_controls2
+  refract), which take up to 614 rounds, so no round threshold separates them. Now opt-in (G4P_BATCHFILL=1).
+f20 on ryzen with all of it (var/drv-x86-ra3.so, var/full/vk-f20-ra3) vs vk-f20-batch: crashes + timeouts 180 ->
+180; the only change is 3 fp64 precision compute cases going from timeout to an immediate "home indices full"
+refusal (they ended in mbyp before). G4P_RADBG=1 now also logs the round count of shaders that allocate.
+Still needs the phone gate with the batch.
 
 ## Full-suite triage on the shim (2026-12-06, tools/shim/full-shim.sh)
 
