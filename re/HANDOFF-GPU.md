@@ -349,6 +349,19 @@ f20 on ryzen with all of it (var/drv-x86-ra3.so, var/full/vk-f20-ra3) vs vk-f20-
 refusal (they ended in mbyp before). G4P_RADBG=1 now also logs the round count of shaders that allocate.
 Still needs the phone gate with the batch.
 
+Remaining f20 refusals by what they need (2026-12-08): atomic 50 cases (39 vert, 11 frag: G4P_VSATOM / G4P_FSATOM,
+phone), mutex 20 (non-barrier mutex ids, the atomic emulation: RE + phone), fragment if 19 (depth 8 > max:
+G4P_IFDEPTH=12, phone), "nothing left to spill" 13 (shim-side, below), home indices full 4 + mbyp 11 (memory homes /
+home-index reuse), fragment CF scratch ~24, smp 6, pck.prog 6, depthf 4.
+The 13 "nothing left to spill": 3 small compute opaque_type_indexing const_* (356-516 SSAs) + ssbo.layout
+unsized_struct_array ...store_cols (952 spilled) and 9 vertex (robustness2 sampled_image cube_array / 3d, fp64
+float_controls2 *_deco_vert, type.scalar.u64.spec_constant_initializer, type.vec4.u32.constant_composite). Compute:
+19 allocatable (cap 22 - 3 reload registers, frame mask at r31), bcsel/csel with three spilled sources + a spilled
+definition: "no free reload register ... busy 7". G4P_SELREUSE=1 removes those messages alone, but the shaders
+still run out of candidates; G4P_VECSPILL_CS=1 (with or without SELREUSE) brings the reload messages back (the vector
+spill path does not apply the dst-after-srcs rule) and still fails. Needs live-range splitting / rematerialisation
+before a select in pco_ra (none of the switches is enough); the vertex ones fail with vector spilling already on.
+
 ## Full-suite triage on the shim (2026-12-06, tools/shim/full-shim.sh)
 
 Every 20th case of the full Vulkan mustpass (3 215 124 cases; vk-full-f20: 160 756) on ryzen, 14 jobs, 38 min,
