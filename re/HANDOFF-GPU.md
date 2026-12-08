@@ -71,6 +71,14 @@ samples, Vulkan sample200, var/cts-lists/vk-ra-quick.txt; on a snapshot of the b
 - a04e75df82b: pco_apple.c split into pco_apple{,_regs,_alu,_tex,_mem,_homes,_frag,_cf}.c behind pco_apple_priv.h.
 - b407935a814, 0de870d0824: pco_apple_isa.h, named instruction words (A8_END / A8_PAD / A8_WAIT, A8_ALU2_W0,
   A8_MOV_TAIL, the ALU op codes), only what a8isa.py's form table names.
+- 5a64711c65d: clang-format (src/imagination's 80 columns) over pco_apple* and the options table; ef673394814: the
+  last 4 compiler warnings fixed (src/imagination builds without one).
+- a300665e9c3 .. bf2371a39e1: the big functions broken up: apple_enc_igrp_ops 723 -> 272 lines (enc_move_group,
+  enc_float_alu), apple_enc_int 678 -> 310 (loads / stores / atomics to pco_apple_mem.c), apple_enc_tex -> a
+  dispatcher (enc_iterate, enc_sample; pack / unpack to pco_apple_alu.c), pco_encode_ir_apple 669 -> ~330
+  (apple_code_dump, apple_emit_stand_in, apple_pixel_outputs, apple_compute_layout, apple_fragment_layout).
+  Left: enc_sample 368, enc_movc_group_inner 352, enc_move_group 258, enc_float_alu 192 (no switch inside: split
+  by form).
 Next, in order: more of the encodings named (register words, source pairs, loads / stores, samples) and then
 generated from one ISA description shared with tools/g4pisa/a8isa.py (as pco_isa.py does for Rogue); the five
 250-530 line functions (enc_int, enc_tex, enc_igrp_ops, enc_movc_group_inner, pco_encode_ir_apple) broken up;
