@@ -1,7 +1,7 @@
 #!/bin/sh
 # feat-ab.sh NAME:LIST:OFFVAR[:MODULE] ... : per feature (MODULE gles3 by default), the case list with the installed driver as is ("on") and with the
 # feature's opt-out variable set ("off"); results in /data/cts/out-feat-NAME-{on,off}; /data/cts/feat.done at the end.
-# e.g. feat-ab.sh shadow:f-shadow.txt:G4P_NOSHADOWALU 3d:f-3d.txt:G4P_NO3DLINEAR
+# e.g. feat-ab.sh vecspill:f-spill.txt:G4P_NOVECSPILL remat:f-remat.txt:G4P_NOREMAT (G4P_HELP=1 lists the OFF switches)
 rm -f /data/cts/feat.done
 for spec in "$@"; do
 	name=${spec%%:*}; rest=${spec#*:}; list=${rest%%:*}; rest=${rest#*:}; off=${rest%%:*}; mod=gles3
