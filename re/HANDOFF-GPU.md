@@ -55,6 +55,26 @@ sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
 
+## Code quality pass (2026-12-08, mesa branch g4p-pending, local)
+
+The pending batch and the 12-08 compiler work are committed on mesa `g4p-pending` (1ee7e3def5e, 461897be964,
+5b5dd6c4e9e: not phone-gated yet; gate the branch tip). On top, refactors that leave every encoded program
+byte-identical, each proven with `tools/shim/samecode.sh run OUT` + `samecode.sh cmp OLD NEW` (GLES3 / GLES3.1
+samples, Vulkan sample200, var/cts-lists/vk-ra-quick.txt; on a snapshot of the build, 9 minutes) and vulkaninfo:
+- e71d353a339: 208 G4P_NO* opt-outs of phone-gated behaviour removed with the paths they restored. Kept as OFF
+  switches: NORETRY, NOVECSPILL, NOMEMHOMES, NOHOMEREUSE, NOBORROW, NOF64, NOINT64, NOATOMIC, NOMSAA, NOPOLYGS.
+- 65224558289: 48 opt-ins back to old encodings / Rogue paths and closed experiments removed.
+- ee9be2ce2dd: all remaining variables in mesa src/imagination/common/pvr_apple_options.h (224, kind + one line
+  each), read once, `g4p_opt(NAME)`. `G4P_HELP=1` prints them; an unknown G4P_* variable is reported (a retired
+  switch in an old script shows up that way).
+Plan, in order: the A8 limits as named constants (pco_apple_hw.h); pco_apple.c split by concern; the A8 encodings
+generated from one ISA description (tools/g4pisa/a8isa.py's forms, as pco_isa.py does for Rogue); comments that say
+why (history to commits); clang-format; warning-free build. Kernel side (apple-g4p): checkpatch --strict / sparse /
+W=1 clean, kernel-doc; its uncommitted spin-to-sleep change in g4p_boot.c / g4p_render.c needs a phone test first.
+Open found on the way: a8pair.py case 693 (64bit_compare comp_opfunordequal_nonan_vector): both encodings save
+r28..r31 before anything wrote them (a borrow's save of unwritten registers: harmless unless restored into live
+values; check).
+
 ## 2026-12-03 status
 
 Evening (mesa g4p 005a8a15553, kernel n61 4c2e41253649 pushed):
