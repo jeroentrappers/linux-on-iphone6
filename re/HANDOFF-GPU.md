@@ -361,6 +361,18 @@ definition: "no free reload register ... busy 7". G4P_SELREUSE=1 removes those m
 still run out of candidates; G4P_VECSPILL_CS=1 (with or without SELREUSE) brings the reload messages back (the vector
 spill path does not apply the dst-after-srcs rule) and still fails. Needs live-range splitting / rematerialisation
 before a select in pco_ra (none of the switches is enough); the vertex ones fail with vector spilling already on.
+Follow-up (same day): the compute ones were a 16-word st32 (the vectorizer's merge of an array / struct write: an
+18-register vector with the address, out of 19). pco_nir.c now caps 32-bit buffer / shared / push-constant accesses
+at four words (apple_mem_access_size_align and should_vectorize_mem_cb; G4P_MEMVEC16=1: 16 as before). f20 on
+ryzen (var/full/vk-f20-mv4) vs vk-f20-ra3: crashes 169 -> 159, 10 cases compile now (opaque_type_indexing
+const_* x3, type.scalar.u64.spec_constant_initializer_vert, type.vec4.u32.constant_composite_vert, ssbo.layout
+...store_cols, graphicsfuzz cov-nested-loops-sample-opposite-corners, pipeline_library independent_sets_random
+monolithic vert / vert_frag / vert_geom_frag case_0); no case compiles worse. GLES 3.1 compute census: same
+refusals. This changes the code of every shader with wider accesses: part of the phone gate.
+vreg spilling for vertex / fragment after a failed allocation (pco_ra.c apple_try_spill_vreg) is opt-in
+(G4P_VREGSPILL_GFX=1): the 7 vertex "nothing left to spill" cases then allocate, but each needs more than 96 live
+homes (encoder: "home reuse failed", then CF scratch), and robustness2 r32ui...cube_array.vert takes 118 s instead of
+14 s to be refused. Turn it on together with vertex / fragment memory homes.
 
 ## Full-suite triage on the shim (2026-12-06, tools/shim/full-shim.sh)
 
