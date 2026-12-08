@@ -93,9 +93,13 @@ volatile, 2 comment styles.
 Checked (2026-12-08): a8pair.py case 693 (64bit_compare comp_opfunordequal_nonan_vector) saves r28..r31 before
 anything wrote them: register borrowing's save (restored after the group), harmless; a8diff: binary = IR on all
 seeds. Not a bug.
-Phone session prepared: var/drv-arm-g4p-pending-a300665.so (the branch tip), poly kernels rebuilt for it
-(var/poly_kernels-1208, var/batch/poly_kernels-1208.tar: the prebuilt keys hash the compiler sources, so every
-commit to pco needs a rebuild), compare against var/cts-results/vkf-40.
+Phone gate (2026-12-08 evening, tip bf2371a39e1, var/drv-arm-g4p-pending-bf2371a39e1.so with
+var/batch/poly_kernels-tip.tar; the prebuilt keys hash the compiler sources, so every commit to pco needs a
+rebuild; kernel module still apple-g4p.ko of 12-06): vkf-41-tip 913 Pass / 72 Fail / 2 Crash / 31 Skip (vkf-40:
+910 / 74 / 2 / 31, 1 Flake, 1 Timeout). 3 Fail -> Pass, Flake -> Pass, the vkf-40 timeout (descriptorset_random
+sets4 ... noia.7) passes in 21 s on a rerun; the one Pass -> Fail (renderpass1.suballocation.attachment.1.70,
+Crash 7x / Fail 2x in the history) passes on a rerun (vkf-41-re). No regression. GLES samples: gles3-tip /
+gles31-tip against gles3-23 / gles31-23 (both without GPUXFER).
 
 ## 2026-12-03 status
 
