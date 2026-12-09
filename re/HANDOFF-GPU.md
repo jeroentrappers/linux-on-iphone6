@@ -126,8 +126,16 @@ descriptorset_random *.frag of the gate fail with "write ... found -1" at defaul
 fragment / vertex default: mesa 4707b3df113 (samecode identical; vkf-42-ifd12 keeps every Pass but the
 memory_model atomicrmw ... workgroup.comp flake; driver var/drv-arm-g4p-pending-4707b3df113.so, kernels
 var/batch/poly_kernels-ifd12.tar). G4P_CFBORROW on vk-cfscratch.txt: 13 Fail either way, stays off. FSATOM /
-VSATOM not run (known wrong encodings, need the iOS forms). Next bug: descriptorset_random fragment writes that
-never land (-1).
+VSATOM not run (known wrong encodings, need the iOS forms).
+Fragment writes in attachment-less passes (12-09): pco never set pco_data uses.side_effects, so a render without
+colour targets became z-only (ISP_ZLSCTL bit 0, 3D +0x080 / +0x620 = 1) and ran no fragment shader. Found with the
+new probe tools/vk/g4pvkfs (buffer / image store, with / without a colour attachment: 4096 / 4096 with, 0 without),
+after ruling out the store guard (G4P_FSSTGUARD=0) and a scratch target (the winsys already has a format-0 record).
+Fix mesa 701fb29ef14 (side_effects = writes_memory; samecode identical): vkf-43-sfx 964 / 52 / 1 / 31 (vkf-42 919),
+45 Fail -> Pass (descriptorset_random *.frag, robustness2 *.frag, zero_initialize_device_memory frag), none lost;
+driver var/drv-arm-g4p-pending-701fb29ef14.so, kernels var/batch/poly_kernels-sfx.tar. Left in that area: 8
+descriptorset_random *.frag.ialimitlow refused at pipeline creation; framebuffer_attachment.no_attachments_ms
+(multisampled, attachment-less) still writes nothing. Also an upstream bug (pvr Rogue).
 
 ## 2026-12-03 status
 
