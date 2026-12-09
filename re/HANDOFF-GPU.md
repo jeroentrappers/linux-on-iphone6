@@ -118,7 +118,7 @@ uncommitted with the style pass); full GLES3 + GLES3.1 samples running on it (gl
 Result: no hang. gles3-tip 4372 / 31 / 3 / 47 (gles3-23: 4370, +Crash->Pass, +Flake->Pass), gles31-tip 3028 / 31 /
 3 / 718, 1 Timeout (gles31-gs3: 3012; 10 Fail, 3 Flake, 2 Warn, 1 Crash -> Pass); no Pass lost in either.
 Committed in hoolock-linux (n61, local): 2db57389faa9 (sleep while waiting, per-job logs at debug) and
-913179c56335 (kernel coding style; checkpatch --strict clean but 8 udelay CHECKs). var/batch/apple-g4p.ko is now
+27a9b7852cc0 (kernel coding style; checkpatch --strict clean but 8 udelay CHECKs). var/batch/apple-g4p.ko is now
 that module (the 12-06 one kept as apple-g4p-1206.ko).
 Experiments (12-09, phone, tip driver): G4P_IFDEPTH=12 on vk-fsifdepth.txt 30 Fail -> 6 Pass (5 vert + graphicsfuzz
 frag), 7 still refused (something else), 17 run and fail like their shallow siblings (dsr-frag9: the 9
