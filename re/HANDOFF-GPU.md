@@ -115,6 +115,11 @@ driver; the whole chunk again (phone-run, kernel log streamed, var/kmsg-cae-1209
 info message on the framebuffer, and the module logged every ring push (2 per render, 'C9 push ring'), every
 devctl and every C8 job at info: ~4000 lines/s under g->lock. Demoted to dev_dbg (var/batch/apple-g4p-1209.ko,
 uncommitted with the style pass); full GLES3 + GLES3.1 samples running on it (gles3-tip / gles31-tip).
+Result: no hang. gles3-tip 4372 / 31 / 3 / 47 (gles3-23: 4370, +Crash->Pass, +Flake->Pass), gles31-tip 3028 / 31 /
+3 / 718, 1 Timeout (gles31-gs3: 3012; 10 Fail, 3 Flake, 2 Warn, 1 Crash -> Pass); no Pass lost in either.
+Committed in hoolock-linux (n61, local): 2db57389faa9 (sleep while waiting, per-job logs at debug) and
+913179c56335 (kernel coding style; checkpatch --strict clean but 8 udelay CHECKs). var/batch/apple-g4p.ko is now
+that module (the 12-06 one kept as apple-g4p-1206.ko).
 
 ## 2026-12-03 status
 
