@@ -120,6 +120,14 @@ Result: no hang. gles3-tip 4372 / 31 / 3 / 47 (gles3-23: 4370, +Crash->Pass, +Fl
 Committed in hoolock-linux (n61, local): 2db57389faa9 (sleep while waiting, per-job logs at debug) and
 913179c56335 (kernel coding style; checkpatch --strict clean but 8 udelay CHECKs). var/batch/apple-g4p.ko is now
 that module (the 12-06 one kept as apple-g4p-1206.ko).
+Experiments (12-09, phone, tip driver): G4P_IFDEPTH=12 on vk-fsifdepth.txt 30 Fail -> 6 Pass (5 vert + graphicsfuzz
+frag), 7 still refused (something else), 17 run and fail like their shallow siblings (dsr-frag9: the 9
+descriptorset_random *.frag of the gate fail with "write ... found -1" at default depth too). Committed as the
+fragment / vertex default: mesa 4707b3df113 (samecode identical; vkf-42-ifd12 keeps every Pass but the
+memory_model atomicrmw ... workgroup.comp flake; driver var/drv-arm-g4p-pending-4707b3df113.so, kernels
+var/batch/poly_kernels-ifd12.tar). G4P_CFBORROW on vk-cfscratch.txt: 13 Fail either way, stays off. FSATOM /
+VSATOM not run (known wrong encodings, need the iOS forms). Next bug: descriptorset_random fragment writes that
+never land (-1).
 
 ## 2026-12-03 status
 
