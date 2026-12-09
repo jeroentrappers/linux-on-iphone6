@@ -108,6 +108,13 @@ its own (with the 12-08 module, var/batch/apple-g4p-1208.ko) to see whether it r
 08:11 note had cae without GPUXFER pass in 5 min, so it is intermittent or depends on the driver since then. Next:
 after the DFU read /data/cts/out-gles3-tip2-gles3-cae (qpa / deqp-runner logs) for the last case started, then
 bisect cae in halves.
+After the DFU (12-09): the hung run had finished its first group (500 cases, 4 min) and hung right as group 2 (the
+last 99) started. Those 99 alone, flushed per case (var/batch/hang99.sh): all pass, with the 12-04 and the tip
+driver; the whole chunk again (phone-run, kernel log streamed, var/kmsg-cae-1209.log): no hang, 562 unchanged,
++2 pass. So intermittent, not one case. Suspect: the console. console=tty0 at console loglevel 7 draws every
+info message on the framebuffer, and the module logged every ring push (2 per render, 'C9 push ring'), every
+devctl and every C8 job at info: ~4000 lines/s under g->lock. Demoted to dev_dbg (var/batch/apple-g4p-1209.ko,
+uncommitted with the style pass); full GLES3 + GLES3.1 samples running on it (gles3-tip / gles31-tip).
 
 ## 2026-12-03 status
 
