@@ -103,7 +103,11 @@ gles31-tip against gles3-23 / gles31-23 (both without GPUXFER). GLES3 chunks caa
 identical to gles3-23. Then the **phone hung** in chunk cae (texture.format.sized.cube ...; USB device present, no
 network, cdc_ncm transmit timeouts at ~22:2x), without GPUXFER and with the 12-06 module: the second hard hang in
 a long GLES3 sample (the 12-07 one was in caf with GPUXFER), so not GPUXFER alone. Needs a DFU; next: rerun cae on
-its own (with the 12-08 module, var/batch/apple-g4p-1208.ko) to see whether it reproduces.
+its own (with the 12-08 module, var/batch/apple-g4p-1208.ko) to see whether it reproduces. 2026-12-09: it does: cae alone
+(599 cases, 12-08 module, fresh boot) hung the phone again within ~50 min (no results.csv; same symptom). The 12-07
+08:11 note had cae without GPUXFER pass in 5 min, so it is intermittent or depends on the driver since then. Next:
+after the DFU read /data/cts/out-gles3-tip2-gles3-cae (qpa / deqp-runner logs) for the last case started, then
+bisect cae in halves.
 
 ## 2026-12-03 status
 
