@@ -278,6 +278,13 @@ layouts depth / stencil: depth 0 or stencil 0 where the cleared value is expecte
 deqp-runner, Fail alone). The 200x180 and multi-layer 64x11 ones pass, as does d32_sfloat 64x11. The image is
 twiddled D32S8, the clear (2 rects, first 0,1 64x5) is drawn as geometry (render pass object, no split). Next: the
 ZLS store of a twiddled D32S8 less than one 32-row tile high.
+- mesa 9c4f857c08b glsl/float64: __ftrunc64 / __fround64 keep the sign of zero (trunc(-0.5), trunc(-0) were +0;
+  floor / ceil / fract build on trunc). fp64 sample (fp64q-c8, driver var/drv-arm-c8.so): 57 -> 23 Fail, 34 Fail ->
+  Pass, none lost. Left: 22 float_controls2 fp64 *_vert of sqrt / length / distance / normalize / refract / mat_inv /
+  sstep: their vertex programs are refused (584 / 667 temps spilled, more than the 96 homes above r31: the vertex
+  stage has no memory homes; the draws are skipped), not a precision problem. Keeping fsqrt64 for soft-fp64 (no
+  rcp(rsq) of doubles in nir_opt_algebraic) changed nothing there and was not kept. Next: memory homes for vertex
+  programs (as compute / fragment). Plus compute.workgroup_memory.float64.
 
 ## 2026-12-03 status
 
