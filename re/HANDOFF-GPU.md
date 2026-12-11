@@ -258,7 +258,13 @@ driver var/drv-arm-tg4off.so, list var/cts-lists/vk-tg4off.txt, no shim refusals
   alone it passes, and the rerun was clean. That case takes ~15 s since the border emulation (1.5 s before): compile
   time of 16 units of 2D arrays, worth a look. After a reboot: tools/cts/gpu-setup.sh (copy to var/batch; on the phone wget + sh: module, raw_jobs, /tmp/vk),
   then phone-run.sh -d DRIVER.
-Open: output_location.shuffle.inputs-outputs-mod (R16_SFLOAT, R8G8_UINT, B8G8R8A8 = 4 registers, packed).
+Open: output_location.shuffle.inputs-outputs-mod: the failing check is result1 (Amber line 316), the R8G8_UINT
+target, not the R16F one (framebuffer0 EQ_BUFFER ref0 passes). The varying is right; the multi-target end of tile
+drops a byte of an RG8UI target depending on its output register (word 0x23 << 16 | 8 | reg << 4; shader value
+uvec2(7, 9) = 0x0907, Amber probes with locations permuted): reg 0 (7, 9), reg 1 (7, 0), reg 2 (0, 9), reg 3 (7, 0).
+So bits 4..5 are not a plain register select for 8-bit integer modes (fine for R32F, RGBA8 f16 pairs). Next: Apple's
+word for an RG8UI / R8UI target at reg >= 1 (iOS capture), then check the GLES3 draw_buffers_indexed / fragment_out
+random failures (6) for the same cause. Probe amber files: var/batch/sh-*.amber (s1..s4 = the permutations).
 
 ## 2026-12-03 status
 
