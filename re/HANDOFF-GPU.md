@@ -215,7 +215,7 @@ pure-Python PNG reader in the scratchpad; one-vk.sh on the phone). Mesa commits,
 Gate vkf-50-draw0 (before the RG16 opt-in): 982 pass (vkf-49 975, vkf-48 971); the robustness2 Pass -> Fail were
 the RG16 refusals (pass again with the opt-in default), the rg32i samples_4 .comp Timeout passes alone (~59 s compile).
 Open from the triage, not fixed:
-- output_location.array b10g11r11: packed since 12-11 (below); only the vec3 cases still fail.
+- output_location.array b10g11r11: packed since 12-11 and all pass (below).
 - texture_gather offsets (textureGatherOffsets) rgba8i / rgba8ui with swizzle: renders all black, encodes (no refusal).
 - d32s8 self_dep_draw_stencil_read_only: Crash on the phone, passes on the shim (GPU side).
 - multiview fan / renderpass2 multisample / view_mask_iteration, attachment.1.75, random.seed0, low_resolution_z
@@ -248,10 +248,17 @@ driver var/drv-arm-tg4off.so, list var/cts-lists/vk-tg4off.txt, no shim refusals
   no masked shifts; G4P_NOPACK11F): b10g11r11 output-float / vec2 x4.
 - Verified: gate vkf-55-c3 990 pass (vkf-52 987, none lost), GLES3.1 sample 3028 (2 Fail -> Timeout only), GLES3
   sample 4368 (2 Fail -> Pass), 0 lost anywhere.
-Open: output_location.array b10g11r11 highp / mediump (vec3 varyings and outputs; output-vec2 passes, so the .z
-components): an earlier probe saw VAR0.z ~ 0 in the FS. The shim dump looks consistent (VS vout 4..12 = the three
-vec3, 13 = 1.0; FS iter.2 at coefficients 0x4 .. 0x24; target 0 packs r4 / r5 / r6), so the next step is a phone probe
-of each target's .z. shuffle.inputs-outputs-mod also still fails.
+- bddbeb88b8e a packed target 0 stores the shader's whole word: its slot kept B10G11R11's RGB1 selectors, which forced
+  the top byte (packed blue) to the integer one; now RGBA / BGRA selectors (G4P_PACK8SLOT=1: old). Not the varyings,
+  not the shifts (probed: integer shifts and mov.imm both fine). R11G11B10F channels now placed by an exact float
+  multiply + one f2u instead of 33 doubling adds (G4P_PACK11FSHL=1: shifts). output_location b10g11r11 highp /
+  mediump Fail -> Pass (list 29 / 30). Gate vkf-56-c5 989 (one transform_feedback pgq Pass -> Flake, unrelated),
+  GLES3 sample gles3-c5 no changes. Driver var/drv-arm-c5.so.
+- The first c5 GLES3 run froze the phone (no route, USB still enumerated) at texture.units.all_units.only_2d_array.5;
+  alone it passes, and the rerun was clean. That case takes ~15 s since the border emulation (1.5 s before): compile
+  time of 16 units of 2D arrays, worth a look. After a reboot: tools/cts/gpu-setup.sh (copy to var/batch; on the phone wget + sh: module, raw_jobs, /tmp/vk),
+  then phone-run.sh -d DRIVER.
+Open: output_location.shuffle.inputs-outputs-mod (R16_SFLOAT, R8G8_UINT, B8G8R8A8 = 4 registers, packed).
 
 ## 2026-12-03 status
 
