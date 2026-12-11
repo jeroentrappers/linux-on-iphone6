@@ -136,6 +136,102 @@ Fix mesa 701fb29ef14 (side_effects = writes_memory; samecode identical): vkf-43-
 driver var/drv-arm-g4p-pending-701fb29ef14.so, kernels var/batch/poly_kernels-sfx.tar. Left in that area: 8
 descriptorset_random *.frag.ialimitlow refused at pipeline creation; framebuffer_attachment.no_attachments_ms
 (multisampled, attachment-less) still writes nothing. Also an upstream bug (pvr Rogue).
+Unguarded deep fragment stores (12-09 afternoon): apple_fsst_guard_begin took the coverage guard only up to
+fs_depth 6 (from the old if limit 7), so stores at depth 7..12 ran unguarded; the invalid lanes of a partly filled
+task (stale copies of a finished pixel) wrote them after the pixel's guarded last store. New probe: tools/vk/g4pvkfs
+G4PVKFS_NEST=12|16|24|32 (shaders from tools/vk/gen-fsnest.py, build-fs.sh; prints the wrong words): 3..8 / 4096
+wrong on every run at depth 12 (one diagonal, inner-store values), 4096 / 4096 at all four depths with the fix, with
+and without a colour attachment. Fix mesa 739071e1c7b (guard up to if limit + 1); then 9856e58213f: if limit 24 for
+every stage (fragment probed exact to 32). vkf-44-guard (vkgate-ifd, driver var/drv-arm-guard-ifd24.so, kernels
+var/batch/poly_kernels-guard.tar): 971 / 44 / 1 / 31 + 1 Flake (vkf-43 964), 7 ialimitlow Fail -> Pass, none lost.
+GLES samples on it: gles3-guard 4377 / 26 / 2 / 47 (gles3-tip 4372: 5 pbo Fail -> Pass, none lost); gles31-guard
+3027 / 31 / 4 / 718 (gles31-tip 3028): the one Pass -> Crash, fbo.no_attachments.maximums.height, passes 4 / 4 alone
+(the run had a USB-network blip): a flake.
+Rounding (12-09): the A8's float ALUs round to nearest even. The driver took GX6250's device info (no
+usc_alu_roundingmode_rne) and advertised RTZ: var/cts-lists/vk-round32.txt (133 fp32 RTE / RTZ cases) failed every
+RTZ case where the modes differ (add, sub, mul, fma, dot, matrix products, int32 -> f32 up), passed those where they
+agree. pvr_g4p.c now sets has_usc_alu_roundingmode_rne: vk-round32-rne 42 / 42 RTE pass; vk-rte-rest (376 fp16 /
+fp64 / graphics RTE cases) 98 pass / 10 fail, all 10 fp64 (sub, add frag, int64 / uint64 -> f64 tie: the fp64
+emulation's own rounding; under RTZ fp64 failed 42 / 51, vk-fp64-round-rtz). Driver var/drv-arm-rne.so; gate vkf-45-rne 971 / 43 / 1 / 33, no Pass lost (the 2 RTZ Fail -> Skip). Mesa commit pvr/g4p: the A8 rounds to nearest even.
+fp64 rte_sub (12-09 evening): not fp64 but register allocation. Replayed with the test's inputs (a8diff IR and
+binary, scratchpad replay with fixed loads) both gave the phone's 0x3fffffff00000002: a three-way select (bcsel) with
+a spilled condition, two spilled values and a spilled result needs four reload registers; spill_home handed r0 out
+twice ("more than three reloaded homes", only logged) and the condition overwrote aSign ^ 0x80000000. ~100 such
+errors in the Vulkan sample (fp64 / fp16 float_controls), 6 in GLES3.1 (geometry emulation). Fixes: mesa 9351845c7da
+(G4P_SELREUSE default, now G4P_NOSELREUSE: outside fragment programs a select writes its destination last; removes
+every overflow in the samples; vkf-46-sel = vkf-45, fp64 RTE 10 -> 8 Fail) and b944c0ce6f4 (an overflow left refuses
+the shader -> retry with fewer temps, instead of silently wrong code; samples' refusals unchanged). Left: fragment
+fp64 add / sub (the select pair form writes its destination first: still 4 reloads; now refused, needs the spill
+choice to keep a 4th spilled operand off one instruction, apple_spill_fits), int64 / uint64 -> f64 tie (6 cases,
+compute / vert / frag). Driver var/drv-arm-g4p-pending-b944c0ce6f4.so; gate vkf-47-tip 971, nothing lost.
+int64 -> f64 ties: a Mesa float64.glsl bug (upstream main too): __roundAndPackFloat64's round-to-even step was
+translated from SoftFloat's `zSig2 + zSig2 == 0` (= tie) as `zFrac2 + uint(zFrac2 == 0u)`, which never clears the
+low bit on a tie: wrong whenever the mantissa before rounding is even (rte_sub passed: odd). Fixed to
+uint((zFrac2 + zFrac2) == 0u): all 6 tie cases pass (vk-fp64-rte-tie: 62 / 2, only the 2 fragment add / sub left);
+driver var/drv-arm-f64tie.so. Checked against a quarter of every fp64 case (var/cts-lists/vk-fp64-q.txt, runs
+fp64q-base / fp64q-tie). The fragment overflow: widening the fit search (64 -> 1024 candidates) changes nothing (the
+overflow comes from the batch / later spill paths), reverted. Cause: by round ~65 every remaining candidate overflows
+some select (soft-fp64's fragment selects). Fix written, var/patches-selhome.diff (uncommitted, on mesa after
+b944c0ce6f4): vertex / fragment selects read a spilled operand straight from its home (all their homes are registers;
+apple_src_to_reg copies it into the select's scratch) when no reload register is left, and for a spilled result
+one source's reload move is dropped for a home read (apple_sel_unreload), G4P_NOSELHOME=1 off. Shim: both fragment
+fp64 programs allocate; the census refusals of the Vulkan / GLES3.1 samples are identical (touches only programs
+refused before). Not committed: nothing on the phone runs it yet; the two programs now stop at "fragment
+control-flow scratch (32)" (the known ~420-case encoder limit). Apply it with that fix.
+12-10: committed. mesa cc20093346c (float64.glsl tie fix: fp64q-tie 717 vs fp64q-base 715 on a quarter of all fp64
+cases, none lost), 315bc7a3f01 (select-home, the patch above) and 6ce22c26e85 (a program refused for the
+control-flow compare pair is retried whatever its spill rounds; pco_data apple_cf_scratch_refusal). On the phone
+(driver var/drv-arm-selhome-cf.so, kernels var/batch/poly_kernels-selhome-cf.tar): fp64 RTE 64 / 64 (was 56 / 8),
+vkf-48-selcf 971 / 41 / 1 / 33 + 1 Flake + 1 Timeout (vkf-47 971, none lost; the Timeout is
+descriptorset_random ...uab.frag.ialimitlow.8, Fail before, now Pass in 134 s with TIMEOUT=600: retry compile time),
+gles31-selcf 3028 (gles31-guard 3027, none lost, no kernel GPU errors). The old 120-case control-flow triage list
+is otherwise clean on the tip already (only 9 fragment atomic refusals left). /data on the phone filled up on 12-10
+(471 old out-* dirs deleted; vkrun.sh now deletes old per-case logs first).
+Remaining vkf-44 refusals (shim): pck.prog in compute loops (3 robustness2 no_fmt_qual dontunroll .comp: the 12-01
+hang, needs the user present), fragment atomic (39) x2 and depthf+discard (need iOS forms), mutex x2, control-flow
+scratch 31 (ialimitlow.8) / 34 (vertex usampler1d), robustness2 cube_array frag (still refused after 8 fewer temps).
+The other ~30 failures run and give wrong results (multiview / multi_draw, input-attachment self-dependencies,
+null descriptors, float controls rtz): next to triage on the phone.
+
+12-10 afternoon, wrong-result triage (each failure alone with images: tools/cts/vkimgs.sh LIST OUTDIR, decoded with the
+pure-Python PNG reader in the scratchpad; one-vk.sh on the phone). Mesa commits, each with a G4P_ switch back:
+- 779a69aeb6f: a fragment program that reads its outputs (on-chip input attachment, load_output) is a framebuffer
+  fetch: translucent, not opaque. As opaque, HSR dropped a vkCmdClearAttachments under the draw, which read the
+  value from before it (renderpasses *.self_dep_clear_draw*: 4 Fail -> Pass). G4P_NOIAFBFETCH.
+- 2afc118cb9d: winsys background clear of sRGB BGRA swapped red / blue (the slot swap undoes the 8-bit target-order
+  unpack; sRGB is unpacked from f16 RGBA). 4a49f569a9e: the geometry clear's f16 constants of BGRA8 targets in RGBA
+  order (the shader writes BGRA8 as RGBA; partial clears of b8g8r8a8_* swapped). Also affects GL BGRA windows.
+- 200666c3e91: a depth / stencil vkCmdClearAttachments in a render without load ops (no colour attachment) as the
+  render's depth / stencil init; the geometry clear did not reach D32S8. Still open: *partial* D32S8 attachment
+  clears (geometry clear, image_clearing partial_clear_depth_stencil_attachment d32_sfloat_s8_uint*: depth / stencil
+  read back unchanged), while renderpass1 formats.d32_sfloat_s8_uint clear_draw etc. pass.
+- d5dd28609a5: CPU fills write every sample of a multisampled (linear) surface (deferred layer clears of 4x images
+  resolved to a quarter: 17 Fail -> Pass of 441). d92f8ff9b81: no R32G32B32 render targets (no 96-bit pixel format).
+- b0288591ccb: a draw of no instances draws nothing (the VDM header omits the count below 2, so it drew one):
+  multi_draw no_instances 169 Fail -> Pass of 827.
+- RG16 integer views with a swizzle (f612d1381d2, then opt-in): the per-lane selects pushed robustness2 null
+  descriptor 1d.frag programs over the register limit (gate: 2 lost for 1 gained); G4P_RG16SWZ=1 (cheap form, 20 / 20
+  of the RG16 list). Needs register headroom (fragment memory homes) before it can be default.
+Gate vkf-50-draw0 (before the RG16 opt-in): 982 pass (vkf-49 975, vkf-48 971); the robustness2 Pass -> Fail were
+the RG16 refusals (pass again with the opt-in default), the rg32i samples_4 .comp Timeout passes alone (~59 s compile).
+Open from the triage, not fixed:
+- output_location.array b10g11r11 (3 x B10G11R11 targets = 6 f16 registers > 4): the pack8 single-word path needs
+  pack_half_2x16_split in pco and the PBE's 11 / 10-bit rounding to match the single-target reference exactly.
+- texture_gather offsets (textureGatherOffsets) rgba8i / rgba8ui with swizzle: renders all black, encodes (no refusal).
+- d32s8 self_dep_draw_stencil_read_only: Crash on the phone, passes on the shim (GPU side).
+- multiview fan / renderpass2 multisample / view_mask_iteration, attachment.1.75, random.seed0, low_resolution_z
+  blend, texelfetch sampler2darray vertex, descriptor_copy sampler_array1: images in var/triage/imgs (index.txt).
+12-10 evening: GLES3.1 sample on mesa 2303777031f (all of the above): 3027 + 1 Flake, none lost, 0 GPU errors. Then
+the phone hung during the GLES3 sample (gles3-day2; USB network transmit timeouts, device still enumerated; the
+kmsg stream had died earlier, so no log). First suspect: 779a69aeb6f (every fragment load_output, i.e. GL blending
+through Zink, now translucent instead of opaque); next 4a49f569a9e (BGRA geometry clear order). After the DFU boot:
+rerun gles3-sample10 against gles3-guard, bisecting with G4P_NOIAFBFETCH=1 / G4P_NOBGRACLR=1 if it hangs again.
+Done (DFU boot 21:48, var/m1n1-vxd.bin): gles3-night (mesa 2303777031f, var/drv-arm-rg16opt.so) 4377 / 26 / 2 /
+24 Warn / 47 Skip + 1 Flake, identical to gles3-guard case for case, 0 kernel GPU errors, no hang. So the 12-10 hang
+is intermittent again, not 779a69aeb6f / 4a49f569a9e. Kernel log streamed with tools/cts/kmsg-stream.py
+(busybox dmesg has no -w; bin/ph prints only at the end) into var/kmsg-1210-night.log.
+Uncommitted in mesa: textureGatherOffsets split before the A8 gather emulation (pco_nir.c, G4P_NOTG4OFFSPLIT;
+driver var/drv-arm-tg4off.so, list var/cts-lists/vk-tg4off.txt, no shim refusals), not yet run on the phone.
 
 ## 2026-12-03 status
 
@@ -1609,3 +1705,30 @@ primitive (needs brkosebay's staging copy), and the cases still to be grouped.
 - Vulkan robustness2 (53 failing, all null_descriptor): few refusals; the null-descriptor lowering exists upstream
   (pco_nir_lower_null_descriptors), so the A8 side of is_null_descriptor / the zero descriptor is the suspect.
 - tools/g4pisa/codestats.py: our VS / CS code is ~27% mov.imm (Apple 0.3%), selects 7 instructions each.
+
+### 12-10 night: texelfetch levels, textureGatherOffsets
+
+- mesa fc84572b33b: textureGatherOffsets split by nir_lower_tex (lower_tg4_offsets) before apple_lower_tg4 (one
+  offset per gather): vk-tg4off.txt 26 Fail -> Pass, none lost (G4P_NOTG4OFFSPLIT=1: old).
+- Texel fetches at a level > 0 (apple_lower_txf): nir_build_texture_query(..., include_lod = true) adds a *level-0*
+  lod source, it does not copy the instruction's, so the fetch's texel-centre coordinates were divided by the
+  level-0 size: every 1D / 2D / array texelFetch at level 1..3 read at half / quarter the coordinates (the CTS
+  checker twice as coarse, the level's colours right). Found from images (var/triage/tf) + a shim NIR dump
+  (PCO_DEBUG_PRINT=fs,nir: the size shifted by the base-level bits only). apple_txs_at_level() copies the level in.
+  Vulkan glsl.texture_functions.texelfetch* (560 cases, 240 run): 60 Fail -> Pass, none lost, none left
+  (G4P_TXSLOD0=1: old). Committed mesa 40ddfb955ab (var/drv-arm-40ddfb955ab.so, kernels
+  var/batch/poly_kernels-txs.tar): gate vkf-51-txs 987 / 26 / 1 / 33 + 1 Timeout (vkf-50 982; the one Pass -> Fail is
+  r16g16_uint rrrr from the RG16 opt-in 2303777031f), gles3-txs 4379 (+2 texelfetchoffset vertex), gles31-txs 3028,
+  none lost, 0 GPU errors. apple_lower_tex_3d's depth query has the same include_lod but its layers are the base
+  level's slices, so it was left at level 0 (3D texelfetch at level 1 passes).
+- cc5a81783ea textureSize of twiddled cube arrays: the 2D-array state's depth counts faces; z / 6 unless linear (meta
+  bit 31). The 8 cube-array texturesize cases Fail -> Pass (txs-base / txs-fix); gate vkf-52 and gles31-cubetxs
+  unchanged. G4P_NOCUBEARRAYTXS=1: old.
+- descriptor_copy sampler_array1 is clamp to border (alternating border colours read at (-1, -1)): ordinary
+  samples had no border emulation (only gathers). Shader emulation for 1D / 2D tex / txb / txl / txd in progress
+  (pco_nir_tex.c, G4P_NOBORDEREMU=1 off): P E + (1 - P) B, P the in-range weight product (exact for one level,
+  since clamp to edge collapses out-of-range taps onto the edge texel). Shim census of the 4118 Vulkan border cases:
+  no refusals. Phone runs bord-on / bord-off (vk-border-dcopy.txt, 4407).
+- Left encoder work that needs iOS captures: fragment atomics (atomic 39; G4P_FSATOM's 2110 form does not
+  operate), the workgroup mutex (79). robustness2 dontunroll .comp storage_image null_descriptor: pck.prog refused
+  on purpose (stores in compute loops hung, apple_cs_loop).
