@@ -285,6 +285,11 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
   stage has no memory homes; the draws are skipped), not a precision problem. Keeping fsqrt64 for soft-fp64 (no
   rcp(rsq) of doubles in nir_opt_algebraic) changed nothing there and was not kept. Next: memory homes for vertex
   programs (as compute / fragment). Plus compute.workgroup_memory.float64.
+- hoolock-linux 8606175f067c drm/apple-g4p: BOs up to 128 MiB (was 64): gate memory.mapping.dedicated_alloc.image
+  .full.variable.implicit_unmap_map2 Fail (68 MiB allocation refused, ResourceError) -> NotSupported. Module
+  var/batch/apple-g4p.ko is now that build (old one: apple-g4p-1209.ko); swapped on the running phone with
+  tools/cts/swap-ko.sh. Vertex memory homes: design input should be an iOS capture of a vertex program that spills
+  (how Apple keys per-vertex spill words), not guessed (vertex index keying races on re-shaded vertices).
 
 ## 2026-12-03 status
 
