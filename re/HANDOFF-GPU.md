@@ -215,8 +215,7 @@ pure-Python PNG reader in the scratchpad; one-vk.sh on the phone). Mesa commits,
 Gate vkf-50-draw0 (before the RG16 opt-in): 982 pass (vkf-49 975, vkf-48 971); the robustness2 Pass -> Fail were
 the RG16 refusals (pass again with the opt-in default), the rg32i samples_4 .comp Timeout passes alone (~59 s compile).
 Open from the triage, not fixed:
-- output_location.array b10g11r11 (3 x B10G11R11 targets = 6 f16 registers > 4): the pack8 single-word path needs
-  pack_half_2x16_split in pco and the PBE's 11 / 10-bit rounding to match the single-target reference exactly.
+- output_location.array b10g11r11: packed since 12-11 (below); only the vec3 cases still fail.
 - texture_gather offsets (textureGatherOffsets) rgba8i / rgba8ui with swizzle: renders all black, encodes (no refusal).
 - d32s8 self_dep_draw_stencil_read_only: Crash on the phone, passes on the shim (GPU side).
 - multiview fan / renderpass2 multisample / view_mask_iteration, attachment.1.75, random.seed0, low_resolution_z
@@ -232,6 +231,27 @@ is intermittent again, not 779a69aeb6f / 4a49f569a9e. Kernel log streamed with t
 (busybox dmesg has no -w; bin/ph prints only at the end) into var/kmsg-1210-night.log.
 Uncommitted in mesa: textureGatherOffsets split before the A8 gather emulation (pco_nir.c, G4P_NOTG4OFFSPLIT;
 driver var/drv-arm-tg4off.so, list var/cts-lists/vk-tg4off.txt, no shim refusals), not yet run on the phone.
+(Committed since as fc84572b33b.)
+
+12-11 (mesa e1ae3f57ad4 .. 7b15274f7d0, driver var/drv-arm-c3.so, poly kernels var/batch/poly_kernels-c1.tar):
+- e1ae3f57ad4 clamp to border emulated in ordinary samples (pco_nir_tex.c, G4P_NOBORDEREMU): P E + (1 - P) B, P the
+  footprint's in-range weight over the border axes at the sampled level(s), computed before the sample, blend in a
+  branch. Not for cube faces (APPLE_CUBEFACE) or the gather emulation's texel-centre samples (now APPLE_GATHER for
+  non-shadow gathers too: wrapping them hung the GPU on GLES3.1 gather 2d_array). A pipeline still refused after the
+  temporaries retries is compiled again without it (pco_apple_no_border; robustness2 null_descriptor sampled_image
+  1d frag spilled 98 > 96 homes on the phone, but encoded on the shim: the arm and x86 CTS builds differ).
+  vk-border-dcopy: 339 Fail -> Pass, none lost.
+- 9739dddfb85 sign(NaN) = signed zero (G4P_FSIGNNAN). 64176b9a259 discarding programs with side effects: discard
+  feedback only, no depth feedback (G4P_DISCDEPTHF): 9 frag_side_effects / terminate_invocation Fail -> Pass.
+- 5f77188af75 pack8: no BGRA swap of a packed target 0 (winsys), channels quantised to f16 before packing
+  (G4P_PACK8SWAP / PACK8F32): output_location b8g8r8a8 x6. 7b15274f7d0 B10G11R11 targets packed (pvr_apple_pack.h,
+  no masked shifts; G4P_NOPACK11F): b10g11r11 output-float / vec2 x4.
+- Verified: gate vkf-55-c3 990 pass (vkf-52 987, none lost), GLES3.1 sample 3028 (2 Fail -> Timeout only), GLES3
+  sample 4368 (2 Fail -> Pass), 0 lost anywhere.
+Open: output_location.array b10g11r11 highp / mediump (vec3 varyings and outputs; output-vec2 passes, so the .z
+components): an earlier probe saw VAR0.z ~ 0 in the FS. The shim dump looks consistent (VS vout 4..12 = the three
+vec3, 13 = 1.0; FS iter.2 at coefficients 0x4 .. 0x24; target 0 packs r4 / r5 / r6), so the next step is a phone probe
+of each target's .z. shuffle.inputs-outputs-mod also still fails.
 
 ## 2026-12-03 status
 
