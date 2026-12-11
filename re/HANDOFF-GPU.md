@@ -265,6 +265,13 @@ uvec2(7, 9) = 0x0907, Amber probes with locations permuted): reg 0 (7, 9), reg 1
 So bits 4..5 are not a plain register select for 8-bit integer modes (fine for R32F, RGBA8 f16 pairs). Next: Apple's
 word for an RG8UI / R8UI target at reg >= 1 (iOS capture), then check the GLES3 draw_buffers_indexed / fragment_out
 random failures (6) for the same cause. Probe amber files: var/batch/sh-*.amber (s1..s4 = the permutations).
+Open: texture.filtering.cube.combinations.*.clamp_to_border.*.non_seamless (81, the whole rest of the border list):
+these are native cube samples (smp.3d, APPLE_NATIVE), not the face-lowered path. A failing case has only 5 bad pixels
+of 28 x 28, all on the corner diagonals of the -1.25 .. 1.25 grid (|s| ~ |t| > 1: the face choice ties between the
+Y and Z faces); got (73, 134, 183, 192) vs ref (136, 133, 245, 136). A border emulation on the native cube's face
+coordinates (non-seamless samplers only, meta bit, direction derivatives projected on the face) changed nothing (the
+image identical with it on / off) and cost ~6.5 KB per fragment cube sample: reverted, not committed. Next: the
+tie-break and seamless state of the native non-seamless cube at those corners (cemedge_dontfilter, re/IOS-TEXSTATE-3D-CUBE.md).
 
 ## 2026-12-03 status
 
