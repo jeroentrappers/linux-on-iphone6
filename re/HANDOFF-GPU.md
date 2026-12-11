@@ -272,6 +272,12 @@ Y and Z faces); got (73, 134, 183, 192) vs ref (136, 133, 245, 136). A border em
 coordinates (non-seamless samplers only, meta bit, direction derivatives projected on the face) changed nothing (the
 image identical with it on / off) and cost ~6.5 KB per fragment cube sample: reverted, not committed. Next: the
 tie-break and seamless state of the native non-seamless cube at those corners (cemedge_dontfilter, re/IOS-TEXSTATE-3D-CUBE.md).
+Clear list re-run with c5 (clr-c5): 19 Fail -> 14 Pass, 4 Skip (r32g32b32 targets, by design), 1 left. All 117
+partial_clear_depth_stencil cases (pcds-c5): only single_layer d32_sfloat_s8_uint *_64x11 fail (plain, separate
+layouts depth / stencil: depth 0 or stencil 0 where the cleared value is expected; the plain one shows as Crash under
+deqp-runner, Fail alone). The 200x180 and multi-layer 64x11 ones pass, as does d32_sfloat 64x11. The image is
+twiddled D32S8, the clear (2 rects, first 0,1 64x5) is drawn as geometry (render pass object, no split). Next: the
+ZLS store of a twiddled D32S8 less than one 32-row tile high.
 
 ## 2026-12-03 status
 
