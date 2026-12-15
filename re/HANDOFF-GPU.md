@@ -327,6 +327,16 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
   through its own resolve: edges full colour or black, suspect the transfer resolve of layered MS images; the
   resolve-attachment variants pass), dynamic_rendering.clear_attachments.no_queries.8 (a clear rect lands in layer
   0), dynamic_rendering.readback_explicit_clear.no_queries.15 (layers 1..3 stray values).
+- Coverage (mesa 20679f2b673, c19, 2026-12-15): the A8's discard `6004` keeps the samples set in r0 (probed at 4x on
+  the phone: 1 / 2 / 4 / 8 one sample each, 3 / 5 two, f all, 0 none). r0 = cond ^ 1 kept only sample 0 of every
+  kept 4x pixel; now r0 = ~cond and the feedback condition is a drop mask: discard, gl_SampleMask, alpha to coverage
+  (first round(sat(a) x 4) samples) and a partial / dynamic pipeline sample mask (not with a dynamic sample count:
+  Zink, so GLES keeps its opaque pass). G4P_NOCOVMASK=1: old. Gate vkf-63-c18 995 (none lost); multisample sample
+  (var/cts-lists/msaa-ns.txt, 192 run) 15 Fail -> Pass, none lost; GLES3 multisample / discard unchanged. The iOS
+  B-a2c capture was a duplicate of B-msaa4 (gpusession.js cache key, fixed; re/IOS-CAPTURE-NEXT.md).
+  Open: renderpass multisample_resolve samples_4 (4 targets, gl_SampleMask from a push constant over all 16 masks):
+  mask 0 still writes; max_attachments_4 (no gl_SampleMask) and compatibility (1 target) pass. RG16 swizzle stays
+  opt-in: by default the shim refused 12 / 543 robustness2 fragment cases for registers instead of 8.
 - Battery heat: at 900 mA input the battery charges at ~1 A under load and reached 38.5 C (guard 40). For long runs
   echo 300000 > /sys/class/power_supply/sn2400-charger/constant_charge_current (charge 300 mA, the rest powers the
   phone).

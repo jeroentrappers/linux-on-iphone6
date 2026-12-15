@@ -498,7 +498,8 @@ function readTarget(tx, w, h, bpp, mode) {
 const gpipes = {};
 function gpipe(spec, pass, d) {
 	const key = JSON.stringify([spec.src, d.vs, d.fs, pass.colors.map((c) => c.fmt), pass.depth ? pass.depth.fmt : 0,
-				    pass.samples || 1, d.blend || null, d.mask === undefined ? 15 : d.mask, d.vdesc || null, d.stride || 0]);
+				    pass.samples || 1, d.blend || null, d.mask === undefined ? 15 : d.mask, d.vdesc || null, d.stride || 0,
+				    !!d.a2c]); /* a2c: B-a2c / A-a2c of 2026-11-22 reused the msaa4 pipeline */
 	if (gpipes[key]) return gpipes[key];
 	const lib = library(spec.src);
 	const pd = msg(msg(cls('MTLRenderPipelineDescriptor'), 'alloc'), 'init');

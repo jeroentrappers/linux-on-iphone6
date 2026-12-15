@@ -74,3 +74,15 @@ cd /home/jeroentrappers/Developer/iphone6-linux/linux-on-iphone6 && echo written
   B-c30-b7-ms4-sampleid-pos hung iOS's GPU (screen dark, Frida gone, no progress for 11 min). B7 sample-position
   hangs iOS: run it last, alone. gfxsnap.py now tolerates sessions with fewer contexts (walk-N missing);
   gfxcorpus.py still fails on this layout ("list index out of range"): the decoders need the 2- / 3-context layout.
+
+## 2026-12-15: alpha to coverage and sample-mask output (B-a2c, B7 maskout)
+
+- B-a2c / A-a2c of gfx-20261122 are byte-identical to B-msaa4 / A-msaa4 (same pipeline object): gpusession.js's
+  pipeline cache key left out `d.a2c`, so alpha to coverage was never enabled. Fixed (the key has `!!d.a2c`).
+- Not needed for Linux any more: the A8's discard feedback `6004` keeps the samples set in r0 (probed on the phone,
+  4x: 1 / 2 / 4 / 8 one sample each, 3 / 5 two, f all), which carries the sample mask, gl_SampleMask and alpha to
+  coverage (pco_nir_pvfio.c lower_isp_fb). A recapture of B-a2c and B7 maskout-const / maskout-pix (alone, before
+  sample-pos, which hangs iOS) would show whether Apple uses the same `6004` or the A9's `6104 (2r)` form (no effect
+  on the A8 in the probe).
+- Still needed: fragment atomics (A2, FS side: G4P_FSATOM's probe encoding does not operate, glsl.atomic_operations
+  *_fragment fail).

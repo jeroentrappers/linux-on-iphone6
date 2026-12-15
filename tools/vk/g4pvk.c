@@ -48,6 +48,7 @@ static volatile uint32_t *xss_map;
 #include "texcol_frag.h"
 #include "iff_frag.h"
 #include "disc_frag.h"
+#include "disc2_frag.h" /* solid green, a discard never taken (G4PVK_DISC2) */
 #include "loopf_frag.h"
 #include "vif_vert.h"
 #include "xfu_vert.h"
@@ -570,8 +571,8 @@ int main(void)
 		smi.pCode = textured && getenv("G4PVK_NP") ? texnp_vert_spv : textured && getenv("G4PVK_UVEC") ? texu_vert_spv : vidx ? vid_vert_spv : col3 ? col3_vert_spv : vif ? vif_vert_spv : texcol ? texcol_vert_spv : textured ? tex_vert_spv : colour ? col_vert_spv : xss ? (getenv("G4PVK_PC144") ? xsp_vert_spv : vl == 1 ? xsl1_vert_spv : vl == 2 ? xsl2_vert_spv : vl == 3 ? xsl3_vert_spv : vl == 4 ? xsl4_vert_spv : vl == 5 ? xsl5_vert_spv : vl == 6 ? xsl6_vert_spv : vl == 7 ? xsl7_vert_spv : vl == 8 ? xsl8_vert_spv : vl == 9 ? xsl9_vert_spv : vl == 10 ? xsl10_vert_spv : vl == 11 ? xsl11_vert_spv : vl == 12 ? xsl12_vert_spv : vl == 13 ? xsl13_vert_spv : xss_vert_spv) : xubo ? xfu_vert_spv : xform ? xf_vert_spv : tri_vert_spv;
 		load_spv(&smi, "G4PVK_VSPV");
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &vsm));
-		smi.codeSize = msstore ? sizeof(msp_frag_spv) : textured && getenv("G4PVK_NP") ? sizeof(texnp_frag_spv) : tarr ? (tarr0 ? sizeof(texa0_frag_spv) : sizeof(texa_frag_spv)) : texi ? sizeof(texu_frag_spv) : texf ? sizeof(texf_frag_spv) : quint ? (getenv("G4PVK_NEGZERO") ? sizeof(uintz_frag_spv) : sizeof(uint_frag_spv)) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? sizeof(disc_frag_spv) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : nmrt == 4 ? sizeof(mrt4_frag_spv) : mrt ? sizeof(mrt_frag_spv) : sizeof(tri_frag_spv);
-		smi.pCode = msstore ? msp_frag_spv : textured && getenv("G4PVK_NP") ? texnp_frag_spv : tarr ? (tarr0 ? texa0_frag_spv : texa_frag_spv) : texi ? texu_frag_spv : texf ? texf_frag_spv : quint ? (getenv("G4PVK_NEGZERO") ? uintz_frag_spv : uint_frag_spv) : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? disc_frag_spv : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : nmrt == 4 ? mrt4_frag_spv : mrt ? mrt_frag_spv : tri_frag_spv;
+		smi.codeSize = msstore ? sizeof(msp_frag_spv) : textured && getenv("G4PVK_NP") ? sizeof(texnp_frag_spv) : tarr ? (tarr0 ? sizeof(texa0_frag_spv) : sizeof(texa_frag_spv)) : texi ? sizeof(texu_frag_spv) : texf ? sizeof(texf_frag_spv) : quint ? (getenv("G4PVK_NEGZERO") ? sizeof(uintz_frag_spv) : sizeof(uint_frag_spv)) : fubo ? sizeof(fsu_frag_spv) : col3 ? sizeof(col3_frag_spv) : floop ? sizeof(loopf_frag_spv) : disc ? (getenv("G4PVK_DISC2") ? sizeof(disc2_frag_spv) : sizeof(disc_frag_spv)) : fsif ? sizeof(iff_frag_spv) : texcol ? sizeof(texcol_frag_spv) : textured ? sizeof(tex_frag_spv) : colour ? sizeof(col_frag_spv) : nmrt == 4 ? sizeof(mrt4_frag_spv) : mrt ? sizeof(mrt_frag_spv) : sizeof(tri_frag_spv);
+		smi.pCode = msstore ? msp_frag_spv : textured && getenv("G4PVK_NP") ? texnp_frag_spv : tarr ? (tarr0 ? texa0_frag_spv : texa_frag_spv) : texi ? texu_frag_spv : texf ? texf_frag_spv : quint ? (getenv("G4PVK_NEGZERO") ? uintz_frag_spv : uint_frag_spv) : fubo ? fsu_frag_spv : col3 ? col3_frag_spv : floop ? loopf_frag_spv : disc ? (getenv("G4PVK_DISC2") ? disc2_frag_spv : disc_frag_spv) : fsif ? iff_frag_spv : texcol ? texcol_frag_spv : textured ? tex_frag_spv : colour ? col_frag_spv : nmrt == 4 ? mrt4_frag_spv : mrt ? mrt_frag_spv : tri_frag_spv;
 		load_spv(&smi, "G4PVK_FSPV");
 		CHECK(vkCreateShaderModule(dev, &smi, NULL, &fsm));
 		VkPipelineShaderStageCreateInfo stages[2] = {
@@ -898,6 +899,32 @@ int main(void)
 			putchar('\n');
 		}
 		printf("triangle: %u green, %u clear, %u other\n", green, bg, 4096 - green - bg);
+		if (getenv("G4PVK_HIST")) { /* the most common pixel values */
+			static uint32_t hv[64], hn[64];
+			unsigned nh = 0;
+			for (unsigned y = 0; y < 64; y++)
+				for (unsigned x = 0; x < 64; x++) {
+					uint32_t v = px[y * lay.rowPitch / 4 + x];
+					unsigned k = 0;
+					while (k < nh && hv[k] != v)
+						k++;
+					if (k == nh && nh < 64)
+						hv[nh++] = v;
+					if (k < nh)
+						hn[k]++;
+				}
+			for (unsigned r = 0; r < 6; r++) {
+				unsigned bi = 0;
+				for (unsigned k = 1; k < nh; k++)
+					if (hn[k] > hn[bi])
+						bi = k;
+				if (!nh || !hn[bi])
+					break;
+				printf(" %08x x%u", hv[bi], hn[bi]);
+				hn[bi] = 0;
+			}
+			printf("\n");
+		}
 		if (msstore && msmap) {
 			/* texel i of the stored 4x surface: (x, y) of the pixel it belongs to, or . (not this sample) */
 			const uint32_t *m = msmap;
