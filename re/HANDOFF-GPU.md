@@ -314,8 +314,21 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
 - Colour write mask 0 (c11/c12): nir_lower_blend drops the store, but the draw stayed opaque, so HSR dropped the
   colour under it (low_resolution_z.blend.color_masked_after_color_depth renders the clear). Now translucent
   (G4P_MASK0OPAQUE=1: opaque). c14: Fail -> Pass on the phone (gate vkf-58-c14 992, none lost).
-- multiview view_mask_iteration / instanced triangle_fan_multiview: render nothing (all clear colour); list
-  var/cts-lists/mv-sample.txt (86) ready.
+- Multiview (mesa 1135ffe3de6, c15): the winsys stores through the fragment stream's PBE state tail, which held only
+  the last view's words, so every view of a render stored to the last view's layer (view mask 15: layers 0..2 empty).
+  Each view's words are now kept in the job's view state (G4P_MVLASTPBE=1: old). mv-sample 39 -> 60 Pass, gate 994.
+- Multiview input attachments (mesa c0768cc2233, c16): the layer load added by the texture lowering read the view
+  index varying by its pre-link slot; the A8 link splits flat integers (apple_split_int_flat) and compacts, so it read
+  0. Now a flat float, slot / component recorded after linking (G4P_MVINTVIEW=1: old). 16 input_attachments cases
+  Fail -> Pass, mv-sample 61, gate vkf-60-c16 994, none lost. Images of the open ones: tools/cts/vkimgs.sh +
+  var/runtools/qpaimg.py.
+  Open (mv-sample, 4): renderpass2.multisample.no_queries.15_15_15_15 / .8 (the CTS reads back a layered 4x image
+  through its own resolve: edges full colour or black, suspect the transfer resolve of layered MS images; the
+  resolve-attachment variants pass), dynamic_rendering.clear_attachments.no_queries.8 (a clear rect lands in layer
+  0), dynamic_rendering.readback_explicit_clear.no_queries.15 (layers 1..3 stray values).
+- Battery heat: at 900 mA input the battery charges at ~1 A under load and reached 38.5 C (guard 40). For long runs
+  echo 300000 > /sys/class/power_supply/sn2400-charger/constant_charge_current (charge 300 mA, the rest powers the
+  phone).
 
 ## 2026-12-03 status
 
