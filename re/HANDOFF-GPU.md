@@ -290,6 +290,32 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
   var/batch/apple-g4p.ko is now that build (old one: apple-g4p-1209.ko); swapped on the running phone with
   tools/cts/swap-ko.sh. Vertex memory homes: design input should be an iOS capture of a vertex program that spills
   (how Apple keys per-vertex spill words), not guessed (vertex index keying races on re-shaded vertices).
+- 12-11..13, phone freezes (~10 DFUs): under long GLES3 runs the whole phone stops (RCU stall, CPU 1 does not answer
+  the NMI, network gone, still on USB), no GPU fault. Random, not driver-caused: ~1 per 4 passes of a 500-case GLES3
+  group (var/cts-lists/gles3-c3grp.txt), 10 clean passes in a row also seen; drivers from before bddbeb88b8e froze too.
+  Ruled out on the phone: bddbeb's packed slot, the 128 MiB BO cap, mask0, GPU recoveries (40 in a loop), GPU power
+  cycling (322 cycles; froze anyway with idle_ms=0), the fault poll. At each freeze the USB input sits at its 500 mA
+  limit (sn2400-charger input_current_limit), the battery covers the rest (4.29 -> 4.24 V), CPU at 1.392 GHz and
+  60-71 C. A CPU cap held at 1.128 GHz (50 C) froze too; at 20 % battery it froze within 3 min, last kmsg an i2c
+  timeout on the charger bus. Cause: supply. The USB input limit of 500 mA does not cover CPU + GPU load and the
+  (likely degraded) battery sags. Fix: echo 900000 > /sys/class/power_supply/sn2400-charger/input_current_limit
+  (the laptop port gives 897 mA at VBUS 4.62-4.70 V; the chip backs off below 4.5 V). At 22 % battery the rest of
+  the GLES3 sample then ran clean, charging under load. Run the GLES3 sample in resumable chunks
+  (var/runtools/g3chunks.sh, lists var/cts-lists/g3chunks/c00..c08), stream kmsg + power (var/runtools/telstream.py).
+  TODO: gpu-setup.sh sets the 900 mA limit; the kernel default could follow the USB host's offer (BC1.2).
+  The packed slot is still narrowed (c14): RGBA / BGRA selectors only for a 32-bit packed target 0, smaller packed
+  targets keep their format's selectors.
+- c14 (mesa a31309550d2 stencil split skip, dd0075f4dd7 mask0 translucent, 27e070c7d5e packed slot): gate
+  vkf-58-c14 992 (none lost), sdds-c14 24 Pass, lrz-c14 62 / 66, GLES3 sample gles3-c14 identical to gles3-c5b (4381
+  Pass). Open: implicit_unmap_map2 Skip -> Fail on that gate run (the 64 MiB module was loaded; recheck on 128 MiB).
+- D32S8 in-pass stencil barrier (c10): Mesa split the render with Rogue's SPM store / reload programs, which the A8
+  cannot run (3D fault, write VA 0x1000): renderpass1 formats.d32_sfloat_s8_uint.input.*self_dep* 18 Crash -> Pass,
+  gate 989 -> 991, none lost. No split on the A8 (G4P_STENCILSPM=1: split).
+- Colour write mask 0 (c11/c12): nir_lower_blend drops the store, but the draw stayed opaque, so HSR dropped the
+  colour under it (low_resolution_z.blend.color_masked_after_color_depth renders the clear). Now translucent
+  (G4P_MASK0OPAQUE=1: opaque). c14: Fail -> Pass on the phone (gate vkf-58-c14 992, none lost).
+- multiview view_mask_iteration / instanced triangle_fan_multiview: render nothing (all clear colour); list
+  var/cts-lists/mv-sample.txt (86) ready.
 
 ## 2026-12-03 status
 
