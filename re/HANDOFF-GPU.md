@@ -307,7 +307,7 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
   targets keep their format's selectors.
 - c14 (mesa a31309550d2 stencil split skip, dd0075f4dd7 mask0 translucent, 27e070c7d5e packed slot): gate
   vkf-58-c14 992 (none lost), sdds-c14 24 Pass, lrz-c14 62 / 66, GLES3 sample gles3-c14 identical to gles3-c5b (4381
-  Pass). Open: implicit_unmap_map2 Skip -> Fail on that gate run (the 64 MiB module was loaded; recheck on 128 MiB).
+  Pass). implicit_unmap_map2 Skip -> Fail on that gate run was the 64 MiB module: Skip again on 128 MiB.
 - D32S8 in-pass stencil barrier (c10): Mesa split the render with Rogue's SPM store / reload programs, which the A8
   cannot run (3D fault, write VA 0x1000): renderpass1 formats.d32_sfloat_s8_uint.input.*self_dep* 18 Crash -> Pass,
   gate 989 -> 991, none lost. No split on the A8 (G4P_STENCILSPM=1: split).
