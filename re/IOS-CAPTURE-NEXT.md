@@ -86,3 +86,9 @@ cd /home/jeroentrappers/Developer/iphone6-linux/linux-on-iphone6 && echo written
   on the A8 in the probe).
 - Still needed: fragment atomics (A2, FS side: G4P_FSATOM's probe encoding does not operate, glsl.atomic_operations
   *_fragment fail).
+- 4x with several colour targets and partial coverage (2026-12-15): renderpass multisample_resolve samples_4 (4
+  targets, gl_SampleMask over all 16 masks) stores target 0 about right and targets 1..3 hardly at all for every
+  partial mask (target 3 never); mask 15 and max_attachments_4 (a full-screen quad, no partial pixels) pass, one
+  target passes. Plain punch-through instead of fast (G4P_SLOWPT experiment) and the feedback after the stores did not
+  change it. Capture: B-mrt4 at 4x with a triangle edge across a tile (and with [[sample_mask]] 0x5): Apple's end of
+  tile / pixel emit for 4 targets x 4 samples.
