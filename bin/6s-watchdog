@@ -1,6 +1,6 @@
 #!/bin/bash
 # 6s battery / charging / temperature watchdog (runs on ryzen). Alarm: battery > 40 C, SoC > 70 C, USB offline,
-# not charging (except a full or held battery); on alarm the backlight is forced off, and on a temperature alarm the GPU tests are paused (SIGSTOP). Prints ok every 5 min, alarms at once.
+# not charging (except a full or held battery, or discharging / not charging on USB above 30 %); on alarm the backlight is forced off, and on a temperature alarm the GPU tests are paused (SIGSTOP). Prints ok every 5 min, alarms at once.
 export PATH=$HOME/.local/bin:$PATH
 n=0
 while true; do
@@ -13,7 +13,9 @@ while true; do
 		{ [ "$s0" -gt 70000 ] || [ "$s1" -gt 70000 ]; } && alarm="$alarm SoC>70C"
 		[ "$on" != 1 ] && alarm="$alarm USB-offline"
 		# Not_charging on USB at 70 % or more: a full battery, or the opt-in charge limit holding
+		# Discharging or Not_charging on USB above 30 %: a camera or GPU load using all the port gives (not an alarm)
 		[ "$st" != Charging ] && [ "$st" != Full ] && ! { [ "$st" = Not_charging ] && [ "$on" = 1 ] && [ "$pct" -ge 70 ]; } &&
+			! { { [ "$st" = Discharging ] || [ "$st" = Not_charging ]; } && [ "$on" = 1 ] && [ "$pct" -gt 30 ]; } &&
 			alarm="$alarm not-charging($st)"
 		line="$st $pct% ${cur}uA bat=$((bt/10)).$((bt%10))C soc=$((s0/1000))/$((s1/1000))C"
 		if [ -n "$alarm" ]; then
