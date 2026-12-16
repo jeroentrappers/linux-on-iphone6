@@ -346,6 +346,23 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
   the loaded value stays 0.5 grey where the reference is white). Tried a 4x form (task word 1 0x14, the end of
   tile's sample-index prefix, fetch 0188 -> 0189; diff kept nowhere durable, easy to redo): no change at all.
   Needs an iOS capture: Apple's MTLLoadActionLoad background program for a 4x target.
+- GLES3 sample push (2026-12-16): Zink's separate transform feedback components from the Vulkan limit (mesa
+  2e47bede5c6): 22 Skip -> Pass, gles3-c21x 4403 Pass, none lost; phone libgallium = var/batch/libgallium-xfb.so
+  (also copied over libgallium-27.0.0-devel.so). Build it in mesa-arm-zink with PATH = mesa-clc-host/src/compiler/{clc,
+  spirv} + mesa-build/src/imagination/{pco/uscgen,pdsc}. The other 10 transform feedback skips need > 16 vertex inputs.
+  - Fragment 2D bias form (0998) on by default (c22, G4P_NOSMPBIAS2D=1 old): mipmap.2d.bias.nearest_nearest passes,
+    136 texture / mipmap cases unchanged; G4P_SMPGRAD2D=1 changes nothing (58 / 58 already pass). Gate vkf-66-c22 995.
+  - switch conditional_fall_through_2_dynamic (fragment + vertex): a break inside an if inside the switch loop; only
+    pixels on the boundary between cases are wrong (lane divergence): the if's pop (46d2) likely re-enables the
+    broken lanes. Tried the mask op's top bits as a nesting count (a6d7 + n * 0x4000 / 0x2000 / 0x8000 / 0x1000):
+    no change (diff in the session scratchpad only). Needs an iOS capture of a loop with `if (a) { if (b) break; }`,
+    or a NIR pass that turns nested breaks into a flag plus a top-level break.
+  - fbo.blit.conversion.rgb10_a2ui_to_rg32ui: every pixel the same saturated value on the phone (CPU transfer path,
+    util_format unpack / pack looks right): list var/cts-lists/g3-blitconv.txt (436) to find the pattern.
+  - Depth cubes without compare: c23x packs a native CUBE state per depth cube view and picks it at combined image
+    sampler write when the sampler has no compare (G4P_NODCNATIVE=1 off); list var/cts-lists/g3-dcube.txt (159).
+  - fragment_out.random / draw_buffers_indexed.random (6 + 4): four targets past 128 bits with RG16UI / RGB5_A1 /
+    16-bit integer targets in the multi-target end of tile: the format word needs an iOS capture.
 - Battery heat: at 900 mA input the battery charges at ~1 A under load and reached 38.5 C (guard 40). For long runs
   echo 300000 > /sys/class/power_supply/sn2400-charger/constant_charge_current (charge 300 mA, the rest powers the
   phone).
