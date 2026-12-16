@@ -357,8 +357,17 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     broken lanes. Tried the mask op's top bits as a nesting count (a6d7 + n * 0x4000 / 0x2000 / 0x8000 / 0x1000):
     no change (diff in the session scratchpad only). Needs an iOS capture of a loop with `if (a) { if (b) break; }`,
     or a NIR pass that turns nested breaks into a flag plus a top-level break.
-  - fbo.blit.conversion.rgb10_a2ui_to_rg32ui: every pixel the same saturated value on the phone (CPU transfer path,
-    util_format unpack / pack looks right): list var/cts-lists/g3-blitconv.txt (436) to find the pattern.
+  - fbo.blit.conversion.{rg16i,rg16ui,rgb10_a2ui}_to_* (12): fixed (mesa 3626d3c0792, G4P_NORAWCONST=1 old). Zink
+    views the source as (r, g, 0, 0), which dropped the raw-word kinds to the native state the A8 cannot sample. Raw
+    kinds now stay raw for swizzles with 0 / 1 lanes. Writing the 0 / 1 lanes in the shader pushed 2 robustness2
+    1d.frag programs past the register limit (vkf-68), so the shader still unpacks every lane. Gate vkf-69-c24 995.
+  - fbo.color.tex3d.* (12 crashes, MMU fault): fixed (mesa 69e212fd1e0, G4P_NOTW3DSLICE=1 old). The slice view of a
+    3D-twiddled volume offset whole volumes; its render-pass load now samples the volume in 3D at the slice's
+    normalised z through Mesa's load program. 72 / 72 tex3d + tex2darray; 1115 3D cases (var/cts-lists/g3-3dall.txt)
+    unchanged; gate vkf-70-c26 994 + 2 known flakes. Do not make 3D render targets linear instead: that broke
+    3D sampling (726 of 1115 fail).
+  - /data filled up (290 old out-* directories with shader caches) and a gate died without results: vkrun.sh /
+    phone-run.sh now delete old logs and shader caches first.
   - Depth cubes without compare: c23x packs a native CUBE state per depth cube view and picks it at combined image
     sampler write when the sampler has no compare (G4P_NODCNATIVE=1 off); list var/cts-lists/g3-dcube.txt (159).
   - fragment_out.random / draw_buffers_indexed.random (6 + 4): four targets past 128 bits with RG16UI / RGB5_A1 /
