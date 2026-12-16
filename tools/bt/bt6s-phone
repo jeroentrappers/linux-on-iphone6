@@ -1,0 +1,153 @@
+#!/bin/sh
+# bt6s-phone - the on-phone half of tools/bt/bt6s-test (busybox sh, RAM payload). Installed as /usr/sbin/bt6s-phone.
+#   bt6s-phone guard            background watcher: SIGSTOPs the audio load at SoC >= 65 C or battery >= 40 C,
+#                               resumes below 55 C / 37 C, kills it after 10 min paused; log /run/bt/guard.log
+#   bt6s-phone state            kernel side: hci0, its address (unit vs Broadcom default), configured or not, UART
+#   bt6s-phone scan [SECS]      inquiry + LE scan through bluetoothd, lists what was found
+#   bt6s-phone pair ADDR        scan until ADDR shows up, Pair (no agent = NoInputNoOutput), Trust, Connect
+#   bt6s-phone tone ADDR [WAV]  play WAV (default /run/bt/tone.wav) to ADDR's A2DP sink through BlueALSA
+#   bt6s-phone forget ADDR      remove the pairing
+#   bt6s-phone cal              optional, not in `first`: send this unit's BT TX/RX calibration from /run/bt/cal
+#                               (bt-tx-cal.bin, 20/320 B; bt-rx-cal.bin, 206 B) as BlueTool -Q does: 0xFD18 per
+#                               20-byte record, then 0xFD1E. Controller RAM only, gone after a BT_REG_ON cycle.
+# Only `cal` sends vendor HCI commands. Nothing here writes PMGR, PMIC, charger or display registers.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+mkdir -p /run/bt
+DS="dbus-send --system --print-reply --dest=org.bluez"
+LOAD="aplay bluealsa-cli"	# what the guard pauses (the payload's aplay wrapper execs /opt/alsa/bin/aplay)
+
+hot() { # prints a reason and returns 0 when too hot
+	s0=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo 0)
+	s1=$(cat /sys/class/thermal/thermal_zone1/temp 2>/dev/null || echo 0)
+	b=$(cat /sys/class/power_supply/battery/temp 2>/dev/null || echo 0)
+	[ "$s0" -ge "${1:-65000}" ] || [ "$s1" -ge "${1:-65000}" ] || [ "$b" -ge "${2:-400}" ] && { echo "soc $s0/$s1 mC battery $b dC"; return 0; }
+	return 1
+}
+temps() { echo "soc $(cat /sys/class/thermal/thermal_zone0/temp)/$(cat /sys/class/thermal/thermal_zone1/temp) mC battery $(cat /sys/class/power_supply/battery/temp) dC"; }
+mac_path() { echo "/org/bluez/hci0/dev_$(echo "$1" | tr a-f: A-F_)"; }
+valid_addr() { echo "$1" | grep -q -E '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$' || { echo "bad address '$1'"; exit 2; }; }
+
+case "${1:-}" in
+guard)
+	[ -s /run/bt/guard.pid ] && kill -0 "$(cat /run/bt/guard.pid)" 2>/dev/null && { echo "guard already running, $(temps)"; exit 0; }
+	setsid "$0" guard-loop > /dev/null 2>&1 < /dev/null &
+	sleep 1; echo "guard running (pid $(cat /run/bt/guard.pid 2>/dev/null)), $(temps)"
+	;;
+guard-loop)
+	echo $$ > /run/bt/guard.pid
+	paused=0
+	while :; do
+		if [ $paused = 0 ]; then
+			if r=$(hot 65000 400); then
+				for p in $LOAD; do killall -STOP $p 2>/dev/null; done
+				echo "$(date +%T) paused: $r" >> /run/bt/guard.log; paused=1
+			fi
+		elif ! hot 55000 370 > /dev/null; then
+			for p in $LOAD; do killall -CONT $p 2>/dev/null; done
+			echo "$(date +%T) resumed: $(temps)" >> /run/bt/guard.log; paused=0
+		else
+			paused=$((paused + 1))
+			if [ $paused -gt 120 ]; then
+				for p in $LOAD; do killall -KILL $p 2>/dev/null; done
+				echo "$(date +%T) killed after 10 min hot: $(temps)" >> /run/bt/guard.log; paused=0
+			fi
+		fi
+		sleep 5
+	done
+	;;
+state)
+	echo "== kernel log"; dmesg | grep -i -E 'bluetooth|hci_uart|hci0|serial0-0' | tail -20
+	echo "== hci0"; ls -l /sys/class/bluetooth/ 2>&1; hciconfig -a hci0 2>&1 | head -12
+	echo "== mgmt (an unconfigured controller, e.g. no valid address, is missing from this list)"
+	timeout 5 btmgmt info < /dev/null 2>&1 | head -8
+	pidof bluetoothd > /dev/null && { echo "bluetoothd adapters:"; timeout 5 bluetoothctl list 2>&1 | head -3; }
+	echo "== address"
+	a=$(hciconfig hci0 2>/dev/null | sed -n 's/.*BD Address: \([0-9A-F:]*\).*/\1/p')
+	case "$a" in
+	43:50:C5:00:1F:AC) echo "Broadcom DEFAULT address: m1n1's local-bd-address did not reach the controller" ;;
+	00:00:00:00:00:00|"") echo "no address (controller unconfigured or down)" ;;
+	*) echo "unit address set (not the Broadcom default)" ;;
+	esac
+	echo "== DT"; d=$(find /sys/firmware/devicetree/base -path '*serial*' -name local-bd-address 2>/dev/null | head -1)
+	[ -n "$d" ] && echo "local-bd-address present ($(wc -c < "$d") bytes)" || echo "no local-bd-address in the DT"
+	echo "== UART (overruns: oe, framing: fe)"; grep -h 'APPLE S5L' /proc/tty/driver/* 2>/dev/null | grep '^1:'  # ttySAC1 = uart1, the Bluetooth link
+	echo "== modules"; lsmod 2>/dev/null | grep -E '^(bluetooth|hci_uart|btbcm|rfcomm|bnep|hidp)' | cut -c1-60
+	echo "== $(temps)"
+	;;
+scan)
+	S=${2:-15}
+	$DS /org/bluez/hci0 org.freedesktop.DBus.Properties.Set string:org.bluez.Adapter1 string:Powered variant:boolean:true >/dev/null || { echo "power on FAILED (bluetoothd up? adapter configured?)"; exit 1; }
+	bluetoothctl --timeout "$S" scan on 2>&1 | grep -E 'NEW|Discovery|Failed' | sed 's/\x1b\[[0-9;]*m//g' | head -60
+	echo "== devices known to bluetoothd"; bluetoothctl devices 2>&1 | head -40
+	;;
+pair)
+	A=$2; valid_addr "$A"; P=$(mac_path "$A")
+	$DS /org/bluez/hci0 org.freedesktop.DBus.Properties.Set string:org.bluez.Adapter1 string:Powered variant:boolean:true >/dev/null || { echo "power on FAILED"; exit 1; }
+	# discovery in the background until the device object exists (bluetoothd drops undiscovered ones after 30 s)
+	bluetoothctl --timeout 40 scan on > /run/bt/scan.log 2>&1 &
+	sp=$!; i=0
+	until bluetoothctl info "$A" 2>/dev/null | grep -q 'Device '; do
+		i=$((i + 1)); [ $i -gt 35 ] && { kill $sp 2>/dev/null; echo "$A not found in 35 s (in pairing mode? in range?)"; exit 1; }
+		sleep 1
+	done
+	kill $sp 2>/dev/null; wait $sp 2>/dev/null; sleep 1
+	echo "found $A after ${i} s: $(bluetoothctl info "$A" | grep -E 'Name|Class|Icon' | tr '\n\t' '  ')"
+	if bluetoothctl info "$A" | grep -q 'Paired: yes'; then echo "already paired"
+	else
+		out=$($DS --reply-timeout=60000 "$P" org.bluez.Device1.Pair 2>&1) && echo "Pair: OK" || { echo "Pair FAILED: $out"; exit 1; }
+	fi
+	$DS "$P" org.freedesktop.DBus.Properties.Set string:org.bluez.Device1 string:Trusted variant:boolean:true >/dev/null && echo "Trusted: yes"
+	out=$($DS --reply-timeout=30000 "$P" org.bluez.Device1.Connect 2>&1) && echo "Connect: OK" || echo "Connect FAILED: $out"
+	sleep 3
+	bluetoothctl info "$A" | grep -E 'Paired|Bonded|Trusted|Connected|UUID: Audio' | sed 's/^\t*//'
+	echo "== BlueALSA PCMs"; bluealsa-cli list-pcms 2>&1
+	;;
+tone)
+	A=$2; valid_addr "$A"; W=${3:-/run/bt/tone.wav}
+	r=$(hot 60000 380) && { echo "too hot to start: $r"; exit 3; }
+	pcm=$(bluealsa-cli list-pcms 2>/dev/null | grep "dev_$(echo "$A" | tr a-f: A-F_)/a2dpsrc/sink" | head -1)
+	[ -n "$pcm" ] || { echo "no A2DP PCM for $A (connected? bluealsa running with -p a2dp-source?)"; bluealsa-cli list-pcms; exit 1; }
+	echo "== $pcm"; bluealsa-cli info "$pcm" 2>&1 | grep -E 'Codec|Format|Channels|Rate|Sampling|Running|Volume'
+	grep -h 'APPLE S5L' /proc/tty/driver/* 2>/dev/null | grep '^1:' > /run/bt/uart-before.txt
+	t0=$(date +%s)
+	aplay -D "bluealsa:DEV=$A,PROFILE=a2dp" "$W" > /run/bt/aplay.log 2>&1; rc=$?
+	t1=$(date +%s)
+	echo "aplay exit $rc after $((t1 - t0)) s"; tail -3 /run/bt/aplay.log
+	if [ $rc != 0 ]; then
+		echo "== fallback: raw PCM through bluealsa-cli open (no ALSA plugin)"
+		dd if="$W" bs=44 skip=1 2>/dev/null | timeout 15 bluealsa-cli open "$pcm"; echo "bluealsa-cli open exit $?"
+	fi
+	echo "== UART before / after"; cat /run/bt/uart-before.txt; grep -h 'APPLE S5L' /proc/tty/driver/* 2>/dev/null | grep '^1:'
+	echo "== hci0 counters"; hciconfig hci0 | grep -E 'RX|TX'
+	echo "== bluealsa log"; tail -8 /tmp/bluealsad.log
+	echo "== guard"; cat /run/bt/guard.log 2>/dev/null; temps
+	;;
+cal)
+	C=/run/bt/cal
+	[ -s $C/bt-tx-cal.bin ] && [ -s $C/bt-rx-cal.bin ] || { echo "no calibration in $C (bt6s-test cal pushes it)"; exit 1; }
+	tx=$(wc -c < $C/bt-tx-cal.bin); rx=$(wc -c < $C/bt-rx-cal.bin)
+	case $tx in 20|320) ;; *) echo "TX calibration is $tx B; BlueTool accepts 20 or 320 (1360 only on the BCM4355B3)"; exit 1 ;; esac
+	[ "$rx" = 206 ] || { echo "RX calibration is $rx B, BlueTool wants 206"; exit 1; }
+	hciconfig hci0 | grep -q 'UP RUNNING' || { echo "hci0 not up"; exit 1; }
+	rc=0; n=0
+	send() { # OCF HEXBYTES: print the reply, check Command Complete status 00
+		out=$(hcitool -i hci0 cmd 0x3f $1 $2 2>&1)
+		echo "$out" | tail -1
+		echo "$out" | grep -qiE "^ *[0-9a-f]{2} $3 00( [0-9a-f]{2})* *$" || { echo "OCF $1 FAILED"; rc=1; }
+	}
+	while [ $((n * 20)) -lt $tx ]; do
+		send 0x118 "$(dd if=$C/bt-tx-cal.bin bs=20 skip=$n count=1 2>/dev/null | od -An -tx1 -v | tr -s ' \n' ' ')" "18 fd"
+		n=$((n + 1))
+	done
+	send 0x11e "$(od -An -tx1 -v $C/bt-rx-cal.bin | tr -s ' \n' ' ')" "1e fd"
+	[ $rc = 0 ] && echo "calibration accepted: $n TX records + RX ($rx B)"
+	exit $rc
+	;;
+forget)
+	A=$2; valid_addr "$A"
+	dbus-send --system --print-reply --dest=org.bluez /org/bluez/hci0 org.bluez.Adapter1.RemoveDevice objpath:"$(mac_path "$A")"
+	;;
+*)
+	sed -n 2,9p "$0"; exit 2
+	;;
+esac

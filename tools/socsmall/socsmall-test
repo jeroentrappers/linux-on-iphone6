@@ -1,0 +1,119 @@
+#!/bin/bash
+# SOC-SMALL first experiment on the 6s over `orchard exec`: read-only register dumps of the
+# temperature alarms, both SoCHOT blocks, the AMC DRAM temperature, the AES key-disable word,
+# and the AES / PWM blocks when (and only when) their PMGR power state reads active.
+# Research: re/SOC-SMALL-6S.md. Every access is a 32-bit read; nothing on the phone is written.
+#   socsmall-test push        copy tools/devmem/devmem to /run/devmem
+#   socsmall-test regs        raw devmem dumps (works on any kernel)
+#   socsmall-test debugfs     the socsmall kernel's debugfs view (branch socsmall, s8003-n71m.dtb)
+#   socsmall-test irq         the sochot interrupt line and its count, and SoCHOT messages in dmesg
+#   socsmall-test watch [S]   debugfs + temperatures every 5 s for S seconds (default 60), idle phone
+#   socsmall-test first       push, regs, debugfs, irq; logged to var/socsmall/first-<time>.log
+#   socsmall-test sh CMD      run CMD on the phone
+# env: EXTRA=1 also reads the sochot0 offsets iOS never touches (0x08-0x1c, 0x30-0x3c).
+# Thermal guard: before every step, and every 5 s in watch, the SoC temperature is read; at 65 C
+# or more the script pauses until 60 C and gives up after 10 minutes. There is no load to kill.
+set -euo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+OUT=$R/var/socsmall
+PAY=$HOME/Developer/iphone6-linux/var/hardware-check-modem
+mkdir -p "$OUT"
+ox() { (cd "$PAY" && timeout "${TO:-120}" "$HOME/.local/bin/orchard" exec -- sh -c "$1"); }
+temps() { ox 'for z in /sys/class/thermal/thermal_zone*; do printf "%s=%s " "$(cat $z/type)" "$(cat $z/temp)"; done; echo'; }
+temp() { ox 'cat /sys/class/thermal/thermal_zone0/temp' | tail -1; }
+guard() { # pause at 65 C until 60 C, give up after 10 minutes
+	local t n=0; t=$(temp); echo "SoC ${t} mC"
+	while [ "${t:-0}" -ge 65000 ]; do
+		[ $n -ge 60 ] && { echo "still ${t} mC after 10 min, giving up" >&2; exit 3; }
+		[ $n -eq 0 ] && echo "SoC ${t} mC >= 65 C, pausing until 60 C" >&2
+		sleep 10; n=$((n + 1)); t=$(temp)
+		[ "${t:-0}" -lt 60000 ] && break
+	done
+}
+# rd LABEL BASE OFF... : one 32-bit read per offset
+rd() {
+	local label=$1 base=$2; shift 2
+	local cmd="" o
+	for o in "$@"; do cmd="$cmd printf '%-10s %-6s ' $label $o; /run/devmem $(printf '0x%x' $((base + o)));"; done
+	ox "$cmd"
+}
+# PMGR power state word; prints it and returns 0 only when the actual state (bits 7:4) is 0xf
+psactive() {
+	local v; v=$(ox "/run/devmem $1" | tail -1 | awk '{print $NF}')
+	echo "PMGR $2 $1 = $v"
+	[ -n "$v" ] && [ $(( (v >> 4) & 0xf )) -eq 15 ]
+}
+
+regs() {
+	echo "== SOC sensors 0x20e0c0000: ctl0 ctl1 ctl2 status bk bk1 sum cnt alarm0-3"
+	for b in 0x000 0x100 0x200; do
+		rd soc$((b >> 8)) $((0x20e0c0000 + b)) 0x0 0x8 0xc 0x10 0x18 0x1c 0x20 0x24 0x34 0x38 0x3c 0x40
+	done
+	echo "== TCC sensors 0x202230000 (tcc0 tcc1 tcc2): ctl0 ctl1 ctl2 params bk bk1 sum cnt / status alarm0-3"
+	rd tcc0 0x202230000 0x00 0x08 0x10 0x18 0x20 0x28 0x30 0x38 0x400 0x410 0x418 0x420 0x428
+	rd tcc1 0x202230000 0x40 0x48 0x50 0x58 0x60 0x68 0x70 0x78 0x430 0x440 0x448 0x450 0x458
+	rd tcc2 0x202230000 0x200 0x208 0x210 0x218 0x220 0x228 0x230 0x238 0x460 0x470 0x478 0x480 0x488
+	echo "== sochot1 (ACC) in the TCC page: ctl trip0 trip1 assert0 assert1 deassert0 deassert1"
+	rd sochot1 0x202230000 0x80 0x90 0x98 0xa0 0xa8 0xb0 0xb8
+	echo "== sochot0 (PMGR) 0x20e0c4000: ctl failsafe_en assert0 deassert0 assert1 deassert1"
+	rd sochot0 0x20e0c4000 0x00 0x04 0x20 0x24 0x28 0x2c
+	[ "${EXTRA:-0}" = 1 ] && rd sochot0x 0x20e0c4000 0x08 0x0c 0x10 0x14 0x18 0x1c 0x30 0x34 0x38 0x3c
+	echo "== AMC 0x200000000: odts odts_mapping CH0-3 RNKCFG0/1 (bits 10:8 = LPDDR MR4 refresh rate)"
+	rd amc 0x200000000 0x43c 0x440 0x408 0x40c 0x410 0x414 0x44c 0x450 0x454 0x458
+	echo "== AES key-disable word 0x2102d0000 (bit0 UID 2000, bit1 GID 1000, bit2 1001, bit3 3000)"
+	rd aesdis 0x2102d0000 0x0
+	echo "== power states"
+	psactive 0x20e080158 sio_p || true
+	if psactive 0x20e080220 aes0; then
+		rd aes 0x20a108000 0xc 0x18 0x1c 0x24 0x30
+	else
+		echo "aes0 not active: AES registers skipped (boot with pd_ignore_unused to keep iBoot's state)"
+	fi
+	if psactive 0x20e080190 pwm0; then
+		rd pwm 0x20a118000 0x00 0x04 0x08 0x0c 0x10 0x14 0x18 0x1c 0x20 0x24 0x28 0x2c 0x30 0x34 0x38
+	else
+		echo "pwm0 not active: PWM registers skipped (boot with pd_ignore_unused to keep iBoot's state)"
+	fi
+}
+
+case "${1:-}" in
+push)
+	ox 'cat > /run/devmem && chmod +x /run/devmem' < "$R/tools/devmem/devmem"
+	ox 'ls -l /run/devmem; cat /proc/cmdline'
+	;;
+regs)
+	guard; regs; temps
+	;;
+debugfs)
+	guard
+	ox 'mount | grep -q debugfs || mount -t debugfs none /sys/kernel/debug; cat /sys/kernel/debug/*thermal-sensor*/regs'
+	;;
+irq)
+	ox 'grep -E "sochot|CPU0" /proc/interrupts; dmesg | grep -iE "sochot|s8003|thermal" | tail; cat /sys/module/apple_s8003_thermal/parameters/sochot_shutdown 2>/dev/null'
+	;;
+watch)
+	S=${2:-60}; end=$(( $(date +%s) + S ))
+	while [ "$(date +%s)" -lt "$end" ]; do
+		guard; temps
+		ox 'cat /sys/kernel/debug/*thermal-sensor*/regs | grep -E "^(soc0|soc1|tcc2|sochot)"'
+		sleep 5
+	done
+	;;
+first)
+	log=$OUT/first-$(date +%Y%m%d-%H%M).log
+	{
+		set -x
+		"$0" push
+		"$0" regs
+		"$0" debugfs || true
+		"$0" irq || true
+		temps
+	} 2>&1 | tee "$log"
+	;;
+sh)
+	shift; ox "$*"
+	;;
+*)
+	sed -n 2,15p "$0"; exit 2
+	;;
+esac

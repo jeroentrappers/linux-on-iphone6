@@ -1,0 +1,211 @@
+#!/bin/bash
+# A9 M2 scaler (MSR) bring-up over `orchard exec` (RAM payload with the `scaler` branch: apple-msr + DT nodes).
+#   a9-scaler-test probe            modprobe apple_msr, probe line, DART line, genpd state, debugfs files
+#   a9-scaler-test info             version, status, IRQ, frame counter (powers the block for the read)
+#   a9-scaler-test regs             full register dump of the windows iOS dumps -> var/scaler/regs-<tag>.txt
+#   a9-scaler-test reset            soft reset; the frame counter should read 0 after it
+#   a9-scaler-test copy W H         one NV12 -> NV12 frame of W x H, compared byte for byte in the kernel
+#   a9-scaler-test scale SW SH DW DH one NV12 frame with the scaler on (exploratory: no filter coefficients loaded)
+#   a9-scaler-test fmt CODE W H     like copy, with another hardware format code on both sides (exploratory)
+#   a9-scaler-test swap [KO]        push apple-msr.ko (default: the coordinator's wt-pm payload build) and reload it, no DFU needed
+#   a9-scaler-test first            the first-session sequence below, logged to var/scaler/first-<time>.log
+#   a9-scaler-test sh CMD           run CMD on the phone
+# V4L2 mem2mem driver (branch scaler-m2m: apple-msr is a V4L2 scaler, the debugfs files are gone):
+#   a9-scaler-test m2m-load         push the GStreamer/v4l2-compliance bundle (a9-jpeg-test push), modprobe, find the node
+#   a9-scaler-test m2m-compliance   v4l2-compliance -s on the scaler node
+#   a9-scaler-test m2m-conv SW SH DW DH [SF] [DF] [PAT]   videotestsrc SF -> v4l2convert -> DF, PSNR on the host
+#                                   against ffmpeg's lanczos scale of the same frame (widths: multiples of 64)
+#   a9-scaler-test m2m-center       (obsolete: the driver always centres its phases; needs an old build with the center param)
+#   a9-scaler-test m2m-time [N]     4032x3024 -> 1920x1440, N frames (30): hardware time per frame and wall time
+#   a9-scaler-test m2m              the whole m2m sequence, logged to var/scaler/m2m-<time>.log
+# Thermal guard: every step refuses to start at 60 C or more, and `first`/`m2m` stop the
+# sequence (and rmmod the driver) when the SoC reaches 65 C; GStreamer runs are killed on the
+# phone the moment the SoC reaches 65 C. A frame takes milliseconds.
+# Results in var/scaler/ (never commit: pictures stay local).
+set -euo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+OUT=$R/var/scaler
+PAY=$HOME/Developer/iphone6-linux/var/hardware-check-modem
+DBG=/sys/kernel/debug/207900000.scaler
+mkdir -p "$OUT"
+ox() { (cd "$PAY" && timeout "${TO:-60}" "$HOME/.local/bin/orchard" exec -- sh -c "$1"); }
+temp() { ox 'cat /sys/class/thermal/thermal_zone0/temp' | tail -1; }
+guard() { # refuse to start a step at 60 C or more
+	local t; t=$(temp); echo "SoC ${t} mC"
+	[ "${t:-0}" -lt 60000 ] || { echo "too hot (${t} mC), not starting" >&2; exit 3; }
+}
+hot_stop() { # act, not warn: at 65 C unload the driver (powers the block off) and stop
+	local t; t=$(temp)
+	if [ "${t:-0}" -ge 65000 ]; then
+		echo "SoC ${t} mC >= 65 C: unloading apple_msr and stopping" >&2
+		ox 'rmmod apple_msr' || true
+		exit 4
+	fi
+}
+GS='cd /run/gs && LD_LIBRARY_PATH=/run/gs/usr/lib:/run/gs/lib GST_PLUGIN_SYSTEM_PATH=/run/gs/usr/lib/gstreamer-1.0 GST_REGISTRY=/run/gs/reg.bin /run/gs/lib/ld-musl-aarch64.so.1'
+# a GStreamer pipeline, killed on the phone as soon as the SoC reaches 65 C; prints its wall time
+gst() {
+	TO=${TO:-300} ox "($GS /run/gs/gstmini '$1') & p=\$!; t0=\$(cut -d' ' -f1 /proc/uptime)
+		while kill -0 \$p 2>/dev/null; do t=\$(cat /sys/class/thermal/thermal_zone0/temp)
+			[ \$t -ge 65000 ] && { kill \$p; echo \"HOT \$t mC: pipeline killed\"; }; sleep 1; done
+		wait \$p; echo \"rc=\$? wall \$(awk -v a=\$t0 '{print \$1 - a}' /proc/uptime) s\"" 2>&1 |
+		grep -v -e 'plugin loader' -e '^\$' -e GST_PLUGIN_SCANNER
+}
+node() { ox 'for v in /sys/class/video4linux/video*; do [ "$(cat $v/name)" = apple-msr ] && echo /dev/${v##*/}; done; true' | tail -1; }
+# the converter element: v4l2convert, or v4l2videoNconvert when another converter came first
+conv_el() { local n; n=$(node); n=${n#/dev/video}; ox "$GS /run/gs/gstmini 'videotestsrc num-buffers=1 ! v4l2convert ! fakesink'" >/dev/null 2>&1 && echo v4l2convert || echo "v4l2video${n}convert"; }
+psnr() { # psnr REF TEST PIXELS FMT: per-plane PSNR of two NV12/NV16/NV24 pictures
+	python3 -I -c '
+import sys, math
+a, b = (open(f, "rb").read() for f in sys.argv[1:3]); n = int(sys.argv[3])
+c = {"nv12": n // 2, "nv16": n, "nv24": 2 * n}[sys.argv[4]]
+if len(a) != len(b): print("size differs", len(a), len(b)); sys.exit()
+out = []
+for name, o, k, st in (("Y", 0, n, 1), ("U", n, c // 2, 2), ("V", n + 1, c // 2, 2)):
+	j = st * (7 if n > 2000000 else 1)  # big pictures: every 7th sample
+	x, y = a[o:o + k * st:j], b[o:o + k * st:j]
+	m = sum((p - q) ** 2 for p, q in zip(x, y)) / len(x)
+	out.append("%s %s" % (name, "inf" if m == 0 else "%.2f" % (10 * math.log10(65025 / m))))
+print("PSNR", " ".join(out))' "$@"
+}
+fsize() { case $1 in nv12) echo $(( $2 * $3 * 3 / 2 ));; nv16) echo $(( $2 * $3 * 2 ));; nv24) echo $(( $2 * $3 * 3 ));; esac; }
+frame() { # $1: "W H" or "SW SH DW DH"
+	ox "echo $1 > $DBG/frame; echo rc=\$?; cat $DBG/frame; dmesg | grep -i -E 'apple-msr|scaler|dart.*790' | tail -4"
+}
+
+case "${1:-}" in
+probe)
+	ox 'modprobe apple_msr 2>&1; sleep 1; dmesg | grep -i -E "apple-msr|207900000|dart.*790|scaler" | tail -8; ls '$DBG'; grep -E "^msr|^media" /sys/kernel/debug/pm_genpd/pm_genpd_summary; for d in /sys/bus/platform/devices/207900000.scaler /sys/bus/platform/devices/207908000.iommu; do echo "$d $(cat $d/power/runtime_status 2>&1)"; done'
+	;;
+info)
+	guard; ox "cat $DBG/info"
+	;;
+regs)
+	guard; tag=${2:-$(date +%H%M%S)}
+	ox "cat $DBG/regs" > "$OUT/regs-$tag.txt"; wc -l "$OUT/regs-$tag.txt"; head -12 "$OUT/regs-$tag.txt"
+	;;
+reset)
+	guard; ox "echo 1 > $DBG/reset; dmesg | tail -2; cat $DBG/info"
+	;;
+copy)
+	guard; frame "$2 $3"
+	;;
+scale)
+	guard; frame "$2 $3 $4 $5"
+	;;
+fmt)
+	guard; ox "echo $2 > /sys/module/apple_msr/parameters/fmt_code"; frame "$3 $4"
+	ox "echo 0x11 > /sys/module/apple_msr/parameters/fmt_code"
+	;;
+swap)
+	ko=${2:-$HOME/Developer/iphone6-linux/var/tmp/wt-pm/.orchard-out/apple-16k/output/drivers/media/platform/apple/msr/apple-msr.ko}
+	ox 'cat > /run/apple-msr.ko' < "$ko"
+	ox 'rmmod apple_msr 2>/dev/null; insmod /run/apple-msr.ko && sleep 1; dmesg | grep -i apple-msr | tail -3'
+	;;
+first)
+	log=$OUT/first-$(date +%Y%m%d-%H%M).log
+	{
+		set -x
+		guard
+		"$0" probe
+		"$0" info
+		"$0" regs boot
+		"$0" reset
+		"$0" regs after-reset
+		hot_stop
+		"$0" copy 64 64 || true
+		"$0" info
+		"$0" regs after-copy
+		hot_stop
+		"$0" copy 256 128 || true
+		"$0" copy 1920 1080 || true
+		hot_stop
+		"$0" scale 256 128 128 64 || true
+		"$0" info
+		ox 'dmesg | grep -i -E "dart|msr|scaler" | tail -20'
+		temp
+	} 2>&1 | tee "$log"
+	;;
+m2m-load)
+	"$R/tools/jpeg/a9-jpeg-test" push >/dev/null
+	# the registry is rescanned without its cache, so v4l2convert finds the new node
+	ox 'rm -f /run/gs/reg.bin; modprobe apple_msr 2>&1; sleep 1; dmesg | grep -i -E "apple-msr|207900000|dart.*790" | tail -4
+		for v in /sys/class/video4linux/video*; do echo "$v $(cat $v/name)"; done
+		echo "module apple_msr +p" > /sys/kernel/debug/dynamic_debug/control
+		grep -E "^msr|^media" /sys/kernel/debug/pm_genpd/pm_genpd_summary'
+	echo "node $(node), element $(conv_el)"
+	;;
+m2m-compliance)
+	guard; d=$(node); [ -n "$d" ] || { echo "no apple-msr node" >&2; exit 1; }
+	TO=300 ox "LD_LIBRARY_PATH=/run/gs/usr/lib:/run/gs/lib timeout 120 /run/gs/lib/ld-musl-aarch64.so.1 /run/gs/usr/bin/v4l2-compliance -d $d -s 2>&1 | grep -E 'fail|warn|Total'; dmesg | grep -i apple-msr | tail -3"
+	;;
+m2m-conv)
+	SW=$2 SH=$3 DW=$4 DH=$5 SF=${6:-NV12} DF=${7:-NV12} PAT=${8:-smpte}; guard
+	sf=$(echo "$SF" | tr A-Z a-z) df=$(echo "$DF" | tr A-Z a-z)
+	tag=m2m-${SW}x$SH-$sf-${DW}x$DH-$df-$PAT${CENTER:+-c$CENTER}
+	[ -n "${CENTER:-}" ] && ox "echo $CENTER > /sys/module/apple_msr/parameters/center"
+	el=$(conv_el)
+	# one pipeline: the reference is the very frame the scaler got. videotestsrc tags its frames bt601;
+	# the destination asks for the same, or GStreamer's HD default (bt709) makes the driver convert
+	gst "videotestsrc pattern=$PAT num-buffers=1 ! video/x-raw,format=$SF,width=$SW,height=$SH,framerate=30/1 ! tee name=t ! queue ! $el disable-passthrough=true ! video/x-raw,format=$DF,width=$DW,height=$DH,colorimetry=bt601 ! filesink location=/run/$tag.out t. ! queue ! filesink location=/run/$tag.src"
+	ox "ls -l /run/$tag.*; dmesg | grep -i -E 'apple-msr|dart' | tail -3"
+	ox "cat /run/$tag.src" > "$OUT/$tag.src"
+	ox "cat /run/$tag.out" > "$OUT/$tag.out"
+	ox "rm -f /run/$tag.*"
+	[ -n "${CENTER:-}" ] && ox "echo 1 > /sys/module/apple_msr/parameters/center"
+	ls -l "$OUT/$tag.src" "$OUT/$tag.out"
+	if [ "$SW$SH$sf" = "$DW$DH$df" ]; then # a copy: byte for byte
+		cmp "$OUT/$tag.src" "$OUT/$tag.out" && echo "copy: identical"
+	fi
+	ffmpeg -v error -y -f rawvideo -pix_fmt "$sf" -s "${SW}x$SH" -i "$OUT/$tag.src" -vf "scale=$DW:$DH:flags=lanczos" -f rawvideo -pix_fmt "$df" "$OUT/$tag.ref"
+	psnr "$OUT/$tag.ref" "$OUT/$tag.out" $(( DW * DH )) "$df"
+	;;
+m2m-center)
+	CENTER=1 "$0" m2m-conv 1920 1080 1280 720 NV12 NV12 smpte
+	CENTER=0 "$0" m2m-conv 1920 1080 1280 720 NV12 NV12 smpte
+	CENTER=1 "$0" m2m-conv 1920 1080 1280 720 NV12 NV12 circular
+	CENTER=0 "$0" m2m-conv 1920 1080 1280 720 NV12 NV12 circular
+	;;
+m2m-time)
+	N=${2:-30}; guard; el=$(conv_el)
+	caps="video/x-raw,format=NV12,width=4032,height=3024,framerate=30/1"
+	k=$(ox 'dmesg | grep -c "apple-msr.*us$"' | tail -1)
+	# the source alone, then the source and the scaler: the difference is the scaler's share
+	gst "videotestsrc pattern=smpte num-buffers=$N ! $caps ! fakesink"
+	gst "videotestsrc pattern=smpte num-buffers=$N ! $caps ! $el ! video/x-raw,format=NV12,width=1920,height=1440 ! fakesink"
+	ox 'dmesg | grep "apple-msr.*us$"' | tail -n +$(( ${k:-0} + 1 )) | grep 4032x3024 > "$OUT/m2m-time.txt" || true
+	awk '{ t += $(NF-1); n++ } END { if (n) printf "hardware: %d frames, %.0f us a frame (%.1f fps)\n", n, t / n, 1e6 * n / t; else print "no frame times (dynamic debug off?)" }' "$OUT/m2m-time.txt"
+	ox 'cat /sys/class/thermal/thermal_zone0/temp'
+	;;
+m2m)
+	log=$OUT/m2m-$(date +%Y%m%d-%H%M).log
+	{
+		set -x +e
+		guard
+		"$0" m2m-load
+		"$0" m2m-conv 640 480 640 480 NV12 NV12		# 1:1 copy: identical
+		hot_stop
+		"$0" m2m-conv 1920 1080 1280 720 NV12 NV12	# the scale in the plan
+		"$0" m2m-conv 1280 720 1920 1080 NV12 NV12	# upscaling
+		"$0" m2m-conv 1920 1080 640 360 NV12 NV12	# 3:1
+		hot_stop
+		"$0" m2m-conv 640 480 640 480 NV12 NV16	# conversions, 1:1
+		"$0" m2m-conv 640 480 640 480 NV12 NV24
+		"$0" m2m-conv 640 480 640 480 NV16 NV12
+		"$0" m2m-conv 1920 1080 1280 720 NV24 NV12
+		hot_stop
+		hot_stop
+		"$0" m2m-compliance
+		hot_stop
+		"$0" m2m-time 30
+		ox 'dmesg | grep -i -E "apple-msr|dart.*790|207908000" | tail -10'
+		temp
+	} 2>&1 | tee "$log"
+	;;
+sh)
+	shift; ox "$*"
+	;;
+*)
+	sed -n 2,25p "$0"; exit 2
+	;;
+esac

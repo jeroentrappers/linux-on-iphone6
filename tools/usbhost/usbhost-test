@@ -1,0 +1,150 @@
+#!/bin/bash
+# USB host on the 6s's Lightning port over `orchard exec` (RAM payload). See re/USBHOST-6S.md.
+# Kernel: branch `usbhost` (var/tmp/wt-usbhost): D2255 LDO5 table, debugfs timed host role, n71m DT
+# with the role switch enabled and no apple,pmic / apple,tristar (so no PMIC or Tristar writes).
+#
+#   usbhost-test probe            SAFE, read-only, PC cable in: kernel/DT bits, Tristar + D2255 LDO5 registers
+#   usbhost-test arm [SECS] [DLY] SAFE kernel path: starts a detached runner on the phone; after DLY s (default 60)
+#                                 it makes the port a host for SECS s (default 90), logs what enumerates, then
+#                                 the kernel returns the port to the gadget by itself. Prints the clock times.
+#   usbhost-test fetch            pull the runner log (PC cable back in) to var/usbhost/
+#   usbhost-test sh CMD           run CMD on the phone
+#
+# RISKY options for `arm` (off unless the variable is set exactly as shown):
+#   USBHOST_RISKY=tristar-route   the runner also writes the Tristar dxctrl (i2c1 0x1a reg 0x01) to the camera
+#                                 adapter's USB route (0xa1 / 0x1a by orientation) before the host role, and
+#                                 restores the old byte afterwards. Data-lane mux only: no ACC_CTRL, no LDO5.
+#   Accessory power (Tristar ACC_CTRL 0x02 + D2255 LDO5 0x030e / 0x2602) is NOT in this script: it needs the
+#   kernel of branch `usbhost-accpower`, whose host role does those writes.
+#
+# Thermal guard (acts): refuses to arm above 60 C; the runner returns the port to the gadget and stops at 65 C.
+# Results in var/usbhost/ (never commit).
+set -euo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+OUT=$R/var/usbhost
+PAY=$HOME/Developer/iphone6-linux/var/hardware-check-modem
+mkdir -p "$OUT"
+ox() { (cd "$PAY" && timeout "${TO:-60}" "$HOME/.local/bin/orchard" exec -- sh -c "$1"); }
+# hottest thermal zone, in mC
+TEMP='t=0; for z in /sys/class/thermal/thermal_zone*/temp; do v=$(cat $z 2>/dev/null || echo 0); [ "$v" -gt "$t" ] && t=$v; done; echo $t'
+guard() { # refuse to start above 60 C
+	local t; t=$(ox "$TEMP" | tail -1); echo "SoC max ${t} mC"
+	[ "${t:-0}" -lt 60000 ] || { echo "too hot (>= 60 C): wait, a USB drop is worse" >&2; exit 3; }
+}
+
+# Phone-side helpers (busybox sh). Reads only, except where named.
+PHONE_LIB='
+modprobe i2c-dev 2>/dev/null
+TS=$(ls /sys/bus/i2c/devices 2>/dev/null | grep -- "-001a$" | head -1); TBUS=${TS%%-*}
+PM=$(ls /sys/bus/i2c/devices 2>/dev/null | grep -- "-0074$" | head -1); PBUS=${PM%%-*}
+DBG=/sys/kernel/debug/apple-s8000-usb-role/host
+mountpoint -q /sys/kernel/debug || mount -t debugfs none /sys/kernel/debug
+# Tristar: register selector, STOP, then a read (i2cget mode c), as the kernel driver does
+tsr() { i2cget -f -y "$TBUS" 0x1a "$1" c 2>/dev/null || echo "??"; }
+# D2255: 16-bit big-endian register address
+pmr() { i2ctransfer -f -y "$PBUS" w2@0x74 "$1" "$2" r1 2>/dev/null || echo "??"; }
+tristar_dump() {
+	echo "tristar bus=$TBUS rev(0x0f)=$(tsr 0x0f) status(0x0c)=$(tsr 0x0c) dxctrl(0x01)=$(tsr 0x01) acc_ctrl(0x02)=$(tsr 0x02) ctrl(0x05)=$(tsr 0x05) event(0x0d)=$(tsr 0x0d)"
+}
+ldo5_dump() { echo "d2255 bus=$PBUS ldo5_en(0x030e)=$(pmr 0x03 0x0e) ldo5_sw(0x2602)=$(pmr 0x26 0x02) ldo5_vsel(0x2600)=$(pmr 0x26 0x00)"; }
+usb_dump() {
+	for d in /sys/bus/usb/devices/*; do
+		[ -f "$d/idVendor" ] || continue
+		echo "usb ${d##*/} $(cat $d/idVendor):$(cat $d/idProduct) speed=$(cat $d/speed 2>/dev/null) $(cat $d/manufacturer 2>/dev/null) $(cat $d/product 2>/dev/null)"
+	done
+	command -v lsusb >/dev/null && lsusb
+}
+'
+
+case "${1:-}" in
+probe)
+	guard
+	ox "$PHONE_LIB"'
+	uname -a
+	dmesg | grep -i -E "usb-role|Lightning port|ausb|dwc2|ehci|ohci" | tail -n 12
+	echo "debugfs knob: $(ls $DBG 2>&1) role=$(cat $DBG 2>/dev/null)"
+	for p in /proc/device-tree/soc/bus@20c000000/phy@20c000030/apple,cfg*; do echo "$p $(od -An -tx4 --endian=big $p 2>/dev/null || hexdump -e "1/4 \"%08x\"" $p)"; done
+	ls -d /proc/device-tree/soc/bus@20c000000/usb-role-switch@20e0d8000 && cat /proc/device-tree/soc/bus@20c000000/usb-role-switch@20e0d8000/status; echo
+	command -v i2cget i2ctransfer
+	tristar_dump; ldo5_dump; usb_dump'
+	;;
+arm)
+	SECS=${2:-90} DLY=${3:-60}
+	[ "$SECS" -ge 10 ] && [ "$SECS" -le 600 ] || { echo "SECS 10..600" >&2; exit 2; }
+	ROUTE=0
+	if [ -n "${USBHOST_RISKY:-}" ]; then
+		[ "$USBHOST_RISKY" = tristar-route ] || { echo "unknown USBHOST_RISKY=$USBHOST_RISKY" >&2; exit 2; }
+		echo "RISKY: the runner will write the Tristar dxctrl (data-lane mux) and restore it" >&2; ROUTE=1
+	fi
+	guard
+	ox "$PHONE_LIB"'[ -w "$DBG" ] || { echo "no $DBG: wrong kernel (need branch usbhost)"; exit 4; }; tristar_dump'
+	ox 'mkdir -p /run/usbhost && cat > /run/usbhost/lib.sh' <<<"$PHONE_LIB"
+	ox 'cat > /run/usbhost/run.sh && chmod +x /run/usbhost/run.sh' <<EOF
+#!/bin/sh
+# phone-side runner: started detached; the USB gadget link goes away during the host role
+. /run/usbhost/lib.sh
+SECS=$SECS DLY=$DLY ROUTE=$ROUTE
+L=/run/usbhost/log
+temp() { $TEMP; }
+log() { echo "\$(date +%T) \$*" >> \$L; }
+: > \$L
+log "runner: delay \$DLY s, host \$SECS s, route=\$ROUTE, temp \$(temp)"
+tristar_dump >> \$L; ldo5_dump >> \$L
+sleep \$DLY
+log "before host (adapter should be in now)"; tristar_dump >> \$L; usb_dump >> \$L
+t=\$(temp); [ "\$t" -lt 65000 ] || { log "GUARD: \$t mC at start, not entering host"; exit 3; }
+DX_SAVED=""
+if [ "\$ROUTE" = 1 ]; then
+	st=\$(tsr 0x0c); DX_SAVED=\$(tsr 0x01)
+	case \$st in ??) log "RISKY route: no Tristar status, skipped"; DX_SAVED="";; esac
+	if [ -n "\$DX_SAVED" ]; then
+		s=\$((st)); if [ \$((s & 0x80)) = 0 ]; then log "RISKY route: no plug (status \$st), skipped"; DX_SAVED=""
+		elif [ \$((s & 0x40)) = 0 ]; then tgt=0xa1; else tgt=0x1a; fi
+	fi
+	if [ -n "\$DX_SAVED" ]; then
+		log "RISKY route: dxctrl \$DX_SAVED -> \$tgt (status \$st)"
+		i2cset -f -y "\$TBUS" 0x1a 0x01 \$tgt; sleep 1; log "dxctrl now \$(tsr 0x01)"
+	fi
+fi
+dmesg > /run/usbhost/dmesg-before.txt
+echo \$SECS > \$DBG || log "host role refused: \$(dmesg | tail -n 3)"
+log "role=\$(cat \$DBG)"
+i=0
+while [ \$i -lt \$SECS ]; do
+	sleep 1; i=\$((i + 1))
+	t=\$(temp)
+	if [ "\$t" -ge 65000 ]; then log "GUARD: \$t mC, back to the gadget"; echo 0 > \$DBG; break; fi
+	case \$i in 2|5|10|20|40|80|160|320) log "t+\$i s temp \$t role \$(cat \$DBG)"; tristar_dump >> \$L; usb_dump >> \$L;; esac
+	[ "\$(cat \$DBG)" = host ] || { log "role left host at t+\$i"; break; }
+done
+usb_dump >> \$L
+# mounting a stick is up to the user: list block devices only
+ls -l /sys/block >> \$L 2>&1
+echo 0 > \$DBG
+log "role=\$(cat \$DBG)"
+if [ -n "\$DX_SAVED" ]; then i2cset -f -y "\$TBUS" 0x1a 0x01 \$DX_SAVED; log "RISKY route: dxctrl restored to \$(tsr 0x01)"; fi
+dmesg > /run/usbhost/dmesg.txt
+log "runner done, temp \$(temp)"
+EOF
+	ox 'setsid nohup /run/usbhost/run.sh </dev/null >/run/usbhost/runner.out 2>&1 & echo started'
+	now=$(date +%s)
+	echo "Runner armed at $(date -d @$now +%T)."
+	echo "  by $(date -d @$((now + DLY - 10)) +%T): unplug the PC cable, plug in the camera adapter (power + device first)"
+	echo "  $(date -d @$((now + DLY)) +%T): host role on for $SECS s"
+	echo "  after $(date -d @$((now + DLY + SECS + 5)) +%T): unplug the adapter, plug the PC cable, run: $0 fetch"
+	;;
+fetch)
+	ts=$(date +%Y%m%d-%H%M)
+	ox 'cat /run/usbhost/log' > "$OUT/run-$ts.log"
+	ox 'cat /run/usbhost/dmesg.txt 2>/dev/null' > "$OUT/dmesg-$ts.txt" || true
+	ox 'cat /run/usbhost/runner.out' >> "$OUT/run-$ts.log" || true
+	cat "$OUT/run-$ts.log"
+	grep -i -E "usb|ehci|ohci|hub|role|sd[a-z]" "$OUT/dmesg-$ts.txt" | tail -n 40 || true
+	;;
+sh)
+	shift; ox "$*"
+	;;
+*)
+	sed -n 2,20p "$0"; exit 2
+	;;
+esac

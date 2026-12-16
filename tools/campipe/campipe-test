@@ -1,0 +1,104 @@
+#!/bin/bash
+# campipe-test: camera pipelines through the 6s's media blocks, in the Snapshot test root (Alpine edge
+# GStreamer, var/alpine/snap), over `orchard exec`. What Snapshot's GStreamer path could use: the ISP
+# (v4l2src), the M2 scaler (v4l2convert), the AVE H.264 encoder (v4l2h264enc), the JPEG encoder
+# (v4l2jpegenc), with and without DMABUF hand-over between them.
+#   campipe-test push            pack var/alpine/snap into var/alpine/snap.tgz (once), push, unpack to /run/snap,
+#                                bind /dev /proc /sys into it
+#   campipe-test inspect         the v4l2 elements GStreamer made for each node, and their properties
+#   campipe-test run NAME 'PIPELINE' [SECONDS]
+#                                gst-launch in the chroot, killed at 65 C SoC or after SECONDS (default 20);
+#                                prints frames, fps, CPU % (both cores, from /proc/stat) and the hottest zone
+#   campipe-test suite           the measurements below, logged to var/campipe/suite-<time>.log
+#   campipe-test pull FILE       copy /run/snap/FILE back to var/campipe/
+#   campipe-test clean           unmount the binds, then remove /run/snap (never rm before umount: the /dev
+#                                bind would take the payload's /dev with it)
+# Thermal guard: refuses to start at 60 C or more; every pipeline is killed when any zone reaches 65 C.
+# Pictures and videos stay in var/campipe/ (never commit).
+set -euo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+PAY=${PAY:-$HOME/Developer/iphone6-linux/var/hardware-check-modem}
+OUT=$R/var/campipe; mkdir -p "$OUT"
+ox() { (cd "$PAY" && timeout -k 5 "${TO:-120}" ~/.local/bin/orchard exec -- sh -c "$1"); }
+hot() { ox 'cat /sys/class/thermal/thermal_zone*/temp | sort -n | tail -1'; }
+guard() { local t; t=$(hot); [ "$t" -lt 60000 ] || { echo "SoC at $((t / 1000)) C: not starting" >&2; exit 1; }; }
+CH='chroot /run/snap env GST_REGISTRY=/tmp/gstreg.bin HOME=/tmp'
+
+run() { # run NAME PIPELINE [SECONDS]
+	local name=$1 pipe=$2 secs=${3:-20}
+	guard
+	echo "== $name"
+	TO=$((secs + 60)) ox "
+cpu() { awk '/^cpu /{print \$2+\$3+\$4+\$6+\$7+\$8, \$5}' /proc/stat; }
+set -- \$(cpu); b0=\$1; i0=\$2; t0=\$(cut -d' ' -f1 /proc/uptime)
+$CH gst-launch-1.0 -e $pipe > /run/snap/tmp/$name.log 2>&1 & p=\$!
+hot=0; n=0; stop=
+while kill -0 \$p 2>/dev/null; do
+	t=\$(cat /sys/class/thermal/thermal_zone*/temp | sort -n | tail -1); [ \$t -gt \$hot ] && hot=\$t
+	if [ \$t -ge 65000 ]; then stop=\"\$((t / 1000)) C\"; fi
+	if [ \$n -ge \$(($secs * 2)) ]; then stop=\${stop:-time}; fi
+	if [ -n \"\$stop\" ]; then kill -INT \$p; sleep 3; kill \$p 2>/dev/null; break; fi
+	sleep 0.5; n=\$((n + 1))
+done
+wait \$p 2>/dev/null; rc=\$?
+set -- \$(cpu); t1=\$(cut -d' ' -f1 /proc/uptime)
+echo \"rc=\$rc stop=\${stop:-eos} wall=\$(echo \"\$t1 - \$t0\" | bc 2>/dev/null || echo ?)s cpu=\$(( 100 * (\$1 - b0) / (\$1 - b0 + \$2 - i0 + 1) ))% hottest=\$((hot / 1000))C\"
+grep -E 'ERROR|WARN|rendered|fps|dropped|Execution ended|current:' /run/snap/tmp/$name.log | tail -6"
+}
+
+case "${1:-}" in
+push)
+	guard
+	[ -f "$R/var/alpine/snap.tgz" ] || tar -C "$R/var/alpine/snap" --exclude=./lib/apk --exclude=./etc/apk \
+		--owner=0 --group=0 --numeric-owner -czf "$R/var/alpine/snap.tgz" .
+	echo "snap.tgz: $(du -h "$R/var/alpine/snap.tgz" | cut -f1)"
+	(cd "$PAY" && ~/.local/bin/orchard push "$R/var/alpine/snap.tgz" /run/snap.tgz)
+	TO=300 ox 'mkdir -p /run/snap && tar xzf /run/snap.tgz -C /run/snap && rm /run/snap.tgz
+		mnt() { grep -q " /run/snap/$1 " /proc/mounts; }
+		for d in dev proc sys; do mkdir -p /run/snap/$d; mnt $d || mount --bind /$d /run/snap/$d; done
+		grep " /run/snap/" /proc/mounts | cut -d" " -f2
+		mkdir -p /run/snap/tmp; df -h /run | tail -1'
+	;;
+inspect)
+	ox "$CH gst-inspect-1.0 video4linux2 2>/dev/null | grep -E 'v4l2'; for e in \$($CH gst-inspect-1.0 video4linux2 2>/dev/null | grep -oE 'v4l2[a-z0-9]*(convert|h264enc|jpegenc)'); do echo \"-- \$e\"; $CH gst-inspect-1.0 \$e 2>/dev/null | grep -E '^  [a-z-]+ +:' | head -20; done"
+	;;
+run)
+	run "$2" "$3" "${4:-20}"
+	;;
+suite)
+	log=$OUT/suite-$(date +%Y%m%d-%H%M).log
+	{
+		# The rear camera lists 1080p at 60 fps only (AE may halve it in dim light); the front has no 1080p mode.
+		# 1. capture only: the ISP's cost alone
+		run cap1080 "v4l2src device=/dev/video0 num-buffers=300 ! video/x-raw,format=NV12,width=1920,height=1080,framerate=60/1 ! fpsdisplaysink video-sink=fakesink text-overlay=false sync=false -v" 20
+		# 2. viewfinder: 1080p NV12 -> 750x1334-ish BGRx through the scaler (copy, then DMABUF import)
+		run vf-mmap "v4l2src device=/dev/video0 num-buffers=300 ! video/x-raw,format=NV12,width=1920,height=1080,framerate=60/1 ! v4l2convert ! video/x-raw,format=BGRx,width=1280,height=720 ! fpsdisplaysink video-sink=fakesink text-overlay=false sync=false -v" 20
+		run vf-dmabuf "v4l2src device=/dev/video0 io-mode=dmabuf num-buffers=300 ! video/x-raw,format=NV12,width=1920,height=1080,framerate=60/1 ! v4l2convert output-io-mode=dmabuf-import ! video/x-raw,format=BGRx,width=1280,height=720 ! fpsdisplaysink video-sink=fakesink text-overlay=false sync=false -v" 20
+		# 3. video: 1080p30 into AVE, MP4 (copy, then DMABUF import)
+		run rec-mmap "v4l2src device=/dev/video0 num-buffers=300 ! video/x-raw,format=NV12,width=1920,height=1080,framerate=60/1 ! v4l2h264enc ! h264parse ! mp4mux ! filesink location=/tmp/rec-mmap.mp4" 25
+		run rec-dmabuf "v4l2src device=/dev/video0 io-mode=dmabuf num-buffers=300 ! video/x-raw,format=NV12,width=1920,height=1080,framerate=60/1 ! v4l2h264enc output-io-mode=dmabuf-import ! h264parse ! mp4mux ! filesink location=/tmp/rec-dmabuf.mp4" 25
+		# 4. video and viewfinder at once (Snapshot's recording case): tee to the scaler and the encoder
+		run rec-vf "v4l2src device=/dev/video0 io-mode=dmabuf num-buffers=300 ! video/x-raw,format=NV12,width=1920,height=1080,framerate=60/1 ! tee name=t ! queue ! v4l2h264enc output-io-mode=dmabuf-import ! h264parse ! mp4mux ! filesink location=/tmp/rec-vf.mp4 t. ! queue ! v4l2convert output-io-mode=dmabuf-import ! video/x-raw,format=BGRx,width=1280,height=720 ! fakesink sync=false" 25
+		# 5. 1080p60
+		run rec60 "v4l2src device=/dev/video0 io-mode=dmabuf num-buffers=600 ! video/x-raw,format=NV12,width=1920,height=1080,framerate=60/1 ! v4l2h264enc output-io-mode=dmabuf-import ! h264parse ! mp4mux ! filesink location=/tmp/rec60.mp4" 25
+		# 6. photo: one 4032x3024 frame into the JPEG encoder (after 10 frames for AE to settle)
+		run photo12mp "v4l2src device=/dev/video0 io-mode=dmabuf num-buffers=11 ! video/x-raw,format=NV12,width=4032,height=3024,framerate=30/1 ! videorate drop-only=true ! multifilesink location=/tmp/dummy-%d max-files=1" 10 || true
+		# the camera's BT.709 limited range -> JPEG's full-range BT.601 in the scaler, then the encoder
+		run jpeg12mp "v4l2src device=/dev/video0 io-mode=dmabuf num-buffers=12 ! video/x-raw,format=NV12,width=4032,height=3024,framerate=30/1 ! v4l2convert output-io-mode=dmabuf-import ! video/x-raw,format=NV12,width=4032,height=3024,colorimetry=jpeg ! v4l2jpegenc output-io-mode=dmabuf-import ! multifilesink location=/tmp/photo-%02d.jpg" 15
+		# 7. front camera, mirrored through the scaler (horizontal flip)
+		run front-vf "v4l2src device=/dev/video1 io-mode=dmabuf num-buffers=150 ! video/x-raw,format=NV12,width=1600,height=1200,framerate=30/1 ! v4l2convert output-io-mode=dmabuf-import extra-controls=c,horizontal_flip=1 ! video/x-raw,format=BGRx,width=1280,height=720 ! fpsdisplaysink video-sink=fakesink text-overlay=false sync=false -v" 15
+		ox 'ls -l /run/snap/tmp/*.mp4 /run/snap/tmp/*.jpg 2>/dev/null'
+	} 2>&1 | tee "$log"
+	;;
+pull)
+	(cd "$PAY" && ~/.local/bin/orchard pull "/run/snap/$2" "$OUT/$(basename "$2")")
+	;;
+clean)
+	ox 'for m in $(grep " /run/snap/" /proc/mounts | cut -d" " -f2 | sort -r); do umount $m; done
+		grep -q " /run/snap/" /proc/mounts && { echo "still mounted under /run/snap: not removing"; grep " /run/snap/" /proc/mounts; exit 1; }
+		rm -rf /run/snap; df -h /run | tail -1'
+	;;
+*)
+	sed -n '2,19p' "$0"; exit 2
+	;;
+esac

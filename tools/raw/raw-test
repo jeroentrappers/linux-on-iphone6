@@ -1,0 +1,164 @@
+#!/bin/bash
+# raw-test: first Bayer RAW experiment on the 6s rear camera (static study: re/RAW-6S.md), over
+# `orchard exec` (payload var/hardware-check-modem, t8010_isp swappable as a module).
+#   raw-test build             apply t8010_isp-raw-wt-combo.patch to a copy of the phone kernel's driver
+#                              (var/tmp/wt-combo) and build the module in var/raw/build (-j8)
+#   raw-test push              push the module (/run/t8010_isp-raw.ko) and raw-phone.sh (/run/raw-phone.sh)
+#   raw-test swap              rmmod t8010_isp; insmod /run/t8010_isp-raw.ko (fails if a camera is open)
+#   raw-test run [MODE]        MODE rendered (default) or sensor (env TMDEPTH, default 2: the time-machine
+#                              depth set before CH_START): thermal guard, swap if needed, the phone
+#                              script, then pull /run/raw into var/raw/<time>-<MODE>/ and analyse it
+#                              CAM=front: the selfie camera (channel 1, preset 0, 1376x968; FPRESET=3: 2592x1936)
+#   raw-test analyse DIR       the host-side look again (rawstat.py, PNGs through ffmpeg)
+#   raw-test restore           rmmod; insmod /run/t8010_isp.ko (the stock module of the payload)
+#   raw-test expect            what each outcome means
+# Thermal: refuses to start at 60 C or more (hottest zone); on the phone a watchdog stops the stream and
+# powers the ISP off at 65 C (raw.log then says "thermal stop"). Only firmware commands are sent.
+# Results stay in var/raw/ (never commit: pictures).
+set -euo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+T=$R/tools/raw
+PAY=${PAY:-$HOME/Developer/iphone6-linux/var/hardware-check-modem}
+KTREE=${KTREE:-$HOME/Developer/iphone6-linux/var/tmp/wt-combo}
+KOUT=$KTREE/.orchard-out/apple-16k/output
+OUT=$R/var/raw; mkdir -p "$OUT"
+ox() { (cd "$PAY" && timeout -k 5 "${TO:-120}" ~/.local/bin/orchard exec -- sh -c "$1"); }
+hot() { ox 'cat /sys/class/thermal/thermal_zone*/temp | sort -n | tail -1' | tail -1; }
+guard() { # thermal guard: refuse above 60 C
+	local t; t=$(hot); echo "hottest zone ${t} mC"
+	[ "${t:-99999}" -lt 60000 ] || { echo "60 C or more: not starting (waiting is better than a USB drop)" >&2; exit 3; }
+}
+
+expect() {
+	cat <<'EOF'
+What `raw-test run` should show if the rendered-raw path works (raw.log, then the analysis):
+  - boot: "channel 0: module N, design M: apple/isp-s8000-set-96xx_0y.bin", firmware banner, no error
+  - CH_INFO_GET row +0x20: 47 02 00 00 ...; bytes 12-15 of that row are the Bayer index iOS uses
+    (0 GRBG, 1 RGGB, 2 BGGR, 3 GBRG); CH_CAMERA_CONFIG_GET preset 1: +0x10/+0x12 = c0 0f d0 0b
+    (4032 x 3024); words at +0x64 and +0x80 are what iOS takes as the still and the rendered-raw pool
+    ids (8 and 15 expected); CH_BUFFER_POOL_CONFIG_GET lists type 14 id 15 size 0x17a0000
+  - every stream command's reply row +0x00 with 00 00 in bytes 6-7 (firmware status 0)
+  - "buffers returned in 3 s:" about 180 (preview + metadata at 30 fps each)
+  - "RESULT: step X (...) returned the RenderedRaw buffer": the first capture variant that worked
+    (A: TIMEMACHINE_CAPTURE_NOW after DEPTH_SET before CH_START; B/C: CAPTURE_CONFIG mode 2/1 first;
+    D: DEPTH_SET again while streaming; E: CAPTURE_NOW); "one-shot buffer N back from pool 15/8/9"
+  - the firmware log must no longer say "Depth (0) Nothing to process!"; "Time Machine Depth Set [2]"
+    without "--- FAILED!!!" means the depth was taken
+  - analysis of pool15-*.bin: written ~ 4032 x 3024 x 2 bytes, stride 8064 (or 8192), max < 16384
+    (14 bits, low aligned), one diagonal of each 2x2 block clearly closer (green); a demosaiced PNG
+    per Bayer order, one of them with natural colours (var/raw/<run>/raw-<order>.png); pool8 is the
+    YCC still (still.png), pool9 its metadata (exposure, gains, CCT, WB gains for the DNG)
+What each failure means:
+  - "patched module is not loaded" / swap fails: a camera node is open (close the app) or the build
+    does not match the running kernel (rebuild against the tree the payload was built from)
+  - power/boot fails: the stock driver's boot path fails too? check dmesg; nothing raw-specific
+  - "mb failed": the ISP was booted already (raw-test restore, then run again)
+  - "no room for N bytes": the 320 MB window is too small with the firmware's raw buffers; next try
+    SIF RAW10 packed (0x115 {ch, 1}) to shrink them, or fewer preview buffers
+  - stream commands with a non-zero status (bytes 6-7) or few buffers returned: the A8 stream setup at
+    preset 1 or the still-output commands (0xb0b/0xb07) are not accepted; rerun without them
+  - capture A returns pool 8 and 9 but not 15: stills work, the rendered raw needs the per-frame raw
+    flag the firmware tests (fw 0xa558e, see re/RAW-6S.md); next: CH_CAPTURE_CONFIG (0x138) mode 2,
+    CH_COMMAND_CAPTURE_PREPARE (0x135), CH_TIMEMACHINE_DEPTH_SET (0x128)
+  - pool 15 back but all zero: the firmware recycled the buffer without writing it (same next steps)
+  - "Rendered raw capture buffer unavailable!" in the firmware log: the request reached BayerProc but
+    our buffer is not in the pool it uses: wrong pool id (try the CAMERA_CONFIG +0x80 value)
+  - nothing back at all, no capture log: the time-machine capture was not triggered; B and C (CH_CAPTURE_NOW)
+    are tried automatically; if they also do nothing, the still path needs CH_CAPTURE_MODE_SET or the
+    frame receiver's pools set with CH_BUFFER_POOL_CONFIG_SET (0x117) first
+  - sensor mode: SensorRaw (pool 4) buffers back with data = unprocessed sensor raw reaches the host;
+    "Raw buffer unavailable!" and the stream stalling after two frames is expected (only two buffers)
+  - "thermal stop": the watchdog stopped the stream at 65 C: let the phone cool, then run again
+EOF
+}
+
+analyse() {
+	local d=$1 f row bay order w=4032 h=3024
+	# the front's run (CAM=front): channel 1, pools + 15, preset 3
+	case $d in *-front-*) w=1376 h=968; [ "${FPRESET:-0}" = 3 ] && w=2592 h=1936; [ "${FPRESET:-0}" = 4 ] && h=776 ;; esac
+	echo "== analysis of $d (${w}x$h)"
+	grep -E 'reply \+0x20:' "$d/raw.log" | head -1 | sed 's/.*reply +0x20: //' > "$d/info20.txt" || true
+	if [ -s "$d/info20.txt" ]; then python3 -I "$T/rawstat.py" info "$(cat "$d/info20.txt")"; fi
+	bay=$(python3 -I -c 'import sys; b=bytes.fromhex(open(sys.argv[1]).read().replace(" ","").strip() or "00"*32); print(["grbg","rggb","bggr","gbrg"][b[12]] if len(b)>12 and b[12]<4 else "")' "$d/info20.txt" 2>/dev/null || true)
+	for f in "$d"/pool*-tag*.bin; do
+		[ -e "$f" ] || { echo "no one-shot buffer came back"; break; }
+		case $f in
+		*/pool9-*|*/pool1-*|*/pool24-*|*/pool16-*) python3 -I "$T/rawstat.py" meta "$f" ;;
+		*/pool8-*|*/pool23-*)
+			ffmpeg -v error -y -f rawvideo -pix_fmt nv12 -s ${w}x$h -i "$f" -frames:v 1 "$d/still.png" &&
+				echo "still: $d/still.png" ;;
+		*)
+			python3 -I "$T/rawstat.py" raw "$f" $w $h
+			if [ -e "$f.${w}x$h.raw16" ]; then
+				for order in rggb bggr grbg gbrg; do
+					ffmpeg -v error -y -f rawvideo -pix_fmt bayer_${order}16le -s ${w}x$h -i "$f.${w}x$h.raw16" \
+						-vf "scale=$((w / 4)):$((h / 4)),format=rgb24" -frames:v 1 "$d/raw-$(basename "$f" .bin)-$order.png" || true
+				done
+				echo "demosaiced previews (linear, no white balance): $d/raw-$(basename "$f" .bin)-{rggb,bggr,grbg,gbrg}.png${bay:+; the order iOS uses for this module: $bay}"
+			fi ;;
+		esac
+	done
+	f=$(ls "$d"/preview-*.nv12 2>/dev/null | head -1 || true)
+	if [ -n "$f" ]; then
+		ffmpeg -v error -y -f rawvideo -pix_fmt nv12 -s 1024x756 -i "$f" -vf crop=1008:756:0:0 -frames:v 1 "$d/preview.png" &&
+			echo "preview: $d/preview.png"
+	fi
+}
+
+case "${1:-}" in
+build)
+	b=$OUT/build; mkdir -p "$b"
+	cp "$KTREE/drivers/media/platform/apple/isp/t8010_isp.c" "$b/t8010_isp.c"
+	patch -s "$b/t8010_isp.c" < "$T/t8010_isp-raw-wt-combo.patch"
+	echo 'obj-m += t8010_isp.o' > "$b/Makefile"
+	make -C "$KTREE" O="$KOUT" M="$b" LLVM=-19 ARCH=arm64 W=1 -j8 modules
+	ls -l "$b/t8010_isp.ko"
+	;;
+push)
+	[ -f "$OUT/build/t8010_isp.ko" ] || { echo "no module: raw-test build first" >&2; exit 2; }
+	ox 'cat > /run/t8010_isp-raw.ko' < "$OUT/build/t8010_isp.ko"
+	ox 'cat > /run/raw-phone.sh && chmod +x /run/raw-phone.sh' < "$T/raw-phone.sh"
+	ox 'ls -l /run/t8010_isp-raw.ko /run/raw-phone.sh'
+	;;
+swap)
+	ox 'rmmod t8010_isp || { echo "rmmod failed: a camera is in use?"; exit 1; }
+		insmod /run/t8010_isp-raw.ko && sleep 1; ls /sys/kernel/debug/s8000-isp/; dmesg | grep t8010-isp | tail -3'
+	;;
+run)
+	mode=${2:-rendered}
+	case $mode in rendered|sensor) ;; *) echo "mode: rendered or sensor" >&2; exit 2;; esac
+	guard
+	[ "$(ox '[ -e /run/raw-phone.sh ] && [ -e /run/t8010_isp-raw.ko ] && echo yes' | tail -1)" = yes ] || "$0" push
+	[ "$(ox '[ -e /sys/kernel/debug/s8000-isp/raw ] && echo yes' | tail -1)" = yes ] || "$0" swap
+	[ "$(ox '[ -e /sys/kernel/debug/s8000-isp/raw ] && echo yes' | tail -1)" = yes ] ||
+		{ echo "the patched module is not loaded (swap failed): see above" >&2; exit 2; }
+	d=$OUT/$(date +%Y%m%d-%H%M%S)-${CAM:-rear}-$mode; mkdir -p "$d"
+	set +e
+	ox 'cat > /run/raw-phone.sh && chmod +x /run/raw-phone.sh' < "$T/raw-phone.sh"	# always the current one
+	TO=300 ox "MULTICAM=${MULTICAM:-0} DUMP=${DUMP:-0} RAWSTRIDE=${RAWSTRIDE:-} SIF=${SIF:-0x103} QORDER=${QORDER:-raw} CAM=${CAM:-rear} FPRESET=${FPRESET:-0} TMDEPTH=${TMDEPTH:-2} /run/raw-phone.sh $mode"; rc=$?
+	set -e
+	echo "phone script exit $rc (0 ok, 2 setup, 3 too hot, 4 thermal stop)"
+	ox 'cat /run/raw/raw.log' > "$d/raw.log" || true
+	cat "$d/raw.log"
+	for f in $(ox 'cd /run/raw 2>/dev/null && ls' | tr -d '\r'); do
+		[ "$f" = raw.log ] && continue
+		(cd "$PAY" && ~/.local/bin/orchard pull "/run/raw/$f" "$d/$f") >/dev/null
+	done
+	ls -l "$d"
+	echo "hottest zone now $(hot) mC"
+	analyse "$d"
+	echo "(raw-test expect: what the outcome means)"
+	;;
+analyse)
+	analyse "$2"
+	;;
+restore)
+	ox 'rmmod t8010_isp; insmod /run/t8010_isp.ko && sleep 1; dmesg | grep t8010-isp | tail -2'
+	;;
+expect)
+	expect
+	;;
+*)
+	sed -n '2,15p' "$0"; exit 2
+	;;
+esac

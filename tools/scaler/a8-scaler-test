@@ -1,0 +1,97 @@
+#!/bin/bash
+# A8 (iPhone 6, T7000) M2 scaler checks over `orchard exec`, for the RAM payload built from the
+# scaler-n61-test tree (apple-msr with the T7000 variant, the t7000 DT nodes and the debug hook).
+#   a8-scaler-test probe     modprobe apple_msr, the probe and DART lines, the video node and its controls
+#   a8-scaler-test run       the conversions below, PSNR against ffmpeg on the host
+#   a8-scaler-test sh CMD    run CMD on the phone
+# Cases (run): a 256x64 NV12 copy with the scalers off (byte-exact), 1920x1080 -> 1280x720 NV12 (the
+# split filter banks), NV12 -> BGRA (the converter), BGRA -> NV12, 90-degree rotation (DMA config
+# 0xee0), sharpness. LOC=<location> picks the phone when more than one is attached (`orchard devices`).
+# ECID=<ecid> picks it by ECID instead. PAY, SRC, OUT and M2M override the payload directory, the
+# 1920x1080 NV12 test picture, the results directory and the msrm2m binary; inside the handoff bundle
+# (tools/ next to payload/ and data/) they default to the bundle's copies.
+# Thermal guard: refuses to start at 60 C or more and stops between cases at 65 C.
+# Results in var/scaler/a8/ (never commit: pictures stay local).
+set -euo pipefail
+D=$(dirname "$(readlink -f "$0")")
+if [ -d "$D/../payload" ]; then
+	B=$(cd "$D/.." && pwd)
+	: "${PAY:=$B/payload}" "${SRC:=$B/data/nat.nv12}" "${OUT:=$B/results}" "${M2M:=$D/msrm2m}"
+else
+	R=$(cd "$D/../.." && pwd)
+	: "${PAY:=$HOME/Developer/iphone6-linux/var/hardware-check-n61}" "${SRC:=$R/var/scaler/fe/nat.nv12}"
+	: "${OUT:=$R/var/scaler/a8}" "${M2M:=$D/msrm2m}"
+fi
+mkdir -p "$OUT"
+LOCARG=()
+[ -n "${LOC:-}" ] && LOCARG=(--location "$LOC")
+[ -n "${ECID:-}" ] && LOCARG=(--ecid "$ECID")
+ox() { (cd "$PAY" && ~/.local/bin/orchard exec "${LOCARG[@]}" -- sh -c "$1"); }
+push() { (cd "$PAY" && ~/.local/bin/orchard push "${LOCARG[@]}" "$1" "$2" >/dev/null); }
+
+temp() { # the hottest thermal zone, in C
+	ox 'm=0; for t in /sys/class/thermal/thermal_zone*/temp; do v=$(cat $t 2>/dev/null || echo 0); [ "$v" -gt "$m" ] && m=$v; done; echo $((m / 1000))'
+}
+guard() {
+	local t; t=$(temp)
+	if [ "$t" -ge "$1" ]; then echo "SoC at $t C: stopping" >&2; ox 'rmmod apple_msr 2>/dev/null; true'; exit 1; fi
+}
+psnr() { # psnr REF TEST FMT W H
+	ffmpeg -hide_banner -f rawvideo -pix_fmt "$3" -s "$4x$5" -i "$1" -f rawvideo -pix_fmt "$3" -s "$4x$5" -i "$2" \
+		-lavfi "[0][1]psnr" -f null - 2>&1 | grep -o 'PSNR.*' | sed 's/PSNR //; s/ min.*//'
+}
+ff() { # ff IN IFMT W H OUT OFMT DW DH [EXTRA-FILTERS]
+	ffmpeg -loglevel error -y -f rawvideo -pix_fmt "$2" -s "$3x$4" -i "$1" \
+		-vf "${9:+$9,}scale=$7:$8:flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp:in_color_matrix=bt709:out_color_matrix=bt709" \
+		-f rawvideo -pix_fmt "$6" "$5"
+}
+node() { ox 'for v in /sys/class/video4linux/video*; do [ "$(cat $v/name)" = apple-msr ] && echo /dev/${v##*/}; done' | head -1; }
+
+case "${1:-}" in
+probe)
+	guard 60
+	ox 'modprobe apple_msr; sleep 1; dmesg | grep -i -E "apple-msr|207908000|scaler" | tail -8; for v in /sys/class/video4linux/video*; do echo "${v##*/}: $(cat $v/name)"; done; cat /proc/interrupts | grep -i -E "scaler|msr|207900000" || true'
+	;;
+run)
+	guard 60
+	push "$M2M" /run/msrm2m
+	ox 'chmod +x /run/msrm2m; mkdir -p /run/a8; modprobe apple_msr; sleep 1'
+	DEV=$(node)
+	[ -n "$DEV" ] || { echo "no apple-msr node" >&2; exit 1; }
+	echo "node $DEV"
+	python3 - "$OUT/ramp.nv12" <<'EOF'
+import sys
+w, h = 256, 64
+open(sys.argv[1], 'wb').write(bytes(x for _ in range(h) for x in range(w)) + bytes([100, 200] * (w // 2) * (h // 2)))
+EOF
+	push "$OUT/ramp.nv12" /run/a8/ramp.nv12
+	push "$SRC" /run/a8/nat.nv12
+	echo "== copy 256x64 NV12, scalers off"
+	ox "/run/msrm2m $DEV NV12 256 64 NV12 256 64 /run/a8/ramp.nv12 /run/a8/out | grep -E 'frame|bpl'; head -c 24576 /run/a8/out" > "$OUT/copy.out" || true
+	tail -c 24576 "$OUT/copy.out" | cmp - "$OUT/ramp.nv12" && echo "copy: byte-exact" || echo "copy: DIFFERS"
+	run() { # run NAME ENV SRCFILE SF SW SH DF DW DH FFSRC FFDST [FFEXTRA]
+		local n=$(ffmpeg -loglevel error -f rawvideo -pix_fmt "${11}" -s "$8x$9" -i /dev/zero -frames 1 -f rawvideo - | wc -c)
+		guard 65
+		echo "== $1 ($2)"
+		ox "env $2 /run/msrm2m $DEV $4 $5 $6 $7 $8 $9 $3 /run/a8/out | grep -E 'frame|ERROR'" || true
+		ox "head -c $n /run/a8/out" > "$OUT/$1.out"
+		ff "$SRC" nv12 1920 1080 "$OUT/$1.src" "${10}" 1920 1080
+		ff "$OUT/$1.src" "${10}" "$5" "$6" "$OUT/$1.ref" "${11}" "$8" "$9" "${12:-}"
+		echo "$1: $(psnr "$OUT/$1.ref" "$OUT/$1.out" "${11}" "$8" "$9")"
+	}
+	run scale-nv12 "" /run/a8/nat.nv12 NV12 1920 1080 NV12 1280 720 nv12 nv12
+	run nv12-bgra "" /run/a8/nat.nv12 NV12 1920 1080 AR24 1280 720 nv12 bgra
+	run rot90 "ROT=90" /run/a8/nat.nv12 NV12 1920 1080 NV12 768 1280 nv12 nv12 "transpose=clock"
+	run sharp "SHARP=50" /run/a8/nat.nv12 NV12 1920 1080 NV12 1280 720 nv12 nv12
+	ff "$SRC" nv12 1920 1080 "$OUT/nat.bgra" bgra 1920 1080
+	push "$OUT/nat.bgra" /run/a8/nat.bgra
+	run bgra-nv12 "RAW=1" /run/a8/nat.bgra AR24 1920 1080 NV12 1280 720 bgra nv12
+	ox 'dmesg | grep -i -E "apple-msr|dart" | tail -5'
+	;;
+sh)
+	shift; ox "$*"
+	;;
+*)
+	sed -n '2,14p' "$0"; exit 2
+	;;
+esac

@@ -1,0 +1,150 @@
+#!/bin/bash
+# AOP motion sensors on the 6s over `orchard exec` (RAM payload, kernel branch `motion`).
+#   motion-test check            AOP services, calibration blobs in the DT, probe messages, IIO devices
+#   motion-test read [N]         N samples (default 10) of accel (m/s^2, mount matrix applied) and compass (uT)
+#   motion-test pose NAME        average 20 samples into var/motion/pose-NAME.txt (thermal guard first)
+#   motion-test poses            guided: up-north, up-south, down-north (prompts between poses)
+#   motion-test analyze          field and offsets from the three poses, against the expected field
+#   motion-test recal            reload apple_aop_accel: re-sends the accel calibration (AOP keeps running)
+#   motion-test first            check + read + guided poses + analyze, logged to var/motion/first-<time>.log
+#   motion-test sh CMD           run CMD on the phone
+# Only sensor properties go to the AOP (intervals, calibration blobs): no PMGR, PMIC, charger,
+# display power or SEP writes. Results in var/motion/.
+set -euo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+OUT=$R/var/motion
+PAY=${PAY:-$HOME/Developer/iphone6-linux/var/hardware-check-modem}
+mkdir -p "$OUT"
+ox() { (cd "$PAY" && timeout "${TO:-120}" "$HOME/.local/bin/orchard" exec -- sh -c "$1"); }
+temp() { ox 'cat /sys/class/thermal/thermal_zone0/temp' | tail -1; }
+# Thermal guard that acts: wait (up to 5 min) while 60-65 C, stop at 65 C or more.
+guard() {
+	local t i=0
+	while :; do
+		t=$(temp); echo "SoC ${t} mC"
+		[ "${t:-99999}" -ge 65000 ] && { echo "SoC at ${t} mC >= 65 C: stopping" >&2; exit 3; }
+		[ "$t" -lt 60000 ] && return 0
+		i=$((i + 1)); [ $i -gt 10 ] && { echo "not cooling below 60 C: stopping" >&2; exit 3; }
+		echo "warm, pausing 30 s"; sleep 30
+	done
+}
+
+# On the phone: find an IIO device by name; print "ax ay az mx my mz" lines.
+DEV='dev() { for d in /sys/bus/iio/devices/iio:device*; do [ "$(cat $d/name)" = "$1" ] && echo $d && return; done; }'
+SAMPLE="$DEV"'
+A=$(dev apple-aop-accel); M=$(dev apple-aop-compass)
+[ -n "$A" ] || { echo "no accel"; exit 1; }
+[ -n "$M" ] || echo "no compass device" >&2
+echo "# accel scale $(cat $A/in_accel_scale) matrix $(cat $A/in_accel_mount_matrix 2>/dev/null)"
+[ -n "$M" ] && echo "# magn scale $(cat $M/in_magn_scale) matrix $(cat $M/in_magn_mount_matrix 2>/dev/null)"
+i=0; while [ $i -lt $N ]; do
+	a="$(cat $A/in_accel_x_raw) $(cat $A/in_accel_y_raw) $(cat $A/in_accel_z_raw)"
+	if [ -n "$M" ]; then m="$(cat $M/in_magn_x_raw) $(cat $M/in_magn_y_raw) $(cat $M/in_magn_z_raw)"; else m="0 0 0"; fi
+	echo "$a $m"; i=$((i + 1)); sleep 0.1
+done'
+
+# Host side: raw lines -> physical units; accel through its mount matrix, magn raw is 1/65536 uT.
+conv() {
+	python3 -I -c '
+import sys
+mat = [[1, 0, 0], [0, 1, 0], [0, 0, -1]]
+for l in sys.stdin:
+    if l.startswith("#"):
+        print(l.rstrip())
+        if "accel scale" in l and "matrix" in l:
+            v = l.split("matrix", 1)[1].replace(";", ",").split(",")
+            if len(v) == 9: mat = [[float(v[3*r+c]) for c in range(3)] for r in range(3)]
+        continue
+    v = l.split()
+    if len(v) != 6: print(l.rstrip()); continue
+    a = [int(x) * 9.80665 / 65536 for x in v[:3]]
+    a = [sum(mat[r][c] * a[c] for c in range(3)) for r in range(3)]
+    m = [int(x) / 65536 for x in v[3:]]
+    g = sum(x * x for x in a) ** .5; b = sum(x * x for x in m) ** .5
+    print("accel %7.3f %7.3f %7.3f |%.3f| m/s^2   magn %8.2f %8.2f %8.2f |%.2f| uT" % (*a, g, *m, b))
+'
+}
+
+case "${1:-}" in
+check)
+	guard
+	ox 'echo "== AOP services announced (needs apple_aop.dyndbg=+p on the command line)"
+	dmesg | grep -E "apple-aop.*(service|endpoint 0x.. channel)" || echo "(none logged)"
+	echo "== AOP child devices"; ls /sys/bus/platform/devices | grep -i apple-aop || true
+	echo "== firmware sensor probes"; dmesg | grep -E "RTKit: syslog.*(found|Compass|Accel|AssertMacros)" || true
+	echo "== driver messages"; dmesg | grep -E "apple-aop-(accel|gyro|compass|pressure)" || echo "(none: calibration applied quietly)"
+	for s in accel gyro compass pressure; do
+		n=/sys/firmware/devicetree/base/soc/aop@210800000/$s
+		[ -d $n ] || { echo "== $s: no DT node"; continue; }
+		echo "== DT $s:"; for p in $n/apple,* $n/mount-matrix; do [ -e "$p" ] || continue
+			echo "  ${p##*/} ($(wc -c < $p) B): $(od -A n -t x4 -v $p | tr -s " " | head -c 300)"; done
+	done
+	echo "== IIO"; for d in /sys/bus/iio/devices/iio:device*; do echo "$d $(cat $d/name)"; done
+	lsmod | grep -E "apple_aop" || true'
+	;;
+read)
+	N=${2:-10}; guard
+	ox "N=$N; $SAMPLE" | conv | tee -a "$OUT/read.log"
+	;;
+pose)
+	name=$2; guard
+	ox "N=20; $SAMPLE" > "$OUT/pose-$name.raw"
+	conv < "$OUT/pose-$name.raw" | tee "$OUT/pose-$name.txt" | tail -3
+	;;
+poses)
+	echo "Away from metal and magnets (laptop, speakers, steel table frame); keep the phone still for each pose."
+	read -r -p "1/3 screen UP, top edge pointing NORTH, flat. Enter when still... " _; "$0" pose up-north
+	read -r -p "2/3 screen UP, top edge pointing SOUTH (turned 180 deg on the table). Enter... " _; "$0" pose up-south
+	read -r -p "3/3 screen DOWN, top edge pointing NORTH (flipped over its long side). Enter... " _; "$0" pose down-north
+	;;
+analyze)
+	python3 -I - "$OUT" <<'EOF'
+import sys, os
+d = sys.argv[1]
+def avg(n):
+    rows = [l.split() for l in open(os.path.join(d, "pose-%s.raw" % n)) if not l.startswith("#")]
+    rows = [[int(x) for x in r] for r in rows if len(r) == 6]
+    return [sum(r[i] for r in rows) / len(rows) / 65536 for i in range(6)]
+un, us, dn = avg("up-north"), avg("up-south"), avg("down-north")
+for n, v in (("up-north", un), ("up-south", us), ("down-north", dn)):
+    print("%-10s accel raw %6.3f %6.3f %6.3f g   magn %7.2f %7.2f %7.2f uT" % (n, *v))
+# Raw accel (1/65536 g, sensor sign): with the measured mount matrix, face up gives raw z = -1 g.
+print("accel raw z: up %.3f g (expect -1), down %.3f g (expect +1)" % (un[2], dn[2]))
+m = lambda v: v[3:]
+# Up-north vs up-south: a turn about z flips x and y. Up-north vs down-north: a flip about y flips x and z.
+hy = (m(un)[1] - m(us)[1]) / 2; hx = (m(un)[0] - m(us)[0]) / 2
+vz = (m(un)[2] - m(dn)[2]) / 2
+off = [(m(un)[0] + m(us)[0]) / 2, (m(un)[1] + m(us)[1]) / 2, (m(un)[2] + m(dn)[2]) / 2]
+print("field in the face-up, top-north frame: x %.2f  y %.2f  z %.2f uT" % (hx, hy, vz))
+print("horizontal %.2f uT (expect ~19.5 in Belgium), vertical %.2f uT (expect ~ -44.5: down, z is up)" %
+      ((hx * hx + hy * hy) ** .5, vz))
+tot = (hx * hx + hy * hy + vz * vz) ** .5
+import math
+print("total %.2f uT (expect 45-52), inclination %.1f deg (expect ~66 down)" %
+      (tot, math.degrees(math.atan2(-vz, (hx * hx + hy * hy) ** .5))))
+print("hard-iron offset estimate (uncompensated: no compass-calibration in this unit's syscfg): %.1f %.1f %.1f uT" % tuple(off))
+print("y should be the larger horizontal part and positive (top points north); a negative y or z means a sign to fix")
+EOF
+	;;
+recal)
+	guard
+	ox 'rmmod apple_aop_accel && modprobe apple_aop_accel; sleep 1; dmesg | grep -E "apple-aop-accel|Accel.cpp" | tail -5; ls /sys/bus/iio/devices'
+	;;
+first)
+	log=$OUT/first-$(date +%Y%m%d-%H%M).log
+	{
+		set -x
+		"$0" check
+		"$0" read 10
+		"$0" poses
+		"$0" analyze
+		temp
+	} 2>&1 | tee "$log"
+	;;
+sh)
+	shift; ox "$*"
+	;;
+*)
+	sed -n 2,11p "$0"; exit 2
+	;;
+esac

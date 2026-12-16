@@ -1,0 +1,85 @@
+#!/bin/bash
+# dsi-warm-test - the DSI host and warm-restart experiments of re/DSI-WARM-6S.md, from the host over `orchard exec`.
+#   dsi-warm-test push            build (if needed) and push dsipeek to /run/dsipeek
+#   dsi-warm-test dump [TAG]      READ-ONLY: power states, DSI core and mipi-top registers -> var/dsiwarm/dump-TAG-*.txt,
+#                                 decoded with dsi-decode (works on any 6s payload: no kernel change needed)
+#   dsi-warm-test panel           is the A9 LCD bound (dsiwarm kernel: apple,s8000-lcd + apple,panel)?
+#   dsi-warm-test blank [N]       dsiwarm kernel only: N fb0 power-down blank / unblank cycles (panel sleep / wake by DCS)
+#   dsi-warm-test kexec [DIR]     dump, bin/6s-warm kexec DIR, dump again, diff the two (screen: look at it)
+#   dsi-warm-test first           the first run: push, dump, panel, blank 1, kexec, panel, blank 1 -> var/dsiwarm/first-*.log
+# Thermal guard: every step reads the SoC temperature first and refuses at >= 60 C; the blank loop stops at 65 C.
+# What it writes on the phone: nothing for push/dump/panel (dsipeek opens /dev/mem read-only). blank writes fb0's blank
+# state (the kernel then sends DCS display off / sleep in / sleep out / display on); kexec restarts the kernel.
+# Never: PMGR, PMIC, charger, display power, SEP.
+set -euo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+OUT=$R/var/dsiwarm
+ECID=${ECID:-001c602c00d26c26}
+mkdir -p "$OUT"
+ox() { timeout "${TO:-60}" "$HOME/.local/bin/orchard" exec --ecid "$ECID" -- sh -c "$1"; }
+temp() { ox 'cat /sys/class/thermal/thermal_zone0/temp' | tail -1; }
+guard() { # refuse to start a step at 60 C or more
+	local t; t=$(temp); echo "SoC ${t} mC"
+	[ "${t:-99999}" -lt 60000 ] || { echo "too hot (>= 60 C): waiting is better than a USB drop" >&2; exit 3; }
+}
+stamp() { date +%Y%m%d-%H%M%S; }
+
+case "${1:-}" in
+push)
+	[ -x "$R/tools/dsiwarm/dsipeek" ] || "$R/tools/dsiwarm/build.sh"
+	"$HOME/.local/bin/orchard" push --ecid "$ECID" "$R/tools/dsiwarm/dsipeek" /run/dsipeek
+	ox 'chmod +x /run/dsipeek; [ -e /dev/mem ] || mknod /dev/mem c 1 1; /run/dsipeek pmgr'
+	;;
+dump)
+	guard
+	f=$OUT/dump-${2:-live}-$(stamp).txt
+	# one process per block: if a read ever hangs, the file shows the last good register
+	{ ox 'uname -a; cat /proc/cmdline; grep -i -E "lcd|panel|adbe" /proc/interrupts /sys/bus/platform/drivers/*/uevent 2>/dev/null | head -5'
+	  echo "== pmgr"; ox '/run/dsipeek pmgr'
+	  echo "== core"; ox '/run/dsipeek core'
+	  echo "== top";  ox '/run/dsipeek top'
+	  echo "== fb";   ox 'cat /sys/class/graphics/fb0/blank 2>&1; for b in /sys/class/backlight/*; do echo "$b $(cat $b/brightness) $(cat $b/actual_brightness) $(cat $b/bl_power)"; done'
+	} 2>&1 | tee "$f"
+	sed -n '/^== core/,/^== top/p' "$f" > "$f.core"
+	python3 -I "$R/tools/dsiwarm/dsi-decode" "$f.core" | tee "$f.decoded"
+	echo "saved $f"
+	;;
+panel)
+	ox 'ls /sys/bus/platform/drivers/panel-apple-t8010-lcd/ 2>&1; ls -l /sys/firmware/devicetree/base/soc/panel@206600000/compatible 2>&1; dmesg | grep -i -E "t8010-lcd|206600000|DCS|adbe" | tail -10'
+	;;
+blank)
+	n=${2:-1}; guard
+	ox 'ls /sys/bus/platform/drivers/panel-apple-t8010-lcd/ | grep -q 206600000' || { echo "no A9 LCD bound: boot the dsiwarm kernel first" >&2; exit 1; }
+	for i in $(seq 1 "$n"); do
+		t=$(temp); [ "${t:-99999}" -lt 65000 ] || { echo "SoC ${t} mC >= 65 C: stopping the cycles" >&2; exit 3; }
+		echo "cycle $i (SoC $t mC): blank, 3 s dark"
+		ox 'echo 4 > /sys/class/graphics/fb0/blank; sleep 1; /run/dsipeek core | grep -E "CMD_PKT_STATUS|PHY_STATUS"; dmesg | grep -i "DCS" | tail -2'
+		sleep 2
+		echo "cycle $i: unblank (expect the console back within ~0.3 s)"
+		ox 'echo 0 > /sys/class/graphics/fb0/blank; sleep 1; /run/dsipeek core | grep -E "CMD_PKT_STATUS|PHY_STATUS"; dmesg | grep -i "DCS" | tail -2'
+		sleep 2
+	done
+	;;
+kexec)
+	guard
+	"$0" dump pre-kexec | tail -3
+	pre=$(ls -t "$OUT"/dump-pre-kexec-*.core | head -1)
+	"$R/bin/6s-warm" kexec "${2:-$HOME/Developer/iphone6-linux/var/hardware-check-modem}" || { echo "kexec did not come back: see var/6s-netconsole.log, look at the screen" >&2; exit 1; }
+	"$0" push >/dev/null	# /run is gone with the old kernel
+	"$0" dump post-kexec | tail -3
+	post=$(ls -t "$OUT"/dump-post-kexec-*.core | head -1)
+	echo "== DSI registers changed by the kexec:"; python3 -I "$R/tools/dsiwarm/dsi-decode" "$pre" "$post"
+	echo "LOOK AT THE SCREEN: console text lit = panel and link survived; dark = see re/DSI-WARM-6S.md"
+	;;
+first)
+	log=$OUT/first-$(stamp).log
+	{ "$0" push; "$0" dump first; "$0" panel
+	  if ox 'ls /sys/bus/platform/drivers/panel-apple-t8010-lcd/ | grep -q 206600000'; then "$0" blank 1; fi
+	  "$0" kexec "${2:-$HOME/Developer/iphone6-linux/var/hardware-check-modem}"
+	  "$0" panel
+	  if ox 'ls /sys/bus/platform/drivers/panel-apple-t8010-lcd/ | grep -q 206600000'; then "$0" blank 1; fi
+	} 2>&1 | tee "$log"
+	echo "log: $log"
+	;;
+*) sed -n '2,15p' "$0"; exit 2 ;;
+esac

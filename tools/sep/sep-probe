@@ -1,0 +1,81 @@
+#!/bin/bash
+# A9 SEP mailbox probe on the 6s over `orchard exec` (RAM payload). See re/SEP-6S.md section 7.
+#   sep-probe push      copy sep-a9-probe.ko to /run on the phone
+#   sep-probe read      load it with no op: read the mailbox registers only, writes nothing
+#   sep-probe status    one SEPROM status request (ep 0xff op 2); only if `read` shows an idle, running SEP
+#   sep-probe ping      one SEPROM ping (ep 0xff op 1), same precondition
+#   sep-probe first     push, read, read, status, read, ping, read; logged to var/sep/first-<time>.log
+#   sep-probe sh CMD    run CMD on the phone
+# env: KO=path to the module (default: the out-of-tree build in var/tmp/sep-re/kmod),
+#      PAY=payload dir for orchard exec.
+# Never add anything here that sends other SEP messages, writes the SEP CPU control or the interrupt masks.
+set -euo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+OUT=$R/var/sep
+PAY=${PAY:-$HOME/Developer/iphone6-linux/var/hardware-check-modem}
+KO=${KO:-$HOME/Developer/iphone6-linux/var/tmp/sep-re/kmod/sep-a9-probe.ko}
+mkdir -p "$OUT"
+ox() { (cd "$PAY" && timeout "${TO:-60}" "$HOME/.local/bin/orchard" exec -- sh -c "$1"); }
+temp() { ox 'cat /sys/class/thermal/thermal_zone0/temp' | tail -1; }
+guard() { # thermal guard: refuse to start above 60 C, stop everything at 65 C
+	local t; t=$(temp); echo "SoC ${t} mC"
+	[ "${t:-0}" -lt 65000 ] || { echo "SoC at ${t} mC: stopping" >&2; exit 3; }
+	[ "${t:-0}" -lt 60000 ] || { echo "SoC at ${t} mC: too warm to start, wait" >&2; exit 3; }
+}
+load() { # load with optional op=N, print the module's lines, unload
+	local m=sep-probe-mark-$(date +%s%N)
+	ox "rmmod sep_a9_probe 2>/dev/null; echo $m > /dev/kmsg; insmod /run/sep-a9-probe.ko $1; echo insmod=\$?; dmesg | sed -n '/$m/,\$p' | grep -E 'sep-a9|sep_a9'; rmmod sep_a9_probe 2>/dev/null; true"
+}
+idle_ok() { # the read must show: CPU running, inbox empty, outbox enabled and empty, no udfl/ovfl
+	local r; r=$(load "")
+	echo "$r"
+	echo "$r" | grep -q 'before: CPU_CTRL .*(run 1)' || { echo "precondition: SEP CPU not running, not sending" >&2; return 1; }
+	echo "$r" | grep -q 'before: INBOX_CTRL .*full 0 empty 1 udfl 0 ovfl 0' || { echo "precondition: inbox not idle" >&2; return 1; }
+	echo "$r" | grep -q 'before: OUTBOX_CTRL .*(en 1 full 0 empty 1 udfl 0 ovfl 0' || { echo "precondition: outbox not idle/enabled" >&2; return 1; }
+}
+send() { # $1 = op
+	guard
+	idle_ok || exit 4
+	local r; r=$(load "op=$1"); echo "$r"
+	if echo "$r" | grep -q 'ROM PANIC'; then
+		echo "SEPROM panicked: stop here, the SEP stays halted until a reboot (no lasting effect)" >&2; exit 5
+	fi
+	guard
+}
+
+case "${1:-}" in
+push)
+	[ -f "$KO" ] || { echo "no module at $KO" >&2; exit 2; }
+	ox 'cat > /run/sep-a9-probe.ko' < "$KO"
+	ox 'uname -r; ls -l /run/sep-a9-probe.ko'
+	;;
+read)
+	guard; load ""
+	;;
+status)
+	send 2
+	;;
+ping)
+	send 1
+	;;
+first)
+	log=$OUT/first-$(date +%Y%m%d-%H%M).log
+	{
+		set -x
+		"$0" push
+		"$0" read
+		"$0" read
+		"$0" status
+		"$0" read
+		"$0" ping
+		"$0" read
+		temp
+	} 2>&1 | tee "$log"
+	;;
+sh)
+	shift; ox "$*"
+	;;
+*)
+	sed -n 2,11p "$0"; exit 2
+	;;
+esac

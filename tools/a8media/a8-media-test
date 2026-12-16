@@ -1,0 +1,106 @@
+#!/bin/bash
+# A8 (iPhone 6, n61) video encoder boot and video decoder identity, over `orchard exec` (RAM payload).
+# Needs a payload built from the a8-media branch (var/tmp/wt-a8media: apple-ave with the t7000 variant,
+# CONFIG_VIDEO_APPLE_AVE=m, t7000 DT with dart-ave, ave and vxd enabled). The user DFUs the phone and boots it.
+#   a8-media-test fw [hermes|zeus]   push the AVE firmware as /lib/firmware/apple/ave-t7000.bin (default hermes)
+#   a8-media-test probe              the DT nodes, the modules present, genpd state of venc/vdec (reads only)
+#   a8-media-test vxd                modprobe apple-vxd: the A8 decoder's coreId/coreRev and 0x400-0x6ff (reads only)
+#   a8-media-test boot               modprobe apple_ave boot_check=1: firmware boot, CONFIG, STOP, then off
+#   a8-media-test pm                 venc/vdec power domains and runtime PM state after the tests
+#   a8-media-test swap               push apple-ave.ko / apple-vxd.ko from the wt-a8media 4K build and reload
+#   a8-media-test first              the whole first run: fw, probe, vxd, boot (hermes), boot (zeus), pm
+#   a8-media-test sh CMD             run CMD on the phone
+# env: ECID=... (the CPID 7000 phone; required), PAY=payload dir (default var/hardware-check-n61).
+# Thermal guard: refuses to start a step above 60 C; during a load a watcher on the phone unloads the
+# drivers at 65 C and the script stops. Results: var/a8media/ (logs only; never commit firmware).
+set -euo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+TOP=$HOME/Developer/iphone6-linux
+OUT=$R/var/a8media
+FW=$TOP/var/tmp/a8media-re/fw
+WT=$TOP/var/tmp/wt-a8media
+PAY=${PAY:-$TOP/var/hardware-check-n61}
+E=${ECID:?set ECID to the iPhone 6 (CPID 7000) from orchard devices}
+mkdir -p "$OUT"
+ox() { (cd "$PAY" && timeout -k 5 "${TO:-120}" orchard exec --ecid "$E" -- sh -c "$1"); }
+TZ0=/sys/class/thermal/thermal_zone0/temp
+temp() { ox "cat $TZ0 2>/dev/null || echo 0" | tail -1; }
+guard() { # before a step: refuse above 60 C
+	local t; t=$(temp); echo "SoC ${t} mC"
+	[ "${t:-0}" -lt 60000 ] || { echo "too hot (>= 60 C): let it cool, a USB drop costs more" >&2; exit 3; }
+}
+# During a load: a watcher on the phone unloads the media drivers at 65 C and leaves a mark.
+WATCH="rm -f /run/a8hot; ( while sleep 1; do t=\$(cat $TZ0 2>/dev/null || echo 0); \
+	if [ \$t -ge 65000 ]; then echo \$t > /run/a8hot; rmmod apple_ave apple_vxd 2>/dev/null; break; fi; done ) & W=\$!"
+UNWATCH="kill \$W 2>/dev/null; [ -e /run/a8hot ] && echo \"HOT: unloaded at \$(cat /run/a8hot) mC\""
+hot_stop() { if grep -q '^HOT:' "$1"; then echo "thermal guard acted: stopping" >&2; exit 4; fi; }
+
+case "${1:-}" in
+fw)
+	case ${2:-hermes} in
+	hermes) f=$FW/ave-t7000.bin;;		# AppleAVEH7's image, what iOS 12 / iPadOS 15 run on the A8
+	zeus) f=$FW/ave-s8000-zeus.bin;;	# AppleAVEH8's "-all" image, the A9's (its 0xf7 path is dead in iOS)
+	*) echo "fw hermes|zeus" >&2; exit 2;;
+	esac
+	[ -s "$f" ] || { echo "missing $f: run var/tmp/a8media-re/scripts/carve-a8-fw.py first" >&2; exit 2; }
+	ox 'mkdir -p /lib/firmware/apple && cat > /lib/firmware/apple/ave-t7000.bin' < "$f"
+	ox 'ls -l /lib/firmware/apple/ave-t7000.bin; sha256sum /lib/firmware/apple/ave-t7000.bin'
+	sha256sum "$f"
+	;;
+probe)
+	ox 'uname -a
+	    for n in /proc/device-tree/soc/video-encoder@207c80000 /proc/device-tree/soc/iommu@207c30000 \
+	             /proc/device-tree/soc/video-codec@207f00000; do
+	        echo "$n: $(cat $n/compatible 2>/dev/null | tr "\0" " ") status=$(cat $n/status 2>/dev/null | tr -d "\0")"; done
+	    modinfo -n apple_ave apple_vxd 2>&1
+	    grep -E "^(venc|vdec|media)" /sys/kernel/debug/pm_genpd/pm_genpd_summary 2>/dev/null
+	    cat /sys/kernel/debug/devices_deferred 2>/dev/null; dmesg | grep -iE "7c30000|7c80000|7f00000|apple-ave|vxd" | tail' \
+		| tee "$OUT/probe-$(date +%H%M%S).log"
+	;;
+vxd)
+	guard; log=$OUT/vxd-$(date +%H%M%S).log
+	ox "rmmod apple_vxd 2>/dev/null; $WATCH; dmesg -c >/dev/null; modprobe apple_vxd; sleep 2; $UNWATCH; dmesg | grep -iE 'vxd|7f00000|vdec' ; \
+	    grep -E '^vdec' /sys/kernel/debug/pm_genpd/pm_genpd_summary 2>/dev/null" | tee "$log"
+	hot_stop "$log"
+	;;
+boot)
+	guard; log=$OUT/boot-$(date +%H%M%S).log
+	TO=180 ox "rmmod apple_ave 2>/dev/null; $WATCH; dmesg -c >/dev/null; echo 'module apple_ave +p' > /sys/kernel/debug/dynamic_debug/control 2>/dev/null; \
+	    modprobe apple_ave boot_check=1; sleep 3; $UNWATCH; dmesg | grep -iE 'ave|dart|7c30000|7c80000|SError|Internal error'; \
+	    grep -E '^venc' /sys/kernel/debug/pm_genpd/pm_genpd_summary 2>/dev/null; cat $TZ0" | tee "$log"
+	hot_stop "$log"
+	ox 'rmmod apple_ave 2>/dev/null; true'
+	;;
+pm)
+	ox 'grep -E "^(venc|vdec|media)" /sys/kernel/debug/pm_genpd/pm_genpd_summary
+	    for d in /sys/bus/platform/devices/*video-encoder* /sys/bus/platform/devices/*7c30000* /sys/bus/platform/devices/*video-codec*; do
+	        echo "$d $(cat $d/power/runtime_status 2>/dev/null)"; done' | tee "$OUT/pm-$(date +%H%M%S).log"
+	;;
+swap)
+	for m in ave/apple-ave vxd/apple-vxd; do
+		ko=$WT/.out4k/drivers/media/platform/apple/$m.ko
+		ox "cat > /run/${m#*/}.ko" < "$ko"
+	done
+	ox 'rmmod apple_ave apple_vxd 2>/dev/null; insmod /run/apple-vxd.ko; dmesg | grep -i vxd | tail -20'
+	echo "apple-ave.ko is in /run: a8-media-test sh 'insmod /run/apple-ave.ko boot_check=1'"
+	;;
+first)
+	log=$OUT/first-$(date +%Y%m%d-%H%M).log
+	{
+		set -x
+		"$0" probe
+		"$0" vxd
+		"$0" fw hermes; "$0" boot
+		"$0" fw zeus; "$0" boot
+		"$0" fw hermes
+		"$0" pm
+		temp
+	} 2>&1 | tee "$log"
+	;;
+sh)
+	shift; ox "$*"
+	;;
+*)
+	sed -n 2,16p "$0"; exit 2
+	;;
+esac

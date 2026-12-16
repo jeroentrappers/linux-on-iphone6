@@ -1,0 +1,77 @@
+#!/bin/bash
+# mkbt-6s - build var/bt/bt6s.tgz: BlueZ + D-Bus + BlueALSA for the iPhone 6s RAM payload (Alpine aarch64, musl).
+# The 6s variant of bin/mkbt (iPhone 6): same Alpine release and package set, but the "already there" set is the
+# Orchard payload rootfs, whose musl loader is /lib/ld-musl-aarch64.so.1 and whose ALSA lives in /opt/alsa (off the
+# musl search path), so libasound 1.2.14 is shipped again in /usr/lib for bluealsa-aplay and the ALSA plugins.
+# Then checks every binary starts under qemu-aarch64 on payload rootfs + tarball (`--version`).
+# usage: tools/bt/mkbt-6s [PAYLOAD_ROOTFS]   (network for the apk downloads; stage in var/bt/stage)
+#   PAYLOAD_ROOTFS defaults to ~/Developer/iphone6-linux/var/hardware-check-modem/rootfs
+# Install: either `tools/bt/bt6s-test push` at run time (no payload rebuild), or untar into the payload's rootfs/
+# before `orchard build` (re/BLUETOOTH-6S.md, "Payload recipe").
+set -euo pipefail
+R0=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+cd "$R0"
+PAYROOT=${1:-$HOME/Developer/iphone6-linux/var/hardware-check-modem/rootfs}
+APK=dl/apk/x/sbin/apk.static
+[ -x $APK ] || { echo "no $APK"; exit 1; }
+[ -e "$PAYROOT/lib/ld-musl-aarch64.so.1" ] || { echo "no payload rootfs at $PAYROOT"; exit 1; }
+OUT=var/bt; R=$OUT/stage; PROV=$OUT/provided
+# v3.22 = alsa-lib 1.2.14, the version in the payload's /opt/alsa (bluez 5.82, bluez-alsa 4.3.1, dbus 1.16.2)
+REPO=https://dl-cdn.alpinelinux.org/alpine/${REL:-v3.22}
+rm -rf $R $PROV; mkdir -p $R/etc/apk/keys $PROV/lib
+cp dl/apk/keys/*.rsa.pub $R/etc/apk/keys/
+$APK --arch aarch64 --root $R --initdb --usermode --no-scripts \
+	-X $REPO/main -X $REPO/community \
+	add bluez bluez-btmgmt bluez-deprecated bluez-alsa bluez-alsa-utils dbus alsa-lib >/dev/null
+
+BINS="usr/lib/bluetooth/bluetoothd usr/bin/bluetoothctl usr/bin/btmgmt usr/bin/hciconfig usr/bin/hcitool usr/bin/hcidump
+usr/bin/bluealsa usr/bin/bluealsa-aplay usr/bin/bluealsa-cli
+usr/bin/dbus-daemon usr/bin/dbus-send usr/bin/dbus-uuidgen
+usr/lib/alsa-lib/libasound_module_pcm_bluealsa.so usr/lib/alsa-lib/libasound_module_ctl_bluealsa.so"
+DATA="etc/bluetooth/main.conf etc/alsa/conf.d/20-bluealsa.conf
+usr/share/dbus-1/system.conf usr/share/dbus-1/system.d/bluetooth.conf usr/share/dbus-1/system.d/bluealsa.conf
+etc/terminfo/l/linux etc/terminfo/v/vt100 etc/terminfo/x/xterm etc/terminfo/x/xterm-256color"
+for f in $BINS $DATA; do [ -e $R/$f ] || [ -L $R/$f ] || { echo "missing $f in the stage (package layout changed?)"; exit 1; }; done
+
+# provided = what the payload has on the musl search path (/lib, /usr/lib): the loader, under both names
+cp -a "$PAYROOT/lib/ld-musl-aarch64.so.1" $PROV/lib/
+ln -sf ld-musl-aarch64.so.1 $PROV/lib/libc.musl-aarch64.so.1
+if [ -d "$PAYROOT/usr/lib" ]; then mkdir -p $PROV/usr; cp -a "$PAYROOT/usr/lib" $PROV/usr/; fi
+LIST=$OUT/list.txt
+bin/btclosure $R $PROV -- $BINS > $LIST
+for f in $DATA; do echo $f >> $LIST; done
+sort -u $LIST -o $LIST
+# never overwrite a payload file
+while read -r f; do [ -e "$PAYROOT/$f" ] && [ ! -d "$PAYROOT/$f" ] && { echo "CLOBBER $f (payload has it)"; exit 1; }; done < $LIST
+tar -C $R --no-recursion --owner=0 --group=0 --numeric-owner -T $LIST -czf $OUT/bt6s.tgz.new
+mv $OUT/bt6s.tgz.new $OUT/bt6s.tgz
+ls -la $OUT/bt6s.tgz; echo "$(wc -l < $LIST) files"
+
+# smoke test: payload rootfs + tarball as a sysroot, every program prints its version under qemu-aarch64
+command -v qemu-aarch64 >/dev/null || { echo "no qemu-aarch64: skipping the start test"; exit 0; }
+SYS=$OUT/sysroot; rm -rf $SYS; mkdir -p $SYS
+for d in lib opt usr etc; do [ -d "$PAYROOT/$d" ] && cp -a "$PAYROOT/$d" $SYS/; done   # not data/ (unit secrets)
+rm -rf $SYS/lib/firmware
+ln -sf ld-musl-aarch64.so.1 $SYS/lib/libc.musl-aarch64.so.1
+tar xzf $OUT/bt6s.tgz -C $SYS
+rc=0
+for b in usr/lib/bluetooth/bluetoothd usr/bin/bluetoothctl usr/bin/btmgmt usr/bin/bluealsa usr/bin/bluealsa-aplay \
+	usr/bin/bluealsa-cli usr/bin/dbus-daemon usr/bin/dbus-send usr/bin/hciconfig usr/bin/hcitool; do
+	case $b in */btmgmt|*/hciconfig|*/hcitool|*/dbus-send) arg=--help ;; *) arg=--version ;; esac
+	out=$(timeout 20 qemu-aarch64 -L $SYS $SYS/$b $arg 2>&1 | head -2 | tr '\n' ' ') || true
+	if echo "$out" | grep -q -i -E 'error (loading|relocating)|not found|No such file'; then
+		echo "FAIL $b: $out"; rc=1
+	else
+		echo "ok   $b: ${out:0:70}"
+	fi
+done
+# the payload's aplay loads the bluealsa PCM plugin against its own libasound. Passing the conf file in
+# ALSA_CONFIG_PATH works around qemu -L not redirecting faccessat (on the phone alsa.conf's hook reads
+# /etc/alsa/conf.d). Without a bluealsa daemon the plugin gets as far as D-Bus ("Couldn't get BlueALSA PCM"),
+# which proves it loaded and resolved; "Unknown PCM" or a symbol error would mean it did not.
+out=$(timeout 30 qemu-aarch64 -L $SYS -E LD_LIBRARY_PATH=/opt/alsa/lib -E ALSA_CONFIG_DIR=/opt/alsa/share/alsa \
+	-E ALSA_CONFIG_PATH=/opt/alsa/share/alsa/alsa.conf:/etc/alsa/conf.d/20-bluealsa.conf \
+	$SYS/opt/alsa/bin/aplay -D bluealsa:DEV=00:11:22:33:44:55 -t raw -f cd -d 1 /dev/zero 2>&1 | head -1) || true
+if echo "$out" | grep -q 'bluealsa-pcm.c'; then echo "ok   bluealsa ALSA plugin loads: ${out:0:90}"
+else echo "FAIL bluealsa ALSA plugin: $out"; rc=1; fi
+exit $rc

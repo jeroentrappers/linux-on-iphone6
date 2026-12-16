@@ -1,0 +1,199 @@
+#!/bin/bash
+# CS42L71 mic gain, headphones and headset mic on the 6s, over `orchard exec` (re/AUDIO-GAIN-6S.md).
+#   audio-gain-test push            ALSA tools (var/alsa6s.tgz) to /run/alsa, the test tones to /run/atest
+#   audio-gain-test info            cards, mixer controls, the codec's probe lines, the jack state
+#   audio-gain-test swap [KO]       push snd-soc-cs42l71.ko (default: the audio-6s build) and reload it
+#   audio-gain-test regs TAG        read pages 0x11..0x14 (0x00..0x3f): idle, then during a Mic 1 capture
+#   audio-gain-test level TAG [M..] speaker tone, recorded by built-in mic M (1..4, default all); level per mic
+#   audio-gain-test trim            level with iOS's ADC trims written by hand (for a kernel without them)
+#   audio-gain-test mode            level for each "Mic 1+2/3+4 ADC Mode" value (needs the audio-6s module)
+#   audio-gain-test probe OFF..     ADC1/ADC2 PGA hunt: write +10/+20 dB codes at 0x12OFF/0x13OFF, measure, restore
+#   audio-gain-test hp              headset in: tone on the headphones, recorded by the headset mic
+#   audio-gain-test hsmic           headset in: speaker tone, headset mic at gain 0, 24, 48, 75
+#   audio-gain-test first           push, info, regs, level, trim, mode; logged to var/audio/first-<time>.log
+#   audio-gain-test sh CMD          run CMD on the phone
+# env: SPKVOL (Speaker Volume, default 184 = -10 dB, at most 184), TONE (dBFS, default -20, at most -12),
+#      HPVOL (Headphone Playback Volume, default 20 = -30 dB, at most 30), CSPK / CCODEC (card numbers, 0 / 1).
+# Safety: speaker and headphone levels are capped below; the earpiece switch is forced off. Only codec registers
+# are written (pages 0x12/0x13 and the 0x000010 key, all restored); nothing touches PMGR, the PMU, the charger,
+# the display or the SEP. A thermal guard refuses to start above 60 C and kills playback/capture above 65 C.
+# Results in var/audio/ (recordings stay local).
+set -euo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+OUT=$R/var/audio
+PAY=${PAY:-$HOME/Developer/iphone6-linux/var/hardware-check-modem}
+KO_DEF=$HOME/Developer/iphone6-linux/var/tmp/wt-audio/.out/sound/soc/codecs/snd-soc-cs42l71.ko
+WL="python3 -I $R/tools/audio/wavlevel.py"
+mkdir -p "$OUT"
+
+SPKVOL=${SPKVOL:-184}; TONE=${TONE:--20}; HPVOL=${HPVOL:-20}
+CSPK=${CSPK:-0}; CCODEC=${CCODEC:-1}
+[ "$SPKVOL" -le 184 ] || { echo "SPKVOL $SPKVOL above 184 (-10 dB): refused" >&2; exit 2; }
+[ "$HPVOL" -le 30 ] || { echo "HPVOL $HPVOL above 30 (-20 dB): refused" >&2; exit 2; }
+[ "$TONE" -le -12 ] || { echo "TONE $TONE dBFS above -12: refused" >&2; exit 2; }
+
+ox() { (cd "$PAY" && timeout "${TO:-120}" "$HOME/.local/bin/orchard" exec -- sh -c "$1"); }
+# on the phone: ALSA from the bundle, amixer on the codec card, the debugfs register file
+P='A="env LD_LIBRARY_PATH=/run/alsa/lib ALSA_CONFIG_DIR=/run/alsa/share/alsa ALSA_CONFIG_PATH=/run/alsa/share/alsa/alsa.conf";
+mx() { $A /run/alsa/bin/amixer -q -c '$CCODEC' cset name="$1" "$2"; };
+D=/sys/kernel/debug/cs42l71-reg;
+rr() { echo $1 > $D; cat $D; };
+ww() { echo "$1 $2" > $D; };'
+temp() { ox 'cat /sys/class/thermal/thermal_zone0/temp' | tail -1; }
+guard() { # refuse to start hot; the phone-side watchdog below kills the load at 65 C
+	local t; t=$(temp); echo "SoC ${t} mC"
+	[ "${t:-0}" -lt 60000 ] || { echo "too hot (>= 60 C): wait, a USB drop costs more" >&2; exit 3; }
+}
+# phone-side: run the listed background jobs, kill them all above 65 C
+WATCH='watch() { while :; do a=0; for p in "$@"; do kill -0 $p 2>/dev/null && a=1; done; [ $a = 1 ] || break;
+	t=$(cat /sys/class/thermal/thermal_zone0/temp); if [ "$t" -gt 65000 ]; then kill "$@" 2>/dev/null;
+	echo "THERMAL KILL at $t mC"; break; fi; sleep 1; done; };'
+
+mktones() {
+	python3 -I - "$OUT" "$TONE" <<-'EOF'
+	import math, struct, sys, wave
+	out, dbfs = sys.argv[1], float(sys.argv[2])
+	a = 32767 * 10 ** (dbfs / 20)
+	for name, ch, secs in (('tone-mono', 1, 3.0), ('tone-st', 2, 3.0)):
+	    w = wave.open('%s/%s.wav' % (out, name), 'wb'); w.setnchannels(ch); w.setsampwidth(2); w.setframerate(48000)
+	    n = int(48000 * secs); ramp = 480
+	    fr = bytearray()
+	    for i in range(n):
+	        g = min(1.0, i / ramp, (n - 1 - i) / ramp)
+	        v = int(round(a * g * math.sin(2 * math.pi * 1000 * i / 48000)))
+	        fr += struct.pack('<h', v) * ch
+	    w.writeframes(bytes(fr)); w.close()
+	EOF
+}
+
+# record 6 s from the codec while the speaker plays the tone from 1.5 s to 4.5 s; pull and measure
+spk_capture() { # TAG
+	local tag=$1
+	ox "$P $WATCH
+		\$A /run/alsa/bin/amixer -q -c $CSPK cset name='Speaker Volume' $SPKVOL
+		\$A /run/alsa/bin/arecord -q -D hw:$CCODEC,0 -f S16_LE -r 48000 -c 2 -d 6 /run/atest/$tag.wav & r=\$!
+		sleep 1.5; \$A /run/alsa/bin/aplay -q -D hw:$CSPK,0 /run/atest/tone-st.wav & p=\$!
+		watch \$r \$p; wait \$r"
+	ox "cat /run/atest/$tag.wav" > "$OUT/$tag.wav"
+	ox "rm -f /run/atest/$tag.wav"
+	$WL "$OUT/$tag.wav" | tee "$OUT/$tag.txt" | grep SUMMARY | sed "s/^/$tag: /"
+}
+
+mic_level() { # TAG MIC
+	ox "$P mx 'Earpiece Switch' off 2>/dev/null; mx 'Capture Source' 'Mic $2'"
+	spk_capture "$1-mic$2"
+}
+
+dump() { # FILE: pages 0x11..0x14, 0x00..0x3f (no page 0x10: its interrupt status clears on read)
+	ox "$P for pg in 11 12 13 14; do i=0; while [ \$i -lt 64 ]; do rr \$(printf '%s%04x' \$pg \$i); i=\$((i+1)); done; done" > "$1"
+	wc -l < "$1"
+}
+
+case "${1:-}" in
+push)
+	mktones
+	ox 'mkdir -p /run/alsa /run/atest && tar xzf - -C /run/alsa' < "$R/var/alsa6s.tgz"
+	for t in tone-mono tone-st; do ox "cat > /run/atest/$t.wav" < "$OUT/$t.wav"; done
+	ox 'ls -l /run/atest; ls /run/alsa/bin'
+	;;
+info)
+	ox "$P cat /proc/asound/cards; for c in $CSPK $CCODEC; do \$A /run/alsa/bin/amixer -c \$c contents; done
+		dmesg | grep -i -E 'cs42l71|cs35l|mca' | tail -20; ls -l \$D"
+	;;
+swap)
+	ko=${2:-$KO_DEF}
+	ox 'cat > /run/snd-soc-cs42l71.ko' < "$ko"
+	# the headset card holds the codec module: unbind it, swap the module, bind it again
+	ox 'b=/sys/bus/platform/drivers/asoc-simple-card; echo sound-headset > $b/unbind; sleep 1;
+		rmmod snd_soc_cs42l71 && sleep 1 && insmod /run/snd-soc-cs42l71.ko; echo insmod=$?; sleep 2;
+		echo sound-headset > $b/bind; sleep 3; dmesg | grep -i cs42l71 | tail -8; cat /proc/asound/cards'
+	;;
+regs)
+	tag=${2:?tag}; guard
+	dump "$OUT/regs-$tag-idle.txt"
+	ox "$P mx 'Capture Source' 'Mic 1'; \$A /run/alsa/bin/arecord -q -D hw:$CCODEC,0 -f S16_LE -r 48000 -c 2 -d 30 /dev/null </dev/null >/dev/null 2>&1 &
+		echo \$! > /run/atest/rec.pid"
+	sleep 2
+	dump "$OUT/regs-$tag-cap.txt"
+	ox 'kill $(cat /run/atest/rec.pid) 2>/dev/null; rm -f /run/atest/rec.pid'
+	diff "$OUT/regs-$tag-idle.txt" "$OUT/regs-$tag-cap.txt" | tee "$OUT/regs-$tag.diff" || true
+	grep -E '^1[1-4]0(000|009|025):' "$OUT/regs-$tag-idle.txt" || true
+	;;
+level)
+	tag=${2:?tag}; shift 2; guard
+	for m in ${@:-1 2 3 4}; do mic_level "$tag" "$m"; done
+	temp
+	;;
+trim)
+	guard
+	ox "$P rr 120025; rr 130025"
+	ox "$P ww 000010 99; ww 120025 66; ww 130025 66; ww 000010 00; rr 120025; rr 130025"
+	for m in 1 3; do mic_level trim "$m"; done
+	;;
+mode)
+	guard
+	for v in Automatic 'Low Gain' 'Low Noise'; do
+		t=$(echo "$v" | tr -d ' ' | tr A-Z a-z)
+		ox "$P mx 'Mic 1+2 ADC Mode' '$v'; mx 'Mic 3+4 ADC Mode' '$v'; rr 120000; rr 130000"
+		for m in 1 3; do mic_level "mode-$t" "$m"; done
+	done
+	ox "$P mx 'Mic 1+2 ADC Mode' Automatic; mx 'Mic 3+4 ADC Mode' Automatic"
+	temp
+	;;
+probe)
+	shift; [ $# -gt 0 ] || { echo "usage: probe OFF.. (hex offsets in pages 0x12/0x13, e.g. 09)" >&2; exit 2; }
+	guard
+	for off in "$@"; do
+		case $off in [0-3][0-9a-fA-F]) ;; *) echo "offset $off outside 00..3f: refused" >&2; exit 2;; esac
+		for pg in 12 13; do
+			reg=${pg}00$off; m=1; [ $pg = 13 ] && m=3
+			old=$(ox "$P rr $reg" | tail -1 | sed 's/.*: //')
+			echo "== $reg was $old"
+			for code in 40 80; do	# 0x140009's coding: +10 dB, +20 dB coarse, fine 0
+				ox "$P ww $reg $code; rr $reg"
+				mic_level "probe-$reg-$code" "$m" || true
+			done
+			ox "$P ww $reg $old; rr $reg"
+		done
+	done
+	;;
+hp)
+	guard
+	ox "$P dmesg | grep -i 'cs42l71.*plug' | tail -2; mx 'Earpiece Switch' off 2>/dev/null; mx 'Capture Source' Headset
+		mx 'Headphone Playback Volume' $HPVOL; mx 'Headset Mic Capture Volume' 24"
+	ox "$P $WATCH
+		\$A /run/alsa/bin/arecord -q -D hw:$CCODEC,0 -f S16_LE -r 48000 -c 2 -d 6 /run/atest/hp.wav & r=\$!
+		sleep 1.5; \$A /run/alsa/bin/aplay -q -D hw:$CCODEC,0 /run/atest/tone-st.wav & p=\$!
+		watch \$r \$p; wait \$r; dmesg | tail -5"
+	ox 'cat /run/atest/hp.wav' > "$OUT/hp-hsmic.wav"; ox 'rm -f /run/atest/hp.wav'
+	$WL "$OUT/hp-hsmic.wav" | tee "$OUT/hp-hsmic.txt" | grep SUMMARY
+	;;
+hsmic)
+	guard
+	ox "$P mx 'Earpiece Switch' off 2>/dev/null; mx 'Capture Source' Headset"
+	for g in 0 24 48 75; do
+		ox "$P mx 'Headset Mic Capture Volume' $g"
+		spk_capture "hsmic-g$g"
+	done
+	ox "$P mx 'Headset Mic Capture Volume' 24"
+	;;
+first)
+	log=$OUT/first-$(date +%Y%m%d-%H%M).log
+	{
+		set -x
+		"$0" push
+		"$0" info
+		"$0" regs base
+		"$0" level base
+		"$0" trim
+		"$0" mode || echo "no ADC Mode controls: run '$0 swap' first"
+		temp
+	} 2>&1 | tee "$log"
+	;;
+sh)
+	shift; ox "$*"
+	;;
+*)
+	sed -n 2,21p "$0"; exit 2
+	;;
+esac

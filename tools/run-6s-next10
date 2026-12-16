@@ -1,0 +1,35 @@
+#!/bin/bash
+# The first session on payload 6s-next10 (orchard-linux branch 6s-combo: 6s-next7 + JPEG + scaler, nfc, motion,
+# socsmall, usbhost (safe path), audio-6s, sep probe). Runs the tests that need nobody at the phone, each one
+# independent, with a temperature check between them. Logs: var/<topic>/first-<time>.log, this run in
+# var/next10/run-<time>.log.
+#   run-6s-next10          the queue below
+# Afterwards, with someone at the phone: tools/motion/motion-test poses (three poses), and
+# tools/usbhost/usbhost-test arm (camera adapter), tools/bt/bt6s-test first <addr> (headphones).
+set -uo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+PAY=$HOME/Developer/iphone6-linux/var/hardware-check-modem
+mkdir -p "$R/var/next10"
+ox() { (cd "$PAY" && timeout 60 "$HOME/.local/bin/orchard" exec -- sh -c "$1"); }
+cool() { # wait while the SoC is at 60 C or more; give up at 10 min
+	local t i
+	for i in $(seq 60); do
+		t=$(ox 'cat /sys/class/thermal/thermal_zone0/temp' | tail -1)
+		echo "SoC ${t:-?} mC"
+		[ "${t:-99000}" -lt 60000 ] && return 0
+		sleep 10
+	done
+	echo "still hot after 10 min, stopping" >&2; exit 3
+}
+log=$R/var/next10/run-$(date +%Y%m%d-%H%M).log
+{
+	set -x
+	ox 'uname -a; cat /proc/cmdline; dmesg | grep -i -E "msr|scaler|compass|sochot|sep|serial3|ttyS|tristar|role" | tail -40'
+	cool; "$R/tools/socsmall/socsmall-test" first
+	cool; "$R/tools/scaler/a9-scaler-test" first
+	cool; "$R/tools/nfc/nfc-test" first
+	cool; "$R/tools/motion/motion-test" check; "$R/tools/motion/motion-test" read 10
+	cool; "$R/tools/usbhost/usbhost-test" probe
+	cool; TO=300 "$R/tools/jpeg/a9-jpeg-test" push >/dev/null; "$R/tools/jpeg/a9-jpeg-test" load; "$R/tools/jpeg/a9-jpeg-test" compliance
+	cool
+} 2>&1 | tee "$log"

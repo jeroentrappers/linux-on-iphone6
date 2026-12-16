@@ -1,0 +1,122 @@
+#!/bin/bash
+# Bluetooth pairing and A2DP on the iPhone 6s over `orchard exec` (RAM payload, no rebuild needed).
+#   bt6s-test build            tools/bt/mkbt-6s (BlueZ 5.82 + dbus + BlueALSA 4.3.1 -> var/bt/bt6s.tgz) + the test tone
+#   bt6s-test push             untar bt6s.tgz at /, install btup-6s + bt6s-phone in /usr/sbin, tone to /run/bt
+#   bt6s-test guard            start the on-phone thermal guard (pauses the audio at SoC 65 C / battery 40 C)
+#   bt6s-test state            hci0, unit address vs Broadcom default, configured, UART counters (no daemons needed)
+#   bt6s-test up               btup-6s: dbus-daemon, bluetoothd, bluealsa -p a2dp-source
+#   bt6s-test scan [SECS]      discovery through bluetoothd, prints what it found
+#   bt6s-test pair ADDR        scan for ADDR, Pair (NoInputNoOutput), Trust, Connect; lists the BlueALSA PCMs
+#   bt6s-test tone ADDR        10 s test tone (L 440 Hz, R 660 Hz, -12 dBFS) over A2DP; UART/HCI counters around it
+#   bt6s-test first ADDR       all of the above in order, logged to var/bt/first-<time>.log
+#   bt6s-test cal              optional, not in `first`: this unit's BT TX/RX calibration from a live ADT capture
+#                              (ADT=..., default var/hardware-check/live-adt-n71m.bin) sent like BlueTool -Q
+#   bt6s-test logs             pull bluetoothd/bluealsa logs and dmesg into var/bt/
+#   bt6s-test down             stop bluealsa, bluetoothd, dbus-daemon and the guard
+#   bt6s-test sh CMD           run CMD on the phone
+# ADDR = the headphones' or speaker's address, put in pairing mode first. Results in var/bt/ (never commit).
+# env: BTDEBUG=1 (debug logs), BA_PROFILES, BT_SCO_HCI (see btup-6s), PAY (payload dir for orchard exec).
+set -euo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+T=$R/tools/bt
+OUT=$R/var/bt
+PAY=${PAY:-$HOME/Developer/iphone6-linux/var/hardware-check-modem}
+mkdir -p "$OUT"
+ox() { (cd "$PAY" && timeout "${TO:-120}" "$HOME/.local/bin/orchard" exec -- sh -c "$1"); }
+temp() { ox 'cat /sys/class/thermal/thermal_zone0/temp /sys/class/thermal/thermal_zone1/temp' | tail -2 | sort -n | tail -1; }
+guard() { # host-side refusal above 60 C; the on-phone guard (bt6s-phone guard) is what acts during playback
+	local t; t=$(temp); echo "SoC ${t} mC"
+	[ "${t:-0}" -lt 60000 ] || { echo "too hot, waiting is better than a USB drop" >&2; exit 3; }
+}
+addr() { [[ ${1:-} =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]] || { echo "need the device address AA:BB:CC:DD:EE:FF" >&2; exit 2; }; }
+mktone() { # 10 s, 44.1 kHz s16 stereo: left 440 Hz, right 660 Hz, at -12 dBFS (quiet on purpose: ears)
+	python3 -I - "$OUT/tone.wav" <<'EOF'
+import math, struct, sys, wave
+w = wave.open(sys.argv[1], "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100)
+a = 0.25 * 32767
+w.writeframes(b"".join(struct.pack("<hh", int(a * math.sin(2 * math.pi * 440 * i / 44100)),
+                                   int(a * math.sin(2 * math.pi * 660 * i / 44100))) for i in range(441000)))
+w.close()
+EOF
+	ls -l "$OUT/tone.wav"
+}
+
+case "${1:-}" in
+build)
+	"$T/mkbt-6s"
+	mktone
+	;;
+push)
+	[ -s "$OUT/bt6s.tgz" ] && [ -s "$OUT/tone.wav" ] || { echo "run '$0 build' first" >&2; exit 1; }
+	ox 'tar xzf - -C /' < "$OUT/bt6s.tgz"
+	ox 'mkdir -p /usr/sbin && cat > /usr/sbin/btup-6s && chmod +x /usr/sbin/btup-6s' < "$T/btup-6s"
+	ox 'cat > /usr/sbin/bt6s-phone && chmod +x /usr/sbin/bt6s-phone' < "$T/bt6s-phone"
+	ox 'mkdir -p /run/bt && cat > /run/bt/tone.wav' < "$OUT/tone.wav"
+	ox 'ls -l /usr/lib/bluetooth/bluetoothd /usr/bin/bluealsa /usr/sbin/btup-6s /run/bt/tone.wav; df -h / | tail -1'
+	;;
+guard)
+	ox '/usr/sbin/bt6s-phone guard'
+	;;
+state)
+	ox '/usr/sbin/bt6s-phone state'
+	;;
+up)
+	guard
+	ox "BTDEBUG=${BTDEBUG:-} BA_PROFILES='${BA_PROFILES:-}' BT_SCO_HCI=${BT_SCO_HCI:-0} /usr/sbin/btup-6s; echo btup exit \$?"
+	ox 'bluetoothctl show 2>&1 | head -20'
+	;;
+scan)
+	guard
+	TO=90 ox "/usr/sbin/bt6s-phone scan ${2:-15}"
+	;;
+pair)
+	addr "${2:-}"; guard
+	TO=180 ox "/usr/sbin/bt6s-phone pair $2"
+	;;
+tone)
+	addr "${2:-}"; guard
+	TO=120 ox "/usr/sbin/bt6s-phone tone $2"
+	;;
+cal)
+	# unit data (this phone's syscfg BTTx/BTRx, which iBoot copies into the ADT): stays in var/, never committed
+	A=${ADT:-$HOME/Developer/iphone6-linux/var/hardware-check/live-adt-n71m.bin}
+	mkdir -p "$OUT/cal"
+	python3 -I "$T/adt-btcal.py" "$A" "$OUT/cal"
+	ox 'mkdir -p /run/bt/cal && cat > /run/bt/cal/bt-tx-cal.bin' < "$OUT/cal/bt-tx-cal.bin"
+	ox 'cat > /run/bt/cal/bt-rx-cal.bin' < "$OUT/cal/bt-rx-cal.bin"
+	ox '/usr/sbin/bt6s-phone cal'
+	;;
+logs)
+	ts=$(date +%Y%m%d-%H%M)
+	ox 'cat /tmp/bluetoothd.log' > "$OUT/bluetoothd-$ts.log" || true
+	ox 'cat /tmp/bluealsad.log' > "$OUT/bluealsad-$ts.log" || true
+	ox 'dmesg' > "$OUT/dmesg-$ts.txt" || true
+	ls -l "$OUT"/*-"$ts".*
+	;;
+down)
+	ox 'kill $(pidof bluealsa bluetoothd dbus-daemon) 2>/dev/null; [ -s /run/bt/guard.pid ] && kill $(cat /run/bt/guard.pid) 2>/dev/null; rm -f /run/bt/guard.pid; sleep 1; pidof bluealsa bluetoothd dbus-daemon || echo stopped'
+	;;
+first)
+	addr "${2:-}"
+	log=$OUT/first-$(date +%Y%m%d-%H%M).log
+	{
+		set -x
+		[ -s "$OUT/bt6s.tgz" ] || "$0" build
+		"$0" push
+		"$0" guard
+		"$0" state
+		"$0" up
+		"$0" scan 15
+		"$0" pair "$2"
+		"$0" tone "$2"
+		"$0" state
+		"$0" logs
+	} 2>&1 | tee "$log"
+	;;
+sh)
+	shift; ox "$*"
+	;;
+*)
+	sed -n 2,18p "$0"; exit 2
+	;;
+esac

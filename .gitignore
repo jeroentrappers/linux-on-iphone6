@@ -91,3 +91,14 @@ tools/glperf/glperf
 tools/tapticd/tapticd
 tools/tapticd/ffpoke
 tools/rmnetlink/rmnetlink
+
+# Phone tool binaries, built from the sources beside them
+/tools/dsiwarm/dsipeek
+/tools/glperf/mrtprobe
+/tools/isp/heldtest
+/tools/isp/v4l2grab
+/tools/nfc/ncireset
+/tools/nfc/nfcctl
+/tools/raw/rawgrab
+/tools/scaler/msrm2m
+/tools/scaler/msrbench

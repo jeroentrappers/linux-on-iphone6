@@ -1,0 +1,85 @@
+#!/bin/zsh
+# fmt-eval: format and colour conversions of the A9 M2 scaler (apple-msr) against ffmpeg.
+#
+#   tools/scaler/fmt-eval [CASE...]
+#
+# Each case converts a 1920x1080 picture (var/scaler/fe/nat.nv12, BT.709 limited range) into the source
+# format with ffmpeg, runs it through the scaler on the phone (tools/scaler/msrm2m, pushed to /run/msrm2m),
+# and compares the result with ffmpeg's conversion of the same source (Lanczos, accurate rounding, full chroma
+# interpolation): PSNR per component and overall. A case is
+#   NAME:SRC_V4L2:SRC_FF:DST_V4L2:DST_FF:DW:DH[:ENV[:FFOPT]]
+# ENV is msrm2m's environment (comma-separated), FFOPT extra scale-filter options for the reference.
+# Widths are multiples of 64 bytes in every format, so the driver's pitch is the tight one. Run from anywhere;
+# results go to var/scaler/fmt/results.tsv.
+set -eu
+ROOT=${0:A:h:h:h}
+OUT=$ROOT/var/scaler/fmt
+SRC=$ROOT/var/scaler/fe/nat.nv12
+ORCH=(~/.local/bin/orchard)
+MOD=$ROOT/../var/hardware-check-modem
+mkdir -p $OUT
+ox() { (cd $MOD && $ORCH exec -- sh -c "$1") }
+push() { (cd $MOD && $ORCH push "$1" "$2" >/dev/null) }
+
+# BT.709 limited on the YCbCr side, full range RGB
+CM="in_color_matrix=bt709:out_color_matrix=bt709"
+ff() { # ff IN IFMT W H OUT OFMT DW DH RANGES [EXTRA]
+	ffmpeg -loglevel error -y -f rawvideo -pix_fmt $2 -s $3x$4 -i $1 \
+		-vf "scale=${7}:${8}:flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp:${CM}:${9}${10:+:${10}}" \
+		-f rawvideo -pix_fmt $6 $5
+}
+range() { # the in/out range options for an ffmpeg format pair
+	local a=tv b=tv
+	case $1 in *rgb*|*bgr*|argb|abgr|0rgb|0bgr|x2rgb10le|rgb565le|rgb555le) a=pc;; esac
+	case $2 in *rgb*|*bgr*|argb|abgr|0rgb|0bgr|x2rgb10le|rgb565le|rgb555le) b=pc;; esac
+	echo "in_range=$a:out_range=$b"
+}
+psnr() { # psnr REF TEST FMT W H
+	ffmpeg -hide_banner -f rawvideo -pix_fmt ${3} -s ${4}x${5} -i ${1} -f rawvideo -pix_fmt ${3} -s ${4}x${5} -i ${2} \
+		-lavfi "[0][1]psnr" -f null - 2>&1 | grep -o 'PSNR.*' | sed 's/PSNR //; s/ min.*//'
+}
+size() { ffmpeg -loglevel error -f rawvideo -pix_fmt ${1} -s ${2}x${3} -i /dev/zero -frames 1 -f rawvideo - | wc -c; }
+
+CASES=(
+	nv12-abgr:NV12:nv12:AR24:bgra:1920:1080
+	nv12-abgr720:NV12:nv12:AR24:bgra:1280:720
+	nv12-rgba720:NV12:nv12:AB24:rgba:1280:720
+	nv12-bgra720:NV12:nv12:RA24:abgr:1280:720
+	nv12-argb720:NV12:nv12:BA24:argb:1280:720
+	nv12-ar30:NV12:nv12:AR30:x2rgb10le:1920:1080
+	nv12-565:NV12:nv12:RGBP:rgb565le:1920:1080
+	nv12-555:NV12:nv12:XR15:rgb555le:1920:1080
+	nv12-yuyv:NV12:nv12:YUYV:yuyv422:1920:1080
+	nv12-p010:NV12:nv12:P010:p010le:1920:1080
+	nv12-y210:NV12:nv12:Y210:y210le:1920:1080
+	nv12-full:NV12:nv12:NV12:nv12:1920:1080:CQUANT=1:out_range=pc
+	nv12-601:NV12:nv12:NV12:nv12:1920:1080:CENC=1:out_color_matrix=bt601
+	abgr-nv12:AR24:bgra:NV12:nv12:1920:1080
+	abgr-nv12-720:AR24:bgra:NV12:nv12:1280:720
+	rgba-nv24:AB24:rgba:NV24:nv24:1920:1080
+	argb-yuyv:BA24:argb:YUYV:yuyv422:1920:1080
+	565-abgr:RGBP:rgb565le:AR24:bgra:1920:1080
+	yuyv-nv12:YUYV:yuyv422:NV12:nv12:1920:1080
+	p010-nv12:P010:p010le:NV12:nv12:1920:1080
+	y210-abgr:Y210:y210le:AR24:bgra:1280:720
+	grey-grey:GREY:gray:GREY:gray:1280:720
+)
+(( $# )) && CASES=($@)
+res=$OUT/results.tsv
+[ -f $res ] || printf 'case\tpsnr (per component, average)\n' > $res
+ox "chmod +x /run/msrm2m; mkdir -p /run/fe"
+for c in $CASES; do
+	parts=("${(@s/:/)c}")
+	name=$parts[1] sv=$parts[2] sf=$parts[3] dv=$parts[4] df=$parts[5] dw=$parts[6] dh=$parts[7]
+	env=${parts[8]:-} extra=${parts[9]:-}
+	in=$OUT/$name.src ref=$OUT/$name.ref got=$OUT/$name.out
+	if [ "$sf" = nv12 ]; then cp $SRC $in; else ff $SRC nv12 1920 1080 $in $sf 1920 1080 "$(range nv12 $sf)"; fi
+	ff $in $sf 1920 1080 $ref $df $dw $dh "$(range $sf $df)" "$extra"
+	push $in /run/fe/fmt.src
+	log=$(ox "${env//,/ } RAW=1 /run/msrm2m /dev/video4 $sv 1920 1080 $dv $dw $dh /run/fe/fmt.src /run/fe/fmt.out 2>&1" || true)
+	n=$(size $df $dw $dh)
+	ox "head -c $n /run/fe/fmt.out" > $got
+	p=$(psnr $ref $got $df $dw $dh)
+	printf '%-16s %s   [%s]\n' $name "$p" "$(echo $log | grep -E 'frame|colour' | tr '\n' ' ')"
+	printf '%s\t%s\n' $name "$p" >> $res
+done

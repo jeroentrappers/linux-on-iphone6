@@ -1,0 +1,126 @@
+#!/bin/bash
+# First contact with the 6s NFC controller (NXP PN66V on UART3) over `orchard exec` (RAM payload).
+# Needs a payload built from orchard-linux branch `nfc` (serial3 enabled, D2255 line 15 freed).
+#   nfc-test push        copy tools/nfc/ncireset to /run on the phone
+#   nfc-test check       the tty, the gpiochips, the three control lines (read only)
+#   nfc-test reset       VEN cycle in NCI mode, CORE_RESET_CMD, CORE_INIT_CMD (the experiment)
+#   nfc-test dlver       VEN cycle in download mode, boot ROM GET_VERSION (only if `reset` gets nothing)
+#   nfc-test slow        `reset` with VEN held low 100 ms instead of 10 (iOS's other delay)
+#   nfc-test off         VEN, download request and device wake low
+#   nfc-test first       push, check, reset (and dlver if reset fails), logged to var/nfc/first-<time>.log
+#   nfc-test sh CMD      run CMD on the phone
+# With the kernel driver (orchard-linux branch nfc-serdev: nxp-nci UART on serial3; ttySAC3 is then gone and
+# ncireset can't be used, the driver owns the port and the lines):
+#   nfc-test kernel      push nfcctl, load the modules, check the probe (sysfs, dmesg, GPIO owners), then
+#                        nfcctl up (CORE_RESET/CORE_INIT through nci), list, down; log var/nfc/kernel-<time>.log
+#   nfc-test kpoll [S]   nfcctl up, poll S seconds (default 15) for a tag held to the phone, down
+# The controller is left off after every step. Nothing here addresses the secure element.
+# Results in var/nfc/.
+set -euo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+OUT=$R/var/nfc
+PAY=${PAY:-$HOME/Developer/iphone6-linux/var/hardware-check-modem}
+mkdir -p "$OUT"
+ox() { (cd "$PAY" && timeout "${TO:-60}" "$HOME/.local/bin/orchard" exec -- sh -c "$1"); }
+temp() { ox 'cat /sys/class/thermal/thermal_zone0/temp' | tail -1; }
+guard() { # thermal guard that acts: at 65 C power the controller down and stop
+	local t; t=$(temp); echo "SoC ${t} mC"
+	if [ "${t:-0}" -ge 65000 ]; then
+		echo "SoC at ${t} mC: powering NFC off and stopping" >&2
+		ox '[ -d /sys/class/nfc/nfc0 ] && /run/nfcctl down 0; [ -x /run/ncireset ] && /run/ncireset off' || true
+		exit 3
+	fi
+}
+run() { guard; ox "timeout 10 /run/ncireset $1; echo exit=\$?"; guard; }
+
+case "${1:-}" in
+push)
+	[ -x "$R/tools/nfc/ncireset" ] || "$R/tools/nfc/build.sh"
+	ox 'cat > /run/ncireset && chmod +x /run/ncireset' < "$R/tools/nfc/ncireset"
+	ox 'ls -l /run/ncireset'
+	;;
+check)
+	ox 'uname -r; ls -l /dev/ttySAC*; cat /proc/tty/driver/samsung_tty 2>/dev/null || true
+	    for c in /sys/bus/gpio/devices/gpiochip*; do echo "${c##*/} $(cat $c/../label 2>/dev/null || cat $c/label 2>/dev/null)"; done
+	    grep -i -E "20a0cc000|ttySAC3|d2255|reserved" /sys/kernel/debug/gpio 2>/dev/null | head
+	    dmesg | grep -i -E "20a0cc000|ttySAC3" | tail -3'
+	ox '/run/ncireset info'
+	;;
+reset)
+	run reset
+	;;
+slow)
+	guard; ox "VEN_OFF_MS=100 timeout 10 /run/ncireset reset; echo exit=\$?"; guard
+	;;
+dlver)
+	run dlver
+	;;
+off)
+	ox '/run/ncireset off'
+	;;
+first)
+	log=$OUT/first-$(date +%Y%m%d-%H%M).log
+	{
+		set -x
+		"$0" push
+		"$0" check
+		"$0" reset | tee "$OUT/.reset"
+		if ! grep -q 'exit=0' "$OUT/.reset"; then
+			"$0" slow | tee "$OUT/.reset"
+			grep -q 'exit=0' "$OUT/.reset" || "$0" dlver
+		fi
+		"$0" off
+		temp
+	} 2>&1 | tee "$log"
+	rm -f "$OUT/.reset"
+	;;
+kpush)
+	[ -x "$R/tools/nfc/nfcctl" ] || "$R/tools/nfc/build.sh"
+	ox 'cat > /run/nfcctl && chmod +x /run/nfcctl' < "$R/tools/nfc/nfcctl"
+	;;
+kcheck)
+	ox 'uname -r
+	    for m in nfc nci nxp-nci nxp-nci_uart; do modprobe $m 2>&1 | tail -1; done
+	    d=/sys/kernel/debug/dynamic_debug/control
+	    [ -w $d ] && echo "module nxp_nci_uart +p" > $d && echo "module nci +p" > $d
+	    grep -E "^(nfc|nci|nxp_nci|nxp_nci_uart) " /proc/modules || echo "modules: none loaded (built in, or missing)"
+	    echo "-- serdev:"; ls /sys/bus/serial/devices/ 2>/dev/null
+	    ls -l /sys/bus/serial/drivers/nxp-nci_uart/ 2>/dev/null | grep -- "->" || echo "nxp-nci_uart: no device bound"
+	    ls -l /dev/ttySAC3 2>/dev/null && echo "ttySAC3 still a tty: serdev did not take serial3 (wrong DTB?)"
+	    echo "-- /sys/class/nfc:"; ls /sys/class/nfc/ 2>/dev/null || echo "no /sys/class/nfc"
+	    for n in /sys/class/nfc/nfc*; do [ -e $n ] || continue
+	        echo "$n -> $(readlink -f $n/device)"; cat $n/uevent 2>/dev/null; done
+	    echo "-- rfkill:"; for r in /sys/class/rfkill/rfkill*; do [ -e $r ] && echo "$(cat $r/name) $(cat $r/type) soft=$(cat $r/soft) hard=$(cat $r/hard)"; done
+	    echo "-- gpio owners:"; grep -i -E "nfc|nxp|enable|firmware|device-wakeup" /sys/kernel/debug/gpio 2>/dev/null | head
+	    echo "-- dmesg:"; dmesg | grep -i -E "nfc|nci|nxp|20a0cc000|serdev" | tail -20'
+	ox '/run/nfcctl list; echo exit=$?'
+	;;
+kup)
+	guard
+	ox '/run/nfcctl up 0; echo exit=$?; /run/nfcctl list; dmesg | grep -i -E "nfc|nci|nxp" | tail -15
+	    /run/nfcctl down 0; echo down_exit=$?'
+	guard
+	;;
+kernel)
+	log=$OUT/kernel-$(date +%Y%m%d-%H%M).log
+	{
+		set -x
+		"$0" kpush
+		"$0" kcheck
+		"$0" kup
+		temp
+	} 2>&1 | tee "$log"
+	;;
+kpoll)
+	guard
+	TO=$(( ${2:-15} + 30 )) ox "/run/nfcctl up 0; echo exit=\$?; /run/nfcctl poll 0 ${2:-15}; echo poll_exit=\$?
+	    dmesg | grep -i -E 'nfc|nci|nxp' | tail -10; /run/nfcctl down 0; echo down_exit=\$?"
+	guard
+	;;
+sh)
+	shift; ox "$*"
+	;;
+*)
+	sed -n 2,17p "$0"; exit 2
+	;;
+esac

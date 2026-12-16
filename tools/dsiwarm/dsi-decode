@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+# dsi-decode DUMP [DUMP2]: name the fields of a `dsipeek core` dump (Synopsys DW MIPI DSI host register map, as in
+# mainline drivers/gpu/drm/bridge/synthesis/dw-mipi-dsi.c), and say whether the A10 panel driver's DCS path fits.
+# With two dumps (e.g. before and after a kexec), print the registers that differ.
+import re, sys
+
+def load(p):
+    r = {}
+    for l in open(p):
+        m = re.match(r'(0x[0-9a-f]+)\s+\S+\s+([0-9a-f]{8})$', l.strip())
+        if m:
+            r[int(m.group(1), 16)] = int(m.group(2), 16)
+    return r
+
+def bits(v, names):
+    return ' '.join(n for b, n in names if v >> b & 1) or '-'
+
+a = load(sys.argv[1])
+if len(sys.argv) > 2:
+    b = load(sys.argv[2])
+    d = [(o, a.get(o), b.get(o)) for o in sorted(set(a) | set(b)) if a.get(o) != b.get(o)]
+    for o, x, y in d:
+        print(f'{o:#05x} {x if x is None else f"{x:08x}"} -> {y if y is None else f"{y:08x}"}')
+    print(f'{len(d)} registers differ' if d else 'identical')
+    sys.exit(0)
+g = lambda o: a.get(o, 0)
+ver = g(0x00)
+print(f'VERSION {ver:08x} ("{bytes.fromhex(f"{ver:08x}").decode("latin1")}")  PWR_UP {g(0x04) & 1}')
+print(f'CLKMGR_CFG: TX_ESC_CLK_DIV {g(0x08) & 0xff}  TO_CLK_DIV {g(0x08) >> 8 & 0xff}')
+print(f'PHY_IF_CFG: lanes {(g(0xa4) & 3) + 1}  PHY_STOP_WAIT_TIME {g(0xa4) >> 8 & 0xff}  (ADT #lanes = 2)')
+print(f'PHY_RSTZ {g(0xa0):x}: {bits(g(0xa0), [(0, "UNSHUTDOWNZ"), (1, "UNRSTZ"), (2, "ENABLECLK"), (3, "FORCEPLL")])}'
+      '   (iOS enableInterface ends with 0xf)')
+print(f'PHY_STATUS {g(0xb0):x}: {bits(g(0xb0), [(0, "LOCK"), (1, "DIRECTION"), (2, "STOPSTATE_CLK"), (3, "NOT_ULPS_CLK"), (4, "STOPSTATE0"), (5, "NOT_ULPS0"), (6, "RXULPSESC0"), (7, "STOPSTATE1"), (8, "NOT_ULPS1"), (9, "STOPSTATE2"), (10, "NOT_ULPS2"), (11, "STOPSTATE3"), (12, "NOT_ULPS3")])}')
+print(f'LPCLK_CTRL {g(0x94):x}: {bits(g(0x94), [(0, "TXREQUESTCLKHS"), (1, "AUTO_CLKLANE_CTRL")])}')
+print(f'MODE_CFG {g(0x34):x}: {"command mode" if g(0x34) & 1 else "video mode"}')
+v = g(0x38)
+print(f'VID_MODE_CFG {v:x}: type {["non-burst sync pulses", "non-burst sync events", "burst", "burst"][v & 3]}; '
+      f'{bits(v, [(8, "LP_VSA"), (9, "LP_VBP"), (10, "LP_VFP"), (11, "LP_VACT"), (12, "LP_HBP"), (13, "LP_HFP"), (14, "FRAME_BTA_ACK"), (15, "LP_CMD_EN"), (16, "PATTERN_GEN")])}')
+c = g(0x68)
+print(f'CMD_MODE_CFG {c:x}: {bits(c, [(0, "TEAR_FX_EN"), (1, "ACK_RQST_EN"), (8, "GEN_SW_0P_LP"), (9, "GEN_SW_1P_LP"), (10, "GEN_SW_2P_LP"), (11, "GEN_SR_0P_LP"), (12, "GEN_SR_1P_LP"), (13, "GEN_SR_2P_LP"), (14, "GEN_LW_LP"), (16, "DCS_SW_0P_LP"), (17, "DCS_SW_1P_LP"), (18, "DCS_SR_0P_LP"), (19, "DCS_LW_LP"), (24, "MAX_RD_PKT_SIZE_LP")])}')
+p = g(0x2c)
+print(f'PCKHDL_CFG {p:x}: {bits(p, [(0, "EOTP_TX"), (1, "EOTP_RX"), (2, "BTA_EN"), (3, "ECC_RX"), (4, "CRC_RX")])}')
+s = g(0x74)
+print(f'CMD_PKT_STATUS {s:x}: {bits(s, [(0, "GEN_CMD_EMPTY"), (1, "GEN_CMD_FULL"), (2, "GEN_PLD_W_EMPTY"), (3, "GEN_PLD_W_FULL"), (4, "GEN_PLD_R_EMPTY"), (5, "GEN_PLD_R_FULL"), (6, "GEN_RD_CMD_BUSY")])}')
+print(f'DPI_COLOR_CODING {g(0x10):x}  DPI_CFG_POL {g(0x14):x}  DPI_LP_CMD_TIM {g(0x18):x} (outvact {g(0x18) >> 16 & 0xff}, invact {g(0x18) & 0xff})')
+print(f'video: pkt {g(0x3c) & 0x3fff} px, hsa {g(0x48)} hbp {g(0x4c)} hline {g(0x50)} lane-byte clocks; '
+      f'vsa {g(0x54)} vbp {g(0x58)} vfp {g(0x5c)} vact {g(0x60)} lines')
+print(f'timeouts: TO_CNT_CFG {g(0x78):x} BTA_TO_CNT {g(0x8c):x} LP_RD_TO {g(0x80):x}; '
+      f'PHY_TMR_CFG {g(0x9c):x} PHY_TMR_LPCLK_CFG {g(0x98):x} PHY_TMR_RD_CFG {g(0xf4):x}')
+print(f'INT_MSK0 {g(0xc4):x} INT_MSK1 {g(0xc8):x}')
+ok = (not g(0x34) & 1) and v >> 15 & 1 and c >> 16 & 1
+print('A10 panel driver (DCS short write 0P through GEN_HDR, in LP during video blanking): '
+      + ('FITS: video mode, LP_CMD_EN and DCS_SW_0P_LP set' if ok else 'DOES NOT FIT as is: see re/DSI-WARM-6S.md'))
+print('DCS read (get_power_mode 0x0a) possible without touching the setup: '
+      + ('yes, BTA_EN set' if p >> 2 & 1 else 'no, BTA_EN clear (needs a PCKHDL_CFG write)'))

@@ -1,0 +1,140 @@
+#!/bin/bash
+# A9 JPEG codec tests on the 6s over `orchard exec` (RAM payload).
+#   a9-jpeg-test push                 GStreamer + v4l2-compliance bundles to /run/gs
+#   a9-jpeg-test load                 modprobe apple_jpeg, show the probe line and nodes
+#   a9-jpeg-test enc W H [FMT] [N]    videotestsrc -> v4l2jpegenc; pulls the JPEG and the source, PSNR on the host
+#   a9-jpeg-test dec SUB [W H]        host ffmpeg JPEG (420|422|444|gray) -> v4l2jpegdec -> NV12, compared with ffmpeg
+#   a9-jpeg-test compliance           v4l2-compliance -s on both nodes
+#   a9-jpeg-test pm                   the jpg power domain (off when idle) and runtime PM state
+#   a9-jpeg-test swap                 push apple_jpeg.ko from the wt-pm build and reload it (no DFU needed)
+#   a9-jpeg-test first                the first-boot sequence, logged to var/jpeg-a9/first-<time>.log
+#   a9-jpeg-test sh CMD               run CMD on the phone
+# env: RST=n sets the encoder's restart interval (MCUs); Q=n its quality.
+# Results in var/jpeg-a9/ (never commit: pictures stay local).
+set -euo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+OUT=$R/var/jpeg-a9
+PAY=$HOME/Developer/iphone6-linux/var/hardware-check-modem
+mkdir -p "$OUT"
+ox() { (cd "$PAY" && timeout "${TO:-120}" "$HOME/.local/bin/orchard" exec -- sh -c "$1"); }
+GS='cd /run/gs && LD_LIBRARY_PATH=/run/gs/usr/lib:/run/gs/lib GST_PLUGIN_SYSTEM_PATH=/run/gs/usr/lib/gstreamer-1.0 GST_REGISTRY=/run/gs/reg.bin /run/gs/lib/ld-musl-aarch64.so.1'
+gst() { ox "$GS /run/gs/gstmini '$1'" 2>&1 | grep -v -e 'plugin loader' -e '^$' -e GST_PLUGIN_SCANNER; }
+psnr() { # psnr REF TEST PIXELS [nv12]: per-plane PSNR of two raw pictures (planar 4:4:4, or NV12)
+	python3 -I -c '
+import sys, math
+a, b = (open(f, "rb").read() for f in sys.argv[1:3]); n = int(sys.argv[3])
+if len(a) != len(b): print("size differs", len(a), len(b)); sys.exit()
+pl = [("Y", 0, n, 1), ("U", n, n // 2, 2), ("V", n + 1, n // 2, 2)] if sys.argv[4:] == ["nv12"] else [("Y", 0, n, 1), ("U", n, n, 1), ("V", 2 * n, n, 1)]
+out = []
+for name, o, k, st in pl:
+	j = st * (7 if n > 2000000 else 1)  # big pictures: every 7th sample
+	x, y = a[o:o + k * st:j], b[o:o + k * st:j]
+	m = sum((p - q) ** 2 for p, q in zip(x, y)) / len(x)
+	out.append("%s %s" % (name, "inf" if m == 0 else "%.2f" % (10 * math.log10(65025 / m))))
+print("PSNR", " ".join(out))' "$@"
+}
+temp() { ox 'cat /sys/class/thermal/thermal_zone0/temp'; }
+guard() { # thermal guard: refuse above 60 C
+	local t; t=$(temp | tail -1); echo "SoC ${t} mC"
+	[ "${t:-0}" -lt 60000 ] || { echo "too hot, waiting is better than a USB drop" >&2; exit 3; }
+}
+
+case "${1:-}" in
+push)
+	for b in "$R/var/vxd6s/gst2.tgz" "$R/var/vxd6s/v4lc.tgz"; do
+		ox 'mkdir -p /run/gs && tar xzf - -C /run/gs' < "$b"
+	done
+	ox 'cat > /run/gs/gstmini && chmod +x /run/gs/gstmini' < "$R/var/vxd6s/gstmini"
+	# jpegparse (gst2 lacks it, and v4l2jpegdec needs parsed frames): Alpine's aarch64 build
+	ox 'cat > /run/gs/usr/lib/gstreamer-1.0/libgstjpegformat.so; rm -f /run/gs/reg.bin' < "$R/var/alpine/snap/usr/lib/gstreamer-1.0/libgstjpegformat.so"
+	ox 'ls /run/gs /run/gs/usr/lib/gstreamer-1.0'
+	;;
+load)
+	ox 'modprobe apple_jpeg; sleep 1; dmesg | grep -i -E "jpeg|dart.*7b04" | tail; for v in /sys/class/video4linux/video*; do echo "$v $(cat $v/name)"; done'
+	;;
+enc)
+	W=$2 H=$3 F=${4:-NV12} N=${5:-1}; guard
+	tag=enc-${W}x${H}-$F${RST:+-rst$RST}${Q:+-q$Q}
+	G=$F; [ "$F" = YUYV ] && G=YUY2  # GStreamer's name for it
+	ctl=""; [ -n "${RST:-}${Q:-}" ] && ctl="extra-controls=controls${RST:+,restart_interval=$RST}${Q:+,compression_quality=$Q}"
+	caps="video/x-raw,format=$G,width=$W,height=$H,framerate=30/1"
+	# one pipeline: the reference raw is the very frames, with the caps, the encoder got
+	gst "videotestsrc pattern=smpte num-buffers=$N ! $caps ! tee name=t ! queue ! v4l2jpegenc $ctl ! filesink location=/run/$tag.mjpg t. ! queue ! filesink location=/run/$tag.raw"
+	# timings: the source alone, then the source and the encoder
+	gst "videotestsrc pattern=smpte num-buffers=$N ! $caps ! fakesink"
+	gst "videotestsrc pattern=smpte num-buffers=$N ! $caps ! v4l2jpegenc $ctl ! fakesink"
+	ox "ls -l /run/$tag*; dmesg | tail -3"
+	ox "cat /run/$tag.mjpg" > "$OUT/$tag.mjpg"
+	ffmpeg -v error -y -f mjpeg -i "$OUT/$tag.mjpg" -frames:v 1 -c copy "$OUT/$tag.jpg"
+	ox "head -c $(( W * H * 2 )) /run/$tag.raw" > "$OUT/$tag.raw"
+	ox "rm -f /run/$tag*"
+	pf=$(echo "$F" | tr A-Z a-z); [ "$pf" = yuyv ] && pf=yuyv422; [ "$pf" = uyvy ] && pf=uyvy422
+	ffprobe -v error -show_entries stream=width,height,pix_fmt -of csv=p=0 "$OUT/$tag.jpg"
+	python3 -I -c 'import sys; b=open(sys.argv[1],"rb").read(); print("bytes", len(b), "RSTn markers", sum(b.count(bytes([255, 0xd0 + i])) for i in range(8)))' "$OUT/$tag.jpg"
+	ffmpeg -v error -i "$OUT/$tag.mjpg" -f null - 2>&1 | head -3
+	# the JPEG holds the source samples as they are (no range change), so compare planes directly
+	ffmpeg -v error -y -f rawvideo -pix_fmt "$pf" -s "${W}x$H" -i "$OUT/$tag.raw" -frames:v 1 -f rawvideo -pix_fmt yuv444p "$OUT/$tag.src444"
+	ffmpeg -v error -y -i "$OUT/$tag.jpg" -f rawvideo -pix_fmt yuv444p "$OUT/$tag.hw444"
+	psnr "$OUT/$tag.src444" "$OUT/$tag.hw444" $(( W * H ))
+	;;
+dec)
+	S=$2 W=${3:-640} H=${4:-480}; guard
+	# ImageMagick (libjpeg) writes the canonical sampling factors the kernel's
+	# JPEG parser knows; ffmpeg writes 4:2:2 as Y 2x2 + C 1x2 and has no grey JPEG
+	case $S in 420) p="-sampling-factor 2x2";; 422) p="-sampling-factor 2x1";; 444) p="-sampling-factor 1x1";; gray) p="-colorspace Gray";; esac
+	tag=dec-$S-${W}x$H
+	ffmpeg -v error -y -f lavfi -i "smptehdbars=s=${W}x$H" -frames:v 1 "$OUT/$tag.png"
+	convert "$OUT/$tag.png" -quality 90 $p "$OUT/$tag.jpg"
+	ox "cat > /run/$tag.jpg" < "$OUT/$tag.jpg"
+	gst "filesrc location=/run/$tag.jpg ! jpegparse ! v4l2jpegdec ! video/x-raw,format=NV12 ! filesink location=/run/$tag.nv12"
+	ox "ls -l /run/$tag*; dmesg | tail -3"
+	ox "cat /run/$tag.nv12" > "$OUT/$tag.nv12"
+	ox "rm -f /run/$tag*"
+	if [ "$S" = gray ]; then # ffmpeg's grey to NV12 squeezes the range: plain grey, neutral chroma
+		{ ffmpeg -v error -i "$OUT/$tag.jpg" -f rawvideo -pix_fmt gray -; head -c $(( W * H / 2 )) /dev/zero | tr '\0' '\200'; } > "$OUT/$tag.ref.nv12"
+	else
+		ffmpeg -v error -y -i "$OUT/$tag.jpg" -f rawvideo -pix_fmt nv12 "$OUT/$tag.ref.nv12"
+	fi
+	ls -l "$OUT/$tag.nv12" "$OUT/$tag.ref.nv12"
+	psnr "$OUT/$tag.ref.nv12" "$OUT/$tag.nv12" $(( W * H )) nv12
+	;;
+compliance)
+	guard
+	# the decoder streams a real JPEG (zero-filled buffers start no job, and a blocking DQBUF waits forever)
+	[ -f "$OUT/dec-420-640x480.jpg" ] || { ffmpeg -v error -y -f lavfi -i smptehdbars=s=640x480 -frames:v 1 "$OUT/c.png"; convert "$OUT/c.png" -quality 90 -sampling-factor 2x2 "$OUT/dec-420-640x480.jpg"; }
+	ox 'cat > /run/compliance.jpg' < "$OUT/dec-420-640x480.jpg"
+	TO=300 ox 'for v in /sys/class/video4linux/video*; do case "$(cat $v/name)" in apple-jpeg-dec) s=--stream-from=/run/compliance.jpg;; apple-jpeg-enc) s=;; *) continue;; esac; d=/dev/${v##*/}; echo "== $d"; LD_LIBRARY_PATH=/run/gs/usr/lib:/run/gs/lib timeout 60 /run/gs/lib/ld-musl-aarch64.so.1 /run/gs/usr/bin/v4l2-compliance -d $d -s $s 2>&1 | grep -E "fail|Total"; done'
+	;;
+pm)
+	ox 'grep -E "^jpg|dart.*7b0|7b00000" /sys/kernel/debug/pm_genpd/pm_genpd_summary; for d in /sys/bus/platform/devices/*jpeg* /sys/bus/platform/devices/*7b04000*; do echo "$d $(cat $d/power/runtime_status)"; done'
+	;;
+swap)
+	ko=$HOME/Developer/iphone6-linux/var/tmp/wt-pm/.orchard-out/apple-16k/output/drivers/media/platform/apple/jpeg/apple_jpeg.ko
+	ox 'cat > /run/apple_jpeg.ko' < "$ko"
+	ox 'rmmod apple_jpeg 2>/dev/null; insmod /run/apple_jpeg.ko && sleep 1; dmesg | grep -i jpeg | tail -3'
+	;;
+first)
+	log=$OUT/first-$(date +%Y%m%d-%H%M).log
+	{
+		set -x +e
+		"$0" push >/dev/null
+		"$0" load; "$0" pm
+		"$0" enc 640 480 NV12
+		"$0" dec 420; "$0" dec 422; "$0" dec 444; "$0" dec gray
+		"$0" enc 640 480 YUYV
+		RST=4 "$0" enc 640 480 NV12
+		"$0" enc 648 488 NV12
+		"$0" enc 4032 3024 NV12 10
+		"$0" dec 420 4032 3024
+		"$0" pm
+		"$0" compliance
+		temp
+	} 2>&1 | tee "$log"
+	;;
+sh)
+	shift; ox "$*"
+	;;
+*)
+	sed -n 2,9p "$0"; exit 2
+	;;
+esac

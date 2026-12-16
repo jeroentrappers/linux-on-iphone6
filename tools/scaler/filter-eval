@@ -1,0 +1,168 @@
+#!/bin/bash
+# filter-eval: compare scaler filter tables on the 6s (apple-msr with the debugfs "filters" hook, branch
+# scaler-filters). Every candidate runs through the same hardware path; the luma of the result is compared on the
+# host with a near-ideal reference: a long Lanczos (a=8) downscale of the same source, or for upscaling the
+# original frame the source was made from.
+#   filter-eval prep              host sources (natural, zone plate, bars), push them and rawvideoparse to the phone
+#   filter-eval taps              which horizontal taps are live (delta filters on taps 0, 3, 7, 11, 14)
+#   filter-eval run [KINDS...]    the case matrix for each kind (default: apple hamm9bin hamm9 lanc9 hamm15 lanc15 kais15)
+#   filter-eval check             the iOS table through debugfs must equal the built-in path byte for byte
+# Results: var/scaler/fe/results.tsv (kind, source, size, ratio, PSNR Y, SSIM Y), and a summary.
+# Thermal guard: stops at 60 C before any case; one frame a case, no sustained load.
+set -euo pipefail
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+OUT=$R/var/scaler/fe
+PAY=$HOME/Developer/iphone6-linux/var/hardware-check-modem
+HDR=${HDR:-$HOME/Developer/iphone6-linux/var/tmp/msr2-re/ios-filters.h}  # the iOS table, for the "apple" kind
+GEN="python3 -I $R/tools/scaler/msrfilt.py"
+mkdir -p "$OUT"
+ox() { (cd "$PAY" && timeout "${TO:-120}" "$HOME/.local/bin/orchard" exec -- sh -c "$1"); }
+GS='cd /run/gs && LD_LIBRARY_PATH=/run/gs/usr/lib:/run/gs/lib GST_PLUGIN_SYSTEM_PATH=/run/gs/usr/lib/gstreamer-1.0 GST_REGISTRY=/run/gs/reg.bin /run/gs/lib/ld-musl-aarch64.so.1'
+DBG=/sys/kernel/debug/apple-msr/filters
+guard() {
+	local t; t=$(ox 'cat /sys/class/thermal/thermal_zone0/temp' | tail -1)
+	[ "${t:-99000}" -lt 60000 ] || { echo "SoC $t mC: too hot, stopping" >&2; exit 3; }
+}
+# scale SRC(name W H) to DW DH with the current filters; leaves the luma (tight) in $OUT/$4
+hw() { # hw SRCNAME SW SH DW DH OUTFILE
+	local s=$1 sw=$2 sh=$3 dw=$4 dh=$5 o=$6
+	ox "$GS /run/gs/gstmini 'filesrc location=/run/fe/$s.nv12 blocksize=$((sw * sh * 3 / 2)) ! rawvideoparse width=$sw height=$sh format=nv12 framerate=30/1 ! v4l2convert disable-passthrough=true ! video/x-raw,format=NV12,width=$dw,height=$dh ! filesink location=/run/fe/out' >/dev/null 2>&1; wc -c < /run/fe/out" > "$OUT/.n"
+	local n; n=$(tail -1 "$OUT/.n")
+	[ "${n:-0}" -ge $((dw * dh * 3 / 2)) ] || { echo "no output for $s ${dw}x$dh ($n bytes)" >&2; return 1; }
+	ox "cat /run/fe/out" > "$OUT/.raw"
+	# GStreamer hands over its own layout: rows of the width rounded up to 4 bytes
+	python3 -I -c 'import sys; d=open(sys.argv[1],"rb").read(); w,h=int(sys.argv[2]),int(sys.argv[3]); st=(w+3)&~3; open(sys.argv[4],"wb").write(b"".join(d[y*st:y*st+w] for y in range(h)))' "$OUT/.raw" "$dw" "$dh" "$o"
+}
+metric() { # metric REF TEST W H -> "psnr ssim"
+	ffmpeg -hide_banner -f rawvideo -pix_fmt gray -s "$3x$4" -i "$1" -f rawvideo -pix_fmt gray -s "$3x$4" -i "$2" \
+		-lavfi "[0][1]psnr;[0][1]ssim" -f null - 2>&1 | python3 -I -c '
+import sys, re
+t = sys.stdin.read()
+p = re.search(r"PSNR .*average:([0-9.inf]+)", t); s = re.search(r"SSIM .*All:([0-9.]+)", t)
+print(p.group(1) if p else "?", s.group(1) if s else "?")'
+}
+setf() { # setf KIND RV RH: load a table (apple: the built-in path)
+	if [ "$1" = builtin ]; then ox "[ ! -e $DBG ] || echo 0 > $DBG"; return; fi
+	$GEN blob "$1" "$2" "$3" "$OUT/.blob" --apple "$HDR"
+	ox "cat > /run/fe/blob && cat /run/fe/blob > $DBG" < "$OUT/.blob"
+}
+CASES=${CASES:-"nat:1920:1080:1536:864 nat:1920:1080:1280:720 nat:1920:1080:960:540 nat:1920:1080:914:514 nat:1920:1080:640:360 nat:1920:1080:480:270
+zone:1920:1080:1280:720 zone:1920:1080:960:540 zone:1920:1080:640:360 zone:1920:1080:480:270
+bars:1920:1080:1280:720 bars:1920:1080:640:360
+nat720:1280:720:1920:1080 nat540:960:540:1920:1080"}
+
+case "${1:-}" in
+prep)
+	cd "$OUT"
+	png=/usr/share/wallpapers/Next/contents/images_dark/3840x2160.png
+	ff() { ffmpeg -v error -y "$@"; }
+	ff -i "$png" -vf scale=1920:1080:flags=lanczos+accurate_rnd:param0=8 -pix_fmt nv12 -f rawvideo nat.nv12
+	ff -f lavfi -i "zoneplate=s=1920x1080:k0=0:kx2=1200:ky2=1200,format=yuv420p" -frames:v 1 -pix_fmt nv12 -f rawvideo zone.nv12
+	ff -f lavfi -i "smptehdbars=s=1920x1080" -frames:v 1 -pix_fmt nv12 -f rawvideo bars.nv12
+	for s in nat zone; do
+		head -c $((1920 * 1080)) $s.nv12 > $s.y
+	done
+	ff -f rawvideo -pix_fmt nv12 -s 1920x1080 -i nat.nv12 -vf scale=1280:720:flags=lanczos+accurate_rnd:param0=8 -pix_fmt nv12 -f rawvideo nat720.nv12
+	ff -f rawvideo -pix_fmt nv12 -s 1920x1080 -i nat.nv12 -vf scale=960:540:flags=lanczos+accurate_rnd:param0=8 -pix_fmt nv12 -f rawvideo nat540.nv12
+	ff -f rawvideo -pix_fmt nv12 -s 1920x1080 -i zone.nv12 -vf scale=1280:720:flags=lanczos+accurate_rnd:param0=8 -pix_fmt nv12 -f rawvideo zone720.nv12
+	ls -l *.nv12
+	ox 'mkdir -p /run/fe; rm -f /run/gs/reg.bin'
+	ox 'cat > /run/gs/usr/lib/gstreamer-1.0/libgstrawparse.so' < "$R/var/alpine/snap/usr/lib/gstreamer-1.0/libgstrawparse.so"
+	for s in nat zone bars nat720 nat540 zone720; do ox "cat > /run/fe/$s.nv12" < $s.nv12; done
+	ox 'ls -l /run/fe; ls /sys/kernel/debug/apple-msr/'
+	;;
+taps)
+	guard
+	for k in 7 3 0 11 14; do
+		setf "delta$k" 1 1.0021
+		hw nat 1920 1080 1916 1080 "$OUT/tap$k.y"
+	done
+	ox "[ ! -e $DBG ] || echo 0 > $DBG"
+	# shift of each against the tap-7 output, from the best match over -9..9 pixels on the middle rows
+	python3 -I - "$OUT" <<'EOF'
+import sys
+o = sys.argv[1]; W, H = 1916, 1080
+ref = open(f"{o}/tap7.y", "rb").read()
+rows = range(300, 780, 8)
+for k in (3, 0, 11, 14):
+    d = open(f"{o}/tap{k}.y", "rb").read()
+    best = min(range(-9, 10), key=lambda s: sum(abs(d[y * W + x] - ref[y * W + x + s]) for y in rows for x in range(400, 1500, 3)))
+    err = sum(abs(d[y * W + x] - ref[y * W + x + best]) for y in rows for x in range(400, 1500, 3)) / (len(rows) * 367)
+    print(f"tap {k:2d}: output shifted by {best:+d} px against tap 7 (expected {k - 7:+d} if live), mean abs diff {err:.2f}")
+EOF
+	;;
+check)
+	guard
+	setf builtin; hw nat 1920 1080 1280 720 "$OUT/chk-builtin.y"
+	setf apple 1.5 1.5; hw nat 1920 1080 1280 720 "$OUT/chk-apple.y"
+	ox "[ ! -e $DBG ] || echo 0 > $DBG"
+	cmp "$OUT/chk-builtin.y" "$OUT/chk-apple.y" && echo "debugfs path: identical to the built-in iOS table"
+	;;
+run)
+	shift; KINDS=${*:-builtin hamm9bin hamm9 lanc9 kais9 hamm15 lanc15 kais15}
+	res=$OUT/results.tsv; [ -f "$res" ] || printf 'kind\tsrc\tsize\tratio\tpsnr\tssim\n' > "$res"
+	for c in $CASES; do
+		IFS=: read -r s sw sh dw dh <<< "$c"
+		base=${s%720}; base=${base%540}  # the reference: a long-Lanczos scale, or the original for upscaling
+		ref=$OUT/ref-$s-${dw}x$dh.y
+		if [ ! -f "$ref" ]; then
+			if [ "$dw" -gt "$sw" ]; then head -c $((dw * dh)) "$OUT/$base.y" > "$ref"
+			else ffmpeg -v error -y -f rawvideo -pix_fmt gray -s "${sw}x$sh" -i <(head -c $((sw * sh)) "$OUT/$s.nv12") -vf "scale=$dw:$dh:flags=lanczos+accurate_rnd:param0=8" -f rawvideo -pix_fmt gray "$ref"; fi
+		fi
+		rv=$(python3 -c "print($sh/$dh)"); rh=$(python3 -c "print($sw/$dw)")
+		for k in $KINDS; do
+			guard
+			setf "$k" "$rv" "$rh"
+			hw "$s" "$sw" "$sh" "$dw" "$dh" "$OUT/o.y" || continue
+			m=$(metric "$ref" "$OUT/o.y" "$dw" "$dh")
+			printf '%s\t%s\t%s\t%.3f\t%s\t%s\n' "$k" "$s" "${dw}x$dh" "$rh" $m | tee -a "$res"
+		done
+	done
+	ox "[ ! -e $DBG ] || echo 0 > $DBG"
+	;;
+pics)
+	# colour pictures for the report: reference, iOS, ours (kais15), and 4x crops; var/scaler/fe/pics/
+	P=$OUT/pics; mkdir -p "$P"
+	for c in zone:1920:1080:1280:720:520:280 bars:1920:1080:640:360:250:230 nat:1920:1080:914:514:380:180 nat540:960:540:1920:1080:800:420; do
+		IFS=: read -r s sw sh dw dh cx cy <<< "$c"
+		tag=$s-${dw}x$dh
+		rv=$(python3 -c "print($sh/$dh)"); rh=$(python3 -c "print($sw/$dw)")
+		if [ "$dw" -gt "$sw" ]; then
+			ffmpeg -v error -y -f rawvideo -pix_fmt nv12 -s 1920x1080 -i "$OUT/nat.nv12" -frames:v 1 "$P/$tag-ref.png"
+		else
+			ffmpeg -v error -y -f rawvideo -pix_fmt nv12 -s "${sw}x$sh" -i "$OUT/$s.nv12" -vf "scale=$dw:$dh:flags=lanczos+accurate_rnd+full_chroma_int:param0=8" -frames:v 1 "$P/$tag-ref.png"
+		fi
+		for k in builtin kais15; do
+			guard; setf "$k" "$rv" "$rh"
+			hw "$s" "$sw" "$sh" "$dw" "$dh" "$OUT/.y"
+			python3 -I -c 'import sys; d=open(sys.argv[1],"rb").read(); w,h=int(sys.argv[2]),int(sys.argv[3]); st=(w+3)&~3; y=b"".join(d[i*st:i*st+w] for i in range(h)); c=b"".join(d[st*h+i*st:st*h+i*st+w] for i in range(h//2)); open(sys.argv[4],"wb").write(y+c)' "$OUT/.raw" "$dw" "$dh" "$OUT/.nv12"
+			ffmpeg -v error -y -f rawvideo -pix_fmt nv12 -s "${dw}x$dh" -i "$OUT/.nv12" -frames:v 1 "$P/$tag-$k.png"
+		done
+		for k in ref builtin kais15; do
+			ffmpeg -v error -y -i "$P/$tag-$k.png" -vf "crop=120:80:$cx:$cy,scale=480:320:flags=neighbor" "$P/$tag-$k-zoom.png"
+		done
+		echo "$tag done"
+	done
+	ox "[ ! -e $DBG ] || echo 0 > $DBG"
+	ls -la "$P" | head -40
+	;;
+summary)
+	python3 -I - "$OUT/results.tsv" <<'EOF'
+import sys, collections
+rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1])][1:]
+kinds = list(dict.fromkeys(r[0] for r in rows))
+cases = list(dict.fromkeys((r[1], r[2], r[3]) for r in rows))
+v = {(r[0], r[1], r[2]): (r[4], r[5]) for r in rows}
+print("PSNR Y dB (SSIM) against the near-ideal reference; higher is better")
+print("%-8s %-10s %6s " % ("source", "size", "ratio") + " ".join("%14s" % k for k in kinds))
+for s, z, ra in cases:
+    print("%-8s %-10s %6s " % (s, z, ra) + " ".join("%14s" % ("%s (%s)" % (v[(k, s, z)][0][:5], v[(k, s, z)][1][:5]) if (k, s, z) in v else "-") for k in kinds))
+for k in kinds:
+    ps = [float(v[(k, s, z)][0]) for s, z, _ in cases if (k, s, z) in v and v[(k, s, z)][0] not in ("?", "inf")]
+    print("%-10s mean PSNR %.2f over %d cases" % (k, sum(ps) / len(ps), len(ps)) if ps else k)
+EOF
+	;;
+*)
+	sed -n 2,11p "$0"; exit 2
+	;;
+esac
