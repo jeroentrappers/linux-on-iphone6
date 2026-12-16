@@ -1,6 +1,9 @@
 // rmnetlink - create an rmnet (QMAP mux) interface on top of a raw-IP device, for systems whose ip(8) is busybox
 // (no "type rmnet"). Same as: ip link add link PARENT name NAME type rmnet mux_id ID
-// with ingress deaggregation on (the modem aggregates several QMAP packets per downlink buffer).
+// with ingress deaggregation on (the modem aggregates several QMAP packets per downlink buffer) and Apple's
+// uplink trailer on (RMNET_FLAGS_EGRESS_APPLE_TRAILER, OrchardLinux/linux#251: the baseband drops uplink
+// packets without it). A kernel that predates the flag ignores the bit; on the older local kernels the
+// trailer was the rmnet module parameter apple_trailer, which data-6s.sh still sets when it exists.
 //   rmnetlink PARENT NAME MUX_ID     e.g. rmnetlink mhi_hwip0 rmnet0 1
 #include <errno.h>
 #include <linux/if_link.h>
@@ -11,6 +14,10 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+#ifndef RMNET_FLAGS_EGRESS_APPLE_TRAILER
+#define RMNET_FLAGS_EGRESS_APPLE_TRAILER (1U << 6)
+#endif
 
 static char buf[1024];
 static struct nlmsghdr *nh = (struct nlmsghdr *)buf;
@@ -40,7 +47,10 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	unsigned short mux = (unsigned short)atoi(argv[3]);
-	struct ifla_rmnet_flags fl = { .flags = RMNET_FLAGS_INGRESS_DEAGGREGATION, .mask = ~0u };
+	struct ifla_rmnet_flags fl = {
+		.flags = RMNET_FLAGS_INGRESS_DEAGGREGATION | RMNET_FLAGS_EGRESS_APPLE_TRAILER,
+		.mask = ~0u,
+	};
 
 	nh->nlmsg_len = NLMSG_LENGTH(sizeof(struct ifinfomsg));
 	nh->nlmsg_type = RTM_NEWLINK;
@@ -74,6 +84,6 @@ int main(int argc, char **argv)
 		fprintf(stderr, "rmnetlink: %s\n", strerror(-err));
 		return 1;
 	}
-	printf("rmnetlink: %s on %s, mux %u\n", argv[2], argv[1], mux);
+	printf("rmnetlink: %s on %s, mux %u, flags 0x%x\n", argv[2], argv[1], mux, fl.flags);
 	return 0;
 }
