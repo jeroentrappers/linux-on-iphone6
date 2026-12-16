@@ -337,6 +337,8 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
   Open: renderpass multisample_resolve samples_4 (4 targets, gl_SampleMask from a push constant over all 16 masks):
   mask 0 still writes; max_attachments_4 (no gl_SampleMask) and compatibility (1 target) pass. RG16 swizzle stays
   opt-in: by default the shim refused 12 / 543 robustness2 fragment cases for registers instead of 8.
+- Multisampled image copies (c20, 2026-12-16): apple_img_span used the single-sample pitch / row size, so a 4x
+  copy moved a quarter of each row: copy_and_blit resolve_image 36 Fail -> Pass (59 / 59 run), gate vkf-64-c20 995.
 - Battery heat: at 900 mA input the battery charges at ~1 A under load and reached 38.5 C (guard 40). For long runs
   echo 300000 > /sys/class/power_supply/sn2400-charger/constant_charge_current (charge 300 mA, the rest powers the
   phone).
