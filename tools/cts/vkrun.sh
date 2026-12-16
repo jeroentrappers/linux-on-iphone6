@@ -1,13 +1,14 @@
 #!/bin/zsh
 # vkrun.sh DRIVER.so|- LIST NAME [VAR=val ...]: a Vulkan case list on the phone (deqp-runner via /data/cts/run-vk.sh),
 # results in var/cts-results/NAME/results.csv. DRIVER.so is stripped and installed as the phone's /tmp/vk driver first;
-# - keeps the installed one. Stops the run when the battery passes 40.0 C. Needs the file server on var/batch (8642).
+# - keeps the installed one. Old runs' per-case logs on /data are deleted first (results.csv kept: /data filled up
+# on 12-09 and a run died). Stops the run when the battery passes 40.0 C. Needs the file server on var/batch (8642).
 cd "$(dirname "$0")/../.."
 drv=$1 list=$2 name=$3; shift 3; envs="$*"
 H=http://172.16.43.2:8642
 if [ "$drv" != - ]; then llvm-strip -o var/batch/phone-run.so $drv; bin/ph "cd /tmp/vk && wget -q -O libvulkan_powervr_mesa.so $H/phone-run.so && ls -l libvulkan_powervr_mesa.so" 60 | tail -1; fi
 cp $list var/batch/vkrun-list.txt
-bin/ph "cd /data/cts && rm -f run-vk.log && wget -q -O vkrun-$name.txt $H/vkrun-list.txt && echo 0 > /sys/class/backlight/20e200010.backlight/brightness; ($envs setsid sh run-vk.sh /data/cts/vkrun-$name.txt /data/cts/out-$name >/dev/null 2>&1 < /dev/null &); echo started" 30 | tail -1
+bin/ph "cd /data/cts && for d in out-*; do find \$d -type f \( -name '*.qpa' -o -name '*.log' -o -name '*caselist*' -o -name '*.shader_cache' \) -delete; done; rm -f run-vk.log && wget -q -O vkrun-$name.txt $H/vkrun-list.txt && echo 0 > /sys/class/backlight/20e200010.backlight/brightness; ($envs setsid sh run-vk.sh /data/cts/vkrun-$name.txt /data/cts/out-$name >/dev/null 2>&1 < /dev/null &); echo started" 30 | tail -1
 for i in $(seq 1 600); do
   r=$(bin/ph "grep '^exit' /data/cts/run-vk.log; cat /sys/class/power_supply/battery/temp" 20 2>/dev/null | tr -d '\r')
   echo "$r" | grep -q '^exit' && break

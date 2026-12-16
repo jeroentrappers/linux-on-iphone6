@@ -27,7 +27,7 @@ if [ -n "$drv" ]; then
 		grep -q libvulkan || { echo "driver install failed" >&2; exit 3; }
 fi
 cp "$list" "$top/var/batch/phone-run-list.txt"
-"$ph" "cd /data/cts; for d in out-*; do find \$d -type f \( -name '*.qpa' -o -name '*.log' -o -name '*caselist*' \) -delete; done; \
+"$ph" "cd /data/cts; for d in out-*; do find \$d -type f \( -name '*.qpa' -o -name '*.log' -o -name '*caselist*' -o -name '*.shader_cache' \) -delete; done; \
 rm -rf out-$name; wget -q -O $name.txt $S/phone-run-list.txt; echo 0 > /sys/class/backlight/20e200010.backlight/brightness; \
 rm -f run-$mod.log; $envs setsid sh run-gles.sh $mod /data/cts/$name.txt /data/cts/out-$name >/dev/null 2>&1 < /dev/null & \
 sleep 2; df -h /data | tail -1" 60 | tail -1
