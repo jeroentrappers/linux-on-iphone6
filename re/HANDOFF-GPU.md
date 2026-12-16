@@ -339,6 +339,13 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
   opt-in: by default the shim refused 12 / 543 robustness2 fragment cases for registers instead of 8.
 - Multisampled image copies (c20, 2026-12-16): apple_img_span used the single-sample pitch / row size, so a 4x
   copy moved a quarter of each row: copy_and_blit resolve_image 36 Fail -> Pass (59 / 59 run), gate vkf-64-c20 995.
+- Multisampled input attachments (c21, mesa ca1019e6656, 2026-12-16): a program reading a SUBPASS_MS input
+  ran once per pixel with the sample index folded to 0; it now runs per sample (fs.uses.apple_persample, decided
+  before pco_nir_lower_vk). renderpass formats.*.input.*.store.self_dep_*_ms 35 -> 50 of 60, gate vkf-65-c21 995.
+  Left: the 10 `load` variants (attachment loaded at 4x by Apple's background load program, pixel rate, 2D fetch:
+  the loaded value stays 0.5 grey where the reference is white). Tried a 4x form (task word 1 0x14, the end of
+  tile's sample-index prefix, fetch 0188 -> 0189; diff kept nowhere durable, easy to redo): no change at all.
+  Needs an iOS capture: Apple's MTLLoadActionLoad background program for a 4x target.
 - Battery heat: at 900 mA input the battery charges at ~1 A under load and reached 38.5 C (guard 40). For long runs
   echo 300000 > /sys/class/power_supply/sn2400-charger/constant_charge_current (charge 300 mA, the rest powers the
   phone).
