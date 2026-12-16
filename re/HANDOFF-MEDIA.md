@@ -17,7 +17,7 @@ it does not touch these drivers. Tags: **[V]** read in a binary / ADT / source, 
 
 | Block | A10 (T8010) in Orchard main | A9 (S8000/S8003) | A8 (T7000) |
 |---|---|---|---|
-| VXD decode (Imagination MSVDX, DEVA firmware on META) | `apple,t8010-vxd` | **done**: `apple,s8000-vxd`, H.264 + HEVC up to **4K** (3840x2160 bit-exact, 52/51 fps; the 1080p cap was the ADT's userspace hint, lifted in wt-pm 948acefede58, 2026-12-06; needs `cma=320M` for 4K) (re/PARITY-6S.md) | not supported; ADT compatible and `vxd-version` to read [A: `vxd,t7000`-ish, same driver family] |
+| VXD decode (Imagination MSVDX, DEVA firmware on META) | `apple,t8010-vxd` | **done**: `apple,s8000-vxd`, H.264 + HEVC up to **4K** (3840x2160 bit-exact, 52/51 fps; the 1080p cap was the ADT's userspace hint, lifted in wt-pm 948acefede58, 2026-12-06; needs `cma=320M` for 4K) (re/PARITY-6S.md) | not supported: the A8 (vxd-version 5) runs **AppleVXD393**, an Imagination MSVDX with host-side H.264 parsing and MTX firmware, not the D5500 that apple-vxd drives; it needs a new backend (re/A8-MEDIA.md, 2026-12-08) |
 | AVE encode | **done**: `drivers/media/platform/apple/ave/` (AVE2, V4L2 stateful H.264 + HEVC; firmware on a 32-bit ARM CPU, H9-ISP-style rings; `apple/ave-t8010.bin` from the AppleAVE2 kext) | none | none |
 | JPEG codec | **done**: `drivers/media/platform/apple/jpeg/apple_jpeg.c` (two cores, hw-type `a0103`, V4L2 m2m enc + dec; register docs from m1n1 `experiments/jpeg_doc.md`) | none | none |
 | Scaler / CSC | none | none | none |
@@ -178,3 +178,64 @@ and ENCODE (layout study under way: var/tmp/ave-h8-cmds.md).
     to PAGE_ALIGN(W/16 * H/16 * 0x140), about 190000 fault interrupts per 300 pictures of 1080p. With the flags at 0
     there are no faults and the stream is bit-identical (md5 of the decoded pictures, B=0 and B=2).
   - Left for a PR: drop the boot-check test path, the ISP firmware in the payload.
+
+## A9 and A8 JPEG: the A9 works on hardware (2026-12-08); the A8 is prepared, not yet run
+- **2026-12-08, payload 6s-next9q, then the module rebuilt and swapped in** (logs var/jpeg-a9/first-*.log):
+  - probe: `apple-jpeg 207b00000.jpeg: JPEG codec, hardware revision 0x2` -- HWREV is 2, as the static study said.
+    The revision-2 writes (0x1a0/0x1a4, 0x19c/0x1028) are in, and nothing faults; the DART maps without trouble.
+  - encode (videotestsrc -> v4l2jpegenc, PSNR against the very frames through a tee): 640x480 NV12 Y 44.75 /
+    U 50.92 / V 50.20 dB at the default quality; Q=95 Y 54.1 dB; YUYV in Y 44.75; 648x488 (not MCU-aligned) Y 44.2;
+    4032x3024 x10 Y 44.8 in 0.26 s, the same time as videotestsrc alone, so the encoder is not the limit;
+    RST=4 writes 299 restart markers. Samples are stored as given (no range change).
+  - decode (libjpeg-written JPEGs -> v4l2jpegdec -> NV12, against ffmpeg): 4:2:0 Y 66.0, 4:2:2 Y 66.0, 4:4:4 Y 66.0,
+    grey Y 66.9 (chroma 0x80); 4032x3024 4:2:0 Y 70.4. Chroma differences (45-51 dB) are the cores' and ffmpeg's
+    different chroma halving.
+  - runtime PM: `jpg` is off and both devices suspended when idle, before and after the runs.
+  - v4l2-compliance: was 50/57 on both nodes; three driver fixes (wt-pm, uncommitted, shared with the A10) make it
+    57/57 on both, the decoder streaming a real JPEG (`--stream-from`; zero-filled buffers start no job, so a plain
+    `-s` blocks in DQBUF forever): raw formats say COLORSPACE_SRGB + 601 + full range and the coded side
+    COLORSPACE_JPEG with the rest DEFAULT; `buf_out_validate` turns FIELD_ANY into NONE (and CAPTURE buffers are
+    NONE); buffers carry per-queue sequence numbers, reset at STREAMON.
+  - test-side pitfalls, now handled in the script: the gst2 bundle lacks `jpegparse` (pushed from Alpine's aarch64
+    libgstjpegformat.so; gstmini silently drops unknown elements, which shows up as `not-linked`); ffmpeg writes
+    4:2:2 as Y 2x2 + C 1x2 and 4:4:4 as 1x2, which `v4l2_jpeg_parse_header` rejects (the buffer comes straight
+    back, no job), and has no grey JPEG; videotestsrc picks BT.709 for HD into filesink but BT.601 into the encoder;
+    ffmpeg's `psnr` filter converts ranges on its own (26 dB for a perfect match): PSNR is computed per plane.
+  - host: NetworkManager's `iphone6-usb` profile (match `enx*`, static 172.16.43.2/24) takes the 6s gadget too, so
+    the host never gets 172.16.42.2 and SSH times out; `sudo ip addr add 172.16.42.2/30 dev enx...` per boot.
+  - still open: speed without the JPEG-FAST clock vote (fast enough as it is), the real size limit, the A8.
+- **Static study** (var/tmp/jpeg-a9-re.md, kernel VAs throughout; scratch var/tmp/jpeg-a9-re/): AppleJPEGDriver 4.8.1
+  picks its HAL from the first letter of hw-type only ('a' = AppleAJPEGHal, the core `apple_jpeg.c` drives); a0102
+  and a0103 share all code and differ only by HWREV (0x188): 1/2/3/>=4 -> iOS device type 8/10/11/12. The A9 should
+  read **2** [inferred], the A10 reads 3. Revision-2-only writes [certain, checked in the disassembly]:
+  `0x1a0 = 1, 0x1a4 = 0x20` after every power-up (0xfffffff006078fe4) and in every decode (0xfffffff00607c2c4);
+  decode on revision >= 2 also writes `0x19c = 1, 0x1028 = 0` after the job's registers (0xfffffff00607c2b0).
+  Encode, reset, defaults, IRQ handling, formats and size limits: identical. iOS touches >= 0x2000 only above
+  revision 2, so the A9's 0x2000 window is enough. iOS pads every DART mapping by 512 KiB on all variants.
+- **The A8 (n61 ADT, var/tmp/t7000-audio-ipsw) has the same core:** `jpeg,t7000|jpeg,s5l8920x`, hw-type **a0102**,
+  reg 0x7b00000+0x2000, irq 0x8b; dart-jpeg 0x7b02000 (not 0x7b04000), irqs 0x8c 0x8d, error reflector 0x20ffff000.
+- **wt-pm, uncommitted:**
+  - driver: `apple,s8000-jpeg` match; `ajpeg_a9_regs()` (revision 2: 0x1a0/0x1a4) at the end of every reset and in
+    decode; revision-2 decode writes 0x19c = 1 and 0x1028 = 0 where iOS does. The A10 path is unchanged (it keeps
+    0x1028 = 0x400, though iOS writes 0 there too: untested on an A10, left alone).
+  - binding: `apple,s8000-jpeg`, `apple,t8010-jpeg`, or `apple,t7000-jpeg` + `apple,s8000-jpeg`.
+  - DT: `dart_jpeg`/`jpeg` in s800-0-3.dtsi (irqs 176/175, ps_jpg, apple,runtime-pm, the ADT's reflector/fetch/diag),
+    enabled in s800x-6s.dtsi; the A8's in t7000.dtsi, enabled in t7000-6.dtsi.
+  - W=1 build, checkpatch, dt_binding_check and CHECK_DTBS (n71m, n71, n61, n56, d10) clean. dtschema lives in
+    var/dtschema-venv (PATH it in for the checks).
+- **Payload 6s-next9q** (var/hardware-check-modem, out/apple-16k/linux.bin) carries all of the above.
+- **Test driver `tools/jpeg/a9-jpeg-test`** (results var/jpeg-a9/, pictures never committed): `first` runs push,
+  load (the probe line prints the revision), pm, 640x480 NV12/YUYV encode PSNR, restart-interval encode, a
+  non-MCU-aligned 648x488 encode, 4:2:0/4:2:2/4:4:4/grey decodes against ffmpeg, 4032x3024 encode x10 (time minus
+  the fakesink run) and decode, compliance, temperature. `swap` reloads a rebuilt apple_jpeg.ko without a DFU.
+  Thermal guard refuses above 60 C.
+- **Open, for hardware:** HWREV really 2 (if 1, iOS would skip all the revision-2 writes); what 0x1a0/0x1a4 do on
+  the A9; whether 0x19c survives the preamble reset; speed without the JPEG-FAST clock vote; the real size limit.
+- **Snapshot:** aperture saves photos through camerabin's `image-profile` (`image/jpeg`), so encodebin takes the
+  highest-ranked JPEG encoder. Its property map sets `quality` 95 on `jpegenc` only; `v4l2jpegenc` takes
+  `extra-controls=controls,compression_quality=95`. To use the hardware: rank v4l2jpegenc above jpegenc the way
+  aperture already does for v4l2h264enc (viewfinder.rs ~985) and add a properties-map item for it. Tell
+  `snapshot-6s-b4` once the JPEG is verified.
+
+## 2026-12-08: the A8 runs AVEH7, not AVEH8
+The n61 kernelcache (iOS 12.5.8) and the A8 iPads' (15.8.8) ship com.apple.driver.AppleAVEH7 with its own "Hermes" firmware, and AppleVXD393 for decode (checked). H8's `ave,t7000` path is never used on an A8. Branch `a8-media` (var/tmp/wt-a8media) boots the AVE with a per-variant start sequence; the plan and experiment are in re/A8-MEDIA.md.
