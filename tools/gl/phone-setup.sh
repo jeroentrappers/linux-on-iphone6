@@ -10,7 +10,9 @@ U=http://172.16.43.2:8642
 [ -f var/batch/agx-g4p-b0.ldr ] || cp var/agxfw/payload.ldr var/batch/agx-g4p-b0.ldr
 [ -f var/batch/agx-g4p-c7-usc.bin ] || cp var/agxfw/usc-store-c7.bin var/batch/agx-g4p-c7-usc.bin
 bin/ph "[ -s /lib/firmware/apple/agx-g4p-b0.ldr ] || { mkdir -p /lib/firmware/apple && wget -q -O /lib/firmware/apple/agx-g4p-b0.ldr $U/agx-g4p-b0.ldr && wget -q -O /lib/firmware/agx-g4p-c7-usc.bin $U/agx-g4p-c7-usc.bin && echo FW_INSTALLED; }" 30
-bin/ph "for b in /sys/class/backlight/*/brightness; do echo 0 > \$b; done; cd /tmp && wget -q -O apple-g4p.ko $U/apple-g4p.ko && (lsmod | grep -q apple_g4p || insmod /tmp/apple-g4p.ko experimental=1) \
+# 900 mA from the host (as tools/cts/gpu-setup.sh): at the 500 mA default, CPU + GPU load drains the battery and the
+# phone freezes (HANDOFF-GPU); this script did not set it (2026-12-16: a GLES3 run froze on a 500 mA boot)
+bin/ph "echo 900000 > /sys/class/power_supply/sn2400-charger/input_current_limit; for b in /sys/class/backlight/*/brightness; do echo 0 > \$b; done; cd /tmp && wget -q -O apple-g4p.ko $U/apple-g4p.ko && (lsmod | grep -q apple_g4p || insmod /tmp/apple-g4p.ko experimental=1) \
  && echo 1 > /sys/module/apple_g4p/parameters/raw_jobs; mkdir -p /tmp/vk && cd /tmp/vk && \
  for f in libvulkan_powervr_mesa.so powervr_icd.json libEGL.so.1 libGLESv2.so.2 libgallium-27.0.0-devel.so libgbm.so.1 \
    dri_gbm.so g4pgl g4pglkms g4pvk libvulkan.so.1 libdrm.so.2 libz.so.1 libexpat.so.1 libstdc++.so.6 libgcc_s.so.1; do wget -q -O \$f $U/\$f || echo FAIL \$f; done; chmod +x g4pgl g4pglkms g4pvk; \
