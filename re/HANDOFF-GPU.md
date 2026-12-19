@@ -24,8 +24,8 @@ Where it stands (last complete runs):
 
 | Suite | Pass | Fail | Crash | Not supported | Run |
 |---|---|---|---|---|---|
-| GLES3 sample | 4381 / 4430 (98.9% of supported) | 22 | 3 | 47 | gles3-c14 2026-12-15 (= gles3-c5b); earlier gles3-23, 2026-12-03, 500 MHz (gles3-12 on 11-28 was 4243 / 148 / 6) |
-| GLES3.1 sample | 3012 / 3061 (98.4% of supported) | 41 | 4 | 718 | gles31-gs3, 2026-12-03, geometry shaders on (default since mesa 8d2a07aa78a), GPUXFER; gles31-23 without them: 2868 / 28 / 6 / 874 |
+| GLES3 sample | 4390 / 4390 (100% of supported; 4363 Pass + 27 Warn) | 0 | 0 | 25 | gles3-c36a 2026-12-19, mesa 0599a05170e (shadow PCF filter by level of detail; no fails left). gles3-c35o 2026-12-18, mesa 6ebbcfd16bf: 4388 (multi-target fixed). Before: gles3-c28 2026-12-17, mesa 256be527140, 4415 cases = sample minus the 62 fragment_ops.depth_stencil / stencil_ops (phone freeze, not run); vs gles3-c23-all: 7 Fail + 3 Crash -> Pass, none lost. Left: 6 multi-target formats, 5 cube / 2d_array shadow, multisample.fbo_max_samples.common_edge_big_quad |
+| GLES3.1 sample | 3050 / 3065 (99.5% of supported) | 9 | 4 (+2 timeout) | 716 | gles31-c36g 2026-12-19, mesa e75f969d4d2 (multisample: interpolateAtSample, gl_SampleMaskIn, 4x loads per sample); vs gles31-c36d 3046: 4 Fail -> Pass, none lost. Left: indirect_dispatch large_offset + draw_indirect compute_cmd (parameters read at record time), early_fragment_tests_depth_fbo (fragment atomics: need Apple's form), atomic_counter.uniform_geometry, opaque_type_indexing 3 Fail + 2 Timeout (spills), inter_invocation 2 alias_overwrite. The 3 compute_interop.large crashes are SIGKILL (deqp-gles31-oom memory limit); fbo.no_attachments.maximums.height crashes in the run, passes alone |
 | Vulkan sample (full, 8468) | 1695 / 1731 (97.9% of supported) | 29 (+2 flake) | 2 (+3 timeout) | 6737 | vks-c16, 2026-12-15, mesa c0768cc2233; vs vkf-20: 59 Fail -> Pass, none lost |
 | Vulkan sample (filtered) | 1606 / 1709 (94.0% of supported) | 94 | 2 (+7 timeout) | the vk-filter skips | vkf-20, 2026-12-04, geometry shaders on, filter regenerated (vk-sample200.run-gs.txt); vkf-18 without them: 1310 / 1429 |
 
@@ -352,6 +352,110 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
   spirv} + mesa-build/src/imagination/{pco/uscgen,pdsc}. The other 10 transform feedback skips need > 16 vertex inputs.
   - Fragment 2D bias form (0998) on by default (c22, G4P_NOSMPBIAS2D=1 old): mipmap.2d.bias.nearest_nearest passes,
     136 texture / mipmap cases unchanged; G4P_SMPGRAD2D=1 changes nothing (58 / 58 already pass). Gate vkf-66-c22 995.
+- **GLES3.1 failures after c28 (12-18)**, by cause:
+  - FIXED (mesa 250fce33561, c29, G4P_NOTW3DNATIVE=1 off): partial renders into a slice of a 3D-twiddled image
+    (Zink's copy_image between formats, ..._to_texture3d) reloaded the slice with the encoder's stand-in: the load
+    took the layered path (address override, unnormalised), which the A8 encoder refuses. Probe tools/gl/g4pgl3drt
+    (0/10 -> 10/10), copy_image viewclass_24_bits 248 -> 272/272, GLES3 3D list 1069 unchanged, GLES3.1 3D 468 -> 470,
+    gate vkf-74-c29 995. G4P_WSIDBG now logs refused internal programs (the loadop refusal was silent).
+  - FIXED (mesa 8004a027b98, c30, G4P_S8NATIVE=1 off): stencil-only (S8) images sampled as R8 UNORM, converted back
+    in the shader (int-as-unorm kind 1; the lookup takes the colour aspect). stencil_texturing 11 -> 14 / 14;
+    g3-stencil (857) unchanged (19 pre-existing fails); gate vkf-75-c30b 994.
+  - FIXED (mesa 1f4166765db, c31): per-sample shading on by default (G4P_NOPERSAMPLE=1: off). The 12-02 losses were
+    single-sampled draws of such programs reading sample 0 of the 4x pattern; they now take the pixel centre (fs meta
+    sample-shading bit). GLES3.1 multisample list var/cts-lists/g31-msaa.txt 293 -> 322 / 353, GLES3 multisample
+    34 -> 35, GLES3.1 sample gles31-c31c 3033 -> 3038 pass (5 Fail -> Pass), gate vkf-76-c31c 994, none lost.
+  - Not iOS-capturable: early_fragment_tests (7, counter 0): fragment memory writes abort inside Metal on the A8
+    (every session); Linux experiments only. indirect_dispatch large_offset: our indirect dispatch takes record-time
+    parameters (apple_cpu_ptr); GPU-written ones need real GPU indirect (not brought up). opaque_type_indexing
+    sampler fragment: refused, fragment control-flow scratch (spill, A7).
+  - iOS session 12-18 (re/IOS-CAPTURE-NEXT.md): Apple's barrier dispatch (one workgroup of n, KERNEL8 (n - 1) << 18,
+    common size tgmem / 64 + 1) matches ours; the program words too, form for form, so the hang is still open.
+    Shadow compare: no hardware compare; Apple gathers (cube: native 01c8, tail 8600) and compares in the shader.
+  - FIXED (mesa 2773efb1661, c32, G4P_NOCUBESHADOWNATIVE=1: old face-layer path): shadow cube samples native (tex / txl, and the
+    native bias / grad forms in fragment shaders), the compare after the filtered sample; the depth cube's native
+    state is bound with compare samplers too. GLES3 shadow cube + samplerCubeShadow functions (g3-shcubefn.txt, 149)
+    36 Fail -> Warn, none lost (Warn: dEQP's precision warning; Apple's gather form would compare per texel, see
+    IOS-CAPTURE-NEXT d18-a8-cmp-cube: smp 611a mode 01c8 tail 8600 into r0-r7, then ALU ops 818e / 01e9 / 018a with
+    0xbf00 that a8isa does not decode yet). Vulkan shadow cube slice (vk-shcube5.txt, 309) 4 Fail -> Pass; gate vkf-76-c32c 994.
+  - FIXED (mesa 32de52d2635, c33, G4P_TGBARRIER=0: off): Apple's workgroup barrier by default. The dispatch now
+    matches the 12-18 capture (one workgroup of n per record) and nothing hangs within the register budget:
+    tasks x registers per instance <= 128 (measured: 4 tasks 32 / hang at 36, 2 tasks 64 / hang at 68;
+    re/A8-GPU-MODEL.md section 12). Over it the encoder refuses and the pipeline is compiled again without the barrier.
+    shared_var.work_group_size 3 -> 21 / 21, inter_invocation write_read / read_write / overwrite / image_write_read
+    pass; GLES3.1 sample gles31-c33b 3038 -> 3044 (image_load_store coherent / volatile too), none lost; gate
+    vkf-76-c33b 994 -> 997 (memory_model), none lost.
+  - Open: inter_invocation ssbo / image_alias_overwrite (52-60 registers at 4 tasks: over the barrier budget).
+    mesa 1f921da7afa: G4P_TGBARBUDGETMODE=1 compiles them in the budget (12 RA temps, every spill in memory, the
+    spill address below r32: 28-32 registers) but they STILL hang on the phone (TGBARBUDGETTEMPS=8: 28 registers,
+    hang; G4P_TGBARSD=1: hang). So memory homes + the barrier kick hang for another reason: next, a probe of a spilling
+    barrier kernel (spill address / per-group offset under the barrier kick, waits around the sleep).
+    GLES3 sample gles3-c33b 2026-12-18: 4382 / 4390 (8 Fail: 6 multi-target random, 2 shadow 2d_array), none lost.
+  - FIXED 12-18 (mesa 5e31e8bf9da + 6ebbcfd16bf, drv-arm-c35o): multi-target renders. Eight output registers per
+    pixel, not four (G4P_OUTREGS4=1: old); per-register clear words (G4P_MRTCLEAR1=1: old); pack8 targets are unpacked
+    when read back; RG16UI / RG16I / RGB10A2UI loads split the raw sampled word; write-mask-0 targets are read back and
+    stored again; the tile load (it writes r0 too) is issued at the start of the program, after the position / coverage reads
+    (re/A8-GPU-MODEL.md). draw_buffers_indexed blending cases pass. GLES3 multi-target list g3mrtall-c35o 100 / 100 (1
+    skip). GLES3 sample gles3-c35o: 4388 / 4390 (2 Fail: shadow 2d_array nearest_mipmap_nearest greater_or_equal
+    depth24_stencil8 and not_equal depth_component16), none lost. GLES3.1 gles31-c35o = c33b (3044). Vulkan gate
+    vkf-76-c35o 997, none lost. Probe: tools/gl/g4pglmrt.c (MRT_MASK / ADD / DSTBLEND / VARY ...).
+  - FIXED 12-19 (mesa 0599a05170e, drv-arm-c36a, G4P_SHADOWPCFANY=1: old): the shadow PCF ran when the mag OR the min filter was
+    linear, so min NEAREST_MIPMAP_NEAREST + mag LINEAR blended minified pixels. Now the filter of the level of detail
+    (mag when <= 0, else min; derivatives at the base size). GLES3 texture.shadow, all 432 (var/cts-lists/g3-shadowall.txt):
+    18 Fail -> Pass, 0 Fail (228 Warn: precision). GLES3 sample gles3-c36a 0 Fail. GLES3.1 = c35o, gate vkf-76-c36a 997.
+    Still open in the PCF: implicit-LOD minified linear samples take level 0 (the Warns may come from that).
+  - FIXED 12-19 (mesa c36f2f833c4, G4P_ATOM2DTWIDDLE=1: old): plain 2D image atomics took Rogue's twiddled offset on
+    linear A8 storage images (pixel (1, 0) held (0, 1)'s sum). GLES3.1 image atomics (var/cts-lists/g31-imgatomic.txt)
+    15 Fail -> Pass.
+  - FIXED 12-19 (mesa 926c670649e, drv-arm-c36d): device compare-and-swap. usclib's mutex was refused on the A8 (no
+    pco mutex), so every program using it was skipped. Now Apple's lock-free lane loop (iOS corpus mem.atomic_cas), and
+    the lane index = special register 16 (`0198 d 0121 0110 0154 0038`; G4P_NOLANEID / G4P_CASMUTEX: old).
+    g31-compswap 12 / 12, image atomics 128 / 128 supported (the 32 buffer ones: no texture buffers). GLES3.1 sample
+    gles31-c36d 3046 (+2), GLES3 and the Vulkan gate unchanged. Subgroup invocation IDs now encode too (untested).
+  - FIXED 12-19 (mesa 49eca11cb9a, G4P_NOATSAMPLE / G4P_NOMASKINMETA: old): in programs running once per pixel,
+    interpolateAtSample took the pixel centre and gl_SampleMaskIn was 1. Now the sample's offset (ddx / ddy) and the
+    sample-mask state on multisampled draws (fs meta sample-shading bit, now set for such programs). GLES3.1
+    multisample_interpolation / sample_variables (var/cts-lists/g31-msinterp.txt, 416): 18 Fail -> Pass, 0 left.
+  - FIXED 12-19 (mesa e75f969d4d2, drv-arm-c36g, G4P_NOMSLOAD=1: old): 4x loads sampled the target 2D once per
+    pixel (Apple's load program) and wrote one sample into all four. That hit every 4x LOAD_OP_LOAD, and every partial
+    render's reload: the PR background is the same program, and a 256 x 256 render with more than ~230 draws splits
+    (texture.multisample.*.sample_mask_*: 256 grid draws, only the last ~10 kept their samples). Now Mesa's load program at
+    the full rate (task word 1 | 0x4), fetching the hardware sample index. Probe: tools/gl/g4pglsm.c (var/batch/sm.sh;
+    SM_SEQ / SM_GRID / SM_MASK). GLES3.1 multisample list g31-msaa 353 / 353 supported (13 Fail -> Pass); gate
+    vkf-76-c36g 999 (+1 multiview multisample), GLES3 sample unchanged, GLES3.1 sample 3050.
+  - FIXED 12-19 (mesa 80345b3b9a6 / a5843335c24, G4P_INDIRECTREC=1: old): indirect draw / dispatch parameters were
+    read at record time; the A8's jobs run synchronously, so the queue now patches count, instances, offset, index base
+    and base instance (forced BASE_INSTANCE PDS variant) at submission. g31-indirect 179 / 179, vk-indirect 105 -> 152
+    / 152, GLES3.1 sample +2.
+  - FIXED 12-19 (mesa 38804177eae): the VDM flattener's patched-return list was global, so a later secondary's
+    index list at a reused address was overwritten with a link (partial_secondary *_multi_command passed alone, failed
+    after any secondary test). Now forgotten on unmap, under a mutex; vk-psec 25 / 25 in one process.
+  - FIXED 12-19 (mesa dd5df0eb075, G4P_NOVSATOM / G4P_VSATOMNOR2: old): **the device atomic takes its operand from
+    r2**, whatever register the encoding names (probe tools/gl/g4pvsat). Vertex atomics default: atomic_counter
+    *_vertex 4 / 4, vk-vsatom 2 -> 24 / 28. Vertices are shaded once (the 2x counts earlier were the r2 bug).
+  - FIXED 12-19 (mesa a7c842b66f2, G4P_GSATOMUNDEF: old): poly GS emulation: gs-main's atomic results go to slots
+    after poly_geometry_params (pvr_poly_atomic_results), the rast VS reads them (were undefined).
+    atomic_counter *_geometry 4 / 4 (GLES) + 4 (Vulkan); vk-gsreg (359) unchanged.
+  - FIXED 12-19 (mesa 46c393d5029, drv-arm-c36p; G4P_NOFSATOM / G4P_NOMEMDEPTHF / G4P_ZWORDER: old): **fragment atomics: `2110 (0x0100 | 2
+    d) (0x4000 | ext << 8 | 2 a) [op << 9]`** (address bank 4; 6 / 8 do not operate), operand in r2, inside the
+    store guard (helper lanes ran it: +3 on a 1x1 quad, +2w along a strip's diagonal). Probe g4pvsat VA_FS=ssbo / 1
+    (VA_FSRET, VA_W): exact counts 1 .. 4096, image atomics too. Programs writing memory without
+    early_fragment_tests now feed the depth back (late test), as Rogue: no_early_fragment_tests_* pass. That needed
+    W in coefficient set 0 (the A8 perspective iterate's W): with Z and W both, W first now (was: every gl_FragCoord.z
+    + perspective varying program refused). The guarded-out lanes get old value 0 (stale destination = address hung
+    the 3D in atomic_operations *_fragment). Gate vkf-76-c36o 1000, GLES3.1 sample 3054, GLES3 fragdepth 17 / 17,
+    atomic_operations sample 30 / 32 (left comp_swap *_fragment: the CAS lane loop in fragment programs).
+    Still open in the GLES3.1 sample: opaque_type_indexing sampler x5 (spills), inter_invocation alias_overwrite x2
+    (barrier register budget, see 12-18), compute_interop.large x3 (OOM), no_attachments height (run-only crash).
+  - Open: 3 opaque_type_indexing sampler
+    fails + 3 timeouts (spills), image_load_store 3d / cube comp_swap, stencil_texturing stencil_index8_2d,
+    early_fragment_tests_depth_fbo, indirect_dispatch large_offset, draw_indirect drawelements_compute_cmd_and_indices,
+    compute.basic.image_atomic_op_local_size_1 / _8 (outside the sample).
+  - FIXED 12-17 (mesa 256be527140, c28, G4P_NOBRKFLAG=1 off): nested breaks become a flag + top-level break
+    (apple_lower_nested_breaks in pco_nir.c); GLES3 control flow var/cts-lists/g3-cflow.txt 1120 -> 1126 / 1126,
+    gate vkf-73-c28b 994. Also variant_4 was a missing graphicsfuzz data dir on the phone (now linked in
+    /data/cts/gles3). Remaining GLES3 sample failures after c28: 6 multi-target formats + 5 shadow (need iOS
+    captures) + multisample common_edge_big_quad. Old notes:
   - switch conditional_fall_through_2_dynamic (fragment + vertex): a break inside an if inside the switch loop; only
     pixels on the boundary between cases are wrong (lane divergence): the if's pop (46d2) likely re-enables the
     broken lanes. Tried the mask op's top bits as a nesting count (a6d7 + n * 0x4000 / 0x2000 / 0x8000 / 0x1000):
@@ -372,6 +476,78 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     sampler write when the sampler has no compare (G4P_NODCNATIVE=1 off); list var/cts-lists/g3-dcube.txt (159).
   - fragment_out.random / draw_buffers_indexed.random (6 + 4): four targets past 128 bits with RG16UI / RGB5_A1 /
     16-bit integer targets in the multi-target end of tile: the format word needs an iOS capture.
+  - **Open: phone freezes under long streams of tiny renders** (4x on 12-16, committed driver c26, 900 mA, power
+    and heat normal: 4.33 V, SoC 48-63 C, battery < 38 C). The kernel log just stops: renders complete normally up
+    to the last line, no GPU error / recovery / panic. Freezes came after 1.2k, 3.1k, 80k renders (about 1 per ms);
+    the last case differs every time and passes on its own. Best repro: fragment_ops.depth_stencil (621,
+    var/cts-lists/g3-ds.txt) one case per process (var/batch/kmsg-cases.sh), froze at stencil_ops.invert_decr_incr
+    after 12 min. The 1152 blend.default_framebuffer cases ran twice without a freeze. A 5th froze 140 s into a
+    fragment_ops run (16k renders). Do not bisect the driver for it.
+    Ruled out: the console flood. Every user compute job (g4p_boot_cl_job which == 8) still ran the C5 bring-up
+    probe and dev_info'd "C8: word at GPU VA 0x300000800 ..." (~6 per render, ~6000 lines/s on console=tty0).
+    Module with the probe limited to C5..C7 (var/batch/apple-g4p.ko; old apple-g4p-128m.ko): 0 such lines, and
+    the full fragment_ops list froze anyway (6th, 770 s, 91k renders, right after an idle power-down; the other
+    freezes were mid-render, so not power transitions either). CPU freq varied 300 MHz..1.39 GHz, SoC 52-57 C.
+    12-17, also ruled out: GPU at 365 MHz (perf_state 1: froze after 19 s), the power logger's charger i2c reads
+    (froze without them), the mesa changes c24..c27 (c23x froze too). No fb console exists (vtcon = dummy, no
+    fb0): use netconsole (built in; /config/netconsole/t, remote_mac = the host interface holding 172.16.43.2,
+    it changes every boot) with kernel.panic=0 and panic_on_rcu_stall=1. It caught no RCU stall: twice the last
+    line was "i2c-apple 20a111000.i2c: Timeout" (the sn2400 charger bus), once in the same 0.5 ms as an idle
+    power-down, then silence: the whole SoC stops, not a kernel lockup.
+    Also ruled out (12-17): battery full vs charging (froze at 93 % charging at 300 mA), the GPU idle power-off
+    (idle_ms=0: froze), the CPU idle state (no cpuidle driver: WFI only), the 12-09 "sleep while waiting" module
+    change (the 12-06 module froze too), parking freed separate BOs until power-off (var/park-freed.diff: froze).
+    The tablet on the other port is unrelated (own bus and subnet; its reconnects do not line up).
+    **Repro**: dEQP-GLES3.functional.fragment_ops.depth_stencil.random.24 one per process in a loop
+    (var/batch/r24x100.txt through var/batch/kmsg-cases.sh) freezes the phone in 1..53 runs (~4 s each);
+    1152 blend cases per process never did. random.24 (and stencil_ops.*) does 49 split clears per case
+    (apple_split_clear: render end, CPU fill of the D24S8 = Z32F_S8X24 buffer, render again with Apple's load);
+    G4P_GEOMCLEAR=1 runs it 15x faster and froze after 13 runs (3 s), so the split itself is not the trigger:
+    the rate of these depth / stencil renders is. With the 12-06 module (per-job logs at info) netconsole showed
+    9900 renders and 71329 empty C8 jobs (the kernel's unmap flush, g4p_flush_unmap_locked), in bursts of 345
+    (one process exit); the freeze came at the end of a burst. Last lines before freezes: i2c (charger bus) or
+    modem USB (bbact, gnssd) control timeouts: the SoC stops as a whole.
+    Standalone repro tools/gl/g4pglfrz (var/batch/frz.sh runs it N processes; FRZ_* switches in its header): the
+    same GPU stream as random.24 on the shim (16 split clears + Apple loads per iteration), and on the phone NO
+    freeze in ~45 min / ~90k split clears: 1 process x 2000, 400 processes, pbuffer, random.24's exact state
+    (depth NEVER + writes, its masks), 2 CPU / memory hog threads. deqp random.24 in the same boot froze after
+    93 runs; run fully from /tmp (no /data I/O) after 2: not storage. The difference: idle gaps. Of the 9 GPU
+    power-downs on 12-17, the 4 that came mid-test (the next job powered it straight back up) were each the
+    last line before a freeze (09:15, 10:30, 12:19, 12:22); the 5 after a finished test (power-up ~25 s
+    later) were fine. g4pglfrz never idled the GPU for idle_ms. Some freezes show no power-down (idle_ms=0
+    run): maybe the same thing one level down (Fender idles the core in a gap). Note g4p_power_off_locked's
+    TODO (8.12): GFX DVFM left on, "a stuck transition left on crashes the SoC".
+    Later on 12-17 (tests 7-13): power cycling ruled out (g4pglfrz FRZ_GAP: 300+ power cycles mid-run, also
+    before each new process and with a busy CPU: no freeze). The repro had modelled only random.24's iteration
+    0: the shim fails it there, the phone passes and runs all 10 (500 renders per case; g4pglfrz-r24.h has
+    the 10 states, FRZ_R24=2 replays dEQP's commands including the 48x48 area at its per-iteration offset):
+    still no freeze. A dEQP triage build (var/deqp-frzds.diff: FRZDS_NOREF / FRZDS_NOREAD / FRZDS_SLEEP,
+    var/batch/deqp-gles3-frz, kmsg-tmp.sh DEQP=) froze without the CPU reference (9 runs) and without the
+    read-back too (45 runs): the trigger is in its GL work. Every freeze with full debug netconsole
+    (dmesg -n 8) came right after an iteration's last render (render 50, 100, 150 of a case): the next render
+    never completed. On the shim that next render is the one difference to g4pglfrz: dEQP's iterations each
+    start with an EMPTY render pass (no draws) whose colour starts with a background clear (fragment stream
+    104 words, "clear / background"), ended at once by the first split clear; g4pglfrz loaded colour there.
+    FRZ_FULLCLR=1 makes g4pglfrz do the same (shim: 10 background renders per 10 iterations, as dEQP).
+    Tests 14-16 (12-17 afternoon), all negative for the leads they tested:
+    - g4pglfrz FRZ_FULLCLR=1 (dEQP's empty background render per iteration; register dump identical to
+      dEQP's on the shim, G4P_DEBUG=dump): 300 processes x 10, no freeze. So not the empty render.
+    - Kernel triage (var/triage-park-all-render-flush.diff: park_all = every freed separate BO, VM_BIND
+      path included, parked until power-off, 48 MiB cap forces a power cycle; render_flush = an empty job
+      in the render's address space after every render): dEQP froze after 4 runs.
+    - The same plus Mesa never reusing a GPU VA range (var/triage-novareuse.diff, G4P_NOVAREUSE=1):
+      froze after 78 runs (38 power cycles on the way). So not memory or VA reuse, not cached render stores.
+    **The one solid clue**: every freeze with full debug netconsole (5 of 5: tests 8, 12, 13, 15, 16) came
+    right after the LAST render of a dEQP iteration (render 50, 100 or 150 of a case; 500 per case); the
+    next render never completed. My standalone repro, identical at Mesa / winsys / register level on the
+    shim, never froze (~5000 processes). dEQP's random.24 froze in every boot (1..93 runs).
+    c27 committed 12-17 (dst clamp): fops-safe 2522 -> 2549 / 2549 (var/cts-lists/g3-fops-safe.txt =
+    g3-fops.txt without depth_stencil / stencil_ops); Vulkan gate vkf-71-c27 994 pass (= vkf-70).
+    Status: paused 12-17. Exclude fragment_ops.depth_stencil and fragment_ops.stencil_ops from phone runs.
+    Ideas for later: (1) what dEQP does between an iteration's last render and the next on the CPU side
+    (ltrace / strace of one case on the phone: ioctls, mmap/munmap, timing); (2) a kernel log line for
+    every ioctl (not only renders) at debug level, so the last call before the freeze is visible;
+    (3) the 8.12 DVFM TODO and ps_gfx AUTO_ENABLE (hardware power gating of an idle core).
 - Battery heat: at 900 mA input the battery charges at ~1 A under load and reached 38.5 C (guard 40). For long runs
   echo 300000 > /sys/class/power_supply/sn2400-charger/constant_charge_current (charge 300 mA, the rest powers the
   phone).
