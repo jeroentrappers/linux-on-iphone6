@@ -444,7 +444,12 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     W in coefficient set 0 (the A8 perspective iterate's W): with Z and W both, W first now (was: every gl_FragCoord.z
     + perspective varying program refused). The guarded-out lanes get old value 0 (stale destination = address hung
     the 3D in atomic_operations *_fragment). Gate vkf-76-c36o 1000, GLES3.1 sample 3054, GLES3 fragdepth 17 / 17,
-    atomic_operations sample 30 / 32 (left comp_swap *_fragment: the CAS lane loop in fragment programs).
+    atomic_operations sample 30 / 32. Left comp_swap *_fragment: the lane-loop CAS is atomic within a task only;
+    tasks race (g4pvsat VA_FS=ssbo VA_FSCAS=1: 9 winners of 256 at 16x16, 100 of 4096 at 64x64; compute passes the
+    CTS by luck of scheduling). Tried and ruled out 12-19: the store as Apple's `2530 .. 0020` / `2130` (no change),
+    the device atomic with op 3 (cmpxchg ext 0x0600) in every operand layout (r2 / r3 / a+3 / r0 / r1 as compare:
+    never swaps). Fix needs a lock: atomic exchange on a lock word around the lane body, the word in a device buffer
+    whose address fragment programs do not have yet (memory homes' buffer is compute only).
     Still open in the GLES3.1 sample: opaque_type_indexing sampler x5 (spills), inter_invocation alias_overwrite x2
     (barrier register budget, see 12-18), compute_interop.large x3 (OOM), no_attachments height (run-only crash).
   - Open: 3 opaque_type_indexing sampler

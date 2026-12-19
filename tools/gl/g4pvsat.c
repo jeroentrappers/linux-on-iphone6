@@ -113,11 +113,19 @@ int main(void)
 		/* VA_FS=ssbo: atomicAdd on an SSBO word once per fragment; VA_FSST=1: a plain store of 7 instead */
 		const int w = getenv("VA_W") ? atoi(getenv("VA_W")) : 16;
 		GLuint vao, sb;
-		const unsigned init[2] = { 0, 0 };
+		const unsigned init[2] = { getenv("VA_INIT0") ? (unsigned)atoi(getenv("VA_INIT0")) : 0, 0 };
 		GLuint fp = prog("#version 310 es\nvoid main() {\n"
 				 "  vec2 q[4] = vec2[4](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0));\n"
 				 "  gl_Position = vec4(q[gl_VertexID], 0.0, 1.0);\n}\n",
-				 getenv("VA_FSRET")
+				 getenv("VA_FSXCHG")
+				    ? "#version 310 es\nlayout(std430, binding = 0) buffer B { uint n[2]; };\n"
+				      "layout(location = 0) out highp vec4 o;\n"
+				      "void main() { uint v = atomicExchange(n[0], 7u); n[1] = v; o = vec4(1.0); }\n"
+				    : getenv("VA_FSCAS")
+				    ? "#version 310 es\nlayout(std430, binding = 0) buffer B { uint n[2]; };\n"
+				      "layout(location = 0) out highp vec4 o;\n"
+				      "void main() { uint v = atomicCompSwap(n[0], 0u, 7u); if (v == 0u) atomicAdd(n[1], 1u); o = vec4(1.0); }\n"
+				    : getenv("VA_FSRET")
 				    ? "#version 310 es\nlayout(std430, binding = 0) buffer B { uint n[2]; };\n"
 				      "layout(location = 0) out highp vec4 o;\n"
 				      "void main() { uint v = atomicAdd(n[0], 1u); if (gl_FragCoord.x < 1.0 && gl_FragCoord.y < 1.0) n[1] = v + 1000u; o = vec4(1.0); }\n"
