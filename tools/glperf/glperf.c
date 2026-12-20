@@ -208,7 +208,7 @@ int main(int argc, char **argv)
 	} while ((t = now()) - t0 < 1.0);
 	printf("draw %dx%d textured: %.0f draws/s\n", S, S, frames / (t - t0));
 
-	/* 2. texture upload (glTexSubImage2D, S x S RGBA8); GLPERF_UPLOAD=SECONDS: only this, that long (profiling) */
+	/* 2. texture upload (glTexSubImage2D, S x S RGBA8); GLPERF_UPLOAD=SECONDS: stop after this, run that long (profiling) */
 	const double up_s = getenv("GLPERF_UPLOAD") ? atof(getenv("GLPERF_UPLOAD")) : 1.0;
 	int ups = 0;
 	t0 = now();
@@ -222,6 +222,7 @@ int main(int argc, char **argv)
 	printf("upload %dx%d RGBA8: %.1f MB/s\n", S, S, ups * (double)S * S * 4 / (t - t0) / 1e6);
 	if (getenv("GLPERF_UPLOAD"))
 		return 0;
+	const double rb_s = getenv("GLPERF_READBACK") ? atof(getenv("GLPERF_READBACK")) : 1.0;
 
 	/* 3. read-back (glReadPixels, S x S RGBA8) */
 	int reads = 0;
@@ -230,8 +231,10 @@ int main(int argc, char **argv)
 		glDrawArrays(GL_TRIANGLES, 0, 3);
 		glReadPixels(0, 0, S, S, GL_RGBA, GL_UNSIGNED_BYTE, pix);
 		reads++;
-	} while ((t = now()) - t0 < 1.0);
+	} while ((t = now()) - t0 < rb_s);
 	printf("readpixels %dx%d RGBA8: %.1f MB/s\n", S, S, reads * (double)S * S * 4 / (t - t0) / 1e6);
+	if (getenv("GLPERF_READBACK"))
+		return 0;
 
 	/* 4. scaled framebuffer blit (half size, linear) */
 	GLuint dst = tex2d(S / 2, S / 2, NULL), fbo2;

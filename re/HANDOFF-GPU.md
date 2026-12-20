@@ -1005,8 +1005,38 @@ Baseline before: var/glperf-linux-20261220.txt; bisect var/glperf-bisect-2026122
   4423 -> **10010** (iOS 8272), 128² 5226 -> 14899; upload / readback 1024² 129 / 131 -> 222 / 208 MB/s.
 - Multi-target outputs 4..7 (mesa 15d75c0d37a, G4P_NOCLEAROUT8 / G4P_NOPOC8=1: old): clear-attachment programs for
   output registers 4..7 and Mesa's 8-register pixel output mode for multi-target RGBA8 renders; rp-att250 42 -> 43.
-- Still behind iOS: upload (iOS 1061 MB/s), blits / copies (GPU transfers G4P_GPUXFER=1 still opt-in), compute
-  (15.4 vs 87.9 GFLOPS; next step needs an iOS session to read Metal's FMA kernel), power under load.
+- CPU transfers (mesa ff237368cf7, G4P_NOTWBLOCKS / G4P_NOBLITFAST=1: old): twiddled <-> linear in 8 x 8 blocks
+  through a stack tile, tw <-> tw block memcpy, 8-bit linear blits with per-column precomputed taps. Upload /
+  readback 1024² 220 / 210 -> 318 / 347 MB/s, blit 1024 11.7 -> 86 /s, 512 44 -> 374 (iOS 544 / 788),
+  glCopyTexSubImage 1024 45 -> 202, 512 150 -> 702 (iOS 107 / 470). 1:1 transfers straight between the two
+  mappings, no staging (mesa 7ef711bd276, G4P_NODIRECTXFER=1: old): glCopyTexSubImage 1024 186 -> 346, 512 704 ->
+  1183. Lists for these paths: var/cts-lists/vk-tw-copy400.txt (265 / 1 fail), vk-blit-lin300.txt (73 pass).
+- VK_EXT_host_image_copy (mesa 3c57bbd83c5, G4P_NOHIC=1: off): Zink uploads through CopyMemoryToImage, CPU only, no
+  staging buffer, no render. Upload 1024² 335-433 -> 497-608 MB/s. vk-hic300.txt: 70 pass, 0 fail, 230 skip.
+- **The CPU clock is the biggest remaining lever** (var/glperf-gov-20261220.txt, var/pwr-governor-20261220.txt).
+  The render ioctl is synchronous: the submitting thread sleeps in usleep_range(40, 60) steps until the TA / 3D
+  stamps move (~1.8 ms per 1024² render, ~0.66 ms per 512², even for one draw; timer_us 1000 / 500 / 250 makes no
+  difference). To schedutil that thread looks ~30% busy, so the CPU stays low, and every CPU-side step of a frame
+  (command building, CPU transfers, read-back copies) runs slowly. Performance governor vs schedutil, glperf 1 s:
+  draws 1024² 4671-5380 -> 5907-5981, 512² ~10000 -> 11020-11364; upload 1024² 449-782 -> 754-796 MB/s; readback
+  1024² 270-322 -> 385, 512² 206 -> 309. Sustained 1024² draws: 4080 -> 6120 draws/s at the **same** charger
+  current under load (schedutil 697-795 mA, performance 720-780 mA), so ~50% more work per joule. Idle, though,
+  the performance governor costs +60..100 mA (250-290 -> 346 mA), so it is not the answer. Fix prepared, not yet
+  loaded: hoolock-linux (uncommitted) g4p_wait_usleep() marks the render / job wait sleeps as I/O wait (module
+  parameter iowait_boost, default on), which gives the waiter schedutil's iowait boost; build var/batch/apple-g4p-
+  iowait.ko = the running module (/tmp/new.ko, eda004c2, HEAD + the C8 print fix, rebuilt byte-identical) + only
+  this change. Swap with tools/cts/swap-ko.sh (copy /tmp/new.ko over /tmp/apple-g4p.ko first: swap-ko's fallback
+  insmods /tmp/apple-g4p.ko, which is the older 61-block build). Then re-measure glperf + idle / load power.
+- The HIC "readback regression" (512² 255 -> 199 MB/s under schedutil, 6 rounds) is the same clock effect: with the
+  performance governor HIC and G4P_NOHIC=1 read back alike (310 / 311 MB/s), CPU profiles identical (memcpy 26%,
+  apple_copy_tw_blocks 21%), render times identical.
+- Other per-upload costs: each Zink staging buffer destroy runs a vm_bind unmap with a synchronous firmware MMU
+  flush job (g4p_flush_ctx_locked -> g4p_boot_cl_job), ~5% of an upload iteration.
+- Still behind iOS: upload (iOS 1061 MB/s), blit 512 (374 vs 788; GPU transfers G4P_GPUXFER=1 still opt-in),
+  compute (15.4 vs 87.9 GFLOPS; next step needs an iOS session to read Metal's FMA kernel). Power: draws per mA·s
+  per GPU state in var/pwr-pstates.txt (state 1/2/3: 3605/4124/4336 draws/s at +367/+448/+482 mA); an iOS figure
+  with the same charger-current method needs an iOS boot.
+- glperf: GLPERF_UPLOAD=SECONDS / GLPERF_READBACK=SECONDS stop after that phase and run it that long (profiling).
 
 ## iPhone 6: Linux vs iOS, same phone (2026-12-06, tools/glperf)
 
