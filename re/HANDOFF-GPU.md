@@ -506,6 +506,13 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     that loop) now lives from that write, not over the whole outermost loop; pco_ra.c apple_home_ranges_in_loops and
     pco_apple_homes.c apple_homes_in_loops share the rule. The program then needed the control-flow compare pair:
     a last retry borrows it (CFBORROW) for fragment programs any attempt refused for it. Gate vkf-76-c36z2 1005.
+  - FIXED 12-20 (mesa adbd7052948, drv-arm-c37i, G4P_NORESUMELOAD / G4P_NODRLAYERDEFER=1: old): the winsys runs
+    every submit as a whole render, so a suspended dynamic render and its resume (another command buffer) are two
+    renders; the resume applied its CLEAR again over the suspended part's draws. On the A8 a resume now loads and a
+    suspend stores. Dynamic-rendering clears of layers > 0 the split cannot take go to the deferred transfer fills.
+    renderpasses random.seed0 (gate) passes; rp-att250 28 -> 40; gate vkf-76-c37i **1011** (left: the 3 refused
+    robustness2 storage_image null .comp). Renderpass work left: random.seed*_geometry (layered geometry shaders)
+    and mixed-format multi-target attachments (store-first-only, eot2.imm emitpix, spm_load savmsk not encodable).
   - FIXED 12-20 (mesa: the g4p winsys commit after ac9ab155723, drv-arm-c37g, G4P_NOMINCLIPX=1: old): the winsys
     wrote the A8 selector words over REG_WORD0's low half, dropping the render area's min x clip (bits 6..19): a
     render area at x > 0 stored its rows from x = 0 (renderpasses ...attachment.1.0 / 1.75: a 3 x 32 strip left of
