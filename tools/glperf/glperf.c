@@ -208,7 +208,8 @@ int main(int argc, char **argv)
 	} while ((t = now()) - t0 < 1.0);
 	printf("draw %dx%d textured: %.0f draws/s\n", S, S, frames / (t - t0));
 
-	/* 2. texture upload (glTexSubImage2D, S x S RGBA8) */
+	/* 2. texture upload (glTexSubImage2D, S x S RGBA8); GLPERF_UPLOAD=SECONDS: only this, that long (profiling) */
+	const double up_s = getenv("GLPERF_UPLOAD") ? atof(getenv("GLPERF_UPLOAD")) : 1.0;
 	int ups = 0;
 	t0 = now();
 	do {
@@ -217,8 +218,10 @@ int main(int argc, char **argv)
 		glDrawArrays(GL_TRIANGLES, 0, 3); /* the upload is used */
 		glFinish();
 		ups++;
-	} while ((t = now()) - t0 < 1.0);
+	} while ((t = now()) - t0 < up_s);
 	printf("upload %dx%d RGBA8: %.1f MB/s\n", S, S, ups * (double)S * S * 4 / (t - t0) / 1e6);
+	if (getenv("GLPERF_UPLOAD"))
+		return 0;
 
 	/* 3. read-back (glReadPixels, S x S RGBA8) */
 	int reads = 0;
