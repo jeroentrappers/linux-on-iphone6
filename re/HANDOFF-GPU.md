@@ -25,7 +25,7 @@ Where it stands (last complete runs):
 | Suite | Pass | Fail | Crash | Not supported | Run |
 |---|---|---|---|---|---|
 | GLES3 sample | 4390 / 4390 (100% of supported; 4363 Pass + 27 Warn) | 0 | 0 | 25 | gles3-c36a 2026-12-19, mesa 0599a05170e (shadow PCF filter by level of detail; no fails left). gles3-c35o 2026-12-18, mesa 6ebbcfd16bf: 4388 (multi-target fixed). Before: gles3-c28 2026-12-17, mesa 256be527140, 4415 cases = sample minus the 62 fragment_ops.depth_stencil / stencil_ops (phone freeze, not run); vs gles3-c23-all: 7 Fail + 3 Crash -> Pass, none lost. Left: 6 multi-target formats, 5 cube / 2d_array shadow, multisample.fbo_max_samples.common_edge_big_quad |
-| GLES3.1 sample | 3050 / 3065 (99.5% of supported) | 9 | 4 (+2 timeout) | 716 | gles31-c36g 2026-12-19, mesa e75f969d4d2 (multisample: interpolateAtSample, gl_SampleMaskIn, 4x loads per sample); vs gles31-c36d 3046: 4 Fail -> Pass, none lost. Left: indirect_dispatch large_offset + draw_indirect compute_cmd (parameters read at record time), early_fragment_tests_depth_fbo (fragment atomics: need Apple's form), atomic_counter.uniform_geometry, opaque_type_indexing 3 Fail + 2 Timeout (spills), inter_invocation 2 alias_overwrite. The 3 compute_interop.large crashes are SIGKILL (deqp-gles31-oom memory limit); fbo.no_attachments.maximums.height crashes in the run, passes alone |
+| GLES3.1 sample | 3061 / 3065 (99.9% of supported) | 2 (+1 flake) | 1 | 716 | gles31-c36x 2026-12-20, mesa eeccb3e86d1 + kernel ae143d19e725 (256-block PB): fragment atomics + late depth, RG16 swizzles, dynamic-index samples laddered after the texture lowering, outputs written early; vs gles31-c36g 3050: +11, none lost. Left: inter_invocation ssbo / image_alias_overwrite (barrier register budget: hang), fbo.no_attachments.maximums.height (crash in the full run only), draw_base_vertex line_loop flake |
 | Vulkan sample (full, 8468) | 1695 / 1731 (97.9% of supported) | 29 (+2 flake) | 2 (+3 timeout) | 6737 | vks-c16, 2026-12-15, mesa c0768cc2233; vs vkf-20: 59 Fail -> Pass, none lost |
 | Vulkan sample (filtered) | 1606 / 1709 (94.0% of supported) | 94 | 2 (+7 timeout) | the vk-filter skips | vkf-20, 2026-12-04, geometry shaders on, filter regenerated (vk-sample200.run-gs.txt); vkf-18 without them: 1310 / 1429 |
 
@@ -452,6 +452,45 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     whose address fragment programs do not have yet (memory homes' buffer is compute only).
     Still open in the GLES3.1 sample: opaque_type_indexing sampler x5 (spills), inter_invocation alias_overwrite x2
     (barrier register budget, see 12-18), compute_interop.large x3 (OOM), no_attachments height (run-only crash).
+  - FIXED 12-19 (mesa 3ce7806b208, drv-arm-c36t, G4P_NORG16SWZ=1: old): RG16 integer view swizzles in the shader by
+    default (counted with the border emulations: at most 16 per program, none in compute; the "compiled again
+    without clamp-to-border" fallback drops them). rg16t list 57 -> 65, gate +2. Tried and reverted: R16G16B16
+    int as R16G16B16_UNORM (the A8 has no RGB16 texture format: the tex-state pack asserts `v <= max`); the 12
+    r16g16b16 texture.swizzle cases need 48-bit images stored padded to RGBA16.
+  - FIXED 12-20 (mesa b38fa2002e4, drv-arm-c36v, G4P_TEXDYNEARLY / G4P_DYNSTATECHAIN: old): texture ops on a
+    descriptor array at a dynamic index are no longer cloned per element before the texture lowering (each clone
+    carried the integer-kind / border / 3D-wrap / RG16 fix-ups: GLES3.1 opaque_type_indexing.sampler vertex
+    programs, 4 samples x 8 elements, spilled 431..1095 values and took > 100 s). The lowering runs once; only the
+    smp instruction is laddered over the elements; state / meta words read as data at a dynamic element become a
+    select tree on the index bits. Shim: Vulkan descriptorset_random dyn/unifindexed sample, every refused program
+    now encodes at the first retry (old: up to 8 fewer temporaries).
+  - FIXED 12-20 (mesa 79d6f612084): the shareds estimate (descriptor sets to memory past 256) counted push constants
+    from the stage's layout ranges: a geometry program's rasterization VS uses the geometry stage's (50 dwords
+    missed, the set's address at sh274 through idx0, "mbyp form"). Now the count the shader uses.
+    opaque_type_indexing list (51): 21 -> 25 pass, 0 timeouts. Gate vkf-76-c36v 1004 (+2: descriptorset_random
+    ialimitlow.8, glsl opaque_type_indexing usampler1d timeouts), GLES3.1 sample 3058 (+6), GLES3 unchanged.
+  - FIXED 12-20 (mesa eeccb3e86d1, drv-arm-c36x, G4P_FSOUTLATE=1: old): fragment outputs are written as soon as
+    their values exist (pixel outputs are r0.., reserved anyway; tile-buffer targets are stores): NIR kept every
+    store_output at the end, so opaque_type_indexing.sampler.uniform.fragment.sampler2d (4 RGBA32UI outputs) held
+    16 words in temporaries across the other samples, "fragment control-flow scratch (35..41)" at every cut. Now
+    encoded; the opaque_type_indexing list is 26 / 26. Gate 1004 unchanged, GLES3 unchanged, GLES3.1 sample
+    gles31-c36x 3061 (+3 compute_interop.large with the 256-block PB, +1 this; draw_base_vertex line_loop flaked
+    once, known).
+  - FIXED 12-20 (hoolock-linux, module var/batch/apple-g4p-pb.ko, pb_blocks): the parameter buffer was capped at 61
+    blocks because the descriptors filled the 8 KiB area; they are a chain (word 0 = next) and the PM free-page
+    stack holds 0x300 blocks, so the area now grows with the chain: default 256 blocks (32 MiB), max 512.
+    draw_indirect.compute_interop.large: 500 x 500 renders in 22 ms with 200 blocks, both 1200 x 1200 (2.9 M
+    triangles) in 77 ms with 256 (61: TA stall, "TA did not finish"). Not PB growth: the buffer is allocated once.
+  - Debug aid 12-20 (mesa 9941fcf2156): G4P_INVDUMP=n prints the n most common words of every invalidated mapped
+    range (the readback of self-validating tests). robustness2 null_descriptor storage_buffer readwrite frag /
+    uniform_texel_buffer frag / storage_buffer_dynamic readwrite vert: every pixel 0 (no 1.0 written); the compute
+    variants and every storage_image one pass; G4P_DESCMEM=1, NOMEMDEPTHF, store-guard toggles: no change. The
+    IR's null test (the 4 descriptor words), bounds and zero paths look right on the shim. Next: per-check output
+    (a patched test or an amber copy of its shader) to see which of store / load / length() fails.
+  - Open 12-20: fbo.no_attachments.maximums.height crashes only inside the full GLES3.1 sample run (alone, with its
+    group, and with the 400 cases before it in the list: Pass); no log is kept for it.
+  - Note 12-20: bin/ph's default idle timeout is 8 s; a longer command dies with "Hangup" (looks like a crash):
+    pass the timeout as the second argument.
   - Open: 3 opaque_type_indexing sampler
     fails + 3 timeouts (spills), image_load_store 3d / cube comp_swap, stencil_texturing stencil_index8_2d,
     early_fragment_tests_depth_fbo, indirect_dispatch large_offset, draw_indirect drawelements_compute_cmd_and_indices,
