@@ -25,7 +25,7 @@ Where it stands (last complete runs):
 | Suite | Pass | Fail | Crash | Not supported | Run |
 |---|---|---|---|---|---|
 | GLES3 sample | 4390 / 4390 (100% of supported; 4363 Pass + 27 Warn) | 0 | 0 | 25 | gles3-c36a 2026-12-19, mesa 0599a05170e (shadow PCF filter by level of detail; no fails left). gles3-c35o 2026-12-18, mesa 6ebbcfd16bf: 4388 (multi-target fixed). Before: gles3-c28 2026-12-17, mesa 256be527140, 4415 cases = sample minus the 62 fragment_ops.depth_stencil / stencil_ops (phone freeze, not run); vs gles3-c23-all: 7 Fail + 3 Crash -> Pass, none lost. Left: 6 multi-target formats, 5 cube / 2d_array shadow, multisample.fbo_max_samples.common_edge_big_quad |
-| GLES3.1 sample | 3061 / 3065 (99.9% of supported) | 2 (+1 flake) | 1 | 716 | gles31-c36x 2026-12-20, mesa eeccb3e86d1 + kernel ae143d19e725 (256-block PB): fragment atomics + late depth, RG16 swizzles, dynamic-index samples laddered after the texture lowering, outputs written early; vs gles31-c36g 3050: +11, none lost. Left: inter_invocation ssbo / image_alias_overwrite (barrier register budget: hang), fbo.no_attachments.maximums.height (crash in the full run only), draw_base_vertex line_loop flake |
+| GLES3.1 sample | 3062 / 3065 (99.9% of supported) | 2 | 1 | 716 | gles31-c37g 2026-12-20 (= c36z / c37e). gles31-c36x 2026-12-20, mesa eeccb3e86d1 + kernel ae143d19e725 (256-block PB): fragment atomics + late depth, RG16 swizzles, dynamic-index samples laddered after the texture lowering, outputs written early; vs gles31-c36g 3050: +11, none lost. Left: inter_invocation ssbo / image_alias_overwrite (barrier register budget: hang), fbo.no_attachments.maximums.height (crash in the full run only), draw_base_vertex line_loop flake |
 | Vulkan sample (full, 8468) | 1695 / 1731 (97.9% of supported) | 29 (+2 flake) | 2 (+3 timeout) | 6737 | vks-c16, 2026-12-15, mesa c0768cc2233; vs vkf-20: 59 Fail -> Pass, none lost |
 | Vulkan sample (filtered) | 1606 / 1709 (94.0% of supported) | 94 | 2 (+7 timeout) | the vk-filter skips | vkf-20, 2026-12-04, geometry shaders on, filter regenerated (vk-sample200.run-gs.txt); vkf-18 without them: 1310 / 1429 |
 
@@ -487,6 +487,38 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     variants and every storage_image one pass; G4P_DESCMEM=1, NOMEMDEPTHF, store-guard toggles: no change. The
     IR's null test (the 4 descriptor words), bounds and zero paths look right on the shim. Next: per-check output
     (a patched test or an amber copy of its shader) to see which of store / load / length() fails.
+    FIXED 12-20, two causes, below.
+  - FIXED 12-20 (mesa 3a7f866f4c2, drv-arm-c37b, G4P_NOLATEUSUBSAT=1: old): every robustness2 storage_buffer*
+    null_descriptor .vert / .frag case failed (readonly too; uniform buffers and every compute variant passed). The
+    padded array's length() is usub_sat(size, 16); vertex / fragment programs still had the usub_sat at the end of
+    the NIR passes, past apple_lower_usub_sat, and the encoder computes it as a - b (0xfffffff0 / stride for a null
+    buffer). Found by triangulating 120 null-buffer cases by stage x type (var/cts-lists/r2-nullbuf120.txt): 50 ->
+    98 pass, 0 fail. The late run is an iadd of the negation (isub is lowered by then: "Unsupported alu isub").
+  - FIXED 12-20 (mesa 82ad0e9ede1, drv-arm-c37a, G4P_TEXBUFALPHA1=1: old): the texel-buffer bounds check replaced
+    an out-of-range fetch with (0, 0, 0, 1) for every format; robustness2 wants alpha 0 for formats with alpha and
+    for null descriptors (vktRobustnessExtsTests.cpp expectedOOB: zzzo only for 1 / 2 components). Buffer views
+    store "no alpha" in meta Z_SLICE (unused for buffers; zero for a null descriptor), read by a second size query
+    (APPLE_TXSALPHA). Texel-buffer sample var/cts-lists/r2-texbuf240.txt: 13 -> 20 pass; the 2 left are formatless
+    storage_texel_buffer .comp (pck.prog in a compute loop, refused on purpose).
+  - FIXED 12-20 (mesa 3c0c1158774, drv-arm-c36z, G4P_HOMELOOPWIDE / G4P_NOCFBORROWRETRY: old): graphicsfuzz
+    cov-loop-struct-array-field-set-value-self-dependency (FS "more than 96 homes live"). A home that an iteration
+    writes before reading (first reference an unconditional write in its innermost loop's body, every reference in
+    that loop) now lives from that write, not over the whole outermost loop; pco_ra.c apple_home_ranges_in_loops and
+    pco_apple_homes.c apple_homes_in_loops share the rule. The program then needed the control-flow compare pair:
+    a last retry borrows it (CFBORROW) for fragment programs any attempt refused for it. Gate vkf-76-c36z2 1005.
+  - FIXED 12-20 (mesa: the g4p winsys commit after ac9ab155723, drv-arm-c37g, G4P_NOMINCLIPX=1: old): the winsys
+    wrote the A8 selector words over REG_WORD0's low half, dropping the render area's min x clip (bits 6..19): a
+    render area at x > 0 stored its rows from x = 0 (renderpasses ...attachment.1.0 / 1.75: a 3 x 32 strip left of
+    area (3, 17)). Renderpass sample var/cts-lists/rp-att250.txt 25 -> 28 pass; gate vkf-76-c37g 1010; GLES3 /
+    GLES3.1 unchanged. Left there: 32 fails, mostly random.seed* (seed0 in the gate) and mixed-format multi-target
+    attachments (attachment.4.543: R16G16_SINT target's red wrong).
+  - FIXED 12-20 (mesa ac9ab155723, drv-arm-c37e): the same rule for homes first written in the then
+    side of an if in the loop body (the else side writes it before reading, or only the then side refers to it:
+    null-texture guards), G4P_HOMEIFNOT=1 off; and vreg spills in vertex / fragment programs by default once
+    allocation failed (G4P_NOVREGSPILLGFX=1 off), stopped by the 96-live-homes cap and after 160 rounds
+    (G4P_VREGSPILLGFXMAX). robustness2 ...rgba32ui.dontunroll...sampled_image...null_descriptor...cube_array.frag
+    encodes (8-temporaries retry) and passes. robustness2 ...unroll...sampled_image...2d_array.frag takes ~590 s on
+    the shim either way (592 s in the morning run too): refused, slow before as well.
   - Open 12-20: fbo.no_attachments.maximums.height crashes only inside the full GLES3.1 sample run (alone, with its
     group, and with the 400 cases before it in the list: Pass); no log is kept for it.
   - Note 12-20: bin/ph's default idle timeout is 8 s; a longer command dies with "Hangup" (looks like a crash):
