@@ -506,6 +506,10 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     that loop) now lives from that write, not over the whole outermost loop; pco_ra.c apple_home_ranges_in_loops and
     pco_apple_homes.c apple_homes_in_loops share the rule. The program then needed the control-flow compare pair:
     a last retry borrows it (CFBORROW) for fragment programs any attempt refused for it. Gate vkf-76-c36z2 1005.
+  - FIXED 12-20 (mesa: the commit after adbd7052948, drv-arm-c37j): RG16 integer targets load through Mesa's load
+    program (Apple's samples UNORM f16 pairs): attachment.4.543 x2; rp-att250 40 -> 42. The other 4 attachment
+    fails there are multi-target limits (store-first-only, outputs past register 4 / "attachment clear ... at output
+    4 not supported"); G4P_MRTLOAD=1 runs them without a hang but does not fix them.
   - FIXED 12-20 (mesa adbd7052948, drv-arm-c37i, G4P_NORESUMELOAD / G4P_NODRLAYERDEFER=1: old): the winsys runs
     every submit as a whole render, so a suspended dynamic render and its resume (another command buffer) are two
     renders; the resume applied its CLEAR again over the suspended part's draws. On the A8 a resume now loads and a
