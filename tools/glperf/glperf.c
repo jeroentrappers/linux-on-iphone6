@@ -235,6 +235,7 @@ int main(int argc, char **argv)
 	printf("readpixels %dx%d RGBA8: %.1f MB/s\n", S, S, reads * (double)S * S * 4 / (t - t0) / 1e6);
 	if (getenv("GLPERF_READBACK"))
 		return 0;
+	const double bl_s = getenv("GLPERF_BLIT") ? atof(getenv("GLPERF_BLIT")) : 1.0;
 
 	/* 4. scaled framebuffer blit (half size, linear) */
 	GLuint dst = tex2d(S / 2, S / 2, NULL), fbo2;
@@ -247,8 +248,10 @@ int main(int argc, char **argv)
 		glBlitFramebuffer(0, 0, S, S, 0, 0, S / 2, S / 2, GL_COLOR_BUFFER_BIT, GL_LINEAR);
 		glFinish();
 		blits++;
-	} while ((t = now()) - t0 < 1.0);
+	} while ((t = now()) - t0 < bl_s);
 	printf("blit %dx%d -> %dx%d linear: %.1f blits/s\n", S, S, S / 2, S / 2, blits / (t - t0));
+	if (getenv("GLPERF_BLIT"))
+		return 0;
 	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 
 	/* 5. copy from the framebuffer into a texture (glCopyTexSubImage2D, S x S) */

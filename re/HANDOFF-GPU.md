@@ -1013,30 +1013,57 @@ Baseline before: var/glperf-linux-20261220.txt; bisect var/glperf-bisect-2026122
   1183. Lists for these paths: var/cts-lists/vk-tw-copy400.txt (265 / 1 fail), vk-blit-lin300.txt (73 pass).
 - VK_EXT_host_image_copy (mesa 3c57bbd83c5, G4P_NOHIC=1: off): Zink uploads through CopyMemoryToImage, CPU only, no
   staging buffer, no render. Upload 1024² 335-433 -> 497-608 MB/s. vk-hic300.txt: 70 pass, 0 fail, 230 skip.
-- **The CPU clock is the biggest remaining lever** (var/glperf-gov-20261220.txt, var/pwr-governor-20261220.txt).
-  The render ioctl is synchronous: the submitting thread sleeps in usleep_range(40, 60) steps until the TA / 3D
-  stamps move (~1.8 ms per 1024² render, ~0.66 ms per 512², even for one draw; timer_us 1000 / 500 / 250 makes no
-  difference). To schedutil that thread looks ~30% busy, so the CPU stays low, and every CPU-side step of a frame
-  (command building, CPU transfers, read-back copies) runs slowly. Performance governor vs schedutil, glperf 1 s:
-  draws 1024² 4671-5380 -> 5907-5981, 512² ~10000 -> 11020-11364; upload 1024² 449-782 -> 754-796 MB/s; readback
-  1024² 270-322 -> 385, 512² 206 -> 309. Sustained 1024² draws: 4080 -> 6120 draws/s at the **same** charger
-  current under load (schedutil 697-795 mA, performance 720-780 mA), so ~50% more work per joule. Idle, though,
-  the performance governor costs +60..100 mA (250-290 -> 346 mA), so it is not the answer. Fix prepared, not yet
-  loaded: hoolock-linux (uncommitted) g4p_wait_usleep() marks the render / job wait sleeps as I/O wait (module
-  parameter iowait_boost, default on), which gives the waiter schedutil's iowait boost; build var/batch/apple-g4p-
-  iowait.ko = the running module (/tmp/new.ko, eda004c2, HEAD + the C8 print fix, rebuilt byte-identical) + only
-  this change. Swap with tools/cts/swap-ko.sh (copy /tmp/new.ko over /tmp/apple-g4p.ko first: swap-ko's fallback
-  insmods /tmp/apple-g4p.ko, which is the older 61-block build). Then re-measure glperf + idle / load power.
+- **CPU clock (hoolock-linux a441841adbb4, d6963c5a0f8e; var/batch/apple-g4p.ko = apple-g4p-1220.ko).** The render
+  ioctl is synchronous: the submitting thread sleeps in usleep_range(40, 60) steps until the TA / 3D stamps move
+  (~1.8 ms per 1024² render, ~0.66 ms per 512², even for one draw; timer_us makes no difference). To schedutil that
+  thread is partly busy, so the CPU sits at 840-1128 MHz and the CPU side of a frame runs slowly. Fixed in two steps:
+  (1) the waits count as I/O wait (module parameter iowait_boost, default on): draws 1024² 5180 -> 5490, readback
+  280 -> 325 MB/s; the iowait boost decays during the CPU work between waits, so (2) a freq_qos minimum clock at
+  every render / job submission, dropped cpu_boost_ms (50) after the last (cpu_boost_khz, default 1128000, 0 = off).
+  glperf 1024² boost 0 / 1128 / 1392 MHz: draws 5490 / 5730 / 5930, upload 654 / 717 / 805, readback 325 / 362 / 386
+  (var/glperf-cpuboost-20261220.txt). Idle current unchanged (~270 mA). 1392 MHz loses sustained: the CPU reaches its
+  ~70 C trip in a minute and is throttled to 840 MHz; 120 s at 1128: 6050 -> 5250 draws/s, no boost 5700 -> 4900, at
+  a lower current (var/sustain-cpuboost-20261220.txt). The performance governor (pinned top clock) costs +60..100 mA
+  idle (var/pwr-governor-20261220.txt): not an option.
+- **Uncached memory is not slow for bulk access** (tools/memprobe, var/memprobe-20261220.txt): memcpy from a GPU BO
+  (dma_alloc_coherent, Normal non-cacheable) 3127 MB/s, cached RAM 3257, writes to the BO 5009 (no read-for-ownership)
+  vs 3223. What is slow is small reads: the CPU does not prefetch non-cacheable memory, so 256-byte pieces wait out
+  the full latency. A cached-BO path (APPLE_G4P_BO_CACHED + a HOST_CACHED memory type, DC CVAC / CIVAC in the driver's
+  CPU paths and vkFlush / vkInvalidate) was built and measured: no difference (var/cached-bo-{mesa,kernel}-20261220.patch,
+  not applied). Note for later: iOS maps shared heaps cached with the PTE CC (snoop) bit + Fender snoop bit 29
+  (GPU-META-BOOT §5); a snooped path would remove the maintenance but is not needed for speed now.
+- **CPU twiddle transfers** (mesa 4ff287e56ed): read-back's 1024² image -> staging transfer took ~6.9 ms of a
+  10.9 ms iteration (8 x 8 blocks: 256-byte reads of the uncached image, 4-byte scattered stores). Now whole 64 x 64
+  tiles (16 KiB contiguous in the twiddled order) are copied in one burst to a cached thread buffer and written out
+  in rows (G4P_NOTWTILES=1: off; upload direction opt-in G4P_TWTILESUP=1, 512² was slower), and the reorder moves 2 x 2
+  quads with NEON zip / unzip of two rows (G4P_NOTWQUADS=1: per texel). glperf 1024² / 512²: readback 366 -> 558 /
+  289 -> 368 MB/s (iOS 360 / 278), upload 631 -> 787-864 / 418 -> 484 (iOS 1061 / 545).
+- **Exact 2x 8-bit blits** (mesa 5522d037765, G4P_NOBLITHALF=1: off): at weight 0.5 the float filter is exactly
+  (a + b + c + d + 2) >> 2. A whole square power-of-two twiddled surface to its half size (mipmap levels, glperf's
+  blit) needs no addressing: twiddle(2x + i, 2y + j) = 4 * twiddle(x, y) + twiddle(i, j), so destination texel k
+  averages source texels 4k .. 4k + 3, one sequential pass in 16 KiB pieces with NEON widening adds (vld4 was 6x
+  slower on the A8). The old path stalled on twiddle-order reads of a 4 MiB staged copy (~10 ms per 1024 -> 512).
+  Bit-exactness checked against the float formula (x86 SWAR + A8 NEON, 0 mismatches) and the CTS blit list.
+  Blit 1024 -> 512 / 512 -> 256: 61 -> 670 / 314 -> 1837 per second (iOS 544 / 788).
+- **State 2026-12-20 night** (var/glperf-final-20261220.txt, driver var/drv-arm-c37y.so = mesa 5522d037765, module
+  apple-g4p-1220.ko, cpu_boost_khz 1128000), Linux / iOS GL ES (12-06): draws 1024² 5710 / 3612 (1.58x), 512² 10555 /
+  8272 (1.28x); upload 886 / 1061 (0.84x), 472 / 545 (0.87x); readback 553 / 360 (1.54x), 369 / 278 (1.33x); blit
+  670 / 544 (1.23x), 1837 / 788 (2.3x); glCopyTexSubImage 354 / 107 (3.3x), 1195 / 470 (2.5x). Regression of every
+  step: Vulkan gate 1011, GLES3 sample 4363 + 27 Warn, GLES3.1 sample 3062 / 1 Crash / 2 Fail, copy400 265 / 1 Fail,
+  blit300 73, host_image_copy 70 / 0 Fail, all unchanged. Left: upload; compute (needs an iOS capture); power vs iOS
+  (needs an iOS boot with the same charger-current method).
 - The HIC "readback regression" (512² 255 -> 199 MB/s under schedutil, 6 rounds) is the same clock effect: with the
   performance governor HIC and G4P_NOHIC=1 read back alike (310 / 311 MB/s), CPU profiles identical (memcpy 26%,
   apple_copy_tw_blocks 21%), render times identical.
 - Other per-upload costs: each Zink staging buffer destroy runs a vm_bind unmap with a synchronous firmware MMU
   flush job (g4p_flush_ctx_locked -> g4p_boot_cl_job), ~5% of an upload iteration.
-- Still behind iOS: upload (iOS 1061 MB/s), blit 512 (374 vs 788; GPU transfers G4P_GPUXFER=1 still opt-in),
-  compute (15.4 vs 87.9 GFLOPS; next step needs an iOS session to read Metal's FMA kernel). Power: draws per mA·s
+- Still behind iOS: upload (above), compute (15.4 vs 87.9 GFLOPS; next step needs an iOS session to read Metal's FMA
+  kernel). Power: draws per mA·s
   per GPU state in var/pwr-pstates.txt (state 1/2/3: 3605/4124/4336 draws/s at +367/+448/+482 mA); an iOS figure
   with the same charger-current method needs an iOS boot.
-- glperf: GLPERF_UPLOAD=SECONDS / GLPERF_READBACK=SECONDS stop after that phase and run it that long (profiling).
+- glperf: GLPERF_UPLOAD / GLPERF_READBACK / GLPERF_BLIT=SECONDS stop after that phase and run it that long
+  (profiling). tools/memprobe: CPU bandwidth on a GPU BO vs RAM. Hot lines without objdump on the phone: perf script
+  -F ip,sym,symoff on the phone, llvm-addr2line on the laptop against the unstripped driver.
 
 ## iPhone 6: Linux vs iOS, same phone (2026-12-06, tools/glperf)
 
