@@ -990,6 +990,24 @@ util_vma_heap_free 2, pvr_usc_eot last_emit 2. By group: robustness2 124, descri
 86, ssbo 42, glsl.atomic_operations 32, renderpasses 52, memory_model 44, pipeline 28, glsl.builtin 18,
 opaque_type_indexing 14. Next: the 136 k not-supported split into "by design" vs missing features; the full run.
 
+## Performance work 2026-12-20 (tools/glperf, perf_state 3, Zink GLES)
+
+Baseline before: var/glperf-linux-20261220.txt; bisect var/glperf-bisect-20261220.txt.
+
+- **Draw rate halved since 12-16** (c19 3069 -> c22 1537 draws/s at 1024²): the 2D-view-of-3D lowering forced an
+  explicit 0 lod bias on every A8 sample (the bias form is the slow one). Fixed in mesa 168c11328a1 (G4P_KEEPBIAS0=1:
+  old): 1024² 1495 -> 3065, 512² 3377 -> 4423. Border-colour emulation costs ~6% at 1024² (G4P_NOBORDEREMU=1 3242).
+- **Per-render compiles** (mesa 8a71e200e89, G4P_NOUSCCACHE=1: old): dynamic rendering built a render's end-of-tile
+  and load-op programs at every Begin/EndRendering, through the whole pco pipeline; under Zink that is 3 compiles
+  per GL render (perf: pco_lower_nir / pco_nir_opt / pco_ra_func on top of a draw loop, call graph
+  CmdBeginRendering -> spm_init_eot_state / mrt_load_ops_setup, CmdEndRendering -> per_job_fragment_programs). Now
+  cached by a BLAKE3 of the NIR + pco_data + compile switches. Draws 1024² 3065 -> **4650** (iOS GL 3612), 512²
+  4423 -> **10010** (iOS 8272), 128² 5226 -> 14899; upload / readback 1024² 129 / 131 -> 222 / 208 MB/s.
+- Multi-target outputs 4..7 (mesa 15d75c0d37a, G4P_NOCLEAROUT8 / G4P_NOPOC8=1: old): clear-attachment programs for
+  output registers 4..7 and Mesa's 8-register pixel output mode for multi-target RGBA8 renders; rp-att250 42 -> 43.
+- Still behind iOS: upload (iOS 1061 MB/s), blits / copies (GPU transfers G4P_GPUXFER=1 still opt-in), compute
+  (15.4 vs 87.9 GFLOPS; next step needs an iOS session to read Metal's FMA kernel), power under load.
+
 ## iPhone 6: Linux vs iOS, same phone (2026-12-06, tools/glperf)
 
 Linux: mesa g4p 0f-pack fix build, Zink GLES, perf_state 3 (500 MHz), screen off. iOS 12.5.8 (checkra1n), SpringBoard
