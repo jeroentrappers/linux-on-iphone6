@@ -1045,14 +1045,13 @@ Baseline before: var/glperf-linux-20261220.txt; bisect var/glperf-bisect-2026122
   slower on the A8). The old path stalled on twiddle-order reads of a 4 MiB staged copy (~10 ms per 1024 -> 512).
   Bit-exactness checked against the float formula (x86 SWAR + A8 NEON, 0 mismatches) and the CTS blit list.
   Blit 1024 -> 512 / 512 -> 256: 61 -> 670 / 314 -> 1837 per second (iOS 544 / 788).
-- **State 2026-12-21** (var/glperf-final-20261221.txt, driver var/drv-arm-c38b.so = mesa 02dcd54c508, module
-  apple-g4p-1221.ko, cpu_boost_khz 1128000), Linux / iOS GL ES (12-06): draws 1024² 7050 / 3612 (1.95x), 512² 15440 /
-  8272 (1.87x); upload 1045 / 1061 (0.98x), 637 / 545 (1.17x); readback 592 / 360 (1.64x), 441 / 278 (1.59x); blit
-  668 / 544 (1.23x), 1858 / 788 (2.4x); glCopyTexSubImage 340 / 107 (3.2x), 1203 / 470 (2.6x). Regression of every
-  step: Vulkan gate 1011, GLES3 sample 4363 + 27 Warn, GLES3.1 sample 3062 / 1 Crash / 2 Fail, copy400 265 / 1 Fail,
-  blit300 73, host_image_copy 70 / 0 Fail, all unchanged. Left: upload 1024² (1.5%: the reorder is 1.25 ms against a
-  0.84 ms memcpy, the one-draw render 1.85 ms); compute (needs an iOS capture); power vs iOS (needs an iOS boot with
-  the same charger-current method).
+- **State 2026-12-21** (var/glperf-final-20261221.txt, driver var/drv-arm-c38c.so = mesa 3cdc86d219b, module
+  apple-g4p-1221.ko, cpu_boost_khz 1128000), Linux / iOS GL ES (12-06): draws 1024² 7075 / 3612 (1.96x), 512² 15410 /
+  8272 (1.86x); upload 1125 / 1061 (1.06x), 644 / 545 (1.18x); readback 591 / 360 (1.64x), 440 / 278 (1.58x); blit
+  668 / 544 (1.23x), 1850 / 788 (2.3x); glCopyTexSubImage 340 / 107 (3.2x), 1195 / 470 (2.5x): every glperf figure
+  ahead of iOS. Regression of every step: Vulkan gate 1011, GLES3 sample 4363 + 27 Warn, GLES3.1 sample 3062 / 1
+  Crash / 2 Fail, copy400 265 / 1 Fail, blit300 73, host_image_copy 70 / 0 Fail, all unchanged. Left: compute (needs
+  an iOS capture); power vs iOS (needs an iOS boot with the same charger-current method).
 - 12-20 night, for comparison (driver c37y): draws 5710 / 10555, upload 886 / 472, readback 553 / 369, blit 670 / 1837.
 - **Internal programs by input** (mesa 7dabe587fb3): the NIR-keyed program cache still built, serialised and hashed
   two end-of-tile and one load-op program per GL render; their allocator pages (~36 per render, gc slabs) made page
@@ -1063,6 +1062,10 @@ Baseline before: var/glperf-linux-20261220.txt; bisect var/glperf-bisect-2026122
   for the bare loop (tools: scratchpad twprobe, 1024² RAM -> BO: raster 8 x 8 blocks 1.23 ms, Morton-order blocks
   2.67, Morton direct 1.79, 64 x 64 staged tiles 1.87, memcpy 0.84: raster blocks is the best order). Upload 1024²
   985 -> 1030-1048, 512² 607 -> 635. Source prefetch (prfm 64..512 bytes ahead): no gain.
+- **Upload blocks straight in memory order** (mesa 3cdc86d219b, G4P_NOTWSEQ=1: staged): the block's 16 quads built in
+  registers and stored as one 256-byte run (probe 1.06 ms against 1.26). Needs the loops fully unrolled (#pragma GCC
+  unroll): without it the Mesa build indexed the rows through the stack and the path was slower than staging (940
+  against 1000 MB/s). Upload 1024² 1030 -> 1125, 512² 626 -> 644.
 - **Upload iteration budget at 1024²** (glTexSubImage + one draw + glFinish, ~3.9 ms): CPU reorder ~1.25 ms, GPU render
   1.85 ms (kernel "after N us"; the same one-draw render in the readback loop, so not upload-specific), the rest the
   submit / wake chain. A one-draw 64² render takes 372 us (render_poll_us 40; 321 at 5-10: the firmware's own time).
