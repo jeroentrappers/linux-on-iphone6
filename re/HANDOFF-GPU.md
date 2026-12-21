@@ -1045,19 +1045,34 @@ Baseline before: var/glperf-linux-20261220.txt; bisect var/glperf-bisect-2026122
   slower on the A8). The old path stalled on twiddle-order reads of a 4 MiB staged copy (~10 ms per 1024 -> 512).
   Bit-exactness checked against the float formula (x86 SWAR + A8 NEON, 0 mismatches) and the CTS blit list.
   Blit 1024 -> 512 / 512 -> 256: 61 -> 670 / 314 -> 1837 per second (iOS 544 / 788).
-- **State 2026-12-20 night** (var/glperf-final-20261220.txt, driver var/drv-arm-c37y.so = mesa 5522d037765, module
-  apple-g4p-1220.ko, cpu_boost_khz 1128000), Linux / iOS GL ES (12-06): draws 1024² 5710 / 3612 (1.58x), 512² 10555 /
-  8272 (1.28x); upload 886 / 1061 (0.84x), 472 / 545 (0.87x); readback 553 / 360 (1.54x), 369 / 278 (1.33x); blit
-  670 / 544 (1.23x), 1837 / 788 (2.3x); glCopyTexSubImage 354 / 107 (3.3x), 1195 / 470 (2.5x). Regression of every
+- **State 2026-12-21** (var/glperf-final-20261221.txt, driver var/drv-arm-c38b.so = mesa 02dcd54c508, module
+  apple-g4p-1221.ko, cpu_boost_khz 1128000), Linux / iOS GL ES (12-06): draws 1024² 7050 / 3612 (1.95x), 512² 15440 /
+  8272 (1.87x); upload 1045 / 1061 (0.98x), 637 / 545 (1.17x); readback 592 / 360 (1.64x), 441 / 278 (1.59x); blit
+  668 / 544 (1.23x), 1858 / 788 (2.4x); glCopyTexSubImage 340 / 107 (3.2x), 1203 / 470 (2.6x). Regression of every
   step: Vulkan gate 1011, GLES3 sample 4363 + 27 Warn, GLES3.1 sample 3062 / 1 Crash / 2 Fail, copy400 265 / 1 Fail,
-  blit300 73, host_image_copy 70 / 0 Fail, all unchanged. Left: upload; compute (needs an iOS capture); power vs iOS
-  (needs an iOS boot with the same charger-current method).
+  blit300 73, host_image_copy 70 / 0 Fail, all unchanged. Left: upload 1024² (1.5%: the reorder is 1.25 ms against a
+  0.84 ms memcpy, the one-draw render 1.85 ms); compute (needs an iOS capture); power vs iOS (needs an iOS boot with
+  the same charger-current method).
+- 12-20 night, for comparison (driver c37y): draws 5710 / 10555, upload 886 / 472, readback 553 / 369, blit 670 / 1837.
+- **Internal programs by input** (mesa 7dabe587fb3): the NIR-keyed program cache still built, serialised and hashed
+  two end-of-tile and one load-op program per GL render; their allocator pages (~36 per render, gc slabs) made page
+  faults and munmaps on the driver thread cost more than the driver itself (found with perf record -e page-faults
+  --call-graph fp + the symbol build). pvr_usc_eot / pvr_uscgen_loadop look up their inputs first. Draws 1024²
+  5800 -> 7000, 512² 10500 -> 15100; upload 880 -> 980 / 473 -> 607; readback 555 -> 590 / 365 -> 441.
+- **8 x 8 quads with precomputed offsets** (mesa 02dcd54c508): the upload reorder was 1.9 ms per 1024² against 1.23 ms
+  for the bare loop (tools: scratchpad twprobe, 1024² RAM -> BO: raster 8 x 8 blocks 1.23 ms, Morton-order blocks
+  2.67, Morton direct 1.79, 64 x 64 staged tiles 1.87, memcpy 0.84: raster blocks is the best order). Upload 1024²
+  985 -> 1030-1048, 512² 607 -> 635. Source prefetch (prfm 64..512 bytes ahead): no gain.
+- **Upload iteration budget at 1024²** (glTexSubImage + one draw + glFinish, ~3.9 ms): CPU reorder ~1.25 ms, GPU render
+  1.85 ms (kernel "after N us"; the same one-draw render in the readback loop, so not upload-specific), the rest the
+  submit / wake chain. A one-draw 64² render takes 372 us (render_poll_us 40; 321 at 5-10: the firmware's own time).
+  The ~1.5 ms a 1024² render adds over 64² is the load op + store of the 4 MiB target.
 - The HIC "readback regression" (512² 255 -> 199 MB/s under schedutil, 6 rounds) is the same clock effect: with the
   performance governor HIC and G4P_NOHIC=1 read back alike (310 / 311 MB/s), CPU profiles identical (memcpy 26%,
   apple_copy_tw_blocks 21%), render times identical.
 - Other per-upload costs: each Zink staging buffer destroy runs a vm_bind unmap with a synchronous firmware MMU
   flush job (g4p_flush_ctx_locked -> g4p_boot_cl_job), ~5% of an upload iteration.
-- Still behind iOS: upload (above), compute (15.4 vs 87.9 GFLOPS; next step needs an iOS session to read Metal's FMA
+- Still behind iOS: compute (15.4 vs 87.9 GFLOPS; next step needs an iOS session to read Metal's FMA
   kernel). Power: draws per mA·s
   per GPU state in var/pwr-pstates.txt (state 1/2/3: 3605/4124/4336 draws/s at +367/+448/+482 mA); an iOS figure
   with the same charger-current method needs an iOS boot.
