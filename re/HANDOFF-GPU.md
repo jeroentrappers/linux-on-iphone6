@@ -25,7 +25,7 @@ Where it stands (last complete runs):
 | Suite | Pass | Fail | Crash | Not supported | Run |
 |---|---|---|---|---|---|
 | GLES3 sample | 4390 / 4390 (100% of supported; 4388 Pass + 2 Warn) | 0 | 0 | 25 | gles3-c39w 2026-12-22 (shadow PCF for GL 2D / levels / seamless cube faces, NEVER compare bit, trunc of denormals: 25 Warn -> Pass; the 2 Warn are line rasterization, below). gles3-c36a 2026-12-19, mesa 0599a05170e (shadow PCF filter by level of detail; no fails left). gles3-c35o 2026-12-18, mesa 6ebbcfd16bf: 4388 (multi-target fixed). Before: gles3-c28 2026-12-17, mesa 256be527140, 4415 cases = sample minus the 62 fragment_ops.depth_stencil / stencil_ops (phone freeze, not run); vs gles3-c23-all: 7 Fail + 3 Crash -> Pass, none lost. Left: 6 multi-target formats, 5 cube / 2d_array shadow, multisample.fbo_max_samples.common_edge_big_quad |
-| GLES3.1 sample | 3064 / 3065 (99.97% of supported) | 0 | 1 | 716 | gles31-c39p 2026-12-22: inter_invocation ssbo / image_alias_overwrite fixed (address rematerialisation), device compare-and-swap atomic (Apple's mutex). Left: fbo.no_attachments.maximums.height (TA MMU fault when a 128 x 8192 render follows a smaller one in the same address space: kernel / firmware PM state, see 12-22 below). Before: gles31-c37g 2026-12-20 (= c36z / c37e). gles31-c36x 2026-12-20, mesa eeccb3e86d1 + kernel ae143d19e725 (256-block PB): fragment atomics + late depth, RG16 swizzles, dynamic-index samples laddered after the texture lowering, outputs written early; vs gles31-c36g 3050: +11, none lost. Left: inter_invocation ssbo / image_alias_overwrite (barrier register budget: hang), fbo.no_attachments.maximums.height (crash in the full run only), draw_base_vertex line_loop flake |
+| GLES3.1 sample | 3065 / 3065 (100% of supported) | 0 | 0 | 716 | gles31-c39x 2026-12-22: fbo.no_attachments.maximums.height Crash -> Pass (the TA +0x038 area is indexed in Z-order: a 128 x 8192 render spans 0x55580 bytes; it read past the scratch, see "maximums.height 12-22" below), none lost. Before: gles31-c39p 2026-12-22: inter_invocation ssbo / image_alias_overwrite fixed (address rematerialisation), device compare-and-swap atomic (Apple's mutex). Left: fbo.no_attachments.maximums.height (TA MMU fault when a 128 x 8192 render follows a smaller one in the same address space: kernel / firmware PM state, see 12-22 below). Before: gles31-c37g 2026-12-20 (= c36z / c37e). gles31-c36x 2026-12-20, mesa eeccb3e86d1 + kernel ae143d19e725 (256-block PB): fragment atomics + late depth, RG16 swizzles, dynamic-index samples laddered after the texture lowering, outputs written early; vs gles31-c36g 3050: +11, none lost. Left: inter_invocation ssbo / image_alias_overwrite (barrier register budget: hang), fbo.no_attachments.maximums.height (crash in the full run only), draw_base_vertex line_loop flake |
 | Vulkan sample (full, 8468) | 1695 / 1731 (97.9% of supported) | 29 (+2 flake) | 2 (+3 timeout) | 6737 | vks-c16, 2026-12-15, mesa c0768cc2233; vs vkf-20: 59 Fail -> Pass, none lost |
 | Vulkan sample (filtered) | 1606 / 1709 (94.0% of supported) | 94 | 2 (+7 timeout) | the vk-filter skips | vkf-20, 2026-12-04, geometry shaders on, filter regenerated (vk-sample200.run-gs.txt); vkf-18 without them: 1310 / 1429 |
 
@@ -1097,6 +1097,26 @@ umod with 16-bit umul_high pieces) but sits behind a uniform branch a 1-D dispat
   instructions) and bank-aware register choice in pco_ra are the general fix (bank-3 registers assumed mod 4 too).
   The "register-number rule" sought earlier was this bank rule (done). Left for compute: the 3-D group IDs from the
   kick (program size; the ~330-instruction prologue sits behind a uniform branch a 1-D dispatch skips).
+- **maximums.height 12-22 (c39x, var/batch/phone-c39x.so, mesa pvr_g4p.c; gates: GLES3.1 sample 3065 / 3065 Pass
+  (Crash -> Pass, none lost), GLES3 sample = c39w (4388 + 2 Warn), Vulkan vkf-76-c39x = c39w (1014 Pass, no change);
+  kernel GPU errors 0. Root cause: a buffer over-read,
+  not GPU / PM state (the 12-22 "PM / firmware state" and "process VM" readings above were wrong).**
+  - The TA's +0x038 area (8 bytes per tile) is indexed by the tile's **Morton number** (x bits even, y bits odd),
+    so a render spans 8 x (morton(tiles x - 1, tiles y - 1) + 1) bytes, the value iOS puts in TA +0x454
+    (0x800 / 0x2000 / 0x8000 at <= 256^2 / 1024^2 / 2048^2: square spans). 128 x 8192 (4 x 256 tiles) spans
+    0x55580, 8192 x 128 0x2ab00 (measured: the TA's reads end at ~0x55000 / ~0x2a000 past +0x038, bisected by
+    moving +0x038 towards the end of a private scratch). We had a 0x20000 area (+0x454 fixed 0x8000) at scratch
+    +0x200000 of 0x250000: the tall render read into the buffer after the scratch. After any draw_indirect case that
+    held non-zero words, which the TE followed into the parameter manager's space: BIF fault catalogue 9 (= TE PM
+    catalogue, not a memory-context slot), tag 0xb sideband 3, write VA 0x3_8000_0060 / 0x3_ffff_8060.
+  - Fix: the area is 0x80000 (8192^2 = 256 x 256 tiles spans exactly that; scratch now 0x2b0000), TA +0x454 = the
+    render's span (at least 0x8000 as before; G4P_SPAN8000=1: always 0x8000; the larger area alone also passes).
+  - What ruled things out, for the next hunt of this kind: the failing render's TA / 3D words, whole static area,
+    VDM stream, PPP state, PDS / USC code, vertex data and scissor tables were byte-identical to a passing run; a
+    GPU power-cycle between the two cases (idle_ms=1), a PM header / memory reset per render and pb_blocks=512 did
+    not help; a 16 MiB zeroed private scratch did. Only negative draw_indirect cases and fbo cases before it do not
+    trigger it (no non-zero words land after the scratch).
+  - Repro script: var/batch/mh.sh TAG [VAR=val] (PRE=case / none, CASE=case; one dEQP process on the phone).
 - **Warnings 12-22 (c39q..c39w, var/batch/phone-c39w.so; gates: GLES3 sample 4388 Pass + 2 Warn (27 -> 2, none lost),
   GLES3.1 sample = c39p (3064 / 1 Crash), Vulkan vkf-76-c39w = c39p (1014)). GLES3 texture.shadow all 432 (g3-shadowall):
   204 Pass + 228 Warn -> 432 Pass; g3-shcubefn 149 Pass.**
@@ -1143,7 +1163,7 @@ umod with 16-bit umul_high pieces) but sits behind a uniform branch a 1-D dispat
     null descriptor skips), so formatless images in compute loops now take the memory paths too
     (G4P_NOFMTLESSCSLOOP=1: refused as before): the 3 robustness2 failures pass. Skips of 5-6 KB encode and run
     (the >254-byte offset form is now seen working). Still slow by design: a long straight-line loop body > 8 KB.
-  - **Open: fbo.no_attachments.maximums.height** (Crash in full runs only). It is a TA MMU fault, not a timeout:
+  - **FIXED 12-22 (c39x, see "maximums.height 12-22" above): fbo.no_attachments.maximums.height** (Crash in full runs only; the reading below was wrong). It is a TA MMU fault, not a timeout:
     `render: TA did not finish`, BIF fault write VA 0x380000060 (outside every mapping), right after any render of
     another size in the same process. Reproduced alone: draw_indirect.random.46 (256 x 256) then the 128 x 8192
     render faults; 4 x 128 x 8192 alone pass; 8192 x 128 after 256 x 256 passes (rows matter, not columns). The TA /
