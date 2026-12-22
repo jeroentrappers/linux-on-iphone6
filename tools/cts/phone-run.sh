@@ -38,10 +38,18 @@ while ! "$ph" "grep -q '^exit' /data/cts/run-$mod.log && echo DONE" 20 2>/dev/nu
 	sleep 30
 done
 mkdir -p "$top/var/cts-results/$name"
-(timeout 60 nc -l -p 8643 > "$top/var/cts-results/$name/results.csv" &)
-sleep 1
-"$ph" "cat /data/cts/out-$name/results.csv | nc 172.16.43.2 8643" 60 >/dev/null
-sleep 2
+# the copy is checked against the phone's file: a cut-off one (gles31-cb3 2026-12-22: 3767 of 3781 cases) hides regressions
+want=$("$ph" "md5sum < /data/cts/out-$name/results.csv" 20 | grep -oE '[0-9a-f]{32}')
+for try in 1 2 3 4; do
+	(timeout 60 nc -l -p 8643 > "$top/var/cts-results/$name/results.csv" &)
+	sleep 1
+	"$ph" "cat /data/cts/out-$name/results.csv | nc 172.16.43.2 8643" 60 >/dev/null
+	sleep 2
+	got=$(md5sum < "$top/var/cts-results/$name/results.csv" | cut -c1-32)
+	[ -n "$want" ] && [ "$got" = "$want" ] && break
+	[ $try = 4 ] && { echo "results.csv copy incomplete (phone: /data/cts/out-$name/results.csv)" >&2; exit 4; }
+	sleep $((try * 5))
+done
 "$ph" "dmesg | grep -ci 'did not finish\|fault 0x[1-9a-f]' | sed 's/^/kernel GPU errors in dmesg: /'" 20 | tail -1
 [ -n "$base" ] && [ -d "$top/var/cts-results/$base" ] && base="$top/var/cts-results/$base/results.csv"
 python3 - "$top/var/cts-results/$name/results.csv" "$base" <<'EOF'

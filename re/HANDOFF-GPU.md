@@ -25,7 +25,7 @@ Where it stands (last complete runs):
 | Suite | Pass | Fail | Crash | Not supported | Run |
 |---|---|---|---|---|---|
 | GLES3 sample | 4390 / 4390 (100% of supported; 4388 Pass + 2 Warn) | 0 | 0 | 25 | gles3-c39w 2026-12-22 (shadow PCF for GL 2D / levels / seamless cube faces, NEVER compare bit, trunc of denormals: 25 Warn -> Pass; the 2 Warn are line rasterization, below). gles3-c36a 2026-12-19, mesa 0599a05170e (shadow PCF filter by level of detail; no fails left). gles3-c35o 2026-12-18, mesa 6ebbcfd16bf: 4388 (multi-target fixed). Before: gles3-c28 2026-12-17, mesa 256be527140, 4415 cases = sample minus the 62 fragment_ops.depth_stencil / stencil_ops (phone freeze, not run); vs gles3-c23-all: 7 Fail + 3 Crash -> Pass, none lost. Left: 6 multi-target formats, 5 cube / 2d_array shadow, multisample.fbo_max_samples.common_edge_big_quad |
-| GLES3.1 sample | 3065 / 3065 (100% of supported) | 0 | 0 | 716 | gles31-c39x 2026-12-22: fbo.no_attachments.maximums.height Crash -> Pass (the TA +0x038 area is indexed in Z-order: a 128 x 8192 render spans 0x55580 bytes; it read past the scratch, see "maximums.height 12-22" below), none lost. Before: gles31-c39p 2026-12-22: inter_invocation ssbo / image_alias_overwrite fixed (address rematerialisation), device compare-and-swap atomic (Apple's mutex). Left: fbo.no_attachments.maximums.height (TA MMU fault when a 128 x 8192 render follows a smaller one in the same address space: kernel / firmware PM state, see 12-22 below). Before: gles31-c37g 2026-12-20 (= c36z / c37e). gles31-c36x 2026-12-20, mesa eeccb3e86d1 + kernel ae143d19e725 (256-block PB): fragment atomics + late depth, RG16 swizzles, dynamic-index samples laddered after the texture lowering, outputs written early; vs gles31-c36g 3050: +11, none lost. Left: inter_invocation ssbo / image_alias_overwrite (barrier register budget: hang), fbo.no_attachments.maximums.height (crash in the full run only), draw_base_vertex line_loop flake |
+| GLES3.1 sample | 3153 / 3154 (99.97% of supported) | 1 | 0 | 627 | gles31-cb3 2026-12-22: cube-map arrays, primitive bounding box, viewport arrays exposed (Zink essl_feature_level 310) with seamless cube-array filtering: Skip -> Pass 88, Skip -> Fail 1 (dynamically_uniform.vertex.samplercubearray: refused, no register pair for the control-flow compare; 5 of the 19 types in its family fail), none lost; see "Skips evaluated 12-22". gles31-c39x 2026-12-22: fbo.no_attachments.maximums.height Crash -> Pass (the TA +0x038 area is indexed in Z-order: a 128 x 8192 render spans 0x55580 bytes; it read past the scratch, see "maximums.height 12-22" below), none lost. Before: gles31-c39p 2026-12-22: inter_invocation ssbo / image_alias_overwrite fixed (address rematerialisation), device compare-and-swap atomic (Apple's mutex). Left: fbo.no_attachments.maximums.height (TA MMU fault when a 128 x 8192 render follows a smaller one in the same address space: kernel / firmware PM state, see 12-22 below). Before: gles31-c37g 2026-12-20 (= c36z / c37e). gles31-c36x 2026-12-20, mesa eeccb3e86d1 + kernel ae143d19e725 (256-block PB): fragment atomics + late depth, RG16 swizzles, dynamic-index samples laddered after the texture lowering, outputs written early; vs gles31-c36g 3050: +11, none lost. Left: inter_invocation ssbo / image_alias_overwrite (barrier register budget: hang), fbo.no_attachments.maximums.height (crash in the full run only), draw_base_vertex line_loop flake |
 | Vulkan sample (full, 8468) | 1695 / 1731 (97.9% of supported) | 29 (+2 flake) | 2 (+3 timeout) | 6737 | vks-c16, 2026-12-15, mesa c0768cc2233; vs vkf-20: 59 Fail -> Pass, none lost |
 | Vulkan sample (filtered) | 1606 / 1709 (94.0% of supported) | 94 | 2 (+7 timeout) | the vk-filter skips | vkf-20, 2026-12-04, geometry shaders on, filter regenerated (vk-sample200.run-gs.txt); vkf-18 without them: 1310 / 1429 |
 
@@ -40,18 +40,77 @@ of the vk-sample200's ~6100 skips). Everything else not supported is work: cheap
 vertex-stage stores / atomics, multi-draw), then formats and API extensions (maintenance6/8, mutable descriptors,
 robustness2), then tessellation (compute emulation, as for GLES).
 
-The 902 GLES3.1 skips are mostly GLES 3.2 / extension features the driver does not claim (cases overlap):
-tessellation ~330, geometry shaders ~180, GLSL ES 3.20 language ~180, multisampling ~50, texture buffers ~40,
-sRGB / sample shading / cube-map arrays ~15. Supporting them, roughly in order:
+**Skips evaluated 2026-12-22** (c39x gates: GLES3.1 716, GLES3 25, Vulkan 34; every skipped case re-run alone with
+its dEQP reason; raw output in var/cts-skips/). Every GLES skip is a real NotSupported (no hidden failure). By cause:
 
-1. Finish GLES 3.1 compliance first (the supported cases that fail).
-2. Texture buffers (small): a buffer read as a 1D texture, as image accesses are already memory accesses;
-   Zink needs Vulkan texel buffers advertised.
-3. Multisampling (medium): native on PowerVR, a bring-up; research the iOS captures first.
-4. Geometry and tessellation shaders (large): no hardware for either on Apple GPUs; emulate with compute as
-   the Asahi drivers do (Mesa's shared `src/poly`, used unmodified: Mesa's policy asks AI tools not to change
-   that directory; the integration lives in our driver).
-5. GLES 3.2 then follows (the GLSL ES 3.20 cases), and Vulkan features to match.
+| Cause | Cases | What it takes |
+|---|---|---|
+| Tessellation (EXT/OES_tessellation_shader, point size) | ~290 (3.1) | large: compute emulation through poly (G4P_POLYTESS bring-up) |
+| GLSL ES 3.2 / a 3.2 context (geometry-in-3.2 language, state queries, negative API) | ~210 (3.1) | follows when every 3.2 piece is in (needs tess, texture buffers, cube arrays, KHR_blend_equation_advanced, robustness) |
+| Texture buffers (OES/EXT_texture_buffer) | 64 (3.1) | medium: Mesa gates it on ARB_texture_buffer_object_rgb32; our texel buffers sample as an 8192-wide 2D texture and the A8 has no 96-bit texel: RGB32 as three R32 fetches (pco_nir_tex.c BUF) |
+| Cube-map arrays (EXT_texture_cube_map_array) | ~70 (3.1) | see below: Zink change + seamless filtering on the face-layer path |
+| Primitive bounding box | 20 (3.1) | free with the Zink change below (a hint; 8 pass, the rest need tessellation) |
+| MSAA > 4 samples, multisample default framebuffer | ~25 (3.1 + 3) | by design: the A8 / iOS maximum is 4; the default-framebuffer ones are our ms0 run config |
+| sRGB R8 / RG8 (EXT_texture_sRGB_R8 / RG8) | 21 (3.1 + 3) | small-medium: VK_FORMAT_R8_SRGB / R8G8_SRGB sampled; the A8's sRGB decode per channel unproven |
+| KHR_blend_equation_advanced | 13 (3.1 + 3) | medium: Zink lowers it in the fragment shader with framebuffer fetch |
+| EXT_shader_framebuffer_fetch | 5 (3.1) | medium: iOS has it (APPLE/EXT_shader_framebuffer_fetch); Zink needs input attachments with rasterization order |
+| Transform feedback array_element, > 16 inputs | 10 (3) | by design (implementation limit) |
+| OES_texture_float_linear, separate depth / stencil, RG16 FBO, Android pack | ~8 | by design / follows the rest |
+
+Vulkan's 34: 7 never ran (var/cts-lists/vk-skips.txt, regex list of hangers): binding_model descriptorset_random sets4
+...noia.3 now **passes** alone (off the list since 12-22); 4 robustness2 null_descriptor sampled_image no_fmt_qual (OOM, 747 MB
+anon, or the 90 s timeout); 2 ycbcr color_conversion 420 (**GPU hang**: TA MMU read fault at VA 0x180 / 0x1c0, ctx 3,
+"render did not finish"). The other 27: 23 synchronization* need r8_unorm / r16_uint storage images (byte / short image
+stores; the wide-slot attempt 91ef7b9640e was retired: no gain, lost the device), 1 signal_order opaque_fd export of a
+timeline semaphore, 2 float_controls RTZ (by design: the A8 rounds to nearest even), 1 memory implicit_unmap_map2 (64 MiB).
+
+**Why the GLES 3.1-class extensions were missing (found 12-22):** Mesa enables OES_texture_cube_map_array /
+OES_viewport_array / OES_primitive_bounding_box from ARB_ES3_1_compatibility or the driver's ESSL feature level. Zink
+leaves essl_feature_level 0, and ARB_ES3_1_compatibility needs desktop ARB_compute_shader = 1024 invocations a work
+group; ours is 128 (GLES 3.1's minimum). One line in zink_screen.c (`caps->essl_feature_level = 310`, as v3d /
+freedreno / panfrost / d3d12 do) turns all three on (var/batch/libgallium-essl.so). Re-running the 716 skips with it:
+68 Pass, 21 Fail, 627 Skip, 0 kernel GPU errors (gles31-skips-essl). The 21 Fail are cube-array sampling (20
+texture.filtering.cube_array, 1 opaque_type_indexing samplercubearray). Committed with the cube-array fixes below.
+
+**Cube arrays on the A8 (12-22, done):** sampled on the face-layer path (pco_nir.c apple_lower_tex_cube: layer = cube
+x 6 + face of a 2D-array state). The native cube form cannot take a cube array: the cube needs a per-pixel address and
+the encoder has no cube + address-override form (pco_apple_tex.c refuses tao with cube; iOS has no cube arrays on the A8
+to capture; tried: noise, the override drops the cube bit). Fixed instead:
+1. The cube index is clamped before it picks the face layer (clamp(RNE(r), 0, cubes - 1); r runs past the cubes in the
+   CTS): >= 0 in pco_nir.c, the last cube in pco_nir_tex.c from the layer count already loaded (array_max - 5 + face;
+   a size query there pushed a vertex shader past the 96 homes).
+2. Seamless colour filtering in fragment shaders (pco_nir_tex.c, after the shadow PCF; G4P_NOCUBESEAMCOLOR=1: off):
+   the level(s) of lambda clamped to [minLod, maxLod], the mag / min filter of lambda, four texel-centre samples per
+   level moved to the neighbour face off the edges (apple_cube_seam_texel), bilinear (0 / 1 for nearest) and level
+   blends. Only when a tap leaves its face (the hardware's own sample otherwise), counted as a clamp-to-border
+   emulation so a refused stage is compiled again without it (pco_apple_no_border).
+GLES31 texture.filtering.cube_array.*: 200 / 200 supported pass (12 sR8 / sRG8: not supported).
+
+**Open: opaque_type_indexing.sampler.dynamically_uniform.vertex.\*** (samplercubearray is the sample's 1 Fail). Not a
+cube-array problem: of the family's 19 types (the sample holds 2; list var/batch/oti-d.txt, run oti-d-cb3) 14 pass and
+sampler2d, sampler2darray, sampler3d, samplercube, samplercubearray fail. For samplercubearray the vertex program is
+refused, the stand-in runs and the results are uninitialised memory: the first attempt is short of the register pair of
+the control-flow compare ("fragment control-flow scratch"), the retries with fewer temporaries spill 85-99 values. The
+other four were not looked into one by one. Tried 12-22 and reverted: the fragment programs' last retry
+(pco_apple_cf_borrow, the pair borrowed) for vertex too: encodes with 3 homes, but wrong on the phone (5 -> 9 Fail:
+isampler / usampler 2darray and 3d lost, none fixed). Next: why the borrow is wrong in a vertex program, or lower
+register pressure in the index ladder.
+
+Gates (driver var/batch/phone-cb3.so, Zink var/batch/libgallium-essl.so): gles31-cb3 vs c39x Skip -> Pass 88, Skip
+-> Fail 1 (the one above), none lost; gles3-cb3 = c39x (4388 Pass, 2 Warn, 25 Skip); vkf-76-cb3 1015 Pass / 33 Skip
+vs c39x: Skip -> Pass 1 (descriptorset_random sets4 ...noia.3, off var/cts-lists/vk-skips.txt), none lost. Kernel GPU
+errors 0 in all three. Gate lists now kept in var/cts-lists/ (g31-gate.txt, g3-gate.txt, vkf76.txt; not in git).
+tools/cts/phone-run.sh checks the results.csv copy against the phone's md5 (gles31-cb3 first arrived cut off, 3767 of
+3781 cases, unnoticed).
+
+Supporting the rest, roughly in order (GLES 3.1 cases of before 12-22: 3065 / 3065):
+
+1. (done 12-22: cube arrays + bounding box + viewport arrays, 88 cases)
+2. Texture buffers (RGB32 as three R32 fetches): 64 cases.
+3. Framebuffer fetch, then KHR_blend_equation_advanced through it: 18 cases, and iOS parity.
+4. Narrow storage images (r8 / r16 image stores) for Vulkan synchronization: 23 cases.
+5. The ycbcr 420 hang (2 cases); the dynamically_uniform.vertex samplers (above).
+6. Tessellation (large, compute emulation), then GLES 3.2 (the GLSL ES 3.20 / 3.2 context cases).
 
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
