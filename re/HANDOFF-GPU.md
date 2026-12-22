@@ -24,7 +24,7 @@ Where it stands (last complete runs):
 
 | Suite | Pass | Fail | Crash | Not supported | Run |
 |---|---|---|---|---|---|
-| GLES3 sample | 4390 / 4390 (100% of supported; 4363 Pass + 27 Warn) | 0 | 0 | 25 | gles3-c36a 2026-12-19, mesa 0599a05170e (shadow PCF filter by level of detail; no fails left). gles3-c35o 2026-12-18, mesa 6ebbcfd16bf: 4388 (multi-target fixed). Before: gles3-c28 2026-12-17, mesa 256be527140, 4415 cases = sample minus the 62 fragment_ops.depth_stencil / stencil_ops (phone freeze, not run); vs gles3-c23-all: 7 Fail + 3 Crash -> Pass, none lost. Left: 6 multi-target formats, 5 cube / 2d_array shadow, multisample.fbo_max_samples.common_edge_big_quad |
+| GLES3 sample | 4390 / 4390 (100% of supported; 4388 Pass + 2 Warn) | 0 | 0 | 25 | gles3-c39w 2026-12-22 (shadow PCF for GL 2D / levels / seamless cube faces, NEVER compare bit, trunc of denormals: 25 Warn -> Pass; the 2 Warn are line rasterization, below). gles3-c36a 2026-12-19, mesa 0599a05170e (shadow PCF filter by level of detail; no fails left). gles3-c35o 2026-12-18, mesa 6ebbcfd16bf: 4388 (multi-target fixed). Before: gles3-c28 2026-12-17, mesa 256be527140, 4415 cases = sample minus the 62 fragment_ops.depth_stencil / stencil_ops (phone freeze, not run); vs gles3-c23-all: 7 Fail + 3 Crash -> Pass, none lost. Left: 6 multi-target formats, 5 cube / 2d_array shadow, multisample.fbo_max_samples.common_edge_big_quad |
 | GLES3.1 sample | 3064 / 3065 (99.97% of supported) | 0 | 1 | 716 | gles31-c39p 2026-12-22: inter_invocation ssbo / image_alias_overwrite fixed (address rematerialisation), device compare-and-swap atomic (Apple's mutex). Left: fbo.no_attachments.maximums.height (TA MMU fault when a 128 x 8192 render follows a smaller one in the same address space: kernel / firmware PM state, see 12-22 below). Before: gles31-c37g 2026-12-20 (= c36z / c37e). gles31-c36x 2026-12-20, mesa eeccb3e86d1 + kernel ae143d19e725 (256-block PB): fragment atomics + late depth, RG16 swizzles, dynamic-index samples laddered after the texture lowering, outputs written early; vs gles31-c36g 3050: +11, none lost. Left: inter_invocation ssbo / image_alias_overwrite (barrier register budget: hang), fbo.no_attachments.maximums.height (crash in the full run only), draw_base_vertex line_loop flake |
 | Vulkan sample (full, 8468) | 1695 / 1731 (97.9% of supported) | 29 (+2 flake) | 2 (+3 timeout) | 6737 | vks-c16, 2026-12-15, mesa c0768cc2233; vs vkf-20: 59 Fail -> Pass, none lost |
 | Vulkan sample (filtered) | 1606 / 1709 (94.0% of supported) | 94 | 2 (+7 timeout) | the vk-filter skips | vkf-20, 2026-12-04, geometry shaders on, filter regenerated (vk-sample200.run-gs.txt); vkf-18 without them: 1310 / 1429 |
@@ -1097,6 +1097,28 @@ umod with 16-bit umul_high pieces) but sits behind a uniform branch a 1-D dispat
   instructions) and bank-aware register choice in pco_ra are the general fix (bank-3 registers assumed mod 4 too).
   The "register-number rule" sought earlier was this bank rule (done). Left for compute: the 3-D group IDs from the
   kick (program size; the ~330-instruction prologue sits behind a uniform branch a 1-D dispatch skips).
+- **Warnings 12-22 (c39q..c39w, var/batch/phone-c39w.so; gates: GLES3 sample 4388 Pass + 2 Warn (27 -> 2, none lost),
+  GLES3.1 sample = c39p (3064 / 1 Crash), Vulkan vkf-76-c39w = c39p (1014)). GLES3 texture.shadow all 432 (g3-shadowall):
+  204 Pass + 228 Warn -> 432 Pass; g3-shcubefn 149 Pass.**
+  - The shader-side shadow PCF never ran for GL: Zink enables image_2d_view_of_3d, so every GL 2D sample reaches
+    pco_nir_tex.c as a 3D sample at the view's slice, and the PCF took SAMPLER_DIM_2D only (0 / 1 results, dEQP's
+    "low-quality PCF" Warn). Now also is_2d_view_of_3d (G4P_PCF2DONLY=1: old).
+  - PCF levels: lambda clamped to the sampler's [minLod, maxLod] (sampler meta RSVD1 / RSVD2, floats); MIPMAP_NEAREST
+    level ceil(lambda + 1/2) - 1, MIPMAP_LINEAR (meta RSVD0 bit 9) the PCF on both levels blended; a NEAREST filter
+    with MIPMAP_LINEAR compares per level with 0 / 1 weights (G4P_PCFLEVEL0=1: old, level 0 / rounded txl).
+  - Shadow cubes take the face-layer path again (G4P_CUBESHADOWNATIVE=1: the 12-18 native path, compared after the
+    hardware filter), with seamless PCF: a texel centre off its face goes to the neighbour face (apple_cube_seam_texel:
+    the direction on the face plane, the face selection again, snapped to that face's texel centre), the address moved
+    by (face' - face) x LAYER_SIZE (A8 arrays are an address override, not a coordinate). G4P_NOCUBESEAMPCF=1: clamp.
+  - VK_COMPARE_OP_NEVER was also the "no compare" value of the sampler meta: a GL_NEVER shadow sampler got the depth
+    cube's native state bound under the face-layer program (3D MMU read faults past the cube, *.never_* crashes,
+    order-dependent). The descriptor now tests sampler meta RSVD0 bit 10 (compare enabled).
+  - floor of a denormal as of a signed zero (apple_lower_alu, integer ops): trunc is x < 0 ? ceil : floor by then and
+    the compare flushes -denorm to 0, so trunc(-denorm) = -1 (precision.trunc.highp_fragment.vec3). G4P_NOFLRDENORM=1.
+  - Left (accepted outcomes, fixed-function rasterizer): rasterization.fbo.rbo_multisample_max.interpolation.lines_wide
+    CompatibilityWarning (wide lines are parallelograms, strictLines = false; GL wants rectangles for multisample wide
+    lines: would need triangle emulation, no geometry shader); rasterization.interpolation.basic.line_strip
+    QualityWarning (2 pixels at a strip joint fail the accurate check, pass the projected-weights one).
 - **CTS failures 12-22 (c39n..c39p, mesa after dbe7f276a05; gates: GLES3 = baseline 4363 + 27 Warn, GLES3.1 3064 /
   0 Fail / 1 Crash (+2), Vulkan vkf-76 1014 / 0 / 34 (+3); compute GFLOPS 63.5 / 81.4 / 94.4 / 106.2 / 103.5 =
   c39m; glperf probe = c39m for every old probe):**
