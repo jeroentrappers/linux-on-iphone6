@@ -1,0 +1,46 @@
+From e6ef53397622cbfa769f8eac52dae7da212d2839 Mon Sep 17 00:00:00 2001
+From: Jeroen Trappers <jeroen.trappers@gmail.com>
+Date: Mon, 21 Dec 2026 12:30:17 +0100
+Subject: [PATCH] glsl: don't reassociate constants through a widening multiply
+
+Since 1d8994a63b5 ("glsl: [u/i]mulExtended optimization for GLSL"),
+umulExtended() and imulExtended() are a 32 x 32 -> 64-bit ir_binop_mul.
+reassociate_constant() only checks that the operations match, so it moves
+a constant from a 32-bit multiply below into the 64-bit one:
+
+   umulExtended(a * 0x9e3779b9u, 0x85ebca6bu, msb, lsb)
+
+becomes the 64-bit product of a and 0xc10eda53, the 32-bit product of the
+two constants. The low word is unchanged, the high word is wrong. The
+same happens for imulExtended().
+
+Only reassociate between operations of the same bit size.
+
+Fixes: 1d8994a63b5 ("glsl: [u/i]mulExtended optimization for GLSL")
+Cc: mesa-stable
+---
+ src/compiler/glsl/opt_algebraic.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/src/compiler/glsl/opt_algebraic.cpp b/src/compiler/glsl/opt_algebraic.cpp
+index 19b993e7d9b..6f9355fb0fe 100644
+--- a/src/compiler/glsl/opt_algebraic.cpp
++++ b/src/compiler/glsl/opt_algebraic.cpp
+@@ -179,6 +179,14 @@ ir_algebraic_visitor::reassociate_constant(ir_expression *ir1, int const_index,
+    if (!ir2 || ir1->operation != ir2->operation)
+       return false;
+ 
++   /* umulExtended() and imulExtended() are a 32 x 32 -> 64-bit multiply.
++    * Moving a constant through it changes the high word:
++    * umulExtended(a * c1, c2) is not umulExtended(a, c1 * c2).
++    */
++   if (glsl_base_type_bit_size(ir1->type->base_type) !=
++       glsl_base_type_bit_size(ir2->type->base_type))
++      return false;
++
+    /* Don't want to even think about matrices. */
+    if (glsl_type_is_matrix(ir1->operands[0]->type) ||
+        glsl_type_is_matrix(ir1->operands[1]->type) ||
+-- 
+2.47.3
+

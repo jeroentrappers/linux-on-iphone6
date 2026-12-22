@@ -46,7 +46,7 @@ def show(name, kind, code, quiet):
 SET = 'vtxlod'	# --set NAME: the case-name prefix (2026-11-30: cap1130's cases are c30-*)
 
 def pre():
-    return 'c30' if SET == 'cap1130' else SET
+    return {'cap1130': 'c30', 'cap1218': 'd18'}.get(SET, SET)
 
 def compute(D, want):
     out = []

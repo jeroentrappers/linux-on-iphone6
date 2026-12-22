@@ -881,6 +881,234 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
   validation off saved only ~2 % (23:18 -> 22:56).
 - Full Vulkan mustpass triage (3.2 M cases) running on ryzen into var/full/vk-full-a (results by the morning).
 
+## Compute throughput, Apple's encoding (2026-12-21, iOS capture var/gpu-cap/fma-1221)
+
+glperf compute now checks its result against the CPU (`verify: ok`) and sweeps GLPERF_CHAINS (vec4 FMA chains per
+invocation; GLPERF_TG = group size, which changes nothing on either OS). GFLOPS, Linux before -> after / iOS Metal
+(var/ios-compute-1222.txt):
+
+| chains | before (c38c) | after (c38f) | iOS |
+|---|---|---|---|
+| 1 | 15.5 | 39.2 | 45 |
+| 2 | 24.3 | 60.5 | 55 |
+| 4 | 15.5 | 81.5 | 91 |
+| 8 | 12.1 | 25.3 | 100 |
+
+Apple's loop (fma1): `N x (199a d (01|b<<2)<<8|lit 0.9999 .. lit 1e-4 014c 0070)`, `alu2i.a1 r5 = r5, #1` (`1199
+030a 9503 0120 01a1 0070`), `cmp.bd #0x400, r5` (`1181 1501 0130 a1bd 0070`: k <= r signed, into the predicate),
+`mask a6d7`, `jmp.if_any_active`. Ours now emits the same loop (1 and 4 chains: same instructions, same count). What
+did it (mesa src/imagination/pco, switches restore the old code):
+- literal FMAs (pco_apple.c FMAD literal form; G4P_NOFMALIT): both constants inside the FMA. Was two moves per FMA.
+- immediates through register allocation (pco_opt.c apple_opt_fmad_imm, apple_imm_stash before grouping): the FMA
+  constants and a break compare's bound stay immediates, so they take no register; before grouping (pco_map takes
+  registers only) they become constant registers PCO_APPLE_IMM_BASE (192) + i backed by pco_shader::apple_imm, which
+  pco_const_reg_value reads while the shader is encoded (pco_apple_imm_shader). Encoder paths that cannot take a
+  literal move the value into scratch as for any constant register. The two constant registers had pushed 4 chains
+  past r31 into homes (~20 home moves an iteration).
+- fused loop break (pco_apple_cf.c apple_brk_take / enc_break_fused; G4P_NOCMPFUSE, G4P_NOCMPLIT): the compare is
+  written straight into the predicate (Apple's literal form for k <= r signed; otherwise the 61be / 61b6 register
+  compare with k +- 1). Was: a 0 / ~0 select into a register, then 0 < it (9 instructions).
+- integer add with a literal (pco_apple_alu.c apple_enc_iadd_lit; Apple sets 0x80 in the register byte of every
+  alu2i.a1). Was: the constant moved into scratch first.
+- copy folding into iadd / imadd / bcmp (pco_opt.c apple_vreg_prop_op_ok; G4P_NOIVPROP): the counter's 3 copies.
+- kvirt (pco_apple.c): a constant move read only by literal FMAs is left out (fallback for constants RA kept).
+
+Left (next): 8 chains spill (32 accumulators + counter do not fit r9..r31). Apple keeps them in register bank 1
+(`099a 01xx`, header bit 0x10 clear = B in bank 1, dst 0x01xx) from 2 chains up; its mask register is r7 / bank-1
+r3 / r12 / r26 for 1 / 2 / 4 / 8 chains, ours r21 / r27 / r30 / r31 (bank 3). Needs a second register class in pco_ra
+for compute and bank bits per operand in the encoder. The prologue is ~330 instructions (apple_build_wg_ids' udiv /
+umod with 16-bit umul_high pieces) but sits behind a uniform branch a 1-D dispatch skips; Apple's is ~10.
+1-chain gap (39 vs 45): not registers (12-06: 20 / 40 temps ran alike); open.
+
+### Two corrections from the 12-21 regression run (c38f -> c38j)
+
+- **alu2i register byte 0x80 is not "always set".** With `0x81 | r << 2`, 112 GLES3.1 geometry cases and 36 GLES3
+  transform-feedback cases hung (`render did not finish`; geometry / XFB run as compute). The Apple corpus has both
+  `0x81 | r << 2` and `0x01 | r << 2`; `mem.while` uses 0x01 on a register it reads again, so 0x80 reads as a
+  last-use flag. The encoder now writes 0x01 (no speed change); 148 / 148 pass again. Switch: G4P_NOIADDLIT.
+- **`1181 .. a1bd` is not `k <= r`.** As the loop exit it hung `glperf probe loop_step3` (i += 3 up to 1000) and
+  `loop_long` (i += 0x111 up to 0x12345), whose counters step past the bound; Apple's fma loop counts by 1 and hits it
+  exactly. It is probably an equality test. It is off by default now (G4P_CMPLIT=1 turns it on): 4 chains 81.5 ->
+  76.1 GFLOPS, 1 and 2 chains unchanged. The iOS probes loop_step3 / loop_ne / loop_sle show Apple's choice.
+- **Apple's answer (iOS probes var/gpu-cap/probe-20261221-114310):** every loop with a known trip count becomes a
+  counter that counts by 1 up to the trip count, and the exit is `1181 .. a1bd` against that count: loop_step3
+  (i += 3 to 1000) compares #0x14e = 334, loop_long #0x112 = 274, loop_slt / sle / ne / ult #0x3e8. So Apple only
+  uses it where the counter lands on the bound exactly (consistent with an equality test). Next: use it where NIR's
+  loop analysis gives a step-1 counter that reaches the bound exactly (the fma loop: 81.5 GFLOPS at 4 chains back).
+- **Compute vs Apple, 12-21 evening (c38l: + kvirt fix for vector operands, 14 Vulkan ssbo.layout / binding_model
+  cases Pass again):** GFLOPS 1/2/3/4/6/8 chains: ours 39.2 / 60.5 / 67.6 / 81.5 / 23.8 / 23.0, Apple 44.2 / 58.7 /
+  82.7 / 94.1 / 98.7 / 99.5. What decides it:
+  - **Occupancy tiers** (G4P_CSTEMPSMIN padding, glperf compute): <= 32 registers 39.2 / 81.5 (1 / 4 chains), 40:
+    31.1 / 71.0, 48 and 64: 21.4 / 48.4. We allocate 28 at 1 chain, 32 at 4, 61 at 8 (REGDBG).
+  - **Apple keeps compute temporaries in bank 1** (dest 0x0100|2r, FMA header 099a): fma:16 addresses bank-1 r56
+    directly; bank 3 holds <= 8 registers. Header st is the frame mask register's half index (0x15 = r10 high half),
+    not a register count (corrected 12-21 night). We used bank 3 only (0x0300|2r), r32+ through alu2x
+    shuffles (8-chain loop 81 instructions vs 33), and size both banks from one temps count.
+  - **Apple's grid kick forwards x, y, z**: `c2c00004 f0024001 f0034101 d3000000 f0044001 fc000002 d3000000`
+    = doutw temp[0].64 (x, y), doutw temp[2].64 (z), then the instance task; its gid3 kernel loads common dwords
+    0 / 1 / 2 (`1516 0002`, `1517 010c 0002`, `1117 0100 0004`). We dispatch linearly and divide in the shader
+    (apple_build_wg_ids): ~290 of the fma kernel's 500 instructions (G4P_WG1DHACK experiment: 212). Control words
+    for our kick: 0x10000002 (x, y -> dwords 0..1, ALL64), 0x90004000 (z -> dword 2, last).
+  - Our epilogue's robust-access store check uses 5 scratch registers above everything else (r22..r26 at 1 chain).
+- **Bank 1 for compute, the default since c38p (12-21 night; G4P_CSBANK1=0 = bank 3, G4P_CSB1SPLIT 0 / 1 / 2):**
+  pco_apple.c encodes compute temporaries in bank 1 first (fork's e->b1; falls back to bank 3 where a form refuses:
+  threadgroup memory, atomics, barriers, memory homes, compute textures); pco_ra budget 52 (G4P_CSB1TEMPS); the
+  compute frame mask moves to r9 (CS_TEMPS) when the top register is past r31 (push / pop carry 5 bits; G4P_NOLOWMASK);
+  the staged store's bank-1 words `2110 0104 8100 4020` (bank-3 words there hung: BIF write fault at VA 0). Kick
+  (CSB1SPLIT=1): DOUTU temps size bank 1, the unified store bank 3 = 8. Phone, thermally paced (var/batch/fmasweep.sh:
+  each run started below 55 C SoC, GPU cooling state 0 = 500 MHz after every run; var/fmasweep-c38o.txt), GFLOPS
+  1/2/3/4/5/6/7/8/12/16 chains: bank 1 49.0 / 70.6 / 82.9 / 78.5 / 78.2 / 90.9 / 86.9 / 86.4 / 86.0 / 43.4, bank 3
+  41.3 / 65.3 / 81.0 / 70.9 / - / 70.6 / - / 49.3 / 53.7 / -, Apple 44.2 / 58.7 / 82.7 / 94.1 / - / 98.7 / - / 99.5 /
+  104.5 / 101.9. Ahead at 1-3 chains, behind at 4-16.
+  Measured and ruled out (each A/B on the phone): padding DOUTU temps to 64 (flat: bank-1 size does not set
+  occupancy here); temporaries shifted by k = 0..7 with the mask (G4P_CSREGSHIFT: flat at 1 / 3 chains, 4 chains
+  78.5 -> 70.9 from k = 2); the mask in its register's high half as Apple (G4P_CSMASKHI: identical); Apple's
+  dying-source bit 0x80 on the counter increment (G4P_IADDDIE: identical); every other FMA in bank 3 (FMAB3X: no
+  change); vertex DOUTU temps 4 / 8 / 16 (G4P_VSDOUTU: glperf verts 153.4-153.8 Mvertices/s throughout).
+  Does matter: the mask register's position relative to the loop counter. 1 chain (counter r11): mask r21 / r29
+  49.0, r28 / r30 / r31 / r9 54.1 (slow when mask - counter = 2 mod 4). 4-8 chains with the mask at r9 vs r10:
+  79.9 / 69.1 / 88.8 / 89.4 / 88.8 vs 76.8 / 71.5 / 90.8 / 86.7 / 86.1, so the rule is not the whole story (other
+  register pairs in the loop presumably conflict too). The loops are otherwise Apple's instruction for instruction
+  (4 chains: 16 FMAs, counter add, compare, mask, jump); the open difference is register numbering / banks.
+  Regression found by the gate with the default on (c38p: 11 Pass -> Fail, robustness2 *null_descriptor.
+  sampled_image*samples_4*comp + 1 opaque_type_indexing): a compute program bank 1 refuses (samples here) was
+  allocated for bank 1's 52, bank 3 refused that and the cut retries (48 / 44) never reach 24, so the stand-in ran.
+  Fix (c38q): pco_data apple_b1_refused, and pvr_compute_pipeline_compile compiles such a program again with
+  pco_apple_no_b1 (bank 3's budget, the other retries inside). Gate vkf-76-c38q = c38n-b1 (1011 / 3 / 34, no change).
+  The geometry / tessellation emulation's compute programs (and polycheck) compile elsewhere: the same retry there
+  (c38r), and without the form-refusal exception (the bank-3 refusal of a 52-register program is the frame mask past
+  r31, a form refusal: c38s). GLES3.1 sample c38q: 9 Pass -> Fail / Crash, all *_geometry (bitfieldextract /
+  bitfieldinsert / usubborrow, 1 opaque_type_indexing); 6 were that retry, 3 a bank-1 encoding bug: registers
+  borrowed for a group are saved at apple_high_scratch (r32 + homes), which assumed temporaries below r32; a
+  bank-1 program without spills had live temporaries there (r31 saved into the live r33: "compute job did not
+  finish"). Fix (c38t): home_skip also for bank-1 compute (homes and save slots above the group scratch: r47 there).
+  9 / 9 pass. G4P_NOLOWMASK=1 also passed (it forced bank 3); glperf probe with the low mask on every program: the
+  1370 output lines identical, so the low mask itself was not the bug.
+  16 chains (43 GFLOPS vs Apple 102): pressure ~71 (64 accumulators + counter + constants), more than bank 1's
+  64. pco_ra's compute spill path cut the budget to 16 (bank 3's r9 + 16 + scratch < r32), so 48 accumulators went
+  through homes every iteration (loop 138). **Bank-3 homes (c38v, default; G4P_CSB3HOMES=0 off):** a spilling
+  bank-1 program keeps 48 temporaries (G4P_CSB1SPILL) and its homes live in bank 3 from r8 (CS_B3HOME, <= 24);
+  the fused spill FMA is Apple's in-place bank-3 FMA `199a 03xx (hdr bit 4: B in bank 3)`; reload / spill moves
+  cross banks in one ALU move (W0 0x3199 reads bank 3 into a bank-1 dest word; 0x0199 with dest 0x0300 | 2h); the
+  kick's unified store = 8 + homes (pvr_arch_cmd_buffer.c, common.apple_b3_regs). More homes than 24: bank 1
+  refuses ("bank-1 homes past bank 3"), bank 3 compiles it. Phone: 16 chains 43.4 -> 69.2 GFLOPS (verify ok), 8 / 12
+  unchanged (no spills). Hardware fact: an FMA in a bank-1 program reads and writes bank-3 registers in place, and
+  the unified-store field sizes bank 3 independently of DOUTU temps.
+  Left in that loop (87 vs Apple 68): the counter got r55, and alu2i / compare read r0..r31 only, so it is copied
+  to r1 each iteration and the exit is the generic compare with r30 / r31 borrowed instead of the fused equality.
+  **Low register class (c38w; G4P_NOLOWCLASS=1 off, G4P_LOWCLASSN size):** pco_ra marks scalars that a non-FMA,
+  non-move instruction inside a loop reads or writes, spreads the mark over moves inside loops (the counter's phi
+  register), and gives them a class at hw r10..r29; their spill cost x1000 (SSA and vreg passes). Outside loops
+  nothing is marked (all 64 accumulators had been: init mov + final fadd; everything spilled and bank 1 refused).
+  16-chain loop: counter in r15 in place (`alu2i r15 = r15, #1`), 83 instructions. Phone: 12 chains 85.1 -> 91.0,
+  16 chains 69.3 -> 72.5, the rest unchanged (verify ok). c38v gate 1010 + 1 flake (transform_feedback pgq, retried
+  pass), GLES3.1 sample = baseline.
+  **c38x: low-class SSA values are never spilled** (cost 0; phi registers x1000). The exit bool had been the
+  allocator's SSA spill (degree / uses favours a bool live across the loop end; x8 and x1000 were not enough), and a
+  spilled bool turns the fused equality exit into the 16-instruction generic compare. Now the 16-chain loop is
+  Apple's instruction for instruction: 64 FMAs (42 bank 1, 22 bank-3 in place), `alu2i r16 = r16, #1`,
+  `cmp.bd #0x400, r16`, mask, jump = 69 (Apple 68). An allocation that gives up for bank 1 (budget / low class)
+  now also sets apple_b1_refused, so the pipeline compiles it again for bank 3 (c38w crashed 2 robustness2
+  sampled_image samples_4 comp: the stand-in ran). Phone c38x GFLOPS 1/2/3/4/6/8/12/16 chains: 49.0 / 70.6 / 82.9 /
+  78.5 / 90.3 / 86.4 / 91.0 / 93.0 (Apple 44.2 / 58.7 / 82.7 / 94.1 / 98.7 / 99.5 / 104.5 / 101.9); 16 chains was
+  43.4 this morning. Left: 4 / 8 chains (same loops as Apple, register numbering) and ~10 % at 12 / 16.
+  **Register banks, r mod 4 (c38z, 2026-12-21): the open difference was issue order, not numbering.** The same
+  4-chain loop (16 in-place FMAs, nothing else changed) in eight orders (G4P_FMAORD, encoder permutes the run):
+  by register mod 4 (same bank every instruction) 64.6, mod 2 78.1, as allocated 78.5, ascending 83.3, mod 3 89.4.
+  Least squares over the eight: ~2 % per instruction whose bank (r mod 4) repeats the one 1 or 2 instructions back,
+  ~0.5 % at 3 / 4 back, ideal ~94.5 (= Apple 94.1; Apple's own 4-chain loop has no repeat at distance 1 / 2 but one).
+  Shifting every register by -4..-1 (G4P_CSREGSHIFT, input copies moved above) and aligning the loop body
+  (G4P_LOOPALIGN 64:o, +1.7 % at best) are not it. Default now: runs of in-place literal FMAs in compute loops are
+  issued greedily with no bank repeat 1 / 2 back where the registers allow, the counter add after the run
+  (Apple's order); G4P_FMAORD=0 off. Phone c38z GFLOPS 1/2/3/4/6/8/12/16 chains: 60.7 / 75.9 / 87.5 / 89.6 / 98.0 /
+  104.0 / 105.5 / 102.2 (Apple 44.2 / 58.7 / 82.7 / 94.1 / 98.7 / 99.5 / 104.5 / 101.9). Left at 4 chains: the
+  allocation puts 5 accumulators in one bank (r9..r28 minus the counter's), so one repeat stays.
+  c39a/b: the reorder's cost covers the whole cyclic body with its tail (counter add, compare, frame mask; the jump
+  takes no slot: with it counted 1 chain picked 0 1 2 0 and ran 54.2 instead of 60.7), greedy start + pairwise swaps.
+  **c39c: bank-aware allocation (pco_ra, G4P_RABANK=0 off):** a select-register callback gives each scalar of a
+  compute program the one of its four lowest free registers whose bank (t mod 4: the encoder adds one offset to all
+  temporaries, so relative banks hold) least repeats those of scalars 1-2 (weight 4) / 3-4 (1) instructions away,
+  x8 in loops, plus the bank counts already chosen in the same loop block (spread for the reorder). 4 chains had 6
+  of 19 tail+FMA slots in one bank (no order avoids a repeat); now 4/5/5/5. Phone c39c 1/2/3/4/6/8/12/16 chains:
+  60.4 / 71.6 / 87.9 / **95.1** / 101.0 / 103.2 / 105.1 / 102.2 GFLOPS: **at or above Apple's at every chain count**
+  (2 chains 75.7 -> 71.6: the frame mask's bank is not known to the allocator).
+  Gates c39c: Vulkan vkf-76 1011 / 3 / 34 (= baseline), GLES3.1 sample = baseline + 1 draw_base_vertex flake
+  (graphics, untouched; c38z's image comp_swap flake reproduced 2 / 5 on c39a: pre-existing). Driver var/batch/phone-c39c.so.
+  c39d: an exact branch-and-bound search over bank sequences (4 symbols) for whole loop bodies, then the swaps:
+  2 chains 71.6 -> 76.1 (the swaps had stopped in a local minimum). c39d 1/2/3/4/6/8/12/16: 60.4 / 76.1 / 87.6 / 95.2 /
+  100.9 / 103.2 / 105.0 / 102.0.
+  **Fragment ALU (c39e-g, glperf fragfma: blended full-screen 256 x 256, N vec4 chains x M unrolled FMAs; unblended
+  the tile GPU shades only the last of the overlapping draws, 173+ "GFLOPS")**: fragment programs had no literal FMA
+  form (`!e->fs` in the encoder, apple_opt_fmad_imm and kvirt): each FMA was two constant moves + the FMA. Literals
+  (c39g default, G4P_FSFMALIT=0 off): 1 chain 25.4 -> 46.6, 4 chains 9.2 -> 16.4, 8 chains 9.5 -> 16.0 GFLOPS. The
+  drop with more chains is the instruction cache (A8-GPU-MODEL: 1 chain x 64 FMAs, 5.1 KB, 57.4; x 96, 7.7 KB, 32.7;
+  x 128, 17.0), not latency: nir_schedule (G4P_NIRSCHED=n, off) interleaves the chains (each scalar's 32 FMAs were
+  back to back in one register) with no gain. Straight-line runs of in-place literal FMAs are also reordered
+  (latency first, then banks) in every stage. c39g gate: 23 Pass -> Fail (GLES3 shaders.random.* / integer PBO
+  uploads, GLES31 texture.gather.*2d_array.rgba8[u]i, 1 Vulkan gather), all from the literals (G4P_FSFMALIT=0: pass;
+  the reorder: no): the encoder's known-register constants (kmask) go stale in fragment programs (a gather's C read
+  from r14 encoded as the literal 1.5 a group had left there). c39h: fragments take literals only from real constants
+  (immediates, the stashed constant registers), no kmask, no kvirt; fragfma unchanged (575 instructions), the 23 pass.
+  **c39h gates (var/batch/phone-c39h.so): GLES3 sample 4363 + 27 Warn, GLES3.1 sample 3062 / 1 Crash / 2 Fail,
+  Vulkan vkf-76 1011 / 3 / 34: all = baseline, no flakes.** fragfma 1 / 4 chains 25.5 / 9.2 -> 46.1 / 16.5 GFLOPS;
+  compute 1/2/3/4/6/8/12/16 chains 60.3 / 76.1 / 87.5 / 95.1 / 100.8 / 103.1 / 105.0 / 101.8 (SoC 55-57 C).
+  Instruction cache ~8 KB (fragfma 1 chain: 7424 bytes full rate, 8064 bytes 0.58x). Next: size-aware constants
+  for programs near 8 KB (the register FMA is 10 bytes, the literal 20; leaving NIR constants unmoved did not give
+  register operands: pco turns them into literals anyway; needs a constant-register path in pco).
+- **Compute group IDs from the kick (c39k, 2026-12-22):** iOS's grid kick (A8-GPU-MODEL "Compute grid") for every
+  compute program without a workgroup barrier (pco_nir.c apple_wg3d_ok: the barrier kicks keep their word in common
+  dwords 0..3), the program loads x / y / z (pco_apple.c), no division: the fma program 374 -> 83 instructions (Apple
+  68). glperf wgid (new: 9 grids up to 65535 x 3, 13 x 4093 x 4, every ID checked; then 2-D vs 1-D time): all ok;
+  1024 groups of 64 as 32 x 32 0.569 -> 0.498 ms, as 1024 x 1 0.526 -> 0.499; groups of 1 14.1 / 12.0 -> 3.85.
+  Indirect dispatches patch KERNEL3..5 (pvr_apple_indirect_patch.wg3d); the GS / tessellation emulation's programs
+  stay linear (pco_apple_no_wg3d: their grids are patched as KERNEL3); a memory spill frame (indexed by a linear group
+  index) refuses, the pipeline compiles again linear. Switch: G4P_NOWG3D.
+  Tried first and dropped: the division by a float reciprocal + one +-1 correction (two 16-bit-quotient steps; exact
+  on every grid) was slower than the udiv (0.616 vs 0.569 ms: converts and rcp are a long dependent chain). Found on
+  the way, kept: constant left shifts as one multiply by 2^k (were k doublings), extract_u16 / u8 of the top / low
+  half as a shift / mask (pco_nir_algebraic.py; were bitfield extracts), constant-width bitfield extracts without the
+  width == 0 select (pco_trans_nir.c, 7 instructions each), the 1-D branch kept unflattened (nir dont_flatten).
+- **Mask register out of the loop counter's bank (c39l):** the frame mask's pop ends each loop iteration after the
+  counter's add / compare; c39k's 1-chain loop had the counter r10 and the mask r22 (both bank 2): 56.5 GFLOPS vs
+  c39h's 60.3 (r11 / r22). apple_compute_layout moves the mask one register up when it shares the counter's bank
+  (below r31, <= 32 registers), and with the mask at r9 (bank-1 programs past r31) shifts the temporaries once more
+  when the counter would sit in r9's bank. Shim: 1 chain d1 / d2 0 / 0 (mask r23), 12 chains d1 1 -> 0.
+  G4P_NOMASKBANK: off. Phone (c39l, paced) GFLOPS 1/2/3/4/6/8/12/16 chains: 63.6 / 81.2 / 89.2 / 94.3 / 102.6 /
+  106.2 / 107.0 / 103.3 (NOMASKBANK: 1 chain 56.4, 12 chains 106.2); Apple 44.2 / 58.7 / 82.7 / 94.1 / 98.7 / 99.5 /
+  104.5 / 101.9: ahead at every count. c39k gates: GLES3 = baseline, GLES3.1 = baseline + the comp_swap flake
+  (pre-existing), Vulkan 1011 / 3 / 34. **c39l gates (var/batch/phone-c39l.so):** GLES3 = baseline, GLES3.1 =
+  baseline + the comp_swap flake, Vulkan 1010 / 3 / 34 + 1 flake (transform_feedback primitives_generated_query
+  ...line_list...before_2_queries_with_availability, the flake c38v had too).
+  **Wider consequence:** every program pays this, not only FMA loops: a post-RA scheduler (any independent
+  instructions) and bank-aware register choice in pco_ra are the general fix (bank-3 registers assumed mod 4 too).
+  The "register-number rule" sought earlier was this bank rule (done). Left for compute: the 3-D group IDs from the
+  kick (program size; the ~330-instruction prologue sits behind a uniform branch a 1-D dispatch skips).
+- **Counted loops exit on an equality (c38k, untested on the phone yet):** pco_nir.c apple_eqbrk rewrites a
+  compute loop exit `if (i >= K) break;` into `i == K` where the counter provably lands on K (header phi of two
+  sources: constant start, phi + 1 at the loop's top level; start <= K); pco_apple_cf.c encodes an equality with a
+  constant < 0x10000 as `1181 .. a1bd 0070`. Shim: the fma loop is 9 / 21 instructions at 1 / 4 chains (Apple's),
+  every probe compiles. Switch: G4P_NOEQBRK. To check on the phone: glperf probe outputs (all loops) unchanged,
+  glperf compute 4 chains back to ~81 GFLOPS, the GLES3.1 compute sample.
+- **iOS speed and power (12-21, glperf-ios.py --compute --chains; session-1223.sh power, var/session-1223-power2.log):**
+  Metal FMA GFLOPS at 1 / 2 / 3 / 4 / 6 / 8 / 12 / 16 chains: 44.2 / 58.7 / 82.7 / 94.1 / 98.7 / 99.5 / 104.5 / 101.9
+  (flat from 6: the A8's FMA ceiling ~100). Ours: 39.2 / 60.6 / - / 76.1 / - / 25.3. Power, battery current on USB
+  (input capped at 500 mA, battery 81 %): idle +278 mA (charging), Metal compute 4 chains -191 mA (about 470 mA,
+  1.9 W more at 4.1 V, ~91 GFLOPS: ~48 GFLOPS/W), Metal draws 1024^2 textured +139..183 mA (~120 mA more, ~0.5 W,
+  ~2550 draws/s). iOS has no USB input-current key (props: AdapterVoltage, Amperage = the 500 mA limit,
+  InstantAmperage); measure Linux the same way (battery current_now, idle vs glperf compute / draws). Draining on
+  USB does not work (88 -> 87 % in 40 min at 39 C): start the power step below ~85 %.
+- **Linux, the same method (12-21, var/batch/pwr-linux.sh, c38j, input limit 900 mA saturated: charger 897 mA,
+  battery 80 %):** idle +684 mA; glperf compute 4 chains (a loop of glperf runs: process start + Zink compile every
+  ~3 s included) +30..80 mA, about 630 mA / 2.6 W more at 76 GFLOPS: ~29 GFLOPS/W (iOS ~48); glperf sustain 1024^2
+  textured 6300..6700 draws/s at +83..141 mA, about 600 mA / 2.5 W more: ~2600 draws/J (iOS ~2550 draws/s at
+  ~0.5 W, ~5100 draws/J). We draw 2.5x faster than iOS but use twice the energy per draw; compute is slower and
+  costlier. Power work: clock / DVFS state under load (re/A8-GPU-MODEL.md), idle gaps between kicks, CPU share.
+- **Other probe results:** every integer / select / grid-ID / uniform probe gives Apple's outputs; flt_lit differs
+  in 2 words by rounding (Apple contracts id * 0.37 - 7.0 into an FMA); int_div showed the Mesa GLSL
+  umulExtended bug (re/mesa-umulextended/). Refusal forms captured (var/gpu-cap/cap1223): depthf with 3 targets,
+  depthf + discard, r32i / r32f / r32u storage-image stores, rgba8 snorm load, uint into rgb10a2ui. Metal itself aborts on a cube
+  storage-image write; the 4-sample depthf and the rgba16 snorm load took iOS down (left out of the case list).
+
 ## Compute throughput (2026-12-06 night, glperf compute: 65536 x 4 vec4 FMA chains x 1024)
 
 - Before mesa 5802b9eb6ef the kernel hung the GPU (loop-carried copies: 5 instructions an FMA, spills past the reload
@@ -1075,8 +1303,7 @@ Baseline before: var/glperf-linux-20261220.txt; bisect var/glperf-bisect-2026122
   apple_copy_tw_blocks 21%), render times identical.
 - Other per-upload costs: each Zink staging buffer destroy runs a vm_bind unmap with a synchronous firmware MMU
   flush job (g4p_flush_ctx_locked -> g4p_boot_cl_job), ~5% of an upload iteration.
-- Still behind iOS: compute (15.4 vs 87.9 GFLOPS; next step needs an iOS session to read Metal's FMA
-  kernel). Power: draws per mA·s
+- Compute: ahead of iOS since c39c (2026-12-21, FMA 1..16 chains, see the bank-1 section). Was 15.4 vs 87.9. Power: draws per mA·s
   per GPU state in var/pwr-pstates.txt (state 1/2/3: 3605/4124/4336 draws/s at +367/+448/+482 mA); an iOS figure
   with the same charger-current method needs an iOS boot.
 - glperf: GLPERF_UPLOAD / GLPERF_READBACK / GLPERF_BLIT=SECONDS stop after that phase and run it that long

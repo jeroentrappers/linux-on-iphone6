@@ -17,6 +17,8 @@
 #   the graphics cases only.
 # --set cap1130 (re/IOS-CAPTURE-NEXT.md, 2026-11-30): gpucorpus.cap1130_cases(), run exactly as --set vtxlod (same
 #   phase A / B layout; the code-heap base dump is A-cap1130-base/).
+# --set cap1218 (2026-12-18): gpucorpus.cap1218_cases(), as cap1130, and phase B snapshots the compute cases too.
+# --set cap1223 (2026-12-21): gpucorpus.cap1223_cases(), the Vulkan census refusals with no Apple form, as cap1218.
 import argparse, json, os, struct, sys, time, traceback, frida
 here = os.path.dirname(os.path.abspath(__file__)); repo = os.path.dirname(os.path.dirname(here))
 sys.path.insert(0, here)
@@ -30,8 +32,8 @@ ap.add_argument('--survey', action='store_true', help='phase B: physinit + one w
 ap.add_argument('--ctx', default='', help='contexts whose pages are dumped (default: all with a page catalogue)')
 ap.add_argument('--budget-s', type=float, default=180, help='per snapshot and context: stop hashing after this')
 ap.add_argument('--no-epilogue', action='store_true')
-ap.add_argument('--set', default='all', choices=('all', 'vtxlod', 'cap1130'),
-                help='all: the 8.85 corpus; vtxlod: gpucorpus.vtxlod_cases(); cap1130: gpucorpus.cap1130_cases()')
+ap.add_argument('--set', default='all', choices=('all', 'vtxlod', 'cap1130', 'cap1218', 'cap1223'),
+                help='all: the 8.85 corpus; vtxlod: gpucorpus.vtxlod_cases(); cap1130 / cap1218: gpucorpus.cap1130_cases() / cap1218_cases()')
 a = ap.parse_args()
 out = a.resume or os.path.join(repo, 'var', 'gpu-cap', 'gfx-' + time.strftime('%Y%m%d-%H%M%S'))
 os.makedirs(out, exist_ok=True)
@@ -226,8 +228,9 @@ def vtxlod_compute(spec):
 
 phases = a.phase.split(',')
 cases = gpucorpus.gfx_cases()
-if a.set in ('vtxlod', 'cap1130'):
-    vcases = {'vtxlod': gpucorpus.vtxlod_cases, 'cap1130': gpucorpus.cap1130_cases}[a.set]()
+if a.set in ('vtxlod', 'cap1130', 'cap1218', 'cap1223'):
+    vcases = {'vtxlod': gpucorpus.vtxlod_cases, 'cap1130': gpucorpus.cap1130_cases,
+              'cap1218': gpucorpus.cap1218_cases, 'cap1223': gpucorpus.cap1223_cases}[a.set]()
     base_name = 'A-%s-base' % a.set
     if 'A' in phases:
         say('### phase A (%s): user space only' % a.set)
@@ -270,6 +273,8 @@ if a.set in ('vtxlod', 'cap1130'):
                 for name, kind, spec in vcases:
                     if kind == 'gfx':
                         run_case('B-' + name, lambda l, s=spec: l.gfx(s), True)
+                    elif a.set in ('cap1218', 'cap1223'):	# 12-18: the compute cases' CDM blocks are what A3 needs
+                        run_case('B-' + name, lambda l, s=spec: l.runk(s), True)
                 snapshot('B-final')
         except Exception:
             say(traceback.format_exc())

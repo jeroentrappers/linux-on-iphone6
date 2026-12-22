@@ -363,7 +363,7 @@ def corpus(paths):
     for p in paths:
         for ln in open(p):
             j = json.loads(ln)
-            if 'usc' in j:
+            if j.get('usc'):
                 yield j.get('name') or j.get('kind', '?'), bytes.fromhex(j['usc'])
 
 def test(paths):

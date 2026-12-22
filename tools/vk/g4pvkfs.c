@@ -4,7 +4,8 @@
  * 0x1000 + (y * 64 + x) to a storage buffer (fss.frag) or, with G4PVKFS_IMAGE=1, to an R32UI storage image
  * (fsi.frag), with an RGBA8 colour attachment or, with G4PVKFS_NOATT=1, with none (an attachment-less render pass,
  * as CTS binding_model.descriptorset_random *.frag and pipeline framebuffer_attachment.no_attachments). Prints how
- * many of the 4096 words are right.
+ * many of the 4096 words are right. G4PVKFS_NEST=12|16|24|32: the buffer store at the end of that many nested
+ * pixel-dependent if / else levels (fsnestD.frag, tools/vk/gen-fsnest.py): the fragment if nesting limit.
  *   VK_DRIVER_FILES=/tmp/vk/powervr_icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 LD_LIBRARY_PATH=/tmp/vk ./g4pvkfs
  * Build: tools/vk/build-fs.sh
  */
@@ -16,6 +17,10 @@
 #include "fss_frag.h"
 #include "fsi_frag.h"
 #include "fst_vert.h"
+#include "fsnest12_frag.h"
+#include "fsnest16_frag.h"
+#include "fsnest24_frag.h"
+#include "fsnest32_frag.h"
 
 #define N 64
 #define CHECK(x)                                                                \
@@ -58,6 +63,7 @@ static VkShaderModule module(const uint32_t *code, size_t size)
 int main(void)
 {
 	const int image = getenv("G4PVKFS_IMAGE") != NULL, noatt = getenv("G4PVKFS_NOATT") != NULL;
+	const int nest = getenv("G4PVKFS_NEST") ? atoi(getenv("G4PVKFS_NEST")) : 0;
 	VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
 	VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "g4pvkfs", 1, NULL, 0, VK_API_VERSION_1_1 };
 	VkInstance inst;
@@ -156,7 +162,13 @@ int main(void)
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT,
 		  module(fst_vert_spv, sizeof(fst_vert_spv)), "main" },
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
-		  image ? module(fsi_frag_spv, sizeof(fsi_frag_spv)) : module(fss_frag_spv, sizeof(fss_frag_spv)), "main" },
+		  nest == 12   ? module(fsnest12_frag_spv, sizeof(fsnest12_frag_spv))
+		  : nest == 16 ? module(fsnest16_frag_spv, sizeof(fsnest16_frag_spv))
+		  : nest == 24 ? module(fsnest24_frag_spv, sizeof(fsnest24_frag_spv))
+		  : nest == 32 ? module(fsnest32_frag_spv, sizeof(fsnest32_frag_spv))
+		  : image      ? module(fsi_frag_spv, sizeof(fsi_frag_spv))
+			       : module(fss_frag_spv, sizeof(fss_frag_spv)),
+		  "main" },
 	};
 	VkPipelineVertexInputStateCreateInfo vis = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
 	VkPipelineInputAssemblyStateCreateInfo ias = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0,
@@ -233,5 +245,8 @@ int main(void)
 	printf("fragment %s store, %s: %u / %u right, %u untouched (v[0] %08x v[65] %08x v[4095] %08x)\n",
 	       image ? "image" : "buffer", noatt ? "no attachment" : "colour attachment", good, N * N, untouched, map[0],
 	       map[65], map[N * N - 1]);
+	for (unsigned i = 0, shown = 0; i < N * N && shown < 12; i++)
+		if (map[i] != 0x1000u + i)
+			printf("  wrong: v[%u] (x %u y %u) = %08x\n", i, i % N, i / N, map[i]), shown++;
 	return good == N * N ? 0 : 1;
 }

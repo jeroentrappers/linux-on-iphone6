@@ -1017,3 +1017,143 @@ def cap1130_cases():
         G('b7-ms4-' + n, fcase(QS + fs + '\n', [gdraw('vs_qq', 'fs_x', DIAG_A), gdraw('vs_qq', 'fs_x', DIAG_B)], samples=4))
     b6(119, 131)
     return out
+
+def cap1218_cases():
+    """(name, 'gfx' | 'compute', spec) for gpugfx.py --set cap1218 (re/IOS-CAPTURE-NEXT.md, session 2026-12-18).
+    The cases CTS is blocked on after c31; phase B snapshots the compute cases too (their CDM blocks), A3 first."""
+    out = []
+    G = lambda n, s: out.append(('d18-' + n, 'gfx', s))
+    C = lambda n, s: out.append(('d18-' + n, 'compute', s))
+    # ---- A3. threadgroup barrier past one SIMD group: Apple's per-dispatch CDM blocks (KERNEL0 / KERNEL8, the PDS
+    # data) for groups of 32..256, 1 and 4 groups. The 11-30 session has these programs (user space) but no CDM
+    # stream; ours (G4P_TGBARRIER, the same program words) hangs. Control: the same size with no barrier.
+    bar = ('kernel void k(device uint *o [[buffer(0)]], threadgroup uint *t [[threadgroup(0)]], uint l [[thread_index_in_threadgroup]],\n'
+           '              uint g [[threadgroup_position_in_grid]], uint n [[threads_per_threadgroup]]) {\n'
+           '    t[l] = l * 5u + 1u + g; threadgroup_barrier(mem_flags::mem_threadgroup); o[g * n + l] = t[(l + n / 2u + 3u) % n]; }')
+    nobar = ('kernel void k(device uint *o [[buffer(0)]], threadgroup uint *t [[threadgroup(0)]], uint l [[thread_index_in_threadgroup]],\n'
+             '              uint g [[threadgroup_position_in_grid]], uint n [[threads_per_threadgroup]]) {\n'
+             '    t[l] = l * 5u + 1u + g; o[g * n + l] = t[l]; }')
+    for n, groups in ((128, 1), (64, 1), (256, 1), (128, 4), (32, 1)):
+        C('a3-bar-%d-x%d' % (n, groups), ccase(bar, [{'len': 4 * n * groups}], n, (groups, 1, 1), tgmem=[{'idx': 0, 'len': 4 * n}]))
+    C('a3-nobar-128-x1', ccase(nobar, [{'len': 4 * 128}], 128, tgmem=[{'idx': 0, 'len': 4 * 128}]))
+    # the 2-barrier loop (GLES shared_var work_group_size has one barrier; this checks repeated use)
+    red = ('kernel void k(device uint *o [[buffer(0)]], threadgroup uint *t [[threadgroup(0)]], uint l [[thread_index_in_threadgroup]],\n'
+           '              uint n [[threads_per_threadgroup]]) {\n'
+           '    t[l] = l + 1u; threadgroup_barrier(mem_flags::mem_threadgroup);\n'
+           '    for (uint s = n >> 1; s > 0u; s >>= 1) { if (l < s) t[l] += t[l + s]; threadgroup_barrier(mem_flags::mem_threadgroup); }\n'
+           '    o[l] = t[l]; }')
+    C('a3-reduce-128', ccase(red, [{'len': 4 * 128}], 128, tgmem=[{'idx': 0, 'len': 4 * 128}]))
+    # a device-memory barrier only (GLES memoryBarrierShared vs memoryBarrierBuffer + barrier())
+    devbar = ('kernel void k(device uint *o [[buffer(0)]], uint l [[thread_index_in_threadgroup]], uint n [[threads_per_threadgroup]]) {\n'
+              '    o[l] = l * 3u + 7u; threadgroup_barrier(mem_flags::mem_device); o[n + l] = o[(l + n / 2u) % n]; }')
+    C('a3-devbar-128', ccase(devbar, [{'len': 8 * 128}], 128))
+
+    # ---- A8. depth compare on cube and 2D, fixed: every earlier compare case aborted inside Metal. Now private
+    # depth textures (iOS: no shared depth) and a constexpr compare sampler (a compare function in a sampler
+    # descriptor needs iOS GPU family 3). Values are undefined (never written): the program and state words matter.
+    QHX = QH30
+    dcube = {'fmt': 252, 'w': 16, 'h': 16, 'usage': 5, 'type': 5, 'storage': 2, 'idx': 0}
+    d2 = {'fmt': 252, 'w': 16, 'h': 16, 'usage': 5, 'storage': 2, 'idx': 0}
+    CS = 'constexpr sampler cs(compare_func::less, filter::linear);\n'
+    CMP = {
+        'cube': ('depthcube<float>', 't.sample_compare(cs, float3(1.0, in.uv * 2.0 - 1.0), 0.5)', dcube),
+        'cube-lod0': ('depthcube<float>', 't.sample_compare(cs, float3(1.0, in.uv * 2.0 - 1.0), 0.5, level(0))', dcube),
+        'cube-dref': ('depthcube<float>', 't.sample_compare(cs, float3(in.uv.x * 2.0 - 1.0, 1.0, in.uv.y), in.uv.x)', dcube),
+        'cube-nocmp': ('depthcube<float>', 't.sample(cs2, float3(1.0, in.uv * 2.0 - 1.0))', dcube),
+        '2d': ('depth2d<float>', 't.sample_compare(cs, in.uv, 0.5)', d2),
+        '2d-lod0': ('depth2d<float>', 't.sample_compare(cs, in.uv, 0.5, level(0))', d2),
+    }
+    for n, (tt, expr, tx) in CMP.items():
+        src = QHX + CS + 'constexpr sampler cs2(filter::linear);\n' + \
+            'fragment float4 fs_x(QV in [[stage_in]], %s t [[texture(0)]]) { return float4(%s); }\n' % (tt, expr)
+        G('a8-cmp-' + n, fcase(src, [gdraw('vs_qq', 'fs_x', QUAD, 6, textures=[tx])]))
+
+    # ---- multi-target end of tile with 16-bit integer and 5551 targets (GLES3 fragment_out.random /
+    # draw_buffers_indexed.random): RG16Uint 63, R16Uint 23, RGBA16Uint 113, BGR5A1Unorm 43, A1BGR5Unorm 41,
+    # B5G6R5 40, RGBA8 70. Each target's value is a function of the pixel, read back whole.
+    def col(fmt, bpp):
+        return {'fmt': fmt, 'bpp': bpp, 'clear': [0, 0, 0, 0]}
+    T = {	# MTL format: (bpp, MSL type, expression)
+        70: (4, 'float4', 'float4(in.uv, 0.25, 1.0)'),
+        63: (4, 'uint2', 'uint2(p.x * 1000u + 7u, p.y * 3000u + 0x8000u)'),
+        23: (2, 'uint', 'p.x * 4000u + p.y + 3u'),
+        113: (8, 'uint4', 'uint4(p.x * 999u, p.y * 777u + 1u, 0xfedcu, p.x ^ p.y)'),
+        43: (2, 'float4', 'float4(in.uv.x, 0.5, in.uv.y, (p.x & 1u) ? 1.0 : 0.0)'),
+        41: (2, 'float4', 'float4(in.uv.y, in.uv.x, 0.25, (p.y & 1u) ? 1.0 : 0.0)'),
+        40: (2, 'float4', 'float4(in.uv, 0.75, 1.0)'),
+        53: (4, 'uint', 'p.x * 65536u + p.y'),
+    }
+    MRT = {
+        'rg16u': [70, 63],
+        'rgb5a1': [70, 43],
+        'a1bgr5': [70, 41],
+        'r16u-rgb5a1': [63, 23, 43],
+        'mix4-112': [70, 63, 43, 53],	# 32 + 32 + 16 + 32 bits
+        'mix4-144': [70, 63, 43, 113],	# past 128 bits (fragment_out.random.33-like)
+        'mix4-16': [23, 43, 40, 41],	# four 16-bit targets
+    }
+    for n, fmts in MRT.items():
+        mem = ' '.join('%s c%d [[color(%d)]];' % (T[f][1], i, i) for i, f in enumerate(fmts))
+        body = ' '.join('m.c%d = %s;' % (i, T[f][2]) for i, f in enumerate(fmts))
+        src = QH30 + 'struct MO { %s };\nfragment MO fs_m(QV in [[stage_in]]) { uint2 p = uint2(in.pos.xy); MO m; %s return m; }\n' % (mem, body)
+        G('mrt-' + n, fcase(src, [gdraw('vs_qq', 'fs_m', QUAD, 6)], colors=[col(f, T[f][0]) for f in fmts]))
+    # 4 targets at 4x with a triangle edge (partial coverage): Apple's end of tile for 4 targets x 4 samples
+    src = QH30 + ('struct M4 { float4 a [[color(0)]]; float4 b [[color(1)]]; float4 c [[color(2)]]; float4 d [[color(3)]]; };\n'
+                  'fragment M4 fs_m4(QV in [[stage_in]]) { M4 m; m.a = float4(1, 0, 0, 1); m.b = float4(0, 1, 0, 1); m.c = float4(0, 0, 1, 1); m.d = float4(1, 1, 0, 1); return m; }\n')
+    G('mrt4-ms4-edge', fcase(src, [gdraw('vs_qq', 'fs_m4', DIAG_A, 3)], colors=[col(70, 4) for _ in range(4)], samples=4))
+    return out
+
+
+def cap1223_cases():
+    """(name, 'gfx' | 'compute', spec) for gpugfx.py --set cap1223 (re/IOS-CAPTURE-NEXT.md "Session compute 2"): the
+    encoder refusals of the 2026-12-21 Vulkan 1/20 census (var/census-vk-f20-1221) that no capture has an Apple form
+    for. Our encoder refuses each; Apple's program (and readback) is the reference."""
+    out = []
+    G = lambda n, s: out.append(('d23-' + n, 'gfx', s))
+    C = lambda n, s: out.append(('d23-' + n, 'compute', s))
+    # ---- depthf (44), 36 cases: pipeline.*.multisample.misc.multi_renderpass.r8g8b8a8_unorm_r16g16b16a16_sfloat_
+    # r16g16b16a16_sint_d32_sfloat_s8_uint.random_*: a fragment writing depth next to three targets (one integer),
+    # at 4 samples and at 1, depth Depth32Float_Stencil8 (260)
+    src = QH30 + ('struct FO { float4 a [[color(0)]]; half4 b [[color(1)]]; int4 c [[color(2)]]; float d [[depth(any)]]; };\n'
+                  'fragment FO fs_d(QV in [[stage_in]]) { int2 p = int2(in.pos.xy); FO o; o.a = float4(in.uv, 0.25, 1.0);\n'
+                  '    o.b = half4(half(in.uv.y), 0.5h, half(in.uv.x), 1.0h); o.c = int4(p.x - 8, p.y * 300, -7, p.x ^ p.y);\n'
+                  '    o.d = in.uv.x * 0.5 + 0.25; return o; }\n')
+    cols = [{'fmt': 70, 'bpp': 4, 'clear': [0, 0, 0, 0]}, {'fmt': 115, 'bpp': 8, 'clear': [0, 0, 0, 0]},
+            {'fmt': 114, 'bpp': 8, 'clear': [0, 0, 0, 0]}]
+    # 4 samples: left out, it took iOS 12.5.8 down (SpringBoard / frida gone, an unjailbroken reboot; 12-21)
+    for s in (1,):
+        p = gpass(cols, draws=[gdraw('vs_qq', 'fs_d', QUAD, 6, depth={'func': 1, 'write': 1})],
+                  depth={'fmt': 260, 'stencil': 0})
+        if s > 1:
+            p['samples'] = s
+        G('depthf-mrt3-ms%d' % s, gspec([p], 16, 16, src=src, readback='full'))
+    # depth only with one target and discard (HANDOFF-GPU: "depthf+discard (need iOS forms)")
+    src = QH30 + ('struct FD { float4 a [[color(0)]]; float d [[depth(any)]]; };\n'
+                  'fragment FD fs_dd(QV in [[stage_in]]) { if (((uint(in.pos.x) ^ uint(in.pos.y)) & 3u) == 0u) discard_fragment();\n'
+                  '    FD o; o.a = float4(in.uv, 0.5, 1.0); o.d = in.uv.y; return o; }\n')
+    G('depthf-discard', gspec([gpass([{'fmt': 70, 'bpp': 4, 'clear': [0, 0, 0, 0]}],
+                                     draws=[gdraw('vs_qq', 'fs_dd', QUAD, 6, depth={'func': 1, 'write': 1})],
+                                     depth={'fmt': 260, 'stencil': 0})], 16, 16, src=src, readback='full'))
+    # ---- pck.prog (17), 12 cases: robustness2 storage_image.no_fmt_qual r32i / r32f stores (2d, cube) from compute
+    for n, (tt, ty, fmt, val, typ) in {
+            'r32i-2d': ('texture2d<int, access::write>', None, 54, 'int4(int(g.x) - 5, 0, 0, 0)', None),
+            'r32f-2d': ('texture2d<float, access::write>', None, 55, 'float4(float(g.x) * 0.5 - 1.0, 0, 0, 0)', None),
+            'r32i-cube': ('texturecube<int, access::write>', 5, 54, 'int4(int(g.x * 3u + g.y) - 9, 0, 0, 0)', 'cube'),
+            'r32u-2d': ('texture2d<uint, access::write>', None, 53, 'uint4(g.x * 0x10001u + g.y, 0, 0, 0)', None)}.items():
+        tex = {'idx': 0, 'fmt': fmt, 'w': 16, 'h': 16, 'usage': 2}
+        if ty:
+            tex['type'] = ty
+        coord = 'g.xy, g.z % 6u' if typ == 'cube' else 'g.xy'
+        src = 'kernel void k(%s t [[texture(0)]], uint3 g [[thread_position_in_grid]]) { t.write(%s, %s); }' % (tt, val, coord)
+        C('store-' + n, ccase(src, [], (16, 16, 1), (1, 1, 6 if typ == 'cube' else 1), textures=[tex]))
+    # ---- smp (40), 8 cases: image.load_store.without_any_format snorm reads (rgba8 / rgba16 snorm) in compute
+    # rgba16snorm (112) left out: the load took iOS 12.5.8 down like the 4-sample case (12-21)
+    for n, fmt in (('rgba8snorm', 72),):
+        src = ('kernel void k(texture2d<float, access::read> t [[texture(0)]], device float4 *o [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {\n'
+               '    o[g.y * 16u + g.x] = t.read(g); }')
+        C('load-' + n, ccase(src, [{'len': 16 * 256}], (16, 16, 1),
+                             textures=[{'idx': 0, 'fmt': fmt, 'w': 16, 'h': 16, 'usage': 1, 'init': pattern(16, 16, 4 if fmt == 72 else 8)}]))
+    # ---- smp.wrt (41), 2 cases: image.mismatched_formats.image_write r8g8b8a8_uint data into rgb10a2ui
+    src = 'kernel void k(texture2d<uint, access::write> t [[texture(0)]], uint2 g [[thread_position_in_grid]]) { t.write(uint4(g.x * 60u, g.y * 61u, 1000u - g.x, g.y & 3u), g); }'
+    C('store-rgb10a2ui', ccase(src, [], (16, 16, 1), textures=[{'idx': 0, 'fmt': 91, 'w': 16, 'h': 16, 'usage': 2}]))
+    return out

@@ -1,0 +1,39 @@
+# umulExtended() / imulExtended() of a product with a constant and another constant: the GLSL front end must not
+# fold the two constants together through the 32 x 32 -> 64-bit multiply (that changes the high word).
+# Expected values: msb/lsb of (13 * 0x9e3779b9) * 0x85ebca6b and of (13 * 0x12345) * 0x6789abc.
+# NOT RUN: written for piglit's shader_runner (tests/spec/arb_gpu_shader5/execution/built-in-functions/);
+# the same check runs standalone as repro.c.
+
+[require]
+GLSL >= 1.50
+GL_ARB_gpu_shader5
+
+[vertex shader passthrough]
+
+[fragment shader]
+#extension GL_ARB_gpu_shader5 : require
+
+uniform uint a;
+uniform uvec4 expected;
+out vec4 color;
+
+void main()
+{
+	uint umsb, ulsb;
+	int imsb, ilsb;
+	umulExtended(a * 0x9e3779b9u, 0x85ebca6bu, umsb, ulsb);
+	imulExtended(int(a) * 0x12345, 0x6789abc, imsb, ilsb);
+	color = uvec4(umsb, ulsb, uint(imsb), uint(ilsb)) == expected ? vec4(0.0, 1.0, 0.0, 1.0)
+								    : vec4(1.0, 0.0, 0.0, 1.0);
+}
+
+[test]
+uniform uint a 13
+uniform uvec4 expected 0x049ccc18 0xcdc11637 0x00005fb6 0xe32650bc
+draw rect -1 -1 2 2
+probe all rgba 0.0 1.0 0.0 1.0
+
+uniform uint a 1000
+uniform uvec4 expected 0x048d425c 0x2204d438 0x001cc2a5 0x7c20dfe0
+draw rect -1 -1 2 2
+probe all rgba 0.0 1.0 0.0 1.0
