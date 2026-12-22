@@ -25,7 +25,7 @@ Where it stands (last complete runs):
 | Suite | Pass | Fail | Crash | Not supported | Run |
 |---|---|---|---|---|---|
 | GLES3 sample | 4390 / 4390 (100% of supported; 4363 Pass + 27 Warn) | 0 | 0 | 25 | gles3-c36a 2026-12-19, mesa 0599a05170e (shadow PCF filter by level of detail; no fails left). gles3-c35o 2026-12-18, mesa 6ebbcfd16bf: 4388 (multi-target fixed). Before: gles3-c28 2026-12-17, mesa 256be527140, 4415 cases = sample minus the 62 fragment_ops.depth_stencil / stencil_ops (phone freeze, not run); vs gles3-c23-all: 7 Fail + 3 Crash -> Pass, none lost. Left: 6 multi-target formats, 5 cube / 2d_array shadow, multisample.fbo_max_samples.common_edge_big_quad |
-| GLES3.1 sample | 3062 / 3065 (99.9% of supported) | 2 | 1 | 716 | gles31-c37g 2026-12-20 (= c36z / c37e). gles31-c36x 2026-12-20, mesa eeccb3e86d1 + kernel ae143d19e725 (256-block PB): fragment atomics + late depth, RG16 swizzles, dynamic-index samples laddered after the texture lowering, outputs written early; vs gles31-c36g 3050: +11, none lost. Left: inter_invocation ssbo / image_alias_overwrite (barrier register budget: hang), fbo.no_attachments.maximums.height (crash in the full run only), draw_base_vertex line_loop flake |
+| GLES3.1 sample | 3064 / 3065 (99.97% of supported) | 0 | 1 | 716 | gles31-c39p 2026-12-22: inter_invocation ssbo / image_alias_overwrite fixed (address rematerialisation), device compare-and-swap atomic (Apple's mutex). Left: fbo.no_attachments.maximums.height (TA MMU fault when a 128 x 8192 render follows a smaller one in the same address space: kernel / firmware PM state, see 12-22 below). Before: gles31-c37g 2026-12-20 (= c36z / c37e). gles31-c36x 2026-12-20, mesa eeccb3e86d1 + kernel ae143d19e725 (256-block PB): fragment atomics + late depth, RG16 swizzles, dynamic-index samples laddered after the texture lowering, outputs written early; vs gles31-c36g 3050: +11, none lost. Left: inter_invocation ssbo / image_alias_overwrite (barrier register budget: hang), fbo.no_attachments.maximums.height (crash in the full run only), draw_base_vertex line_loop flake |
 | Vulkan sample (full, 8468) | 1695 / 1731 (97.9% of supported) | 29 (+2 flake) | 2 (+3 timeout) | 6737 | vks-c16, 2026-12-15, mesa c0768cc2233; vs vkf-20: 59 Fail -> Pass, none lost |
 | Vulkan sample (filtered) | 1606 / 1709 (94.0% of supported) | 94 | 2 (+7 timeout) | the vk-filter skips | vkf-20, 2026-12-04, geometry shaders on, filter regenerated (vk-sample200.run-gs.txt); vkf-18 without them: 1310 / 1429 |
 
@@ -1097,6 +1097,43 @@ umod with 16-bit umul_high pieces) but sits behind a uniform branch a 1-D dispat
   instructions) and bank-aware register choice in pco_ra are the general fix (bank-3 registers assumed mod 4 too).
   The "register-number rule" sought earlier was this bank rule (done). Left for compute: the 3-D group IDs from the
   kick (program size; the ~330-instruction prologue sits behind a uniform branch a 1-D dispatch skips).
+- **CTS failures 12-22 (c39n..c39p, mesa after dbe7f276a05; gates: GLES3 = baseline 4363 + 27 Warn, GLES3.1 3064 /
+  0 Fail / 1 Crash (+2), Vulkan vkf-76 1014 / 0 / 34 (+3); compute GFLOPS 63.5 / 81.4 / 94.4 / 106.2 / 103.5 =
+  c39m; glperf probe = c39m for every old probe):**
+  - inter_invocation ssbo / image_alias_overwrite: CSE kept 8 `base + 4k` addresses live across both barriers (24
+    temps, the frame mask at r34, the barrier refused). pco_nir.c rematerialises single-use-block `x + const`
+    addresses next to their use in compute programs with a workgroup barrier (19 / 20 temps). G4P_NOREMATADDR=1: old.
+  - Device compare-and-swap (image_load_store *.atomic.comp_swap_*, flaky before): tasks raced. glperf probes
+    cas_once (4096 invocations, one CAS each: 16 winners), cas_inc32 / cas_inc64 (32 / 64 increments: 32 / 32 lost
+    one task's). Fix as Apple's (iOS mem.atomic_cas, brkosebay g5p_device_cas): the lane loop inside the device
+    mutex `000e` + wait .. `040e` (pco_apple.c, PCO_MUTEX_ID_ATOMIC_EMU; no Rogue fence before the release,
+    pco_legalize.c), the store only on a match, and built in NIR as a dont_unroll loop (pco_nir_sync.c
+    apple_cas_lane_loop): usclib's unrolled 32 bodies with image addressing (~10 KB) held the mutex long enough that
+    20480 one-lane tasks timed out. Probes all exact (cas_inc 4096 / 4096, cas_once 1 winner); 16 / 16 supported
+    image comp_swap cases x 5 runs. G4P_NOCASLOCK=1: without the mutex. Store-form experiments (W0 bit 5, W3 without
+    0x4000, a 000e or wait after each store) changed nothing; 000e without 040e hangs.
+  - **A masked compute if still fetches and issues its body:** glperf probes bigloopN / bigloopNL (a loop around N
+    distinct hash steps): bodies up to 46 KB run 3 iterations fine, but 2101 iterations of 15.6 KB / 23 KB in 64
+    one-lane groups pass the kernel's 1 s (8.0 KB: fine): past the ~8 KB instruction cache each iteration refetches
+    the body. Compute if / else now skip a side no lane takes (`0900` jmp.if_none_active, as the fragment if;
+    pco_apple_cf.c enc_if; G4P_NOCSSKIP=1: not). That was the 12-02 "stores in compute loops hang" (robustness2
+    dontunroll 1D / 3D null_descriptor .comp: 2101 iterations of a 12.9 KB body, mostly the formatless image paths a
+    null descriptor skips), so formatless images in compute loops now take the memory paths too
+    (G4P_NOFMTLESSCSLOOP=1: refused as before): the 3 robustness2 failures pass. Skips of 5-6 KB encode and run
+    (the >254-byte offset form is now seen working). Still slow by design: a long straight-line loop body > 8 KB.
+  - **Open: fbo.no_attachments.maximums.height** (Crash in full runs only). It is a TA MMU fault, not a timeout:
+    `render: TA did not finish`, BIF fault write VA 0x380000060 (outside every mapping), right after any render of
+    another size in the same process. Reproduced alone: draw_indirect.random.46 (256 x 256) then the 128 x 8192
+    render faults; 4 x 128 x 8192 alone pass; 8192 x 128 after 256 x 256 passes (rows matter, not columns). The TA /
+    3D words of the faulting render equal the passing one's (G4P_TDDUMP; TE_MTILE / 0x454 decode right), and zeroing
+    the shared TA / 3D scratch (SCR) on a size change does not help (verified it ran). So the state lives in the
+    kernel / firmware PM context of the address space (installed by the first render, g4p_render_pm_header, the
+    shared PM area at entry +0xb0; reset only by a power cycle on an address-space switch). Next: a kernel that
+    reinstalls the PM header / clears the shared PM area (or power-cycles) when a render has more tile rows than
+    the context's first; needs a kernel build and a DFU boot. dmesg is flooded by the per-render info lines (the
+    fault scrolls out in seconds): read it right after the run.
+  - The full GLES3.1 run deletes the per-case logs of the previous run: keep crash logs by copying
+    /data/cts/out-NAME/*.log while it runs.
 - **Counted loops exit on an equality (c38k, untested on the phone yet):** pco_nir.c apple_eqbrk rewrites a
   compute loop exit `if (i >= K) break;` into `i == K` where the counter provably lands on K (header phi of two
   sources: constant start, phi + 1 at the loop's top level; start <= K); pco_apple_cf.c encodes an equality with a
