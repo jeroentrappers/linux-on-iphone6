@@ -1079,6 +1079,20 @@ umod with 16-bit umul_high pieces) but sits behind a uniform branch a 1-D dispat
   (pre-existing), Vulkan 1011 / 3 / 34. **c39l gates (var/batch/phone-c39l.so):** GLES3 = baseline, GLES3.1 =
   baseline + the comp_swap flake, Vulkan 1010 / 3 / 34 + 1 flake (transform_feedback primitives_generated_query
   ...line_list...before_2_queries_with_availability, the flake c38v had too).
+- **Review of c38c..c39l + cleanup (c39m, 2026-12-22, mesa after 94dbfe2efd4):** fixed:
+  - G4P_ASYNCRENDER (opt-in) missed drains: tile-buffer copy-in / copy-out around a render, the CPU count / draw
+    patches of a graphics job and the grid / indirect / tess-GS patches of a compute job now wait for the render in
+    flight; a render whose kernel fence carries an error (fault / timeout) now makes the device lost (sticky,
+    returned by the next submit) instead of passing silently.
+  - VK_EXT_pipeline_robustness: a graphics stage's own VkPipelineRobustnessCreateInfo now overrides the pipeline's.
+  - FMA reorder: the counter add inside a run moves after it only if no FMA of the run uses its registers.
+  - Fused loop break: the dry run refuses a compare register the encode cannot read (past r31 / a home: the select
+    form stays), and the skipped group may hold nothing but the compare (bypasses / pck.zero / one feeding it).
+  - kvirt: a constant move is left out only if the next write of its register is unconditional and whole.
+  Removed experiments (measured, no use): WG1DHACK, VSDOUTU, CSTEMPSMIN, NIRSCHED, FMAHI, CMPLIT (the `k <= r`
+  reading of 1181..a1bd: it is an equality, see above), CSB1SPLIT 0 / 2, FMAORD's asc / desc / par / mN / rev orders
+  (G4P_FMAORD=0 still turns the reorder off). Shim: fma loops unchanged (1 / 16 chains 83 / 348 instructions, loops
+  9 / 69); phone: glperf probe = c38o (1370 lines), wgid all ok.
   **Wider consequence:** every program pays this, not only FMA loops: a post-RA scheduler (any independent
   instructions) and bank-aware register choice in pco_ra are the general fix (bank-3 registers assumed mod 4 too).
   The "register-number rule" sought earlier was this bank rule (done). Left for compute: the 3-D group IDs from the
@@ -1280,6 +1294,10 @@ Baseline before: var/glperf-linux-20261220.txt; bisect var/glperf-bisect-2026122
   ahead of iOS. Regression of every step: Vulkan gate 1011, GLES3 sample 4363 + 27 Warn, GLES3.1 sample 3062 / 1
   Crash / 2 Fail, copy400 265 / 1 Fail, blit300 73, host_image_copy 70 / 0 Fail, all unchanged. Left: compute (needs
   an iOS capture); power vs iOS (needs an iOS boot with the same charger-current method).
+- **State 2026-12-22** (var/glperf-c39l-20261222.txt, driver c39l, same module and CPU boost), Linux / iOS: draws
+  1024² 7550 / 3612 (2.09x), 512² 15790 / 8272 (1.91x); upload 1146 / 1061, 662 / 545; readback 607 / 360, 452 / 278;
+  blit 662 / 544, 1825 / 788; glCopyTexSubImage 337 / 107, 1189 / 470; verts 153.1 M/s; fragfma 1 / 4 chains 49.4 /
+  16.8 GFLOPS; compute ahead at 1..16 chains (c39l section). Nothing slower than 12-21; draws +7 %.
 - 12-20 night, for comparison (driver c37y): draws 5710 / 10555, upload 886 / 472, readback 553 / 369, blit 670 / 1837.
 - **Internal programs by input** (mesa 7dabe587fb3): the NIR-keyed program cache still built, serialised and hashed
   two end-of-tile and one load-op program per GL render; their allocator pages (~36 per render, gc slabs) made page
