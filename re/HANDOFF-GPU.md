@@ -1126,12 +1126,17 @@ umod with 16-bit umul_high pieces) but sits behind a uniform branch a 1-D dispat
     another size in the same process. Reproduced alone: draw_indirect.random.46 (256 x 256) then the 128 x 8192
     render faults; 4 x 128 x 8192 alone pass; 8192 x 128 after 256 x 256 passes (rows matter, not columns). The TA /
     3D words of the faulting render equal the passing one's (G4P_TDDUMP; TE_MTILE / 0x454 decode right), and zeroing
-    the shared TA / 3D scratch (SCR) on a size change does not help (verified it ran). So the state lives in the
-    kernel / firmware PM context of the address space (installed by the first render, g4p_render_pm_header, the
-    shared PM area at entry +0xb0; reset only by a power cycle on an address-space switch). Next: a kernel that
-    reinstalls the PM header / clears the shared PM area (or power-cycles) when a render has more tile rows than
-    the context's first; needs a kernel build and a DFU boot. dmesg is flooded by the per-render info lines (the
-    fault scrolls out in seconds): read it right after the run.
+    the shared TA / 3D scratch (SCR) on a size change does not help (verified it ran). **Not the PM / firmware
+    state either:** a module that power-cycles the GPU before a render with more tile rows than the PM set's first
+    (pm_rows_reboot, tested 12-22 and reverted; the module reloads in a running boot, no DFU: apple_g4p is a module,
+    /tmp/apple-g4p.ko = var/batch/apple-g4p-1221.ko, `rmmod apple_g4p; insmod apple-g4p-1221.ko experimental=1; echo 1
+    > .../raw_jobs`) logged the fresh boot, and the tall render still faulted as the boot's first render. G4P_VDMDUMP
+    (now also the PPP state and both PDS segments' first words): the faulting render's VDM stream, PPP state, vertex
+    PDS code and data equal the passing one's but for valid buffer addresses. So what persists is in the process's
+    GPU address space (page tables / MMU caches, or a buffer the earlier case left mapped). Next: dump the user VM's
+    mapping around the fault (0x380000060 is above the user range 0x320000000..0x33c000000; the tall render alone
+    carries 3D +0x078 = 0x33b000000) and compare both processes' VM_BIND logs (G4P_WSIDBG). dmesg is flooded by the
+    per-render info lines (the fault scrolls out in seconds): read it right after the run.
   - The full GLES3.1 run deletes the per-case logs of the previous run: keep crash logs by copying
     /data/cts/out-NAME/*.log while it runs.
 - **Counted loops exit on an equality (c38k, untested on the phone yet):** pco_nir.c apple_eqbrk rewrites a
