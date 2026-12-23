@@ -294,6 +294,11 @@ class Emu:
                     return None
                 self.unsupported(ws, 'jump target %#x' % t)
             return self.at[t]
+        if name == 'ld.group1' and v['k'] < 3 and not v['_w1'] and not v['_w2']:
+            for l in range(self.lanes):
+                if self.active[l]:
+                    self.wr(l, 2 * v['d'], self.group[v['k']])
+            return nxt
         if name == 'ld.groupid':
             for l in range(self.lanes):
                 if self.active[l]:
@@ -943,7 +948,9 @@ class FragEmu:
             return nxt
         if (w0 & 0xdfff) in {self.H[k] & 0xdfff for k in ('alu2', 'alu2b', 'pack')}:
             return self.alu2(ws, nxt)
-        if w0 in (self.H['alu3'], self.H['shr']):
+        # (and the FMA with literals: word 0 bits 13 / 11 are the constants' bit 9, or C's bank)
+        if w0 in (self.H['alu3'], self.H['shr']) or \
+                (n >= 6 and ws[-1] == 0x0070 and (w0 & ~0x2800) == (0x019a if self.BANK == 1 else 0x119a)):
             return self.alu3(ws, nxt)
         if w0 == self.H['one'] and n == 4:                                  # one-source float ops (PCO_OP_FRCP..)
             d = self.dst(ws)
@@ -964,6 +971,11 @@ class FragEmu:
                 if c + 4 * k not in self.var:
                     self.notes.add('iterate of coefficient %d without an input (0)' % (c + 4 * k))
                 self.wr(d + k, self.var.get(c + 4 * k, 0))
+            return nxt
+        if w0 == 0x0918 and n == 3 and (ws[1] & 0xff01) == 0x0100:          # iterate one coefficient (one lane)
+            if ws[2] not in self.var:
+                self.notes.add('iterate of coefficient %d without an input (0)' % ws[2])
+            self.wr((ws[1] & 0xff) >> 1, self.var.get(ws[2], 0))
             return nxt
         if ws == [0x0118, 0xa100, 0x0104, 0x0004]:                          # enc_varying_passthrough: vec4 -> r0, r1 f16
             v = [u2f(self.var.get(4 + 4 * k, 0)) for k in range(4)]
@@ -1033,6 +1045,9 @@ class FragEmu:
             s = self.sbyte(ws, ws[2] & 0xff)                                 # derivative (PCO_OP_FDSX / FDSY)
             self.notes.add('derivatives stubbed (deriv_stub)')
             self.wr(d >> 1, deriv_stub(self.rd(s), ws[4] == 0x0400))
+            return nxt
+        if ws[2:] == [0x0119, 0x0110, 0x0154, 0x0038]:                      # gl_SampleID (enc_samp_num): one sample
+            self.wr(d >> 1, 0)
             return nxt
         self.bad(ws, 'move form')
 
@@ -1120,6 +1135,9 @@ class FragEmu:
         if lit:                                                              # enc_alu_lit: imm op b
             d = self.dst(ws)
             code = ws[-2]
+            if code == 0x01a1 and ws[-1] == 0x0070:                          # apple_enc_iadd_lit: d = r + k (2026-12-21)
+                self.wr(d >> 1, (self.rd(self.sbyte(ws, (ws[2] >> 8) & 0x7f, ext=True)) + imm_split(ws)) & 0xffffffff)
+                return nxt
             if code & 0x7e00 or (code & 0xff) not in (0x44, 0x46, 0x48, 0x4a):
                 self.bad(ws, 'literal op word %04x' % code)
             rb = self.sbyte(ws, ws[2] >> 8, ext=True)
@@ -1143,6 +1161,32 @@ class FragEmu:
             c ^= 0x80000000 if neg & 0x20 else 0
             r = ffma(a, b, c)
             self.wr(d >> 1, fsat(r) if (ws[4] & 0xff) == 0x4e else r)
+            return nxt
+        if n >= 6 and ws[-1] == 0x0070 and (ws[-2] & 0xff) in (0x4c, 0x4e) and (ws[-2] & 0x9f00) == 0x0100 and \
+                ws[2] & 1 and (ws[3] & 0x0920) == 0x0120:
+            # FMA with literals (pco_apple.c, 2026-12-21; iOS fma-1221): A split-immediate with B in its source byte,
+            # C a register byte or a second split-immediate (its bit 9 in word 0 bit 11)
+            def imm(i, b9):
+                w2, w3 = ws[i], ws[i + 1]
+                v = ((w2 >> 1) & 0x3f) | ((w3 >> 1) & 7) << 6 | b9 << 9 | ((w3 >> 4) & 1) << 10 | \
+                    ((w3 >> 12) & 7) << 11 | ((w3 >> 6) & 3) << 14
+                if not w3 & 1:
+                    return v, i + 2
+                w4 = ws[i + 2]
+                return v & 0xffff | (w4 & 0xff) << 16 | ((w3 >> 15) & 1) << 24 | ((w4 >> 9) & 0x7f) << 25, i + 3
+            a, i = imm(2, (w0 >> 13) & 1)
+            rb = self.sbyte(ws, (ws[2] >> 8) & 0x7f, ext=True) + (((ws[3] >> 9) & 1) << 5)
+            b = self.rd(rb)
+            if n - 2 - i == 1 and (ws[i] & 0xff03) == 0x0100:
+                c = self.rd(self.sbyte(ws, ws[i] & 0xff))
+            elif n - 2 - i in (2, 3) and (ws[i] & 0xff81) == 0x0101:
+                c, i = imm(i, (w0 >> 11) & 1)
+            else:
+                self.bad(ws, 'literal FMA source C')
+            b ^= 0x80000000 if ws[-2] & 0x4000 else 0
+            c ^= 0x80000000 if ws[-2] & 0x2000 else 0
+            r = ffma(a, b, c)
+            self.wr(d >> 1, fsat(r) if (ws[-2] & 0xff) == 0x4e else r)
             return nxt
         if n == 5 and (ws[4] & 0xff00) == 0x6000 and ws[3] & 0xff00 == 0x0100 and self.FRAG:  # select pair: compare-write (fragment only: 199a in vertex / compute is not one, phone 2026-11-28)
             cc = ws[4] & 0xff
@@ -1368,6 +1412,10 @@ class Bank3Emu(FragEmu):
                 else:
                     self.wr(d, self.tg.get(off, 0))
             self.notes.add('threadgroup memory: one invocation')
+            return nxt
+        if cs and w0 in (0x1516, 0x1517) and n == 3 and (ws[1] & 0xff81) == 0x0100 and ws[2] in (0, 2, 4):
+            # the 3-D grid kick's form: one dword (x, y, z) of the workgroup ID -> r (a8isa.py ld.group1)
+            self.wr((ws[1] >> 1) & 0x3f, self.wgid[ws[2] >> 1])
             return nxt
         if cs and ws == [0x1516, 0x0004]:                                    # workgroup ID -> r2..r4 (8.74)
             for k in range(3):

@@ -53,7 +53,7 @@ in C on LVGL.
 | Front camera | 🚧 beta | Same ISP path and the same beta caveats; mirrored-photo option. |
 | s2idle suspend | 🚧 | Enters and resumes (timer/button wake) in tests. Not used automatically; small power gain so far. |
 | Headphone codec (CS42L67) | 🚧 | Driver does mic capture. Headphone-jack playback is untested. |
-| GPU (PowerVR) | ❌ | Research only. All rendering is in software. |
+| GPU (PowerVR GX6450) | 🚧 | Own driver (kernel module + Mesa's `pvr` Vulkan driver + Zink) runs Vulkan and reports OpenGL ES 3.2 on the phone, tested with the Khronos CTS (not certified; some cases still fail). Used for tests and benchmarks so far; the normal UI still renders in software. See `re/HANDOFF-GPU.md`. |
 | Baseband / cellular | ✅ | Qualcomm MDM9625 on HSIC, firmware loaded over Sahara by Linux. SIM, network registration, calls (MCA3 voice PCM), SMS and mobile data (LTE). Firmware and EFS from your own iOS. |
 | GPS | 🚧 | The GNSS receiver is inside the Qualcomm modem; `tools/gnssd` runs it over QMI PDS and Orchard's GPS app shows satellites and signal live. Time assistance works; XTRA (predicted orbits) only with an older file. No fix yet (window tests only). See `re/GPS.md`. |
 | NFC | 🚧 | Chip powers up and answers NCI; its firmware refuses reader/poll mode. Not usable. |
@@ -467,7 +467,7 @@ hidden.
 - One harmless amp clock warning is logged per audio stream.
 - Battery life is a few hours with the screen on; s2idle is not used
   automatically yet.
-- No GPU acceleration; heavy UI is CPU-bound.
+- The GPU driver is not used by the normal UI yet; heavy UI is CPU-bound.
 - Wake on charger plug-in is not working yet.
 - The flash driver is upstream WIP; it cannot be unloaded, so the
   read-only vs. writable choice is fixed for each boot.

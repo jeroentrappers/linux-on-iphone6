@@ -59,6 +59,9 @@ def const_table():
     for m in re.finditer(r'\{\s*(0x[0-9a-f]+),\s*(\d+),\s*(false|true),\s*(false|true)\s*\}', open(CONSTS).read()):
         if m.group(3) == 'false' and m.group(4) == 'false':
             t.setdefault(int(m.group(2)), int(m.group(1), 16))
+    # a program's own constants (sc192 + i, PCO_APPLE_IMM_BASE) are not in the IR text: A8DIFF_IMM=3.140625,0.5,...
+    for i, v in enumerate(filter(None, os.environ.get('A8DIFF_IMM', '').split(','))):
+        t[192 + i] = struct.unpack('<I', struct.pack('<f', float(v)))[0]
     return t
 
 def home_base():
@@ -358,6 +361,8 @@ class IR:
                 out.append(self.vi.get(k, 0))
             elif cls == 'sr' and k in (97, 100):        # PCO_SR_X_P / Y_P: the pixel centre (gl_FragCoord.xy)
                 out.append(f2u(self.pixel[k == 100] + 0.5))
+            elif cls == 'sr' and k == 53:              # PCO_SR_SAMP_NUM: gl_SampleID (one sample)
+                out.append(0)
             else:
                 raise IRError('register class ' + cls)
         return out
@@ -751,7 +756,7 @@ class IR:
         return None
 
     def op_movwm(self, g, f, a):
-        if a[0] != 'w0':
+        if a[0] not in ('w0', 'w0.neg'):  # .neg: the element modifier's print, not a negation (sr97 / sr100 moves)
             raise IRError('movwm form')
         return 'w0', self.val(g, a[1])
 

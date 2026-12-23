@@ -59,7 +59,7 @@ its dEQP reason; raw output in var/cts-skips/). Every GLES skip is a real NotSup
 
 Vulkan's 34: 7 never ran (var/cts-lists/vk-skips.txt, regex list of hangers): binding_model descriptorset_random sets4
 ...noia.3 now **passes** alone (off the list since 12-22); 4 robustness2 null_descriptor sampled_image no_fmt_qual (OOM, 747 MB
-anon, or the 90 s timeout); 2 ycbcr color_conversion 420 (**GPU hang**: TA MMU read fault at VA 0x180 / 0x1c0, ctx 3,
+anon, or the 90 s timeout); 2 ycbcr color_conversion 420 (fixed 12-23; was a **GPU hang**: TA MMU read fault at VA 0x180 / 0x1c0, ctx 3,
 "render did not finish"). The other 27: 23 synchronization* need r8_unorm / r16_uint storage images (byte / short image
 stores; the wide-slot attempt 91ef7b9640e was retired: no gain, lost the device), 1 signal_order opaque_fd export of a
 timeline semaphore, 2 float_controls RTZ (by design: the A8 rounds to nearest even), 1 memory implicit_unmap_map2 (64 MiB).
@@ -86,15 +86,154 @@ to capture; tried: noise, the override drops the cube bit). Fixed instead:
    emulation so a refused stage is compiled again without it (pco_apple_no_border).
 GLES31 texture.filtering.cube_array.*: 200 / 200 supported pass (12 sR8 / sRG8: not supported).
 
-**Open: opaque_type_indexing.sampler.dynamically_uniform.vertex.\*** (samplercubearray is the sample's 1 Fail). Not a
-cube-array problem: of the family's 19 types (the sample holds 2; list var/batch/oti-d.txt, run oti-d-cb3) 14 pass and
-sampler2d, sampler2darray, sampler3d, samplercube, samplercubearray fail. For samplercubearray the vertex program is
-refused, the stand-in runs and the results are uninitialised memory: the first attempt is short of the register pair of
-the control-flow compare ("fragment control-flow scratch"), the retries with fewer temporaries spill 85-99 values. The
-other four were not looked into one by one. Tried 12-22 and reverted: the fragment programs' last retry
-(pco_apple_cf_borrow, the pair borrowed) for vertex too: encodes with 3 homes, but wrong on the phone (5 -> 9 Fail:
-isampler / usampler 2darray and 3d lost, none fixed). Next: why the borrow is wrong in a vertex program, or lower
-register pressure in the index ladder.
+**opaque_type_indexing.sampler.dynamically_uniform.vertex.\* fixed (12-22, cb6):** 14 -> 19 of 19 (list
+var/batch/oti-d.txt). Not a cube-array problem: 9 vertex inputs + 26 temporaries (the allocator grows past its 16 when
+nothing is left to spill) left no register pair below r32 for the control-flow compare; the program was refused and the
+stand-in ran. Six of the 11 refused programs "passed" on leftover memory: a Pass does not prove the program ran, so
+count refusals in the run log ("still refused" as the last line of a program).
+- A vertex program still refused after the retries is compiled again with every vertex input copied above r31 first
+  (pco_apple_vin_keep = 0; before: only inputs past the twelfth). G4P_NOVINRETRY=1: off.
+- pck rounding to nearest (array layers) takes a source above r31 (copied first, as the truncating form did).
+- Registers borrowed for a group were saved "above the homes", where the relocated vertex inputs live: now above both.
+- A control-flow mask above r31 is refused: its number ran into the "last pop" bit of the mask op. Probably why borrowing
+  the compare pair in a vertex program (tried and reverted the same day, 5 -> 9 Fail) computed garbage.
+
+**Texture buffers (12-22, cba):** GL_OES / EXT_texture_buffer on; GLES31 *texture_buffer*: 410 / 410 supported (427 cases,
+var/batch/tbo.txt).
+- RGB32 (Mesa requires it for the extension): the view's state is R32 with three texels an element, meta Z_SLICE = 2
+  (APPLE_TXS_RGB32), three fetches behind a uniform branch (pco_nir.c apple_bound_texel_buffer). G4P_NORGB32BUF=1: off.
+- The root bug, old: every texel-buffer view's element count was overwritten with the linear images' meta word
+  (0x80010000, pvr_arch_tex_state.c): textureSize wrong, no bounds check, only the first 8192 elements reachable. Found
+  by replacing the test's shader on the phone (MESA_SHADER_READ_PATH, var/batch/shr) and painting the values.
+- The view-kind query lost its flag (pco_nir_vk.c assigned backend_flags) and read the element count.
+- A8B8G8R8_UINT / SINT_PACK32 sampled as fractions: now as R8G8B8A8. 24 / 48-bit integer texel buffers: not offered.
+
+**Query results raced the submit thread (12-23, cc2):** a host polling with QUERY_RESULT_WAIT could read "available" with
+the value 0 (vkf-76-cba, once: primitives_generated_query ...pqg_first.after_2_queries_with_availability): flag and value
+were plain stores and loads. Now release / acquire (pvr_query.c). Seen once and never reproduced (20 repeats, 6 group
+runs, 732 stress cases on the unfixed build): the fix rests on the code, not on a before / after test.
+
+**Framebuffer fetch / advanced blending (12-23, cc4, G4P_FBFETCH=1, off by default):** advertises
+KHR_dynamic_rendering_local_read + EXT_rasterization_order_attachment_access. GLES31 blend_equation_advanced: 102 / 102
+(var/batch/fbf.txt). Before it can be the default:
+- Attachment remapping (CmdSetRenderingAttachmentLocations / InputAttachmentIndices) is not implemented.
+- FIXED 12-23, **flat varyings read past the coefficients** (also without G4P_FBFETCH; G4P_NOCFPAD=1: old): the A8
+  iterates coefficient sets in pairs, so a lone read of the last set touches the next one. Room for it was kept for odd
+  component counts only; gl_FragCoord.z + W + two flat values (an int is two halves) fill the 16-dword unit exactly and
+  the last value was garbage, changing per pixel. rasterization_order_attachment_access.format_*: loop limits from such
+  an int, endless loops, 60 GPU recoveries. Small reproduction: g4pvk G4PVK_TRI=7 with both shaders replaced through
+  MESA_SPIRV_READ_PATH, the value painted as a colour (var/batch/fz/fz.sh, cases a4 / a6 / b4).
+- DONE 12-23, **dynamic_rendering_local_read** (var/batch/drlr.txt, G4P_FBFETCH=1: 17 -> 76 Pass, 2 Fail, 0 recoveries):
+  - attachment remapping: outputs renamed to the attachment they map to (pvr_remap_fs_outputs), the input attachment
+    tables indexed by InputAttachmentIndex; index-less inputs are read from memory (they indexed past the table).
+  - an attachment no location maps to, or with write mask 0 and not written by the shader, is stored back unchanged
+    (apple_keep_masked_targets; was: only if the shader wrote it).
+  - depth / stencil input attachments: a barrier that makes them readable splits the rendering (stored, resumed loaded:
+    pvr_apple_split_rendering), only for apps that enable dynamicRenderingLocalRead and a depth image with input usage.
+  - **the output registers and temporaries r0.. are the same registers**: the tile load now takes the count a program
+    reads and the temporaries start after it (G4P_NOLDCOUNT=1: old; the third and fourth target read were overwritten).
+  - DONE 12-23 (phone-ccy.so), **depth / stencil .multi_draw_barriers**, 1 and 4 samples, and 4 older d32_sfloat_s8_uint
+    self_dep_clear_draw fails: var/cts-lists/passsplit.txt 68 Pass / 8 Fail -> 76 Pass / 0 Fail. Five causes, each hidden
+    behind the one before:
+    1. A program that discards and writes depth was refused. The A8 takes **one feedback a program** (discard first: the
+       survivors are tested with the interpolated depth; depth first: the discard is lost). A discarded fragment now
+       feeds back NaN as its depth: rejected in all 8 compare modes and with the depth test off (measured, colour and
+       depth). Limit: it counts as a failed depth test, so a stencil depth-fail operation runs for it.
+       G4P_NODISCNAN=1: refused as before. var/cts-lists/discdepth.txt 40 -> 61 Pass, 0 Fail.
+    2. The tile was sized for the stored targets only (pvr_g4p.c tile_regs, +0x6a0 / +0x3cc): with the depth's copy
+       (z_replicate) beside one RG32 target the shader emits four registers, and each pixel's third and fourth ran into
+       its neighbour's colour. G4P_NOTILEREGS=1: old.
+    3. A subpass load program emits every register: those it does not write are kept now (pvr_usc.c apple_loadop_keep;
+       the colour target got the fragment's position). G4P_NOLOADKEEP=1: old.
+    4. The depth's copy is loaded per sample for a 4x attachment (pvr_arch_pass.c; one sample's depth went into all four).
+    5. The split itself (pvr_apple_split_pass_render, G4P_NOPASSSPLIT=1: off): the render ends stored and restarts
+       loaded, the load program of the depth's copy run again. Only for one-subpass renders without multiview, tile
+       buffers or a resolve. **Depth without stencil does not split**: it is read from its copy in the tile, always
+       current. Stencil is read from memory. (ds_attach_resolve_idx is 0, not UNUSED, without a resolve: test the modes.)
+    Gates on phone-ccy.so, case for case as phone-ccq.so: GLES3.1 3233 Pass / 548 Skip, GLES3 4390 + 2 Warn / 23 Skip,
+    Vulkan 1042 / 6 Skip, selfdep 87 / 113, selfdep-ms400 154 / 246, ycbcr-conv 648 / 1272, 0 GPU errors. Speed ccq -> ccy,
+    ten alternated runs each (var/glperf-ccy-ab-20261223.txt): draws, transfers, blits, copies all within 0.6 %; compute
+    63.5 / 94.3 / 103.7 GFLOPS at 1 / 4 / 16 chains on both.
+- FIXED 12-23, **compute barriers ran Rogue code on the A8** (every compute -> compute barrier, all apps): Mesa's flush
+  kernel (pvr_compute_generate_idfwdf) runs usclib's cs_idfwdf_common, precompiled for Rogue; the A8 executed it as
+  garbage, and each run leaked something until a firmware reboot: after ~70 the next compute job hung ("compute job did
+  not finish"). Found from image.load_store *_single_layer (a barrier per layer): always the same job number since the
+  firmware boot (357 in the fifth run of one case, also across processes); a flush more per job moved it to 102, none:
+  no hang in 30 runs. Not emitted on the A8 now (G4P_CSROGUEFLUSH=1: old); the fence kernel after it orders the
+  dispatches. iOS's own sequence is flush, a one-instruction kernel, fence (GPU-BRINGUP 8.45). Its one-instruction
+  kernel from my reading of the bytes hung at once: not used. Other precompiled Rogue programs on the A8: fs_nop (no
+  fragment work), the clear's passthrough vertex program (already compiled at run time), queries (on the CPU).
+- DONE 12-23, **R8 / RG8 / R16 storage images** (pvr_apple_narrow_pipe(), G4P_NONARROWIMG=1: off): packed layout; a load
+  picks the texel out of its word, a store is an atomic and (clears its bits) then an atomic or. 24 synchronization*
+  Skip -> Pass (var/cts-lists/narrow-img.txt).
+- FIXED 12-23, **formatless image loads in vertex / compute read wrong texels in every format** (they went through the
+  sample; no gate has these cases): from memory now (G4P_NOFMTLESSLDMEM=1: old). The run-time packing converts once with
+  the factor selected, not once per format (float cube_array ran out of registers). var/cts-lists/narrow-loadstore.txt
+  (437: the small formats + 32-bit formatless ones): 435 Pass / 2 Skip on phone-cci.so.
+  - **Compile time** (gate vkf-76-cci: 3 robustness2 ...unroll...storage_image.no_fmt_qual cases Pass -> Timeout at 90 s,
+    others 3 to 6 times slower): the narrow part's values were live across every unrolled access and cost spill rounds.
+    Now computed only inside the small-texel branch. phone-cck.so: 40 Pass / 4 Skip of var/cts-lists/nofmtqual.txt, the
+    slowest 39 s.
+- DONE 12-23, **register allocation without the quadratic scan** (pco_ra.c pco_collect_ssa_uses): extending a vector's
+  live range walked the rest of the program for every comp, every spill round (54 of 78 stack samples of a slow
+  compile). A use list per round: the same rounds and spills, 6.8 s -> 2.4 s on the laptop for r32f...2d.comp.
+- DONE 12-23, **GL framebuffer fetch from every render target** (Zink; var/batch/fbf.txt: 102 Pass / 43 Skip -> 145 Pass):
+  the fetch descriptor is an input attachment array with an element per colour target (caps.fbfetch = maxColorAttachments
+  unless descriptor buffers are used), typed float / int / uint. Phone: phone-ccb.so + var/batch/libgallium-fetch4.so.
+- Framebuffer fetch **on by default** since phone-ccc.so (G4P_NOFBFETCH=1: off; the G4P_FBFETCH=1 above is gone). Gates on
+  phone-cca.so (fetch off) unchanged: gles31 3217 Pass / 0 Fail, gles3 4388 + 2 Warn, Vulkan 1015 Pass / 33 Skip.
+
+**sRGB input attachments read from the tile (12-23, cc4, on by default):** returned the encoded value; now decoded, rounded
+to 8 bits, 1.0 exact. Vulkan renderpasses *.input.*.store.self_dep_* (var/batch/selfdep.txt, 200 cases, 60 supported):
+24 -> 12 Fail. The 12 left are all multisampled (_ms), any format: 11 are `load` variants, the known 4x load limit
+("Multisampled input attachments" below, needs an iOS capture); 1 is a `dont_care` variant (cause not checked). The gate
+lists have no self-dependency cases.
+With fetch on by default (sd-cci, 12-23) 27 more of the 200 run: 22 Pass, 5 Fail, all _ms.
+**FIXED 12-23, all 17** (phone-ccm.so, var/cts-lists/ms-fail.txt 17 / 17); no iOS capture was needed, the 4x load itself was
+right. Two bugs:
+- **vkCmdClearColorImage on a linear 4x image of 4-byte texels cleared only the first quarter of its rows**
+  (rogue/pvr_blit.c apple_clear_color_range: row bytes and pitch without the sample count; the 12-16 fix covered copies
+  only). The `load` cases then loaded what had never been written. 11 cases. Found with G4P_CPUXFER=1: Pass.
+- **4x loads stored 8 / 16-bit and RGB10A2 integers unconverted** (pvr_usc.c: the UNORM -> integer step was guarded with
+  !msaa, from before 4x loads used this program): 1 became 0. A partial attachment clear reloads too, so cases without a
+  load op or a draw failed as well. 6 cases.
+- Ruled out on the way: too few temporaries for the load program (G4P_BGT1=0x94: no change).
+
+**Gates on phone-ccm.so (12-23, everything above):** gles31 3233 Pass / 548 Skip, gles3 4390 + 2 Warn / 23 Skip, Vulkan
+vkf76 1039 Pass / 9 Skip, selfdep.txt 87 Pass / 113 Skip, 400 more 4x self-dependency cases (selfdep-ms400.txt) 154 Pass
+/ 246 Skip: 0 Fail anywhere, 0 GPU errors. On phone-cck.so: narrow-loadstore.txt 435 Pass / 2 Skip; tools/shim/samecode.sh
+over the allocator change: 6216 distinct programs, all byte-identical, 43 % less CPU time.
+
+**YCbCr on the A8 (12-23, cco / ccp):** the 420 hang (3D MMU read fault at VA 0x180 / 0x1c0) was not two cases: every
+conversion hung (ycbcr60: 10 Crash, 40 recoveries). The A8 has no Rogue multi-planar texture state (planes 2 / 3 in the
+sampler words); the driver gave it one. Now:
+- a combined image sampler with a YCbCr immutable sampler holds one ordinary image + sampler descriptor per plane
+  (pvr_descriptor_set.c apple_binding_planes, pvr_image.h apple_plane_state; combinedImageSamplerDescriptorCount = planes);
+- the shader samples each plane and converts (Mesa's nir_vk_lower_ycbcr_tex, then pvr_nir_lower_ycbcr.c turns the plane
+  source into the array index). Always plane 0's sampler: they are equal and the A8 has 16 slots;
+- also midpoint chroma and the linear chroma filter. A plain view of one plane started at plane 0: now at its offset.
+- var/cts-lists/ycbcr-conv.txt (1920): 360 Pass / 1560 Skip (formats not offered), no hang.
+- ccq: the 8- and 16-bit planar formats (2 / 3 planes, 420 / 422 / 444): ycbcr-planar700.txt 223 Pass / 477 Skip,
+  ycbcr-planar-rest.txt 123 Pass / 776 Skip, 0 Fail. Samples of the 25848 cases, not all of them.
+- Not offered: disjoint planes, YCbCr image arrays, a chroma filter different from the texture filter, 10X6 / 12X4 (need
+  a value scale; the 3-plane ones have no pipe format), packed 422 (G8B8G8R8).
+
+**Vector components one register too low (12-23, ccp; pco_ra.c, in upstream Mesa since 37d47913437e, 2024-11):** a value
+that is a source of two vectors can share registers with one of them only; for the other the coalescing loop skipped it
+with `continue`, without counting its component. The sources after it landed one register low, the last component was
+never written (ycbcr sampler_array: alpha = -0.50196, a leftover). Hidden or shown by unrelated options (NOREMAT, RABANK).
+Found with a8diff: both sides agreed on nearly everything, so the allocated IR itself was wrong, not the encoding. No
+program of the samecode corpus changes (3079 distinct).
+
+**a8emu / a8isa (12-23):** the 3-D group ID loads (1516 / 1517 with a dword index), integer add with a literal, FMA with
+literals. A8DIFF_IMM takes the program's constants in the order of their sc192 + i: read them off the A8 literals, a wrong
+order looks like an encoder bug.
+
+**robustness2 null_descriptor (12-23, ccp, SKIPS=none, 240 s):** push.notemplate.rg32ui samples_4 2d_array comp passes (53 s,
+off the skip list); still 2 Timeout, 1 out of memory (714 MB in the compiler).
+
+**Gates on phone-ccp.so and ccq.so (12-23, the same results; ycbcr-conv 648 Pass on ccq):** gles31 3233 Pass / 548 Skip, gles3 4390 + 2 Warn / 23 Skip, Vulkan 1042 Pass / 6 Skip
+(+3 Skip -> Pass), selfdep 87 / 113, selfdep-ms400 154 / 246; none lost, 0 GPU errors.
 
 Gates (driver var/batch/phone-cb3.so, Zink var/batch/libgallium-essl.so): gles31-cb3 vs c39x Skip -> Pass 88, Skip
 -> Fail 1 (the one above), none lost; gles3-cb3 = c39x (4388 Pass, 2 Warn, 25 Skip); vkf-76-cb3 1015 Pass / 33 Skip
@@ -106,11 +245,70 @@ tools/cts/phone-run.sh checks the results.csv copy against the phone's md5 (gles
 Supporting the rest, roughly in order (GLES 3.1 cases of before 12-22: 3065 / 3065):
 
 1. (done 12-22: cube arrays + bounding box + viewport arrays, 88 cases)
-2. Texture buffers (RGB32 as three R32 fetches): 64 cases.
+2. (done 12-22: texture buffers, 410 cases of the full list)
 3. Framebuffer fetch, then KHR_blend_equation_advanced through it: 18 cases, and iOS parity.
-4. Narrow storage images (r8 / r16 image stores) for Vulkan synchronization: 23 cases.
-5. The ycbcr 420 hang (2 cases); the dynamically_uniform.vertex samplers (above).
+4. (done 12-23: R8 / RG8 / R16 storage images, below)
+5. (done 12-23: YCbCr, below)
 6. Tessellation (large, compute emulation), then GLES 3.2 (the GLSL ES 3.20 / 3.2 context cases).
+
+**Round of 2026-12-23, tessellation + the formerly skipped GLES 3.1 cases** (GLES reports 3.2 / GLSL ES 3.20 now;
+G4P_POLYTESS on by default, G4P_NOPOLYTESS=1 off). The 548 GLES 3.1 cases skipped before: g31skip-cdd 488 Pass / 36
+Fail / 24 Skip; the 36 again with cdf: 33 Pass / 3 Fail; those 3 pass with cdj. Causes fixed:
+- **a sample's destination was not seen as a write (cdj):** smp / ld / atomic / fitr have their destination in a
+  *source* slot of the group (s[4] / s[3], pco_map.py), and the encoder's known-constant notes (kmask / kvirt) only
+  looked at dests.w. A register that held a constant before the sample was still encoded as that literal in a later
+  FMAD (opaque_type_indexing tessellation_control.isamplercubearray: alpha 0, `r9 * 0xffff + 0.5`). Now
+  apple_igrp_dests() (pco_apple.c) for every "what does this group write". Lesson: the phone and the laptop shim build
+  *different* code for the same case (register allocation); dump the code on the phone (G4P_CODEDUMP) before emulating.
+- transform feedback after tessellation: records per draw (pvr_apple_xfb_rec), summed when the query is read; the
+  counts are known only at submission. A TES with xfb goes through the pass-through GS (pvr_poly.c); a slot store now
+  writes every variable it covers (Zink splits packed varyings into scalars).
+- 3D-slice samples with no scratch registers left (pco_apple_tex.c, apple_save_after); compute homes go to memory when
+  scratch pushes them past r127; division by zero planes (pvr_arch_pipeline.c, x86 only).
+
+- **compile time of heavily spilling compute (cdk):** a bank-1 attempt whose
+  homes live at once exceed bank 3's 24 now stops there (G4P_NOB1HOMECAP=1: old; 572 rounds -> 32, same final code);
+  spill rounds past the 256th are filled from nodes not reached (G4P_NOBATCHFILL=1: old; 612 -> 338 rounds, code
+  +3 %). From round 64 on it made 80 programs of vk-ra-quick.txt 13 % larger, so not lower. On the phone the two worst pass in 60 / 56 s (before: past the 120 s limit).
+- **tess_factor_barrier_bug (cdm; 524288 instances of one patch = 33 chunks):** out of GPU memory: the tessellator's
+  scratch (160 + 400 bytes a patch) was allocated per dispatch, now one per command buffer (G4P_POLYSCRATCHOWN=1:
+  old); then device lost: one compute job for all chunks took about 13 s, over the kernel's 10 s cap: a new pre-pass
+  every four chunks (G4P_NOTESSPRESPLIT=1: old). Passes in 16 s.
+- **programs past r127 (cdn):** refused now; before, nothing checked and the GPU hung (131 registers: 92 homes from r36
+  plus a sample's saved registers, dynamically_uniform.geometry.sampler2dshadow).
+- **compute programs past r127 by a borrowed register (cdo):** the homes fitted (86 from r42), the register an
+  instruction borrows and saves above them was r128 (tessellation_control.sampler2darrayshadow, uniform and
+  dynamically_uniform; refused by cdn's check). Such a program is encoded again with the homes past the ceiling in
+  memory (14 in registers, 68 words in memory); programs that fit are not touched. G4P_NOMEMRETRY=1: refused. Both pass
+  (22 s, nearly all compile time).
+
+Gates with cdn: vkf-76 1042 Pass / 6 Skip, sd 87 / 113, sdms 154 / 246, yc 648 / 1272, gles31 3755 / 26, gles3 4390 +
+2 Warn / 23, no fails, 0 GPU errors; Vulkan tessellation (vk-tess-run.txt, 1108 cases) 769 Pass / 339 Skip;
+opaque_type_indexing, all 291: 283 Pass, 8 Fail (the two above, fixed in cdo, and the 6 geometry cases below).
+
+Gates with cdj (only the sample-destination fix) vs ccy: vkf-76 1042 Pass / 6 Skip, sd 87 / 113, sdms 154 / 246, yc
+648 / 1272, gles3 4390 Pass + 2 Warn / 23 Skip and gles31 3755 Pass / 26 Skip (Skip -> Pass 524; Pass -> Skip 2,
+draw_indirect.compute_interop.large: both pass alone), no fails, 0 GPU errors.
+
+Final build cdo (84420863f43228684b609f3022703c71): speed ccy -> cdo, eight alternated runs each
+(var/glperf-cdo-ab-20261223.txt): draws, readback, blits, copies within about 1 %, upload +2 % (within the spread),
+compute 63.5 / 94.3 / 103.6 GFLOPS on both. Gates: the four Vulkan lists and gles3 as cdn; opaque_type_indexing 285 / 291
+(the 6 geometry cases); Vulkan tessellation 769 Pass / 339 Skip; transform feedback sample (var/cts-lists/vk-xfb-sample.txt,
+999) 681 Pass / 318 Skip; 0 GPU errors. gles31 3754 Pass / 25 Skip, 1 Flake, 1 Crash:
+- the Flake (and the Pass <-> Skip moves) in draw_indirect.compute_interop.large 1200x1200 / 500x500: one contiguous
+  92 MB buffer from the 256 MB CMA area, out of memory depending on the case before; dEQP then aborts its process.
+- the Crash, tessellation.invariance.primitive_set.quads_fractional_even_spacing_cw_point_mode: 3 of 3 full runs, never
+  in short lists: the 32 MB tessellation heap (one contiguous buffer per command buffer) did not fit after the large
+  draw_indirect cases, vkEndCommandBuffer failed and Zink aborted. Hidden before: in cdn's run a large case ran out of
+  memory first, which restarts the dEQP process. Build cdp (a5e54f848a7722c514e81e7514c77086) halves the heap down to
+  1 MB when it does not fit, with a warning. With cdp the same list: 3756 Pass / 25 Skip, no
+  crash, 0 GPU errors; Vulkan tessellation 769 / 339 as before; the 44 GLES tessellation cases pass with
+  G4P_TESSHEAPMB=1. The other lists were not repeated on cdp (only the heap allocation changed after cdo).
+
+Open: 6 opaque_type_indexing geometry cases refused (dynamically_uniform and uniform.geometry: sampler2dshadow,
+samplercubeshadow, samplercubearrayshadow: the vertex stage cannot spill to memory; idea: run the GS rasterization
+program as compute, a small vertex shader fetches its output);
+15 storage robustness cases (no_fmt_qual, layered, fragment); sampled-image robustness (compile time, one DeviceLost).
 
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
 open decision. Details: `re/GPU-BRINGUP.md` 9.45 to 9.60.
@@ -404,7 +602,8 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
   Left: the 10 `load` variants (attachment loaded at 4x by Apple's background load program, pixel rate, 2D fetch:
   the loaded value stays 0.5 grey where the reference is white). Tried a 4x form (task word 1 0x14, the end of
   tile's sample-index prefix, fetch 0188 -> 0189; diff kept nowhere durable, easy to redo): no change at all.
-  Needs an iOS capture: Apple's MTLLoadActionLoad background program for a 4x target.
+  Needs an iOS capture: Apple's MTLLoadActionLoad background program for a 4x target. (WRONG, see 12-23: the image clear
+  before the load wrote a quarter of the rows.)
 - GLES3 sample push (2026-12-16): Zink's separate transform feedback components from the Vulkan limit (mesa
   2e47bede5c6): 22 Skip -> Pass, gles3-c21x 4403 Pass, none lost; phone libgallium = var/batch/libgallium-xfb.so
   (also copied over libgallium-27.0.0-devel.so). Build it in mesa-arm-zink with PATH = mesa-clc-host/src/compiler/{clc,
@@ -833,7 +1032,7 @@ Afternoon (kernel n61 32b227e5caac, mesa g4p b01395506cb, both pushed to mine):
     (g) also pending: a constant fragment depth (depthf from sc<n>) loaded into scratch first (G4P_NODEPTHFCONST=1:
     off): 182 of the 341 "depthf (44)" triage cases compile, GLES3 fragdepth write.const / compare.const encode.
     The rest: depth feedback in a program with a discard (the final store predicated on the survivors), refused
-    by design (enc_depthf_group: one feedback); needs the A8's combined discard + depth form from an iOS capture.
+    by design (enc_depthf_group: one feedback). SOLVED 2026-12-23 without a capture: NaN as the discarded depth (above).
     The plain depth feedback word is confirmed: Apple's B-depthout (var/gpu-cap/gfx-usc.jsonl) has `2104 0004`
     (depth from r2). The gfx corpus has no program with both discard and a depth write: capture one (Metal
     fragment function with discard_fragment() and [[depth(any)]]) in the next iOS session.

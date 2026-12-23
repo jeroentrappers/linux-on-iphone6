@@ -244,8 +244,12 @@ FORMS = [
     # Apple's back-off / barrier spin loops (c30-a4-tgatomic, xtra-cs-barrier*): unknown (a delay / yield?)
     Form('op0f', 0x07ff, 0x000f, [1], fields=[('k', [(0, 11, 5)])], fmt='op0f k={k}', src='unknown'),
     # the workgroup ID into r2.. (g4pasm GROUP_ID_R2: 1516 0004)
-    Form('ld.groupid', 0xffff, 0x1516, [2, 3], fields=[('d', r6(1)), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 9, 7)]),
-         ('_w2', [(2, 0, 8), (2, 9, 7)])], fmt='ld.groupid r{d}', src='g4pasm 8.74'),
+    # the 3-D grid kick's form (iOS B-compute-store1234 +0x1c79a4: `1516 0004`, `1516 010a 0002`, `1517 0106 0004`):
+    # word 1 bit 8 = a third word follows, word 2 = 2 x the kick's dword (0 x, 1 y, 2 z); 1517 = the last load
+    Form('ld.group1', 0xfffe, 0x1516, [3], fields=[('d', r6(1)), ('k', [(2, 1, 7)]), ('last', [(0, 0, 1)]),
+         ('_w1', [(1, 0, 1), (1, 7, 1), (1, 9, 7)]), ('_w2', [(2, 0, 1), (2, 9, 7)])], fmt='ld.group1 r{d} <- dword {k}',
+         src='iOS B-compute-store1234'),
+    Form('ld.groupid', 0xffff, 0x1516, [2], fields=[('d', r6(1)), ('_w1', [(1, 0, 1), (1, 7, 1), (1, 9, 7)])], fmt='ld.groupid r{d}', src='g4pasm 8.74'),
     # compares: the two-source layout without a destination (ISA.md "Control flow"): W1 the source bytes (half
     # indices), an extension word when a is extended (0x4100 uniform: the prologue's `1181 8189 4100 acb7`, r0 > the
     # thread count; 0x0120-based immediate), the op word (condition in the low byte: b6 / b7 unsigned < / >, bd ==,
