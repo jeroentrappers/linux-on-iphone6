@@ -305,9 +305,57 @@ compute 63.5 / 94.3 / 103.6 GFLOPS on both. Gates: the four Vulkan lists and gle
   crash, 0 GPU errors; Vulkan tessellation 769 / 339 as before; the 44 GLES tessellation cases pass with
   G4P_TESSHEAPMB=1. The other lists were not repeated on cdp (only the heap allocation changed after cdo).
 
-Open: 6 opaque_type_indexing geometry cases refused (dynamically_uniform and uniform.geometry: sampler2dshadow,
-samplercubeshadow, samplercubearrayshadow: the vertex stage cannot spill to memory; idea: run the GS rasterization
-program as compute, a small vertex shader fetches its output);
+- **shadow sampler arrays in graphics stages (cdq):** 96 of the 184
+  values live at once were descriptor words (CSE keeps one load per descriptor for the whole program). A program every
+  other retry leaves refused is compiled with those words (moves from the shared registers) repeated at each use
+  (pco_nir_apple_remat_desc; G4P_NODESCREMAT=1: off): the 6 geometry cases below and uniform.fragment sampler2dshadow /
+  samplercubeshadow / samplercubearrayshadow (found by the full run, not in the 291 list) all encode, none skipped.
+
+- **Full GLES run on the phone (build cdp, 98,459 cases; 1,276 depth_stencil / stencil_ops cases left out: they freeze the
+  phone):** 97,653 Pass, 16 Warn, 664 Skip, 93 Fail, 32 Flake, 1 Crash. gles31 37,402 / 37,802, gles3 43,840 / 44,130,
+  gles2 16,411 / 16,527 (Pass / total; Skip and Warn make up most of the rest).
+- **The failures of that run, fixed since (builds cdq..cdx; mesa, Zink and one kernel module change; the module change is not committed yet):**
+  - *Zink, framebuffer fetch:* push_usage kept for fbfetch (zink_descriptors.c).
+  - *3D-layer render targets:* the pass load samples the slice (G4P_NOTW3DLAYER=1: old).
+  - *Primitives-generated queries with a geometry shader:* counted by a compute job (G4P_NOGSGEN=1: old).
+  - *compute_interop drawarrays (3):* pco_ra's vector source copies got indices past the end, so their live ranges were
+    wrong; reindexed (G4P_NOVECREINDEX=1: old).
+  - *Transform feedback of indexed draws, strips, fans, loops:* Zink puts a passthrough geometry shader in front
+    (zink_xfb_needs_gs()). Vulkan indexed transform feedback without a geometry shader is still not captured.
+  - *Primitive restart with a geometry shader:* indices the CPU can read are unrolled to a 32-bit list
+    (pvr_apple_poly_unroll_restart()). Draws past 65,535 vertices x instances are still dropped.
+  - *Cube textureGather at face edges:* the texel past an edge is the neighbouring face's exact edge texel.
+  - *Compute shaders over the barrier's register budget:* cut at their barriers into several dispatches
+    (pvr_apple_cs_split(); G4P_NOCSSPLIT=1: off).
+  - *"Out of memory" in long runs (copy_image 3D, draw_indirect large):* the 256 MB CMA area was fragmented (largest free
+    block 38 MB). The GPU has its own MMU, so contiguous memory was only an allocation choice: the module now builds a
+    buffer from chunks when no block fits (parameter bo_chunks: 0 never, 1 when needed = default, 2 always, to test).
+  - *depth_stencil_masked (GLES2 and 3), two bugs, probe tools/gl/g4pglst.c:* (1) a full-screen clear of one aspect
+    between draws did not read the staged surface in first, so the other aspect became stale staging memory
+    (apple_stage_dest()); (2) Zink sent the back-face stencil reference with one-sided stencil, where Mesa's masked clear
+    leaves it 0.
+  - *separate_shader.random.64:* a spilled fmad with three spilled sources takes a source's reload register
+    (G4P_NOFMADREUSE=1: refused as before).
+  - *draw_buffers_indexed.random.max_required_draw_buffers.0 and .10* (10 and 11 output registers; the tile holds 8, the
+    rest goes to tile buffers): not a missing format word, no iOS capture needed. (1) a tile buffer's clear colour was not
+    packed into the format; (2) the background program took the wrong clear words for every target after one in a tile
+    buffer (now packed last when nothing is loaded); (3) that program's stack array was too small for eight registers.
+    Found on the way: sRGB clears of tile-buffer targets were not encoded, R11F_G11F_B10F ones were copied out raw.
+    tools/gl/g4pglmrt with four targets past 256 bits: 35 combinations of formats, clears, masks and loads match.
+
+- **Checks of the final build (cdx + libgallium-cdu + the module with bo_chunks), 2026-12-24, all without a failure:** Pass /
+  Skip: vkf-76 1042 / 6, sampled depth 87 / 113, its multisample list 154 / 246, YCbCr 648 / 1272, Vulkan tessellation
+  769 / 339, transform feedback 681 / 318, gles31 3757 / 24, gles3 4390 / 23 (+ 2 Warn), opaque_type_indexing 291 / 0;
+  the lists of the full run's failures 89 / 0 and 46 / 0. The four Vulkan lists and both GLES lists give the same counts
+  with bo_chunks=2 (every buffer from chunks). Speed against cdp (medians of 8, var/glperf-cdx-ab-20261224.txt): between
+  -0.9% and +2.4%, compute the same. A cold boot still loads the old module: the boot image needs the new one.
+
+- **Full GLES run again on cdx, 2026-12-24, the same 98,459 cases: no Fail, Flake or Crash.** 97,782 Pass, 16 Warn, 661 Skip:
+  gles31 37,494 Pass / 308 Skip; gles3 43,876 / 243 (+ 11 Warn); gles2 16,412 / 110 (+ 5 Warn). 0 GPU errors in dmesg. The
+  1,276 depth_stencil / stencil_ops cases are still left out. The USB network dropped out a few times during the run (parts
+  gles31-07 and gles3-10 were started again); a results.csv sent with nc came out short, so check its md5sum.
+
+Open: Vulkan indexed transform feedback without a geometry shader;
 15 storage robustness cases (no_fmt_qual, layered, fragment); sampled-image robustness (compile time, one DeviceLost).
 
 Status of the A8 GPU bring-up (Vulkan through Mesa's pvr driver, GL ES through Zink), where to pick it up, and the
@@ -819,6 +867,7 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     phone-run.sh now delete old logs and shader caches first.
   - Depth cubes without compare: c23x packs a native CUBE state per depth cube view and picks it at combined image
     sampler write when the sampler has no compare (G4P_NODCNATIVE=1 off); list var/cts-lists/g3-dcube.txt (159).
+  - (superseded 2026-12-24, see the full-run section at the top)
   - fragment_out.random / draw_buffers_indexed.random (6 + 4): four targets past 128 bits with RG16UI / RGB5_A1 /
     16-bit integer targets in the multi-target end of tile: the format word needs an iOS capture.
   - **Open: phone freezes under long streams of tiny renders** (4x on 12-16, committed driver c26, 900 mA, power
@@ -2584,7 +2633,7 @@ Note: mesa/CLAUDE.md (upstream, 2026-11-07) asks that src/imagination not be cha
 - Pending (next9.so): CDM split on by default (G4P_NOCDMSPLIT=1 off); two-target end of tile behind G4P_MRT=1
   (ST_TAU2 = Apple's mrt2 program, 8-dword T40 DMA with {t1 addr, 0x122, 0}, target 1 slot word, clear in o2..o3).
   Tester: G4PVK_MRT=1. Mesa passes target 1's PBE state in a second stream tail record ("G4P" | 4).
-- Builds: ninja is in /home/jeroentrappers/Developer/iphone6-linux/.venv-mesa/bin (without it on PATH the old .so
+- Builds: ninja is in ../.venv-mesa/bin (without it on PATH the old .so
   is silently re-stripped).
 
 ## Multiple colour targets (2026-11-25, Mesa 326fd3a514f)

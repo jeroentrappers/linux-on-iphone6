@@ -1,7 +1,7 @@
 # cmake toolchain: dEQP / VK-GL-CTS for the iPhone 6 (Alpine aarch64 musl), clang + lld against the phone's sysroot
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
-set(SYSROOT /home/jeroentrappers/Developer/iphone6-linux/linux-on-iphone6/var/mesa-sysroot)
+set(SYSROOT ${CMAKE_CURRENT_LIST_DIR}/../../var/mesa-sysroot)
 set(CMAKE_SYSROOT ${SYSROOT})
 set(CMAKE_C_COMPILER clang)
 set(CMAKE_CXX_COMPILER clang++)

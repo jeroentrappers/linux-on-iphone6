@@ -2,7 +2,7 @@
 # full-shim.sh HOST LIST OUT [JOBS]: full-suite triage of a deqp-vk case list on the A8 shim (nothing executes on a
 # GPU): which cases crash the driver, hang or slow the compiler past the timeout, or are refused by the A8 encoder.
 # HOST: "local" (this laptop) or an ssh destination holding ~/g4pshim (deqp-vk + data, drm-shim lib, drirc; see
-# remote-shim.sh), e.g. "-o HostKeyAlias=ryzen-debian.ts.appmire.be 192.168.1.71" for ryzen over the LAN.
+# remote-shim.sh), e.g. "-o HostKeyAlias=NAME ADDRESS" for a host over the LAN.
 # Ships the x86 deqp-runner (cts/deqp-runner, cargo build --release), mesa-x86's driver with its prebuilt poly kernels
 # (POLYK=dir, default linux-on-iphone6/var/poly_kernels-new) and LIST. Every case is baselined as Fail (image results
 # mean nothing on the shim, and their logs would fill the disk), so failures.csv holds only crashes, timeouts and

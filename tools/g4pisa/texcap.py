@@ -2,7 +2,7 @@
 # Output is Apple-made data: print to the terminal or write under var/ only.
 # texcap.py DIR CASE... - per texture case: fragment PDS pointers, the pointer-3 DMA table and what it DMAs, the USC
 import os, struct, sys
-G = '/home/jeroentrappers/Developer/iphone6-linux/linux-on-iphone6/tools'
+G = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, G + '/gpuios'); sys.path.insert(0, G + '/g4pisa')
 import gfxsnap, vdmdec, seg
 CODE = 0x300000000

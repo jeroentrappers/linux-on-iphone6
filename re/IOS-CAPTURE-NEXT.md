@@ -53,8 +53,7 @@ Each item: what to capture (Metal kernel / fragment function, tools/gpuios/gpuco
 
 1. Re-run the GLES3 / GLES3.1 census with the current encoder (census2 predates many fixes) and merge.
 2. Re-run this list against it; show it to the user.
-EOF
-cd /home/jeroentrappers/Developer/iphone6-linux/linux-on-iphone6 && echo written
+
 ## Session 2026-12-18: the plan (`tools/gpuios/session-1218.sh`, set `cap1218`, 22 cases + 4 CDM runs)
 
 Only what Linux CTS is blocked on after c31 (GLES3 4378 / 4390, GLES3.1 msaa 322 / 353):
