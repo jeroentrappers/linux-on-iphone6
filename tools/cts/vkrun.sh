@@ -17,5 +17,6 @@ for i in $(seq 1 600); do
   sleep 15
 done
 mkdir -p var/cts-results/$name
-bin/ph "cat /data/cts/out-$name/results.csv" 60 | tr -d '\r' | grep '^dEQP' > var/cts-results/$name/results.csv
+tools/cts/fetch-results.sh /data/cts/out-$name/results.csv var/cts-results/$name/results.csv || exit 4
+n=$(wc -l < var/cts-results/$name/results.csv); [ $n -ge $(wc -l < $list) ] || echo "INCOMPLETE RUN: $n of $(wc -l < $list) cases"
 cut -d, -f2 var/cts-results/$name/results.csv | sort | uniq -c | tr '\n' ' '; echo

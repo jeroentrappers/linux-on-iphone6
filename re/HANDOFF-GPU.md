@@ -639,9 +639,24 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
   Zink, so GLES keeps its opaque pass). G4P_NOCOVMASK=1: old. Gate vkf-63-c18 995 (none lost); multisample sample
   (var/cts-lists/msaa-ns.txt, 192 run) 15 Fail -> Pass, none lost; GLES3 multisample / discard unchanged. The iOS
   B-a2c capture was a duplicate of B-msaa4 (gpusession.js cache key, fixed; re/IOS-CAPTURE-NEXT.md).
-  Open: renderpass multisample_resolve samples_4 (4 targets, gl_SampleMask from a push constant over all 16 masks):
-  mask 0 still writes; max_attachments_4 (no gl_SampleMask) and compatibility (1 target) pass. RG16 swizzle stays
-  opt-in: by default the shim refused 12 / 543 robustness2 fragment cases for registers instead of 8.
+  Renderpass multisample_resolve samples_4, solved 2026-12-26 (mesa cfd): 218 of 218 supported cases of
+  var/cts-lists/ms-clear.txt pass (66 failed on cfb), including unused_clear_attachments. Four causes:
+  1. vkCmdClearAttachments drawn as geometry, one draw per target: the emit stores registers 0..n-1, so each clear
+     overwrote the earlier targets with leftovers. The clear program now reads the tile and stores the other
+     targets' registers back, at the full sample rate when multisampled (G4P_NOCLEARKEEP=1: old).
+  2. 3D +0x3cc at 4x with more than 4 output registers: 0x0e, not 0x3e. With 0x3e a draw's first pixels of a tile
+     were lost at random (55 of 192 masks; 0 of 384 with 0x0e). Found by trial on the phone: 0x1e fails too, 0x06
+     hangs the render. No iOS capture of 4x with more than 4 registers exists: worth one.
+  3. Layered: a clear of all layers was also done as a late transfer fill, after the per-layer renders had drawn
+     (G4P_NOLAYERCLEARDROP=1: old). A clear of only some layers after layered draws is still late.
+  4. Layered: the rast VS still declared gl_Layer as an output (render_tgt_pres). The A8 does not take it: only the
+     draw's last triangle came out. As for the viewport, the store is dropped (G4P_LAYERSTORE=1: old).
+  tools/cts/mscount.sh N counts failing masks over N runs, with the caller's G4P_* switches.
+  Not yet verified on the phone (mesa cfe): layered draws in secondary command buffers (geometry.layered
+  secondary_cmd_buffer*, the primary did not take over the layer words) and gl_PrimitiveIDIn after tessellation
+  (gs->info.prev_stage was never set; geometry.builtin_variable.primitive_id.matching).
+  RG16 swizzle stays opt-in: by default the shim refused 12 / 543 robustness2 fragment cases for registers instead
+  of 8.
 - Multisampled image copies (c20, 2026-12-16): apple_img_span used the single-sample pitch / row size, so a 4x
   copy moved a quarter of each row: copy_and_blit resolve_image 36 Fail -> Pass (59 / 59 run), gate vkf-64-c20 995.
 - Multisampled input attachments (c21, mesa ca1019e6656, 2026-12-16): a program reading a SUBPASS_MS input
@@ -2867,3 +2882,86 @@ primitive (needs brkosebay's staging copy), and the cases still to be grouped.
 - Left encoder work that needs iOS captures: fragment atomics (atomic 39; G4P_FSATOM's 2110 form does not
   operate), the workgroup mutex (79). robustness2 dontunroll .comp storage_image null_descriptor: pck.prog refused
   on purpose (stores in compute loops hung, apple_cs_loop).
+
+## 2026-12-25: KHR-GLES lists, Vulkan samples, geometry shader capture (mesa uncommitted, build ceb)
+
+**Kernel:** the buffer pieces change is committed to n61 (cc7fdf7ead7c), not pushed. Tested alone (without the other
+work in that tree) at bo_chunks 1 and 2: all six gates as expected. The boot image still has the old module.
+
+**First full run of the KHR-GLES lists** (driver cdx; var/cts-results/khr-*):
+
+| List | Pass | Skip | Fail | Crash | Timeout | Flake |
+|---|---|---|---|---|---|---|
+| gles2-khr-main | 436 | 37 | 0 | 0 | 0 | 0 |
+| gles3-khr-main | 6452 | 22 | 4 | 0 | 0 | 2 |
+| gles31-khr-main | 3923 | 109 | 32 | 35 | 2 | 0 |
+| gles32-khr-main | 1343 | 27 | 14 | 19 | 2 | 0 |
+| gles32-khr-glesext (cdy) | 23 | 1069 | 5 | 0 | 0 | 0 |
+
+**Vulkan samples** (cdx, 8468 cases each): the 12-15 set 2045 Pass / 6398 Skip / 12 Fail / 8 Crash / 1 Timeout /
+4 Flake; a fresh set (seed 20261224) 1589 / 6298 / 49 / 4 / 2 / 3 and 523 cases not in our deqp-vk.
+
+Fixed (uncommitted):
+- **gl_DrawID / base vertex per draw** (cdy): the vertex PDS constant was a literal 0; `PVR_PDS_CONST_MAP_ENTRY_TYPE_DRAW_INDEX`.
+  161 multi_draw / shader_draw_parameters sample cases: 0 Fail, 1 Flake (below).
+- **Border colours** (cdz): components the format lacks read 0 / 1 before the view swizzle (pvr_apple_border_components);
+  samplers with unnormalized coordinates are already in texels. 478 sample cases with "border" in the name: 1 Fail
+  (non_seamless cube). Gap: a separate (not combined) sampler with a standard border colour does not know the format.
+- **Transform feedback of a GS with a GPU-side output count** (cea, ceb): poly's count program runs in the pre-pass, the
+  CPU turns the counts into running totals before the render (pvr_apple_gsxfb_fixup). The rast VS read count_buffer = 0
+  before (MMU read fault at VA 0, device lost). 91 geometry cases of gles31-khr-main: 24 Fail / Crash -> 6 Fail.
+
+Open, with what the logs say:
+- multi_draw ... max_draws.stride_extra_12.10_instances.tess_geom.single_view.offset_6: fails 6 of 6 alone.
+- multisample_resolve samples_4 [solved 2026-12-26, see above] (4 targets, gl_SampleMask 0 still writes), also without a resolve level or base layer.
+- tess_ctrl cube / synchronization tess: "compute frame mask register above r31 not encodable yet" (stand-in program).
+- tess_ctrl 3d: 104 temps spilled (more than 96 registers above r31), then an MMU read fault.
+- KHR-GLESEXT draw_elements_base_vertex (5): "Draw call used to render contents of the base texture did not change".
+- geometry_shader: max_shader_storage_blocks, max_output_components (refused: registers), layered FBO without
+  attachments, layered boundary condition without a layered FBO, rendering points_input_{points,line_strip}_output.
+- gles31 / gles32: texture_gather_offset_color*, cube-map array sampling / color_depth_attachments, image load/store
+  allTargets / allMips, vertex_attrib_binding (7 Crash), texture_storage_multisample API cases, tessellation
+  points_verification / vertex_ordering (120 s timeout).
+
+Run note: the KHR runner's log goes to /tmp now; on /data it filled the partition and the "exit" line the laptop waits
+for was never written (the run looked alive all night).
+
+Later on 12-25 (build cec, laptop shim only so far): **one tessellation heap per device**, emptied before each render's
+pre-pass (pvr_apple_tess_heap, pvr_arch_queue.c). It was 32 MB per command buffer: the synchronization cases with
+tessellation stages record a dozen and ran out of memory, and a command buffer submitted again never emptied it. The
+"frame mask register above r31" line in those logs is only the first compile (it is compiled again with fewer
+registers): not the cause. The tess_ctrl cube / 3d sampling failures are still open.
+
+Test scripts (12-25, were only in a RAM scratch directory): tools/cts/build.sh TAG, put.sh TAG, check-build.sh TAG (waits
+for the phone, installs, known failures, gates), gates.sh TAG, khr-run.sh, phone-wait.sh; tools/shim/vk1.sh and
+gles31-1.sh CASE run one case on the laptop. Lists: var/cts-lists/gate-gles3*.txt, vkfail-1225.txt, khr/.
+
+12-25 evening: vkfail-1225 on cec: 38 Pass (cdy: 11), 27 Fail, 6 Crash, 3 Timeout; the synchronization cases all pass (3 of
+the 11 by the shared tessellation heap, 8 already passed on cdy). **"0 recoveries" from `dmesg | grep -c` was never
+reliable**: the driver logs every render and the ring buffer holds minutes. Use the count in debugfs apple-g4p/status
+(gates.sh does now). Commit cc7fdf7ead7c's "without GPU recoveries" rests on the old count: to be checked.
+Tess_ctrl 3D (3 Crash): compute job read fault at one repeatable VA; memory homes (G4P_MEMHOMECAP=10/20, all below r64)
+fault the same: not the register count. Tess_ctrl cube (4 Fail): each quadrant one wrong colour.
+
+**Cube / 3D samples in compute (build cef, 12-26):** images with storage usage are linear (2D-array state, sampled by
+face / slice), all others twiddled (CUBE / 3D state, native sample). Compute programs (tessellation control and geometry
+shaders too) always took the first: wrong colours (cube), read fault (3D) from twiddled images. Always native (ced)
+lost 8 GLES3.1 image_load_store.{cube,3d} float cases. Now both, chosen by the state's type (apple_split_native_cs;
+G4P_NOCSNATIVE=1: old). Phone: tcs-3dcube 11 / 11 (was 4 Pass 4 Fail 3 Crash), those 8 pass; ced passed 260 / 260 random
+shader_access cases (cs-3dcube-sa.txt). Cost: both paths in the program (tess_ctrl 3D: up to 174 KB).
+OPEN: vertex / fragment programs always take the native sample: a cube / 3D image with storage usage sampled there must
+be wrong (no test seen for it yet).
+tools/cts/gates-check.sh TAG compares the gates with the expected totals.
+Gates on cef (12-26): five lists at the expected totals, cs-3dcube-sa 260 / 260, recoveries 110 -> 110; the Vulkan list
+1041 Pass + 1 Flake (below).
+**Flakes of the Vulkan list are the phone's memory (12-26), not rendering:** the "failing" case passes and the deqp-vk
+process ends right after it (cef-ab3, c3.r1.log: 142 of 200 cases); deqp-runner calls the last case a Flake. deqp-vk
+grows to ~485 MB in that group on cdx and cef alike, 17..21 MB left: 300 MB of it is the suite's own (listing
+spirv_assembly.type without the driver takes that). The kernel's kill message for those runs was gone from the log, so
+the OOM kill itself is inferred. cdx against cef, 3 rounds: 2 and 1 Flakes. /tmp is RAM: keep it clean (117 MB of old
+libraries removed). tools/cts/rss-by-case.sh, group-mem.sh, flake.sh, ab-list.sh.
+After that clean-up the Vulkan list on cef ran twice without a Flake (1042 Pass 6 Skip; vkf-76-cef-m1, -m2).
+The "Skip" numbers of the lists include the cases in /data/cts/vk-skips.txt (known timeouts / out of memory), which are
+open failures, not unsupported features.
+multisample_resolve samples_4 [solved 2026-12-26, see above]: G4P_NOPERSAMPLE makes no difference; "Resolve is inconsistent between attachments" for
+every partial mask: the drop does not reach all four targets alike.
