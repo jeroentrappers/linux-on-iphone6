@@ -704,7 +704,59 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     max_workgroup_memory 6 of 6 pass; var/cts-lists/shmem.txt 151 Pass, 205 Skip.
   - gate cfu CLEAN on all six lists, no recoveries; memmodel.txt again 68 Pass, 500 Skip.
   - KHR-GLES31 compute_shader.shared-struct passes on cfs (which of today's changes did it was not looked up).
-  Next candidates: std_sample_locations.draw.depth (6), image_robustness storage no_fmt_qual (12).
+- 12-26 evening (mesa cfv..cgf; gates cfx and cgf CLEAN on all six lists):
+  - **D16_UNORM** (G4P_NOD16=1: not offered, old). Vulkan requires it as a depth attachment, and 182002 CTS cases name
+    it: all of them were Skips except the few that never ask (std_sample_locations.draw.depth: 52 of the 80 that run
+    failed, not 6: the sample list had only 6). The old note 9.58 "cleared with their unorm encodings" was the whole problem: the
+    background depth register takes a float with the 16-bit ZLS format too. ZLS load / store, copies and sampling of
+    D16 needed nothing. Depth bias: the A8 used the float equation (constant 2^(e-n)) for D16, as Rogue without
+    ern42307, so Mesa's x512 scaling is used. std_sample_locations.draw.depth 80 / 80, depth_bias 9 / 9,
+    var/cts-lists/d16-sample.txt 261 Pass and 4 Fail before the bias fix.
+  - **formatless image loads in fragment programs** from memory as in the other stages (G4P_NOFMTLESSLDFS=1: old):
+    they kept the sample, which read wrong texels of 2D arrays. image_robustness no_fmt_qual .frag: 8 of 12 pass now;
+    r32f unroll times out compiling (more than 96 registers above r31), rg32f / rgba32f dontunroll are refused.
+  - KHR-GLES open list on cfu: 33 of 94 pass now (removed from var/cts-lists/gl-openfail.txt).
+  - mesa cfy (19 of its 25 cases confirmed on the phone, khr-cfyfix):
+    - vertex programs that never write gl_Position keep its four output slots (KHR-GLES31 vertex_attrib_binding: 14
+      crashes "vtxout_range->start >= 4", gone on the shim).
+    - state tracker: GL_MAX_INTEGER_SAMPLES is 1 when RGBA32I has no multisampling (the A8 has 4x up to 64 bits per
+      pixel); smaller formats still report 4. One requested sample of such a format gives a single-sample texture
+      instead of GL_INVALID_OPERATION. KHR-GLES31 texture_storage_multisample.APIDependencies: 5 of 5 on the shim.
+      **The OpenGL library is a separate build (mesa-arm-zink): build.sh and put.sh take it along now.**
+    - the samples of several textureGathers at one place are merged (G4P_NOTG4CSE=1: old): 32 -> 8 in
+      gpu_shader5.texture_gather_offset_color_*. Still refused there: 32 results live until the stores at the end.
+    - geometry_shader.limits.max_output_components: 56 flat ints are 112 halves = 452 coefficient registers, the known
+      iterate form reaches 255. **iOS capture wanted: a flat int varying** (the four-word iterate, A8-GPU-MODEL "Flat
+      varyings"), next to 4x with 5..8 output registers.
+    - tools/shim/glcts1.sh CASE runs one KHR-GLES case on the laptop (cts/build-gles-x86, target glcts).
+  - mesa cfz: gl_VertexID in a program with transform feedback varyings was clamped to the capture's vertex limit, which
+    is 0 in a draw that captures nothing: every vertex read 0 (black image). The clamp is for the record addresses only
+    now. KHR-GLESEXT draw_elements_base_vertex_tests: 5 of 5.
+  - mesa cga (G4P_NOIMGOOB=1: old): storage images are bounds-checked without robustImageAccess too. Image accesses are
+    plain memory loads / stores here, so a store outside a level or layer landed in the next one (GL: it does nothing).
+    KHR-GLES31 shader_image_load_store.advanced-allMips-cs / -fs, advanced-sso-simple.
+  - mesa cgb: **a miscompile, any stage**: a repeated move (mbyp rpt n: the allocator's vector clones) onto registers
+    overlapping its source from above went first word first, so r0..r3 -> r2..r5 gave x y x y. Last word first now
+    (pco_apple.c). Found by shader_image_load_store.basic-allTargets-loadStoreCS / VS, which the cga bounds check hid
+    by changing the allocation: when an unrelated change cures a case, run it with the switch off and find out why.
+    Method: compare A8 code (G4P_CODEDUMP on the shim, one core: `taskset -c 3`) through tools/g4pisa/a8isa.py disasm.
+  - cgc (Zink, OpenGL library): GL ignores gl_Layer when the framebuffer has no layers; pvr drops what goes past them. Zink's
+    needs_sanitised_layer is on for pvr, and its store had write mask 0 (it did nothing). KHR-GLES31 / 32 geometry_shader
+    layered_rendering_fbo_no_attachment, layered_rendering_boundary_condition_no_layered_fbo.
+  - cgc's gate was NOT clean: 17 robustness2 ...no_fmt_qual.null_descriptor storage image / texel buffer cases lost to cga's
+    bounds checks. nir_lower_robust_access gives (0, 0, 0, 1) past an image of unknown format, a null descriptor must read
+    zeros, and the check was outside the null guard. cgd: null guards of images first (outside); cge: the checks without
+    robustImageAccess for Zink only (undefined for Vulkan; they cost registers: 2 fragment cases refused).
+  - cgd / cgf: textureGather of cube arrays (apple_lower_tg4_cube left them, the encoder refused them): KHR-GLES31 / 32
+    texture_cube_map_array.sampling and color_depth_attachments. Its samples are APPLE_GATHER (texel centres: no
+    seam filtering; with it a fragment program spilled 774 registers, and one run ended in a segfault, not seen since and
+    not explained).
+  - cgf: all six gates clean (1041 / 87 / 154 / 648 / 3757 / 4390 Pass), no GPU recovery during them.
+  - Vulkan open list on cgb: multisample.alpha_to_coverage (2) pass now; multisample.misc still hangs (5 recoveries).
+  - left on purpose: geometry_shader.api.max_shader_storage_blocks (src/poly runs the geometry shader twice and the second
+    run reads the buffers the first incremented; src/poly is not edited here).
+  - never chain a second phone command after a run under `timeout`: 12-26 two singles overlapped a list. one-vk.sh,
+    raw.sh and kone.sh on the phone refuse now too.
   RG16 swizzle stays opt-in: by default the shim refused 12 / 543 robustness2 fragment cases for registers instead
   of 8.
 - Multisampled image copies (c20, 2026-12-16): apple_img_span used the single-sample pitch / row size, so a 4x

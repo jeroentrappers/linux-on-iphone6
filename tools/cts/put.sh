@@ -1,5 +1,5 @@
 #!/bin/bash
-# put.sh TAG: install the built driver and poly kernels TAG on the phone (no GPU test running)
+# put.sh TAG: install the built driver, OpenGL library (if TAG has one) and poly kernels TAG on the phone (no GPU test running)
 top=$(cd "$(dirname "$0")/../.." && pwd); cd "$top" || exit 1
 U=http://172.16.43.2:8642
 # a driver swapped under a running list mixes two builds in its results (cfq / cfr, 2026-12-26)
@@ -10,3 +10,8 @@ out=$(bin/ph "cd /tmp/vk && U=http://172.16.43.2:8642; wget -q -O libvulkan_powe
 echo "$out"
 # the phone's file is the one built (2026-12-26: with the server down the old driver stayed, unnoticed)
 echo "$out" | grep -q "$(md5sum < var/batch/phone-$1.so | cut -c1-32)" || { echo "put: the phone does not have phone-$1.so" >&2; exit 1; }
+[ -f var/batch/gallium-$1.so ] || { echo "put: no gallium-$1.so, the phone keeps its OpenGL library"; exit 0; }
+G=libgallium-27.0.0-devel.so
+out=$(bin/ph "cd /tmp/vk && wget -q -O $G.new $U/gallium-$1.so && mv $G.new $G; md5sum $G" 90)
+echo "$out"
+echo "$out" | grep -q "$(md5sum < var/batch/gallium-$1.so | cut -c1-32)" || { echo "put: the phone does not have gallium-$1.so" >&2; exit 1; }
