@@ -644,17 +644,25 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
   1. vkCmdClearAttachments drawn as geometry, one draw per target: the emit stores registers 0..n-1, so each clear
      overwrote the earlier targets with leftovers. The clear program now reads the tile and stores the other
      targets' registers back, at the full sample rate when multisampled (G4P_NOCLEARKEEP=1: old).
-  2. 3D +0x3cc at 4x with more than 4 output registers: 0x0e, not 0x3e. With 0x3e a draw's first pixels of a tile
-     were lost at random (55 of 192 masks; 0 of 384 with 0x0e). Found by trial on the phone: 0x1e fails too, 0x06
-     hangs the render. No iOS capture of 4x with more than 4 registers exists: worth one.
+  2. 4x with more than 4 output registers: one partition and one tile in flight, 3D +0x3cc = 0x0e with +0x3c8 =
+     0x31007. +0x3cc is Rogue's USC_PIXEL_OUTPUT_CTRL (width 0..1, 4th partition 2, partition mask 3..), +0x3c8
+     ISP_CTL (tiles in flight - 1 in bits 12..15, never more than the partitions). With two or three partitions a
+     draw's first pixels of a tile are lost at random, also with one tile in flight (iOS's 1x 0x3e: 55 of 192 masks);
+     no partition (0x06), or one with three tiles in flight and a shader that spills, hangs the render. Found by
+     trial on the phone, no iOS capture of it exists: worth one. This also fixed multisample.misc
+     dynamic_rendering.multi_renderpass ...random_71 / 167, which failed before.
   3. Layered: a clear of all layers was also done as a late transfer fill, after the per-layer renders had drawn
-     (G4P_NOLAYERCLEARDROP=1: old). A clear of only some layers after layered draws is still late.
+     (G4P_NOLAYERCLEARDROP=1: old). A clear of only some layers, or any in a secondary, is drawn in the stream with
+     its vertices patched per layer (struct pvr_apple_clear_patch): the rectangle in its layers' renders, a point in
+     the others.
   4. Layered: the rast VS still declared gl_Layer as an output (render_tgt_pres). The A8 does not take it: only the
      draw's last triangle came out. As for the viewport, the store is dropped (G4P_LAYERSTORE=1: old).
   tools/cts/mscount.sh N counts failing masks over N runs, with the caller's G4P_* switches.
-  Not yet verified on the phone (mesa cfe): layered draws in secondary command buffers (geometry.layered
-  secondary_cmd_buffer*, the primary did not take over the layer words) and gl_PrimitiveIDIn after tessellation
-  (gs->info.prev_stage was never set; geometry.builtin_variable.primitive_id.matching).
+  Layered draws in secondary command buffers (the primary did not take over the layer words) and gl_PrimitiveIDIn
+  after tessellation (gs->info.prev_stage was never set) work since mesa cfg: var/cts-lists/geom-layer.txt 143 Pass,
+  0 Fail, 17 Skip (cef: 122 / 20 / 1 crash).
+  Multiview dynamic rendering (mesa cfh): vkCmdClearAttachments split into transfer fills cleared array layer 0
+  instead of each view's layer; now one fill per view. var/cts-lists/multiview-clear.txt 288 Pass, 0 Fail, 648 Skip.
   RG16 swizzle stays opt-in: by default the shim refused 12 / 543 robustness2 fragment cases for registers instead
   of 8.
 - Multisampled image copies (c20, 2026-12-16): apple_img_span used the single-sample pitch / row size, so a 4x
