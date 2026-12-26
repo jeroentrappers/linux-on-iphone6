@@ -9,8 +9,7 @@
 #
 # Data (additive rsync, newer wins, nothing deleted): the 6s IPSW extracts (not the 5 GB rootfs DMG), the iPad 5
 # GPU firmware extract, private 6s captures (var/ios6s, mode 700), Orchard results (var/n71m-orchard), RE notes
-# (re/dis), the Orchard n71m PR worktree's branch (via GitHub fork `mine`), and the Claude memory notes (ryzen's
-# copy is backed up first). Mesa and the CTS bundle are built on ryzen (bin/mesa-6s, bin/cts-6s bundle).
+# (re/dis), the Orchard n71m PR worktree's branch (via GitHub fork `mine`). Mesa and the CTS bundle are built on ryzen (bin/mesa-6s, bin/cts-6s bundle).
 set -eu
 cd "$(dirname "$(readlink -f "$0")")/.."
 H=ryzen
@@ -53,9 +52,6 @@ ssh $H "mkdir -p ~/$TOP/ext && cd ~/$TOP/ext && { [ -d orchard ] || git clone -q
 	{ git remote get-url mine >/dev/null 2>&1 || git remote add mine https://github.com/jeroentrappers/orchard.git; } && \
 	git fetch -q origin && git fetch -q mine n71m-hardware-check && echo \"   ext/orchard: origin/main \$(git rev-parse --short origin/main), mine/n71m-hardware-check \$(git rev-parse --short mine/n71m-hardware-check)\""
 
-echo "== memory"
-M=.claude-appmire/projects/-home-jeroentrappers-Developer-iphone6-linux/memory
-RM=.claude/projects/-home-jeroentrappers-Developer-iphone6-linux/memory
-ssh $H "mkdir -p ~/$RM && tar -czf ~/.claude/memory-backup-\$(date +%Y%m%d-%H%M%S).tgz -C ~/$RM ."
-R ~/$M/ $H:$RM/
+# more to sync, not in git
+[ ! -f var/sync-6s-private.sh ] || . var/sync-6s-private.sh
 echo "done $(date +%T)"

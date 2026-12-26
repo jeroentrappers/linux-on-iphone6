@@ -70,7 +70,7 @@ choice): use its tools and kernel; contribute results upstream (PR OrchardLinux/
   firmware, `bb/` modem firmware, GPU firmware), `ipsw/n66m-15.8.8`, `ipsw/j71t-16.7.10`; private captures in
   `linux-on-iphone6/var/ios6s` (per-device modem data, live ADT: never commit, upload or share); RE notes `re/dis`
   (git-ignored). Tools: `re/tools/ipsw_pick.py` (range-download IPSW members), `lzss_kc.py`, `adt.py`;
-  `ext/orchard-gpu/tools/a9` (GPU firmware extractor). Memory notes: `~/.claude/projects/-home-jeroentrappers-Developer-iphone6-linux/memory`.
+  `ext/orchard-gpu/tools/a9` (GPU firmware extractor).
 - After a session: `sudo systemctl start ModemManager`; kill leftover palera1n.
 
 ## Rules (from the user, all in force)
