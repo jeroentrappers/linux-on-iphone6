@@ -6,6 +6,7 @@
 cd "$(dirname "$0")/../.."
 drv=$1 list=$2 name=$3; shift 3; envs="$*"
 H=http://172.16.43.2:8642
+bin/ph 'pidof deqp-runner >/dev/null && echo BUSY' 20 | grep -q BUSY && { echo "vkrun: a CTS run is active on the phone" >&2; exit 3; }
 if [ "$drv" != - ]; then llvm-strip -o var/batch/phone-run.so $drv; bin/ph "cd /tmp/vk && wget -q -O libvulkan_powervr_mesa.so $H/phone-run.so && ls -l libvulkan_powervr_mesa.so" 60 | tail -1; fi
 cp $list var/batch/vkrun-list.txt
 bin/ph "cd /data/cts && for d in out-*; do find \$d -type f \( -name '*.qpa' -o -name '*.log' -o -name '*caselist*' -o -name '*.shader_cache' \) -delete; done; rm -f run-vk.log && wget -q -O vkrun-$name.txt $H/vkrun-list.txt && echo 0 > /sys/class/backlight/20e200010.backlight/brightness; ($envs setsid sh run-vk.sh /data/cts/vkrun-$name.txt /data/cts/out-$name >/dev/null 2>&1 < /dev/null &); echo started" 30 | tail -1

@@ -668,6 +668,43 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
   904 Pass, 0 Fail, 327 Skip.
   Open Vulkan failures, all re-run on cfi (1,612 cases): 579 Pass, 92 Skip, 763 "Missing" (names of an older CTS, not
   in the current must-pass lists), 178 left; without the non-seamless cubes they are var/cts-lists/vk-openfail.txt.
+  Fixed from that list (mesa cfo, 2026-12-26):
+  - R16G16B16 images: the A8 has no 6-byte texel format, integers sampled as white; transfers only now, as 3-byte
+    formats (G4P_RGB16TEX=1: old). 22 cases Fail -> Skip.
+  - dynamic alpha to coverage was not compiled in (only the static enable was looked at), nor a dynamic sample mask at
+    one sample (G4P_NODYNA2C=1: old), and a change of either between two draws was not uploaded (fs meta word).
+  - a program that writes depth: coverage drops of all four samples feed back NaN depth, as a discard. Partial ones
+    are still not applied (one feedback a program).
+  - image to buffer copies: the bounds check took the whole bufferRowLength x bufferImageHeight, now the region.
+  - alpha to one (mesa cfp): advertised but never applied on the A8; now before the blend, static or dynamic (not with a
+    dynamic sample count). extended_dynamic_state *_alpha_to_one_enable, multisample.alpha_to_one pass.
+  - the scissor is clipped to the render area (mesa cfq, G4P_NORENDERCLIP=1: old): with a larger scissor the fragments
+    of a tile's pixels past the framebuffer ran, and their imageStores landed in the next row (image_2d_view_3d_image
+    fragment.storage.mip2). Not in a secondary without an inherited framebuffer: it does not know the area.
+  - sampler2DViewOf3D is no longer advertised (cfq): a 2D sample of a 3D (twiddled) state ignores the slice, and the 3D
+    form would need a branch in every 2D sample. Zink turned it off itself already. Storage views work.
+  KNOWN PROBLEM, in every build since 0x0e / 0x31007 (point 2 above; pushed in cfh): renders with that mode hang now and
+  then (3D does not finish, no MMU fault, recovered). multisample.misc multi_subpass r8g8b8a8 + r16g16b16a16_sfloat +
+  r16g16b16a16_sint + s8 random_241, 8 runs each: default 5 recoveries, cfl 3, +0x3cc = 0x3e or 0x1e 0 (but those lose
+  pixels; the test fails either way). input_attachments.render_to ...ds_resolve_sample_zero.whole_framebuffer too. Do not
+  tune further by trial: capture 4x with 5..8 output registers on iOS. tools/cts/recov.sh LIST N counts recoveries.
+  - acquire barriers (mesa cfr, G4P_NOKEEPACQ=1: old): memory-only barriers were removed before
+    apple_sink_buffer_loads, which then moved a flag's load past the load of the data it guards. They stay until that
+    pass is done, when seen outside the task (over 32 invocations, or a scope wider than the workgroup).
+    message_passing: the 10 open cases pass; var/cts-lists/memmodel.txt 68 Pass, 500 Skip, no new refusals.
+  - gate gles31 on cfq had one Flake (draw_range_elements_base_vertex.line_loop.single_attribute, also once in an old
+    run); not reproduced in 104 loops with and without the render clip (tools/cts/flake-gl.sh).
+  - gate cfr CLEAN on all six lists, that case included (the repeat of gles31 on cfq is void: the driver was swapped
+    under it; put.sh and vkrun.sh now refuse while a run is active).
+  - shared memory over 12 KB (mesa cfu, G4P_SHMSPILL=1: old): went to Rogue's global form, which the A8 encoder does not
+    have, so every such program was refused. The hardware holds 16384 bytes, measured on the phone: the words past them
+    read back wrong. The barrier between tasks reserves 8 or 16 of them, so a program with one is still refused past
+    16376 / 16368 (KHR-GLES31 compute_shader.shared-max: 16 KB and a barrier). A program that only reads
+    zero-initialised shared memory of that size is cleared by every task itself, without the barrier.
+    max_workgroup_memory 6 of 6 pass; var/cts-lists/shmem.txt 151 Pass, 205 Skip.
+  - gate cfu CLEAN on all six lists, no recoveries; memmodel.txt again 68 Pass, 500 Skip.
+  - KHR-GLES31 compute_shader.shared-struct passes on cfs (which of today's changes did it was not looked up).
+  Next candidates: std_sample_locations.draw.depth (6), image_robustness storage no_fmt_qual (12).
   RG16 swizzle stays opt-in: by default the shim refused 12 / 543 robustness2 fragment cases for registers instead
   of 8.
 - Multisampled image copies (c20, 2026-12-16): apple_img_span used the single-sample pitch / row size, so a 4x

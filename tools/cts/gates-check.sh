@@ -9,7 +9,7 @@ while read -r n pass skip warn; do
 	if [ "$got" = "$pass $skip $warn" ]; then echo "$n: ok ($got)"; else echo "$n: DIFFERS, got $got, expected $pass $skip $warn"; rc=1; fi
 	awk -F, '$2!="Pass"&&$2!="Skip"&&$2!="Warn"{print "   " $2, $1}' "$f"
 done <<L
-vkf-76 1042 6 0
+vkf-76 1041 7 0
 sd 87 113 0
 sdms 154 246 0
 yc 648 1272 0
