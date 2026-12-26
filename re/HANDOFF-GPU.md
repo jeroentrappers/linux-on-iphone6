@@ -571,13 +571,13 @@ uvec2(7, 9) = 0x0907, Amber probes with locations permuted): reg 0 (7, 9), reg 1
 So bits 4..5 are not a plain register select for 8-bit integer modes (fine for R32F, RGBA8 f16 pairs). Next: Apple's
 word for an RG8UI / R8UI target at reg >= 1 (iOS capture), then check the GLES3 draw_buffers_indexed / fragment_out
 random failures (6) for the same cause. Probe amber files: var/batch/sh-*.amber (s1..s4 = the permutations).
-Open: texture.filtering.cube.combinations.*.clamp_to_border.*.non_seamless (81, the whole rest of the border list):
-these are native cube samples (smp.3d, APPLE_NATIVE), not the face-lowered path. A failing case has only 5 bad pixels
-of 28 x 28, all on the corner diagonals of the -1.25 .. 1.25 grid (|s| ~ |t| > 1: the face choice ties between the
-Y and Z faces); got (73, 134, 183, 192) vs ref (136, 133, 245, 136). A border emulation on the native cube's face
-coordinates (non-seamless samplers only, meta bit, direction derivatives projected on the face) changed nothing (the
-image identical with it on / off) and cost ~6.5 KB per fragment cube sample: reverted, not committed. Next: the
-tie-break and seamless state of the native non-seamless cube at those corners (cemedge_dontfilter, re/IOS-TEXSTATE-3D-CUBE.md).
+Solved 2026-12-26 (mesa cfl): texture.filtering.cube / shadow.cube *.non_seamless (86 open cases and more in the
+sample). The A8 always filters cubes across their faces: seamless and non-seamless samplers give the same image, the
+sampler's second word (Rogue's cemedge_dontfilter, bit 63) is not read at all, and none of the first word's 64 bits
+turns it off (each flipped on the phone; bit 47 hangs the render). The bad pixels were the only ones within half a
+texel of a face edge. VK_EXT_non_seamless_cube_map is no longer offered, except to Zink (engine name "mesa zink"):
+its optimal shader keys need it and GLES 2 allows the filtering. G4P_NONSEAMLESS=1: offered to all (old).
+A tie-break nudge of the direction (2 ** -22 .. 1e-3) and the earlier border emulation did not help.
 Clear list re-run with c5 (clr-c5): 19 Fail -> 14 Pass, 4 Skip (r32g32b32 targets, by design), 1 left. All 117
 partial_clear_depth_stencil cases (pcds-c5): only single_layer d32_sfloat_s8_uint *_64x11 fail (plain, separate
 layouts depth / stencil: depth 0 or stencil 0 where the cleared value is expected; the plain one shows as Crash under
@@ -663,6 +663,11 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
   0 Fail, 17 Skip (cef: 122 / 20 / 1 crash).
   Multiview dynamic rendering (mesa cfh): vkCmdClearAttachments split into transfer fills cleared array layer 0
   instead of each view's layer; now one fill per view. var/cts-lists/multiview-clear.txt 288 Pass, 0 Fail, 648 Skip.
+  Suspended renders replay per layer too (mesa cfi): since 12-20 each is a whole render that stores and loads, so
+  the "suspended render" exclusion was obsolete. random.seed35_geometry_multiview passes; var/cts-lists/suspend.txt
+  904 Pass, 0 Fail, 327 Skip.
+  Open Vulkan failures, all re-run on cfi (1,612 cases): 579 Pass, 92 Skip, 763 "Missing" (names of an older CTS, not
+  in the current must-pass lists), 178 left; without the non-seamless cubes they are var/cts-lists/vk-openfail.txt.
   RG16 swizzle stays opt-in: by default the shim refused 12 / 543 robustness2 fragment cases for registers instead
   of 8.
 - Multisampled image copies (c20, 2026-12-16): apple_img_span used the single-sample pitch / row size, so a 4x
