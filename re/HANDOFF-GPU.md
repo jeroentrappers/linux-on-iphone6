@@ -860,6 +860,30 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
       more than the 90 s a case gets on the phone: precision_double.normalize.compute.vec3, robustness2 r32i 3d vert,
       rgba32f 2d comp, r32ui 3d frag (this one does not compile on the laptop either: 105k values, nothing left to spill
       after 937 rounds). Two more pass with little to spare: rgba32f 1d_array frag 80 s, rgba32i cube comp 77 s.
+  - mesa cia (2026-12-27; its phone run stopped after the Vulkan lists, the USB cable had come loose; gated as part of cic):
+    - **Zink never freed a GL program while another live program shared one of its shaders** (the program cache kept
+      references from both sides). KHR-GLES31 vertex_ordering: 61 programs made, 61 alive at the end, now 2; on the
+      phone it was killed for lack of memory after 3 min 26 s and now passes in ~395 s with flat memory (~250 maps,
+      before 3000+). Our runner stops a case at 120 s, so lists still show it as a timeout: ~4,100 pipelines at ~96 ms
+      each, a few dozen of them distinct.
+    - Tools: tools/cts/memrun.sh (a KHR case's memory, maps and renders every 10 s), tools/cts/perfsym.py (perf samples
+      from the phone, symbols from the laptop's build), tools/shim/cache-verify.sh (compile cache, below).
+  - mesa cic (2026-12-27, three commits after cia; all six gates clean on the phone, 243 recoveries before and after):
+    - **Register allocation wrote past the home table** (heap corruption, "double free" in robustness2 r32ui unroll
+      null_descriptor 2d_array frag): vector and vreg spills returned ahead of the table's check (2778 of 1900). The
+      check now comes before every spill. chi and cia have the fault. No program that encoded before changed
+      (samecode.sh, 6,976 programs).
+    - Refused programs are not compiled again past 16 M spill rounds x values (G4P_RETRYWORK): retries got programs
+      through at 5.5 M at most. That case and its 3d frag sibling (24 M and 84 M in the first compile) stay refused, after
+      5 to 7 minutes on the laptop. tools/shim/ra-work.sh LIST prints the work of every compile.
+    - Large compute programs with the 3-D group ID that spill for 64 rounds with 50 homes live go to the linear grid at once
+      (the encoder has no spill frame for the 3-D ID and refused them after the whole allocation): precision_double
+      normalize.compute.vec3 34 -> 21.5 s on the laptop. G4P_NOWG3DGUESS=1: off.
+    - A compile cache (vulkan/pvr_compile_cache.c: 8 MB in memory, the application's VkPipelineCache, else Mesa's disk
+      cache). The key covers all a compile reads; uploads and PDS programs are made anew. G4P_NOPIPECACHE=1: off;
+      G4P_PIPECACHEVERIFY=1: hits are compiled again and compared (about 2,600 hits on the laptop, no difference);
+      G4P_PIPECACHEDBG=1: counts. Not cached: immutable samplers, pipeline libraries, compute cut at barriers.
+    - VK_EXT_pipeline_creation_cache_control: its 20 cases and multiple_unique_resources.device pass on the laptop.
   - Tools: a8diff.py reads the program's constants (`apple_imm:` line of the listing), depth and coverage forms,
     A8DIFF_STEPS=n; a8first.py runs one large fragment program. A loop with a fixed count: patch the count on both sides.
   - vkrun.sh takes the list's PATH; a wrong one reported the previous run's results as this one's (now refused).
