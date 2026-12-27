@@ -896,8 +896,20 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
       now: it hides a real fault.** Without it 154 s and six clean gates, but KHR-GLES3 copy_tex_image_conversions fails:
       full gles3-khr-main list, three runs each in turns, bad cases (Fail + Flake) 21 / 23 / 19 without the pause and
       0 / 5 / 0 with it. So the fault is there with the pause too, only rarer; the 140 copy cases alone never show it (10
-      runs). To find: what is not finished when a job's write-back job (8.78) has written its stamp. Test module
-      var/batch/g4p-settle.ko (job_settle_us, default 200); tools/cts/settle-ab.sh (times), flake-ab.sh (cases).
+      runs).
+    - **The fault is in the unmap, not in compute jobs** (test module var/batch/g4p-unmap.ko, tools/cts/unmap-ab.sh: separate
+      pauses after jobs and after the empty job of an unmap, g4p_flush_ctx_locked). Bad cases of the full list, two runs:
+      jobs 0 / unmap 200 us: 0, 0; jobs 200 / unmap 0: 11, 15; both 0 with two empty jobs per unmap: 7, 4. So the pause
+      after jobs can go and the one after an unmap is needed; 200 us is not always enough (5 bad cases once in three runs of
+      the old module). Also bad with G4P_CPUXFER=1 (29: no compute job of ours at all) and G4P_NODIRECTXFER=1 (10); none
+      with 1000 us (one run). The wrong pixels are zeros: a buffer freed and its address or pages used again while the GPU
+      still has the old translation or cache lines (8.66: MCU lines are virtually tagged; 8.70). Not told apart yet. In
+      either case the GPU may write memory that has a new owner. A real fix waits for the invalidate and the write-back to
+      end; status registers are not to be polled in a tight loop during a job (re/GPU-RECOVERY.md: froze the SoC).
+    - Asynchronous submits (APPLE_G4P_SUBMIT_ASYNC): a job could inherit the deadline of an earlier one and be ended after a
+      few ms (g4p_ioctl_submit arms the timeout only when none is pending); fixed in the test module only (g4p_arm_timeout
+      when the job is the only one in flight). Kicking a job and its write-back job together gains nothing (vertex_ordering
+      167 s both ways): dropped, var/work/mesa-jobpair-no-gain.patch.
     - Profiling trap: a G4P_* variable that is not in pvr_poly_prebuilt's `benign` list changes the prebuilt poly kernels'
       key; G4P_PIPECACHEDBG=1 made the phone compile nine of them and hid everything else in the profile.
   - Tools: a8diff.py reads the program's constants (`apple_imm:` line of the listing), depth and coverage forms,
