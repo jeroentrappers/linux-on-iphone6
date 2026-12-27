@@ -823,6 +823,43 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     - Left of the 12: renderpass2.suballocation.attachment.4.481 (4x multisampling with more than 4 output registers
       stalls about 2 s; needs the iOS capture).
     - G4P_POLYDUMP=N (N > 1) prints the buffers again after each render.
+  - mesa chb..chi (2026-12-27; chi: gates clean, 243 recoveries as before; vk-openfail 12 of 17, transform feedback sample
+    681 pass / 318 skip, GLES 3.1 gather + border clamp 1408 / 23, no failures):
+    - **Compile time and memory of large programs**, the generated code unchanged (samecode.sh: 6,965 programs of
+      17,550 cases identical, 31 % less CPU time): each spill candidate walked the whole program (now an index of each
+      value's instructions, one per round); Mesa's register allocator kept one bit per pair of values (430 MB at 83k;
+      none past 16k now; it also set the bit at a 32-bit index, wrong past 92k values) and scanned all nodes for every
+      optimistic push (minimum per group now). robustness2 r32i 3d vert 63 s / 643 MB -> 28 s / 280 MB on the laptop,
+      the phone takes 5 to 6 times as long. New tools: tools/shim/sample.sh CASE (gdb sampling), cost.py.
+      A release build (b_ndebug, -O3) compiles only 4 to 8 % faster.
+    - programs past 30000 values fill their spill batches from round 32 (chg): 28 / 19 / 19 s -> 19 / 12 / 12 s.
+    - **last retry: one spill a round**, giving up 0..3 registers one at a time (G4P_NOSPILLONE=1: off): batches spill
+      values that need not go. The 3 image_robustness *dontunroll* pass (91 homes; more than 96 in batches).
+    - **4x with 3 or 4 output registers** (G4P_MS4PART7=1: old): the pixel output partitions times their registers fit
+      up to about 14 at 4x: 7 x 2 (iOS), 3 x 4, 1 x 8. 7 x 4 was programmed, tiles ran into each other from some size
+      on (64x64 fails, 16x16 passes). 18 multiview multisample cases. This is the reason for the one partition of
+      8 found on 12-26. Metal has no 4x RGBA32F: from trials.
+    - **a descriptor PDS program addresses 128 dwords of data = 42 DMAs**; past that it took other DMAs' words and the
+      shader read VA 0 (device lost). Image states eight dwords apart share a DMA when it gets tight
+      (G4P_NOIMGJOIN=1: off), and a program still past it is refused. descriptorset_random.sets4.noarray (2 cases).
+    - **dead vecs pinned their sources** (chg, G4P_KEEPDEADVEC=1: old): vspill_src_home rebuilds a nested vec next to its
+      use and left the old one, read by nothing; its sources still counted as sharing its registers and were never
+      spilled. KHR gpu_shader5.texture_gather_offset(s)_color_* (10): "nothing left to spill" in the vertex program;
+      6 pass on the phone, the 4 clamp_to_* with the next one as well.
+    - **clamp to border in up to 16 gathers a program** (chh, G4P_GATHERBORDER2=1: old, two): past two they count as border
+      emulations, so a program refused with them is compiled again without.
+    - **VK_EXT_depth_clip_control** (chi, G4P_NODEPTHCLIPCTL=1: off): z = (z + w) / 2 in the last vertex program, after the
+      transform feedback stores. Zink did it in the captured stage, so a captured gl_Position had the converted z. Vulkan
+      depth_clip_control 41 / 41 (48 not supported). nir_lower_clip_halfz only takes store_deref: the outputs are
+      store_output there, and with it nothing was converted while the KHR case passed.
+    - **vertex programs load read-only values again in each block** (chg, apple_remat_loads, G4P_NOLOADREMAT=1: off), with
+      their address ALU, from 48 components used in more than one block on: poly's gs_rast stores all varyings for
+      transform feedback behind a branch, then writes them as outputs. KHR tessellation max_in_out_attributes (2):
+      pass, with depth_clip_control for gl_Position.
+    - Left of vk-openfail: multiple_unique_resources.device (needs VK_EXT_pipeline_creation_cache_control) and 4 that take
+      more than the 90 s a case gets on the phone: precision_double.normalize.compute.vec3, robustness2 r32i 3d vert,
+      rgba32f 2d comp, r32ui 3d frag (this one does not compile on the laptop either: 105k values, nothing left to spill
+      after 937 rounds). Two more pass with little to spare: rgba32f 1d_array frag 80 s, rgba32i cube comp 77 s.
   - Tools: a8diff.py reads the program's constants (`apple_imm:` line of the listing), depth and coverage forms,
     A8DIFF_STEPS=n; a8first.py runs one large fragment program. A loop with a fixed count: patch the count on both sides.
   - vkrun.sh takes the list's PATH; a wrong one reported the previous run's results as this one's (now refused).
