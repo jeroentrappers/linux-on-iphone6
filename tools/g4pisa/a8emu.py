@@ -862,6 +862,7 @@ class FragEmu:
         self.stack = []
         self.trace = []                  # (offset, register, value after the write)
         self.outputs = None              # r0..r(N-1) at the emit
+        self.depth = None                # gl_FragDepth (2104 00h)
         self.kept = True                 # discard (6004): r0 bit 0 at that point
         self.notes = set()               # forms run on an assumption (reported, not errors)
         self.steps = 0
@@ -1000,6 +1001,14 @@ class FragEmu:
             if self.active:
                 self.kept = bool(self.rd(0) & 1)
             return nxt
+        if ws[0] == 0x8104 and n == 2 and not ws[1] & 0xff81:                # the coverage (apple_fsst_guard_begin): covered;
+            self.wr((ws[1] & 0x7f) >> 1, 1)                                  # taken to write the next register too
+            self.wr(((ws[1] & 0x7f) >> 1) + 1, 0xbadc0de5)
+            return nxt
+        if ws[0] == 0x2104 and n == 2 and not ws[1] & 0xff81:                # depth feedback (apple_enc_depthf_group)
+            if self.active:
+                self.depth = self.rd((ws[1] & 0x7f) >> 1)
+            return nxt
         if (w0 & 0x3fff) == 0x391a and n == 6:                               # fragment sample (enc_tex PCO_OP_SMP)
             return self.sample(ws, nxt)
         # load (enc_int PCO_OP_LD): the vertex / compute bank-3 words, or the fragment bank-1 form `2110 (0100 | 2 d)
@@ -1011,7 +1020,8 @@ class FragEmu:
             self.wr(d, mem_stub(self.rd(a) | self.rd(a + 1) << 32))
             return nxt
         # store (enc_int PCO_OP_ST, vertex / fragment form): `2510 (0500 | 2 d) (8100 | 2 pair) 4020`, [pair] = d
-        if ws[0] == 0x2510 and n == 4 and ws[1] & 0xff01 == 0x0500 and ws[2] & 0xff01 == 0x8100 and ws[3] == 0x4020:
+        if ws[0] in (0x2510, 0x2110) and n == 4 and ws[1] & 0xff01 == (0x0500 if ws[0] == 0x2510 else 0x0100) and \
+                ws[2] & 0xff01 == 0x8100 and ws[3] == 0x4020:
             d, a = (ws[1] & 0xfe) >> 1, (ws[2] & 0xfe) >> 1
             if self.mem is None:
                 self.bad(ws, 'store without a memory')

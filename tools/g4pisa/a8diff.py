@@ -52,6 +52,8 @@ from a8emu import M32, f2u, u2f, ftz, s32, fop, ffma, fsat, f2int, f2h_bits, h2f
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOP = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 CONSTS = os.path.join(TOP, 'mesa', 'src', 'imagination', 'pco', 'pco_const_imms.c')
+# A8DIFF_STEPS=n: n times the step limits (large programs in loops)
+STEPS = int(os.environ.get('A8DIFF_STEPS', '1'))
 APPLE_HOME_BASE = None   # pco temporaries from here are homes above r31 (looked up in pco_internal.h)
 
 def const_table():
@@ -63,6 +65,11 @@ def const_table():
     for i, v in enumerate(filter(None, os.environ.get('A8DIFF_IMM', '').split(','))):
         t[192 + i] = struct.unpack('<I', struct.pack('<f', float(v)))[0]
     return t
+
+def with_imms(consts, irtext):
+    """the constant table plus the program's own constants, from the listing's `apple_imm:` line"""
+    m = re.search(r'^apple_imm:((?: 0x[0-9a-f]+)+)$', irtext.split('shader ir after passes:')[-1], re.M)
+    return {**consts, **{192 + i: int(v, 16) for i, v in enumerate(m.group(1).split())}} if m else consts
 
 def home_base():
     for p in ('pco_internal.h', 'pco.h', 'pco_ra.c'):
@@ -311,6 +318,7 @@ class IR:
         self.max_steps = max_steps
         self.notes = set()
         self.uninit = []
+        self.depth = None
 
     # values
     def reg(self, name):
@@ -821,6 +829,9 @@ class IR:
     def op_wdf(self, g, f, a):
         return None
 
+    def op_depthf(self, g, f, a):
+        self.depth = self.vec(g, 'is4')[0]     # gl_FragDepth, compared with FragEmu.depth
+
     def op_nop(self, g, f, a):
         return None
 
@@ -1042,13 +1053,14 @@ def disasm_at(code, off):
     return '?'
 
 def compare_one(case, irtext, code, seeds, consts):
+    consts = with_imms(consts, irtext)
     tree = parse_ir(irtext)
     imms = program_imms(code)
     res = []
     for sd in seeds:
         sh, var, tile = inputs(sd)
         m_ir, m_a8 = a8emu.Mem(), a8emu.Mem()
-        ir = IR(tree, consts, sh, var, tile, (3, 5), imms, max_steps=200000, mem=m_ir)
+        ir = IR(tree, consts, sh, var, tile, (3, 5), imms, max_steps=200000 * STEPS, mem=m_ir)
         try:
             ir.run()
         except IRError as e:
@@ -1056,7 +1068,7 @@ def compare_one(case, irtext, code, seeds, consts):
                 res.append(('inconclusive', sd, 'IR: ' + str(e)))
                 continue
             return [('ir-unsupported', sd, str(e))]
-        emu = a8emu.FragEmu(code, sh, var, tile, (3, 5), max_steps=400000, mem=m_a8)
+        emu = a8emu.FragEmu(code, sh, var, tile, (3, 5), max_steps=400000 * STEPS, mem=m_a8)
         try:
             emu.run()
         except Unsupported as e:
@@ -1075,6 +1087,8 @@ def compare_one(case, irtext, code, seeds, consts):
                 ulp.append((k, want, got))
             else:
                 bad.append((k, want, got))
+        if ir.depth != emu.depth:
+            bad.append(('depth', ir.depth, emu.depth))
         if ir.kept != emu.kept:
             bad.append(('discard', 'kept' if ir.kept else 'discarded', 'kept' if emu.kept else 'discarded'))
         # memory the program stored (tile-buffer outputs, image stores): every word on both sides
@@ -1160,6 +1174,7 @@ def cmp_vals(want, got):
 
 def compare_b3(case, irtext, code, seeds, consts, stage, extra=True, layout=None):
     """compare_one for vertex ('vs') and compute ('cs') programs: vertex output slots and stored memory words"""
+    consts = with_imms(consts, irtext)
     tree = parse_ir(irtext)
     imms = program_imms(code)
     nvtx = vtx_inputs_used(irtext) if stage == 'vs' else 0
@@ -1183,7 +1198,7 @@ def compare_b3(case, irtext, code, seeds, consts, stage, extra=True, layout=None
         sh, vi, lid, wgid = inputs3(sd, cnt)
         mm = mem_mask(sd)
         m_ir, m_a8 = a8emu.Mem(mm), a8emu.Mem(mm)
-        ir = IR(tree, consts, sh, {}, [], (3, 5), imms, max_steps=60000, stage=stage, vi=vi, lid=lid, wgid=wgid,
+        ir = IR(tree, consts, sh, {}, [], (3, 5), imms, max_steps=60000 * STEPS, stage=stage, vi=vi, lid=lid, wgid=wgid,
                 mem=m_ir, immbase=40, immhint=tbase, layout=layout)
         try:
             ir.run()
@@ -1193,7 +1208,7 @@ def compare_b3(case, irtext, code, seeds, consts, stage, extra=True, layout=None
                 continue
             return [('ir-unsupported', sd, str(e))]
         emu = a8emu.Bank3Emu(code, stage, shared=sh, inputs={k: vi[k] for k in range(nvtx)}, mem=m_a8, lid=lid,
-                             wgid=wgid, max_steps=400000)
+                             wgid=wgid, max_steps=400000 * STEPS)
         try:
             emu.run()
         except Unsupported as e:
@@ -1221,7 +1236,7 @@ def compare_b3(case, irtext, code, seeds, consts, stage, extra=True, layout=None
             # cancellation), not a bug
             rounding = False
             for how in ('mods', 'all'):
-                ir2 = IR(tree, consts, sh, {}, [], (3, 5), imms, max_steps=60000, stage=stage, vi=vi, lid=lid,
+                ir2 = IR(tree, consts, sh, {}, [], (3, 5), imms, max_steps=60000 * STEPS, stage=stage, vi=vi, lid=lid,
                          wgid=wgid, mem=a8emu.Mem(mm), immbase=40, immhint=tbase, layout=layout)
                 ir2.unfused = how
                 try:

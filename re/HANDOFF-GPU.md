@@ -752,6 +752,80 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     seam filtering; with it a fragment program spilled 774 registers, and one run ended in a segfault, not seen since and
     not explained).
   - cgf: all six gates clean (1041 / 87 / 154 / 648 / 3757 / 4390 Pass), no GPU recovery during them.
+  - mesa cgg (all six gates clean, not committed): **a miscompile, any program short of scratch**: apple_reload_release(). A borrowed
+    register given back unused cleared bit r - nvtx of reload_taken, another register's flag (nvtx 10, r30: bit 20 = r4),
+    r4 was handed out twice and an integer compare became 0 < 0. KHR-GLES31 / 32 geometry_shader.rendering.points_input_*
+    (4). Method: print the test's pixels (one colour for every vertex after the first), find the one comparison that
+    explains the picture in the IR, then look at that comparison in the A8 code.
+  - open lists on cgg: no other case cured by the scratch fix. KHR 20: 18 Fail, 2 Timeout; Vulkan 24: 13 Fail, 4 Crash, 5
+    Timeout, 2 Flake.
+  - not to be fixed: compute_shader.shared-max (16 KB and a barrier; the barrier's words do not fit, above).
+  - mesa cgh (all six gates clean, not committed; G4P_NOMSVTX=1: old): **a texelFetch of a multisample texture in a vertex program ignored the sample index**
+    (every index read one sample). The vertex form takes the fragment form's two bits: W3 05a8 -> 05ad, measured on the
+    phone (05a9 works too, 05ac and the fragment form do not). KHR-GLES31 texture_storage_multisample: 57 Pass, 2 Skip of
+    59, verify_sample_masking_for_non_integer included. Open: the same fetch of 2D multisample arrays in vertex / compute
+    programs (address override: the sample word is not in the copied vector); an iOS capture or a phone probe.
+    Method: the test's verdict said "mask wrong"; its four raw sample values said "read wrong".
+  - mesa cgj (all six gates clean, not committed), clipping + geometry / tessellation, 406 cases: 337 Pass, 69 Skip, 0 Fail:
+    - clip distances a GS writes (one vec4 store in the rast VS) were not cloned to the varying the FS reads, and
+      apple_ones took its slot (clone_clip_cull_stores: whole-variable stores as well);
+    - a GS output of 64 bits matched its double variable though the stores are 32-bit halves (abort in NIR validation,
+      transform_feedback.fuzz.random_geometry.basic_arrays.32): now poly_out;
+    - gl_ClipDistance[i] with a dynamic i in tessellation stages read / wrote the next SLOT (28 vert_tess_geom cases,
+      vert_tess as well; never in a sample before): pvr_poly_lower_compact_indirect.
+    "compute frame mask register above r31" in these logs is the first compile only, not the cause (again).
+  - mesa cgl (gates: see cgm): multi_draw ... max_draws ... tess_geom (1024 tess + GS draws) passes, two bugs:
+    - each such draw kept worst-case buffers (8 MB + the GS indices): out of memory at the 43rd. Past 64 MB in a command
+      buffer the draws take what they need from the tessellation heap in the CPU step between the pre-passes
+      (G4P_TESSGSOWNMB=n: the limit; 0 = all from the heap: 75 Pass, 0 Fail of 82 tess + GS cases).
+    - **KERNEL3's address was taken in the middle of the CDM packet**, and a packet that does not fit the 4 KB stream
+      buffer moves to the next one as a whole: the grid was patched into the abandoned copy (where the stream link can
+      be), about one patched dispatch in 72 ran its placeholder grid. Now taken after the packet.
+  - mesa cgm (all six gates clean, not committed; var/work/mesa-cgm.patch): a strip drawn with primitive restart through a GS is unrolled to a list, but the
+    pipeline's shaders had the strip topology folded in: left dynamic when restart can be on (Zink's always is).
+    dEQP-VK.geometry.* without stencil: 181 Pass, 19 Skip, 0 Fail. tools/cts/qpa-images.py prints a log's images as text.
+  - mesa cgo (all six gates clean, not committed; var/work/mesa-cgo.patch): 64-bit integer division of vectors in vertex
+    programs was refused (vec2 mod / rem, vec3, vec4). Not the scalars: 18 values live, but the vec4 inputs hold 16
+    registers to the end, and vectors were spilled only once no scalar was left. Divisions one component at a time before
+    nir_lower_int64 (G4P_NODIV64SPLIT=1: off), a last compile with vectors spilled first (pco_apple_vec_first,
+    G4P_NOVECFIRST=1: off), 300 rounds without the live-home cap. The 3 image_robustness *dontunroll* stay refused.
+  - mesa cgq (all six gates clean, not committed; var/work/mesa-cgq.patch): the same in every stage; vk-i64div.txt 72 Pass 54 Skip 0 Fail.
+    Two older bugs were in the way:
+    - "compute job did not finish" / "render did not finish" of correct programs (vec3 / vec4.i64.div_geom, a 450 KB program
+      of a few workgroups): the default deadlines (compute 1 s, render 2 s). Once a program over 64 KB was uploaded
+      (pvr_device::apple_long_code) the process's jobs get 10 s. The other open Vulkan cases do not pass with 10 s
+      either (vk-open-10s): not deadlines.
+    - a fragment store past the free scratch borrowed the coverage pair (cov_reg) for its address; the store's own guard
+      then overwrote the high word: writes to a wild address (BIF fault). apple_reg_kept() is now the one list of
+      registers never borrowed. In the published driver too: large fragment programs that store.
+  - mesa cgr (gates still to run; var/work/mesa-cgr.patch): linear blits from a linear-layout 3D image did not blend between
+    slices: pvr_setup_transfer_surface() reports depth 1 for that layout, so the blend of 2026-12-02 never ran
+    (apple_z_slices, apple_z_pitch). blit_image 3d r16g16b16_sfloat and *_stripes_z; var/cts-lists/vk-blit3d.txt 109 Pass
+    155 Skip.
+  - mesa cgs..cha (12-27; all six gates clean on cha, vk-chaside.txt 3385 Pass 4368 Skip 1 Crash; committed and pushed 12-27; var/work/mesa-cha.patch). The wide list var/cts-lists/vk-attalloc.txt
+    (renderpass suballocation, 2544 cases) had 12 failures; what each was:
+    - cgs: a dynamic rendering that is split stores every colour attachment, also those with storeOp DONT_CARE.
+    - cgt: a multi-output render that stores one target used the one-target end of tile (register 0, 4 registers at
+      most): the multi-target one now (NOMRT1). vk-shrink.txt 33 Pass 267 Skip 0 Fail (was 7 Fail).
+    - cgu: whether RGBA8 is held packed (one register) or as an f16 pair is decided by the render's layout only
+      (usc_mrt_resource::apple_packed -> output_packed / ia_packed -> pbe_packed -> winsys); shaders, loads, input
+      attachments and the winsys each decided for themselves before.
+    - cgv: a load program that also clears writes the clear in the target's register form
+      (pvr_apple_loadop_clear_words, NOLOADCLRF16); it wrote Mesa's 8-bit word.
+    - cgy: attachment clears of tile buffers: the program was refused by the encoder (savmsk), its stand-in cleared
+      nothing and emitted garbage into registers 0 and 1. Now an ordinary store (NOTBCLEAR). LOOK FOR "internal shader
+      ... not encodable" FIRST: two builds (cgw, cgx: ordering between fragments) chased a race that was not there and
+      were taken out again.
+    - cha: indirect draws of a geometry pipeline read their parameters at submission (pvr_apple_gsind_fixup;
+      INDIRECTREC: old); not with tessellation, transform feedback, restart indices or a primitives-generated query.
+      An empty patched grid runs nothing (NOEMPTYGRID). A barrier inside a render no longer ends it: the rest began
+      with the pass's clear again (BARRIERSPLIT: old).
+    - Left of the 12: renderpass2.suballocation.attachment.4.481 (4x multisampling with more than 4 output registers
+      stalls about 2 s; needs the iOS capture).
+    - G4P_POLYDUMP=N (N > 1) prints the buffers again after each render.
+  - Tools: a8diff.py reads the program's constants (`apple_imm:` line of the listing), depth and coverage forms,
+    A8DIFF_STEPS=n; a8first.py runs one large fragment program. A loop with a fixed count: patch the count on both sides.
+  - vkrun.sh takes the list's PATH; a wrong one reported the previous run's results as this one's (now refused).
   - Vulkan open list on cgb: multisample.alpha_to_coverage (2) pass now; multisample.misc still hangs (5 recoveries).
   - left on purpose: geometry_shader.api.max_shader_storage_blocks (src/poly runs the geometry shader twice and the second
     run reads the buffers the first incremented; src/poly is not edited here).

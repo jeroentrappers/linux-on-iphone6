@@ -5,6 +5,7 @@
 # on 12-09 and a run died). Stops the run when the battery passes 40.0 C. Needs the file server on var/batch (8642).
 cd "$(dirname "$0")/../.."
 drv=$1 list=$2 name=$3; shift 3; envs="$*"
+[ -s "$list" ] || { echo "vkrun: no such list: $list" >&2; exit 2; }
 H=http://172.16.43.2:8642
 bin/ph 'pidof deqp-runner >/dev/null && echo BUSY' 20 | grep -q BUSY && { echo "vkrun: a CTS run is active on the phone" >&2; exit 3; }
 if [ "$drv" != - ]; then llvm-strip -o var/batch/phone-run.so $drv; bin/ph "cd /tmp/vk && wget -q -O libvulkan_powervr_mesa.so $H/phone-run.so && ls -l libvulkan_powervr_mesa.so" 60 | tail -1; fi
