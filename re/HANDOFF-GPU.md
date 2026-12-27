@@ -883,7 +883,20 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
       cache). The key covers all a compile reads; uploads and PDS programs are made anew. G4P_NOPIPECACHE=1: off;
       G4P_PIPECACHEVERIFY=1: hits are compiled again and compared (about 2,600 hits on the laptop, no difference);
       G4P_PIPECACHEDBG=1: counts. Not cached: immutable samplers, pipeline libraries, compute cut at barriers.
-    - VK_EXT_pipeline_creation_cache_control: its 20 cases and multiple_unique_resources.device pass on the laptop.
+    - VK_EXT_pipeline_creation_cache_control: its 20 cases and multiple_unique_resources.device pass (laptop and phone).
+    - KHR on the phone, against cdx: ES 3.2 1374 Pass / 27 Skip / 3 Fail / 1 Timeout (was 1343 / 27 / 14 / 2, 19 Crash);
+      ES 3.1 3913 / 182 / 4 / 1 and 1 Flake (was 3923 / 109 / 32 / 2, 35 Crash). No crash left. 73 ES 3.1 cases went from
+      Pass to Skip: integer formats at 2x / 4x, above GL_MAX_INTEGER_SAMPLES = 1 (cfy); lost coverage, not broken rendering.
+      Left: max_output_components, max_shader_storage_blocks, shared-max, vertex_ordering (time). layout_location.image_2d
+      failed once, then passed 5 of 5. stencil_support ran by mistake (fails, no freeze); now in khr/held-stencil.
+    - vk-openfail on the phone: 13 pass, 4 over 90 s (precision_double normalize, robustness2 r32i 3d vert, rgba32f 2d comp,
+      r32ui 3d frag).
+    - vertex_ordering 395 -> 168 s. What is left is mostly waiting: the winsys submits each compute job and waits for it.
+      The kernel also slept 200 us after every finished job (g4p_boot_cl_job, from the 11-20 bring-up): without it 154 s
+      (twice; 168 s with it), all six gates clean, 0 recoveries. Not committed: var/work/g4p-no-settle.patch; test module
+      var/batch/g4p-settle.ko (job_settle_us, default 200, 0 = no pause), tools/cts/settle-ab.sh times a case per value.
+    - Profiling trap: a G4P_* variable that is not in pvr_poly_prebuilt's `benign` list changes the prebuilt poly kernels'
+      key; G4P_PIPECACHEDBG=1 made the phone compile nine of them and hid everything else in the profile.
   - Tools: a8diff.py reads the program's constants (`apple_imm:` line of the listing), depth and coverage forms,
     A8DIFF_STEPS=n; a8first.py runs one large fragment program. A loop with a fixed count: patch the count on both sides.
   - vkrun.sh takes the list's PATH; a wrong one reported the previous run's results as this one's (now refused).
