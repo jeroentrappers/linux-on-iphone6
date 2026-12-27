@@ -892,9 +892,12 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     - vk-openfail on the phone: 13 pass, 4 over 90 s (precision_double normalize, robustness2 r32i 3d vert, rgba32f 2d comp,
       r32ui 3d frag).
     - vertex_ordering 395 -> 168 s. What is left is mostly waiting: the winsys submits each compute job and waits for it.
-      The kernel also slept 200 us after every finished job (g4p_boot_cl_job, from the 11-20 bring-up): without it 154 s
-      (twice; 168 s with it), all six gates clean, 0 recoveries. Not committed: var/work/g4p-no-settle.patch; test module
-      var/batch/g4p-settle.ko (job_settle_us, default 200, 0 = no pause), tools/cts/settle-ab.sh times a case per value.
+      The kernel also sleeps 200 us after every finished job (g4p_boot_cl_job, from the 11-20 bring-up). **It must stay for
+      now: it hides a real fault.** Without it 154 s and six clean gates, but KHR-GLES3 copy_tex_image_conversions fails:
+      full gles3-khr-main list, three runs each in turns, bad cases (Fail + Flake) 21 / 23 / 19 without the pause and
+      0 / 5 / 0 with it. So the fault is there with the pause too, only rarer; the 140 copy cases alone never show it (10
+      runs). To find: what is not finished when a job's write-back job (8.78) has written its stamp. Test module
+      var/batch/g4p-settle.ko (job_settle_us, default 200); tools/cts/settle-ab.sh (times), flake-ab.sh (cases).
     - Profiling trap: a G4P_* variable that is not in pvr_poly_prebuilt's `benign` list changes the prebuilt poly kernels'
       key; G4P_PIPECACHEDBG=1 made the phone compile nine of them and hid everything else in the profile.
   - Tools: a8diff.py reads the program's constants (`apple_imm:` line of the listing), depth and coverage forms,
