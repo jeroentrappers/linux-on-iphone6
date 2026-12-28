@@ -1,4 +1,5 @@
 #!/bin/sh
+# measured 2026-12 (re/A8-GPU-MODEL.md); G4P_POOFF / PB20 / 3CC left the driver on 2026-12-28: needs mesa 9d7c95ebfde or older
 # limit probe P4: can the end of tile read output registers 4..7, and what does +0x3cc gate?
 # each probe runs after a poison render (r0..r3 = a0a0a0a0.., and with G4P_POOFF=4 r4..r7 = the same), so a stale
 # register reads as a0 / a1 / a2 / a3 bytes instead of passing for the right value

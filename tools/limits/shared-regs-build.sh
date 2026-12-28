@@ -1,4 +1,5 @@
 #!/bin/bash
+# measured (re/A8-GPU-MODEL.md); G4P_SH512 / UBOSHPAD left the driver on 2026-12-28: past sh255 needs mesa 9d7c95ebfde or older
 # build the shared-register limit sweep into var/batch/shlim (run from the repo top; then on the phone:
 # fetch var/batch/shlim/* into /tmp/shlim and run run.sh; G4P_SH512=1 G4P_UBOSHPAD=n for placements past sh255)
 set -e

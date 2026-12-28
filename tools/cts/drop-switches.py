@@ -151,6 +151,8 @@ for n in names:
     for f, s in text.items():
         if n not in s:
             continue
+        # a list of names in strings: the entry goes
+        orig, s = s, re.sub(r'(\s*)"G4P_' + n + r'",(?=[ \n])', '', s)
         # any mention beyond g4p_opt(NAME) and comments keeps the switch
         code = re.sub(r'/\*.*?\*/', '', s, flags=re.S)
         if len(re.findall(r'\bG4P_' + n + r'\b', code)) or \
@@ -167,7 +169,7 @@ for n in names:
             uses += 1
         if not ok:
             break
-        if t != s:
+        if t != orig:
             new[f] = t
     if ok and uses:
         text.update(new)
