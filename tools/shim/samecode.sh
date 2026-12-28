@@ -6,6 +6,10 @@
 # and the register-allocation list (var/cts-lists/vk-ra-quick.txt: the RA-heavy cases that compile within 30 s, 2
 # parts). `cmp` compares two runs part by part (the distinct programs by stage and bytes, and refusals.txt) and
 # exits 1 on any difference. Program counts may differ: Zink compiles on threads.
+# A program that is only in one run, with nothing new in the other, can be a test that did not draw: queries return
+# whatever is in memory here (GLES3.1 fbo.no_attachments.* draws its second scene only when the first one's query
+# "passed": 271 or 249 programs in that chunk, same driver, 2026-12-28). Run the chunk with both snapshots
+# (MESA_X86=RUN/mesa-x86 census.sh ..) before taking it for a change.
 set -e
 here=$(cd "$(dirname "$0")" && pwd); top=$(cd "$here/../../.." && pwd); lists=$top/linux-on-iphone6/var/cts-lists
 case $1 in
