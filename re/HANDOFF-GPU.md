@@ -908,6 +908,12 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     - A Vulkan case that "flakes" may be the out-of-memory killer: deqp-vk keeps the case tree of every group it enters
       (420 MB after three spirv_assembly groups, on another vendor's driver too). run-vk.sh takes 25 cases a process now, and
       vkrun.sh keeps the logs of failed and flaky cases (NAME/bad.qpa).
+    - **The four crash cases with GALLIUM_THREAD=0 or ZINK_DEBUG=flushsync are fixed** (mesa e653ad5976e, build cjn): all cases
+      passed and the process crashed at exit; deqp-runner blames the last case of the group. Zink freed its batch states before
+      the last buffers, whose allocator still read them. gles3-khr-main 6458 / 22 / 0 with either setting, six lists clean.
+      By hand: tools/cts/grp.sh (one group of cases, exit code, last case).
+    - Kernel without the pauses and with the deadline fix below: module var/batch/g4p-nopause.ko, patches
+      var/work/nopause-*.patch, six lists clean twice; not committed. No Mesa code submits asynchronously, so the deadline fix has not run.
     - Asynchronous submits (APPLE_G4P_SUBMIT_ASYNC): a job could inherit the deadline of an earlier one and be ended after a
       few ms (g4p_ioctl_submit arms the timeout only when none is pending); fixed in the test module only (g4p_arm_timeout
       when the job is the only one in flight). Kicking a job and its write-back job together gains nothing (vertex_ordering
