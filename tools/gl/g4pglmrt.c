@@ -11,7 +11,10 @@
  * draw_buffers_indexed draws several times). MRT_BLEND=1: blending enabled (ONE, ZERO) for every buffer.
  * MRT_CLEAR=1: the values from glClearBuffer* per buffer instead of a draw. MRT_BIG=1: 32-bit integers past 2^24.
  * MRT_VARY=1: values computed from a varying. MRT_DSTBLEND=1: destination-reading blending (integer layouts only). MRT_NEG=1: negative signed integers; MRT_ZERO=1: integers 0; MRT_OLDI=a,b,.. / MRT_OLDU=v: the integer clears. MRT_MASK=i:RGBA[,i:RGBA] (e.g. 1:0110): glColorMaski for buffer i; MRT_ADD=1: additive blending (ONE, ONE). Either
- * makes the render start with a clear (0.9 / 5 / -5; with MRT_TWICE a first render, a corner drawn, then a load), so the centre's old value is the clear: masked
+ * MRT_SIZE=WxH: the targets' size (32x32); every pixel is compared, and MRT_GRAD=1 adds the pixel's position to float
+ * targets (x to red, y to green), so a pixel stored at another one's place shows (tile buffers wider than 512 pixels).
+ * MRT_LIVE=n (with MRT_VARY=1): n more values live across the outputs (the pixel position in registers past r31).
+ * MRT_MASK / MRT_ADD: makes the render start with a clear (0.9 / 5 / -5; with MRT_TWICE a first render, a corner drawn, then a load), so the centre's old value is the clear: masked
  * channels keep it, blended unorm / float ones are old + new (GLES3 draw_buffers_indexed: blending and masks read
  * the destination, a pack8 target's one register).
  */
@@ -147,22 +150,36 @@ int main(int argc, char **argv)
 	if (ctx == EGL_NO_CONTEXT || !eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx))
 		return 1;
 
-	char fs[4096];
+	char fs[16384];
 	/* MRT_VARY=1: each value plus a varying-derived 0 (not folded: the outputs computed, as in the CTS cases) */
-	const int vary = getenv("MRT_VARY") != NULL;
+	const int vary = getenv("MRT_VARY") != NULL, grad = getenv("MRT_GRAD") != NULL;
 	int o = snprintf(fs, sizeof(fs), "#version 300 es\n%s", vary ? "in highp vec2 vv;\n" : "");
 	for (int i = 0; i < n; i++) {
 		const char *t = ff[i]->k == UINT ? "highp uvec4" : ff[i]->k == SINT ? "highp ivec4" : "highp vec4";
 		o += snprintf(fs + o, sizeof(fs) - o, "layout(location = %d) out %s o%d;\n", i, t, i);
 	}
 	o += snprintf(fs + o, sizeof(fs) - o, "void main() {\n");
+	/* v_i = 1/2 .. 1 from the varying; used again after the outputs' position reads: s1 - s2 is far below 1 */
+	const int live = vary && getenv("MRT_LIVE") ? atoi(getenv("MRT_LIVE")) : 0;
+	for (int i = 0; i < live; i++)
+		o += snprintf(fs + o, sizeof(fs) - o, "  highp float v%d = 0.75 + 0.25 * sin(vv.x * %d.0 + vv.y);\n", i, i + 1);
+	if (live) {
+		o += snprintf(fs + o, sizeof(fs) - o, "  highp float s = 1.0;\n");
+		for (int i = 0; i < live; i++)
+			o += snprintf(fs + o, sizeof(fs) - o, "  s = s * v%d + 0.001;\n", i);
+		o += snprintf(fs + o, sizeof(fs) - o, "  highp vec2 fc = floor(gl_FragCoord.xy + s * 0.0001);\n");
+		for (int i = live - 1; i >= 0; i--)
+			o += snprintf(fs + o, sizeof(fs) - o, "  s = s * v%d + fc.x * 0.000001;\n", i);
+	}
 	for (int i = 0; i < n; i++) {
 		const char *t = ff[i]->k == UINT ? "uvec4" : ff[i]->k == SINT ? "ivec4" : "vec4";
 		o += snprintf(fs + o, sizeof(fs) - o, "  o%d = %s(", i, t);
 		for (int c = 0; c < 4; c++)
 			o += snprintf(fs + o, sizeof(fs) - o, ff[i]->k >= UINT ? "%s%.0f" : "%s%.6f", c ? ", " : "",
 				      want(ff[i], i, c));
-		o += snprintf(fs + o, sizeof(fs) - o, ")%s;\n",
+		o += snprintf(fs + o, sizeof(fs) - o, ")%s%s;\n",
+			      !grad || ff[i]->k != FLOAT ? ""
+			      : live ? " + vec4(fc + vec2(floor(s * 0.01)), 0.0, 0.0)" : " + vec4(floor(gl_FragCoord.xy), 0.0, 0.0)",
 			      !vary ? "" : ff[i]->k == UINT ? " + uvec4(uint(vv.x), uint(vv.y), uint(1.0 - vv.x), uint(1.0 - vv.y))"
 				: ff[i]->k == SINT ? " + ivec4(int(1.0 - vv.x), int(1.0 - vv.y), int(vv.x), int(vv.y))"
 						   : " + vec4(floor(vv.x * 0.99))");
@@ -190,7 +207,9 @@ int main(int argc, char **argv)
 	glLinkProgram(p);
 	glUseProgram(p);
 
-	const int W = 32, H = 32;
+	int W = 32, H = 32;
+	if (getenv("MRT_SIZE") && sscanf(getenv("MRT_SIZE"), "%dx%d", &W, &H) != 2)
+		return 2;
 	GLuint fb, rb[4];
 	glGenFramebuffers(1, &fb);
 	glBindFramebuffer(GL_FRAMEBUFFER, fb);
@@ -335,7 +354,7 @@ int main(int argc, char **argv)
 			continue;
 		}
 		for (int c = 0; c < f->nc; c++)
-			ok &= fabs(got[c] - shown(f, i, c)) <= f->tol + 0.5 / 255 + (getenv("MRT_ADD") && f->k == FLOAT ? 0.002 : 0);
+			ok &= fabs(got[c] - shown(f, i, c) - (grad && f->k == FLOAT && !getenv("MRT_CLEAR") ? (c == 0 ? W / 2 : c == 1 ? H / 2 : 0) : 0)) <= f->tol + 0.5 / 255 + (getenv("MRT_ADD") && f->k == FLOAT ? 0.002 : 0);
 		bad += !ok;
 		printf("  %d %-8s want", i, f->name);
 		for (int c = 0; c < f->nc; c++)
@@ -345,6 +364,31 @@ int main(int argc, char **argv)
 			printf(f->k >= UINT ? " %.0f" : " %.3f", got[c]);
 		printf("  %s (GL error %#x)\n", ok ? "OK" : "BAD", glGetError());
 	}
+	/* every pixel of the 32-bit float targets (masks and blending aside: the centre covers those) */
+	float *all = malloc((size_t)W * H * 16);
+	for (int i = 0; i < n && all && !masked; i++) {
+		long wrong = 0;
+		int fx = -1, fy = -1;
+		if (i == none || ff[i]->ifmt != GL_RGBA32F)
+			continue;
+		glReadBuffer(GL_COLOR_ATTACHMENT0 + i);
+		glReadPixels(0, 0, W, H, GL_RGBA, GL_FLOAT, all);
+		for (int y = 0; y < H; y++)
+			for (int x = 0; x < W; x++) {
+				int ok = 1;
+				for (int c = 0; c < 4; c++)
+					ok &= fabs(all[(y * W + x) * 4 + c] - want(ff[i], i, c) -
+						   (grad && !getenv("MRT_CLEAR") ? (c == 0 ? x : c == 1 ? y : 0) : 0)) < 0.002;
+				if (!ok && !wrong++)
+					fx = x, fy = y;
+			}
+		printf("  %d all pixels: %ld of %d wrong", i, wrong, W * H);
+		if (wrong)
+			printf(", first (%d, %d): %.3f %.3f", fx, fy, all[(fy * W + fx) * 4], all[(fy * W + fx) * 4 + 1]);
+		printf("\n");
+		bad += wrong != 0;
+	}
+	free(all);
 	printf("%s: %s\n", bad ? "BAD" : "OK", argv[1]);
 	return bad != 0;
 }

@@ -892,24 +892,20 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     - vk-openfail on the phone: 13 pass, 4 over 90 s (precision_double normalize, robustness2 r32i 3d vert, rgba32f 2d comp,
       r32ui 3d frag).
     - vertex_ordering 395 -> 168 s. What is left is mostly waiting: the winsys submits each compute job and waits for it.
-      The kernel also sleeps 200 us after every finished job (g4p_boot_cl_job, from the 11-20 bring-up). **It must stay for
-      now: it hides a real fault.** Without it 154 s and six clean gates, but KHR-GLES3 copy_tex_image_conversions fails:
-      full gles3-khr-main list, three runs each in turns, bad cases (Fail + Flake) 21 / 23 / 19 without the pause and
-      0 / 5 / 0 with it. So the fault is there with the pause too, only rarer; the 140 copy cases alone never show it (10
-      runs).
-    - **A wait at the end of an unmap hides the fault; one after compute jobs does not** (test module var/batch/g4p-unmap.ko, tools/cts/unmap-ab.sh: separate
-      pauses after jobs and after the empty job of an unmap, g4p_flush_ctx_locked). Bad cases of the full list, two runs:
-      jobs 0 / unmap 200 us: 0, 0; jobs 200 / unmap 0: 11, 15; both 0 with two empty jobs per unmap: 7, 4. For
-      this fault the pause after jobs is not needed (it stays: one unexplained flake in the gates without it); 200 us is not always enough (5 bad cases once in three runs of
-      the old module). Also bad with G4P_CPUXFER=1 (29: no compute job of ours at all) and G4P_NODIRECTXFER=1 (10); none
-      with 1000 us (one run). The wrong pixels are zeros. This
-      does not show that the unmap is the cause: any 200 us at that point may hide something that was declared finished too
-      early. 1000 us there: 0 bad in three runs. No help, both pauses off: freed memory held back 5 ms (20, 11), freed
-      addresses held back 10 ms in the driver (14, 28, 2; var/work/mesa-vahold-no-effect.patch), both (25, 15), 1000 us since
-      the last unmap before the next render (8, 20), map (14, 21), allocation (5, 14), unmap (7, 3) or compute job (15, 22).
-      The count varies a lot between equal runs: only zero or not zero means something. Open suspect: a render is taken as
-      finished at its 3D stamp, with no empty job behind it as compute jobs have (8.78). Status registers are not to be
-      polled in a tight loop during a job (re/GPU-RECOVERY.md: froze the SoC).
+      The kernel also sleeps 200 us after every finished job (g4p_boot_cl_job, from the 11-20 bring-up). No hardware fact is
+      behind that pause. Without it 154 s and six clean gates.
+    - **The fault the pause seemed to hide was ours** (2026-12-28, fixed in mesa 1341db6e0d1): KHR-GLES3
+      copy_tex_image_conversions lost pixels when the winsys's table of GPU mappings (4096 entries) was full: buffers past it
+      were unknown to the CPU copies, which skipped them and reported success. The pause only changed how many buffers were
+      alive at once. The table is a tree without a limit now. The six lists and vk-xinst at pause 0 are still to be run
+      several times before the pause goes; the empty jobs themselves stay (8.78).
+    - **Review bugs 1 to 19 fixed** (2026-12-28, re/REVIEW-2026-12-28.md section 2: what was wrong and which commit).
+      Mesa 071ef58febc, build cjl: the six lists clean, no recovery (9 before and after).
+      Measured on the way: the A8 adds the sampler's LOD bias (word 0 bits 0..12, 5.8 fixed point, zero = 4095) to explicit
+      levels as well; a compute grid's group count has 32 bits (KERNEL3).
+    - A Vulkan case that "flakes" may be the out-of-memory killer: deqp-vk keeps the case tree of every group it enters
+      (420 MB after three spirv_assembly groups, on another vendor's driver too). run-vk.sh takes 25 cases a process now, and
+      vkrun.sh keeps the logs of failed and flaky cases (NAME/bad.qpa).
     - Asynchronous submits (APPLE_G4P_SUBMIT_ASYNC): a job could inherit the deadline of an earlier one and be ended after a
       few ms (g4p_ioctl_submit arms the timeout only when none is pending); fixed in the test module only (g4p_arm_timeout
       when the job is the only one in flight). Kicking a job and its write-back job together gains nothing (vertex_ordering

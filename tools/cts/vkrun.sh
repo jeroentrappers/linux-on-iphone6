@@ -20,5 +20,9 @@ for i in $(seq 1 600); do
 done
 mkdir -p var/cts-results/$name
 tools/cts/fetch-results.sh /data/cts/out-$name/results.csv var/cts-results/$name/results.csv || exit 4
+if grep -qE ',(Fail|Flake|Crash|Timeout|Missing)' var/cts-results/$name/results.csv; then
+  bin/ph "wget -q -O /tmp/bad-cases.sh $H/bad-cases.sh; sh /tmp/bad-cases.sh /data/cts/out-$name" 60 >/dev/null
+  tools/cts/fetch-results.sh /data/cts/out-$name/bad.qpa var/cts-results/$name/bad.qpa
+fi
 n=$(wc -l < var/cts-results/$name/results.csv); [ $n -ge $(wc -l < $list) ] || echo "INCOMPLETE RUN: $n of $(wc -l < $list) cases"
 cut -d, -f2 var/cts-results/$name/results.csv | sort | uniq -c | tr '\n' ' '; echo
