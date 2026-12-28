@@ -897,8 +897,10 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
     - **The fault the pause seemed to hide was ours** (2026-12-28, fixed in mesa 1341db6e0d1): KHR-GLES3
       copy_tex_image_conversions lost pixels when the winsys's table of GPU mappings (4096 entries) was full: buffers past it
       were unknown to the CPU copies, which skipped them and reported success. The pause only changed how many buffers were
-      alive at once. The table is a tree without a limit now. The six lists and vk-xinst at pause 0 are still to be run
-      several times before the pause goes; the empty jobs themselves stay (8.78).
+      alive at once. The table is a tree without a limit now. Measured with both pauses at 0 (2026-12-28, mesa
+      95cce51a64c, tools/cts/pause0.sh): gles3-khr-main 0 bad cases in three runs of 6480, the six lists clean twice, vk-xinst
+      101 / 120 three times, no recovery; vertex_ordering 168 / 167 s with the pauses, 155 / 154 s without. They can go; the
+      empty jobs themselves stay (8.78).
     - **Review bugs 1 to 19 fixed** (2026-12-28, re/REVIEW-2026-12-28.md section 2: what was wrong and which commit).
       Mesa 071ef58febc, build cjl: the six lists clean, no recovery (9 before and after).
       Measured on the way: the A8 adds the sampler's LOD bias (word 0 bits 0..12, 5.8 fixed point, zero = 4095) to explicit
