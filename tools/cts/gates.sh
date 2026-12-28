@@ -6,7 +6,7 @@ T=$1
 rec() { bin/ph 'grep -oE "[0-9]+ recoveries" /sys/kernel/debug/apple-g4p*/status' 10; }
 # a full /data cuts the results off (cfh 2026-12-26: 326 of 1048 cases): fetched runs' folders and lists can go
 free=$(bin/ph "df -m /data | tail -1 | awk '{print \$4}'" 10 | tr -dc 0-9)
-[ "${free:-0}" -ge 40 ] || { echo "phone /data: ${free:-?} MB free, 40 needed: remove old /data/cts/out-* and vkrun-*.txt"; exit 3; }
+[ "${free:-0}" -ge 40 ] || { echo "phone /data: ${free:-?} MB free, 40 needed: run tools/cts/phone-clean.sh"; exit 3; }
 # work the driver left out (pvr_g4p_not_done()), by kind; the numbers in the messages folded
 nd=/tmp/notdone.log
 r() {
