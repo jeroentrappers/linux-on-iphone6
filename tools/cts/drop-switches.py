@@ -5,7 +5,9 @@ Only shapes that cannot change what happens with the switch unset are edited; a 
 alone and reported. With the switch unset g4p_opt(NAME) is NULL, so
     A && !g4p_opt(X)   -> A          (a term of an && chain that is always true)
     A || g4p_opt(X)    -> A          (a term of an || chain that is always false)
-    if (!g4p_opt(X)) S -> S is NOT done here (needs the block moved): reported
+    if (!g4p_opt(X)) S -> S, if (g4p_opt(X)) S -> nothing (no else)
+    g4p_opt(X) ? A : B -> B
+    = / return !g4p_opt(X); -> true
 """
 import re, subprocess, sys, os
 top = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../mesa')
@@ -25,13 +27,110 @@ def ops_around(s, a, b):
     r = right[:2] if right[:2] in ('&&', '||') else right[:1]
     return l, r
 
+def match(s, i):
+    """the index after the bracket that closes s[i]; comments and strings skipped"""
+    o = s[i]; c = {'(': ')', '{': '}'}[o]; d = 0
+    while i < len(s):
+        if s.startswith('/*', i):
+            i = s.index('*/', i) + 2
+            continue
+        if s[i] in '"\'':
+            q = s[i]; i += 1
+            while s[i] != q:
+                i += 2 if s[i] == '\\' else 1
+        elif s[i] == o:
+            d += 1
+        elif s[i] == c:
+            d -= 1
+            if not d:
+                return i + 1
+        i += 1
+
+def statement(s, i):
+    """the end of the plain statement that starts at s[i], or None (a nested if / for / while / else)"""
+    if re.match(r'(if|for|while|do|switch|else|list_|nir_foreach|pco_foreach|util_dyn|u_foreach|BITSET_)', s[i:]):
+        return None
+    while s[i] != ';':
+        if s.startswith('/*', i):
+            i = s.index('*/', i) + 2
+        elif s[i] in '({':
+            i = match(s, i)
+        else:
+            i += 1
+    return i + 1
+
+def guarded(s, m):
+    """if ([!]g4p_opt(X)) with a statement or a block and no else"""
+    a, b = m.span()
+    neg = m.group(0).startswith('!')
+    h = re.search(r'\n([ \t]*)if \($', s[:a])
+    if not h or s[b] != ')':
+        return None
+    start, ind = h.start() + 1, h.group(1)
+    t = re.match(r'\)(?:[ \t]*/\*[^\n]*?\*/)?\s*', s[b:])
+    i = b + t.end()
+    if s[i] == '{':
+        end = match(s, i); body = s[i + 1:end - 1].strip('\n').rstrip()
+    else:
+        end = statement(s, i)
+        if end is None:
+            return None
+        body = s[s.rfind('\n', 0, i) + 1:end]
+        if '\n' not in s[b:i]:
+            return None
+    if re.match(r'\s*else\b', s[end:]):
+        return None
+    if not neg:
+        rest = s[end:]
+        return s[:start] + (rest[1:] if rest.startswith('\n') else rest)
+    lines = body.split('\n')
+    first = next(l for l in lines if l.strip())
+    cut = len(first) - len(first.lstrip()) - len(ind)
+    if cut < 0 or any(l.strip() and l[:cut].strip() for l in lines):
+        return None
+    return s[:start] + '\n'.join(l[cut:] if l.strip() else l for l in lines) + s[end:]
+
+def ternary(s, m):
+    a, b = m.span()
+    neg = m.group(0).startswith('!')
+    t = re.match(r'\s*\?\s*', s[b:])
+    if not t or not (re.search(r'(\(|,|[^=!<>]=)\s*$', s[:a]) or re.search(r'\breturn\s*$', s[:a])):
+        return None
+    i = j = b + t.end()
+    d = 0
+    while not (s[i] == ':' and d == 0):          # the middle operand
+        if s[i] == '(':
+            i = match(s, i)
+            continue
+        if s[i] == '?':
+            d += 1
+        elif s[i] == ':':
+            d -= 1
+        elif s[i] in ';{}':
+            return None
+        i += 1
+    mid = s[j:i].rstrip()
+    k = i + 1
+    while s[k] not in ',;)':
+        k = match(s, k) if s[k] == '(' else k + 1
+    keep = mid if neg else s[i + 1:k].strip()
+    return s[:a] + keep + s[k:]
+
 def one(s, m):
     """s without the term m, or None when its shape is not a provable one"""
     a, b = m.span()
     neg = m.group(0).startswith('!')
+    for f in (guarded, ternary):
+        u = f(s, m)
+        if u is not None:
+            return u
+    if re.match(r'\s*;', s[b:]) and re.search(r'([^=!<>]=|\breturn)\s*$', s[:a]):
+        return s[:a] + ('true' if neg else 'false') + s[b:]
+    if not neg and re.match(r' == NULL,', s[b:]) and re.search(r'=\s*$', s[:a]):
+        return s[:a] + 'true' + s[b + 8:]
     l, r = ops_around(s, a, b)
     good = '&&' if neg else '||'
-    ends = (')', ';', ',')
+    ends = (')', ';', ',', '?')
     if l == good and (r == good or r in ends or (neg and r == '||')):
         # drop "OP term"
         k = s[:a].rstrip()
