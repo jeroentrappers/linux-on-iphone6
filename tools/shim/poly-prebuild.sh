@@ -10,7 +10,7 @@ PAR=${PAR:-$(( $(nproc) / 2 ))}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 {
-   for k in gs_setup_indirect unroll_restart increment_ia prefix_sum_geom prefix_sum_tess tess_setup_indirect; do
+   for k in prefix_sum_tess; do
       echo "$k"
    done
    for k in tess_quad tess_tri tess_isoline; do
