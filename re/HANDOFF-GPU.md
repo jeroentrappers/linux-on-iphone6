@@ -901,6 +901,10 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
       95cce51a64c, tools/cts/pause0.sh): gles3-khr-main 0 bad cases in three runs of 6480, the six lists clean twice, vk-xinst
       101 / 120 three times, no recovery; vertex_ordering 168 / 167 s with the pauses, 155 / 154 s without. They can go; the
       empty jobs themselves stay (8.78).
+    - **Every skip counted** (2026-12-29, mesa 0f4d1a0dc65 + 31c2aa32ae1, build cjx): the last logged-once skips go through
+      pvr_g4p_not_done(); six gates clean with no "not done" line, bugtest.sh 6 to 20 OK (19: new, a 1 MB tessellation heap).
+      The load op constants mismatch (25,000 a run in cjw) was harmless: renders that only clear do not run the load
+      program on the A8. Details: re/REVIEW-2026-12-28.md section 1.
     - **Review bugs 1 to 19 fixed** (2026-12-28, re/REVIEW-2026-12-28.md section 2: what was wrong and which commit).
       Mesa 071ef58febc, build cjl: the six lists clean, no recovery (9 before and after).
       Measured on the way: the A8 adds the sampler's LOD bias (word 0 bits 0..12, 5.8 fixed point, zero = 4095) to explicit
