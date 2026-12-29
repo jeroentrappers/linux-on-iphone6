@@ -240,3 +240,12 @@ var/gpu-cap corpus incl. fma-1221): 175k of 1.16M instructions in 216 shapes. Mo
 exits show Apple's own choice. The rest: `mov.imm` of 32-bit constants (42k: the uni and int_lit probes), `alu2.a2/c2`
 (3k, integer select), `alu2.lit` with the source register in the low byte (2k: Apple sets 0x80 there), `?81 acb7`
 (446, a compare we never saw Apple use), `alu2x.ce` (800).
+
+## 2x MSAA (added 2026-12-29)
+
+Metal's A8 family offers 1, 2 and 4 samples; ours offers 1 and 4 (pvr_physical_device.c max_sample_bits: "2x is not
+measured"). 4,470 renderpass2.depth_stencil_resolve cases alone skip for the sample count (the full Vulkan CTS has many
+more, every multisample group's 2x variant). Capture, as re/MSAA-A8.md did for 4x: a Metal render with sampleCount 2
+(RGBA8 colour + D32F depth, a clear and a triangle, then a resolve), and the same in GLES (iOS's 2x renderbuffer). The
+words to diff against the 4x capture: ISP control / sample pattern, the PBE resolve, the tile-size words, the fragment
+program's sample-rate form.

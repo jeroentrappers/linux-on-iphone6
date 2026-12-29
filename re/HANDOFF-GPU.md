@@ -40,6 +40,36 @@ of the vk-sample200's ~6100 skips). Everything else not supported is work: cheap
 vertex-stage stores / atomics, multi-draw), then formats and API extensions (maintenance6/8, mutable descriptors,
 robustness2), then tessellation (compute emulation, as for GLES).
 
+**GPUXFER 2026-12-29** (GPU transfers instead of the CPU path, G4P_GPUXFER=1): not default. On cjx the GLES3 / GLES31
+gates gave 4 + 5 recoveries; the vk-meta programs' border emulation (refused, compiled again without it) was removed
+from internal shaders (cka), but the 515-case copy_image viewclass_24/32 group still flakes once in two runs
+(rgb10_a2_rgba8_snorm 2D array to 2D, +1 recovery). On the shim that case compiles every program at the first try:
+the hang is at run time in the transfer path. Next: a solo loop of the group with G4P_NOTDONELOG + dmesg kept per case
+(phone-run.sh deletes per-case logs of earlier runs).
+
+**robustBufferAccess2 / robustImageAccess2 2026-12-29** (G4P_ROBUST2=1, off by default): not ready. The 149 sample
+cases that skipped for it: after 75 of them 16 Pass, 43 Fail, 7 Crash and 14 GPU recoveries ("compute job did not
+finish", BIF fault 0x1001): some accesses escape the bounds checks of pco_nir.c robustness_filter with the exact
+ranges. Stopped by hand (rob2-ckc). Next: the shim with G4P_CODEDUMP on one faulting case, which load is unguarded.
+
+**Vulkan skip census 2026-12-29** (tools/shim/skip-reasons.sh LIST OUT: every case of LIST on the laptop shim, reasons
+ranked; NotSupported reasons are real there). Sample vks-cjv's 6382 skips: var/skips/vk-cjv.sum / .tsv. By design (no GPU of
+the class): fragment shading rate 555, acceleration structures / ray tracing / ray query ~560, cooperative matrix / vector
+~490, long vectors 87, mesh shaders ~170, Win32 / Fuchsia handles ~210, video 47, data graph 57, protected memory 30.
+Work, by gain: **VK_EXT_shader_object (~47,600 cases in the full CTS) and VK_EXT_graphics_pipeline_library (~42,900)**:
+both come with Mesa's common vk_shader / vk_pipeline runtime (as NVK / Honeykrisp / PanVK); pvr keeps its own pipeline
+code, so this is the review's "A8 code behind a few entry points" at full scale, the largest gain left.
+VK_EXT_mutable_descriptor_type ~14,900 (one slot of the largest type; lowering by the SPIR-V access type); formats ~600 in
+the sample (the swizzled 4/5/6-bit packs are transfer-only: sampling them needs each Vulkan channel order checked on the
+phone); XFB streams / primitives-generated with streams ~280; robustness2 ~150; vertex input dynamic state ~3,700;
+conditional rendering ~2,100 (draws / dispatches would be patched at submission like indirect ones); bufferDeviceAddress
+61, shaderInt16 51, image int64 atomics 90 (compiler). 12-29, being tested on the phone (build cka): VK_KHR_maintenance6
+(null index buffer, bind status), VK_KHR_draw_indirect_count (counts read at submission). Written, not in cka yet:
+VK_EXT_depth_bias_control (base feature: 1,080 of its 8,042 full-CTS cases run on the shim; 3,564 need depthBiasExact,
+~2,300 the unorm / float representations: measure the A8's exactness, D16 first). Ranked by sample counts the port to
+vk_shader / vk_pipeline is mid-pack (GPL 109, shader object 48 in the sample) and rewrites the pipeline path the review
+restructures first (section 4.4 / 4.8): it comes after that.
+
 **Skips evaluated 2026-12-22** (c39x gates: GLES3.1 716, GLES3 25, Vulkan 34; every skipped case re-run alone with
 its dEQP reason; raw output in var/cts-skips/). Every GLES skip is a real NotSupported (no hidden failure). By cause:
 
@@ -917,7 +947,8 @@ ZLS store of a twiddled D32S8 less than one 32-row tile high.
       the last buffers, whose allocator still read them. gles3-khr-main 6458 / 22 / 0 with either setting, six lists clean.
       By hand: tools/cts/grp.sh (one group of cases, exit code, last case).
     - Kernel without the pauses and with the deadline fix below: module var/batch/g4p-nopause.ko, patches
-      var/work/nopause-*.patch, six lists clean twice; not committed. No Mesa code submits asynchronously, so the deadline fix has not run.
+      var/work/nopause-*.patch, six lists clean four times (12-28 twice, cjw / cjx 12-29); committed in hoolock-linux n61
+      3a2fe5d18915 + e2568867b280 (pushed). The phone runs it (/tmp/new.ko). No Mesa code submits asynchronously, so the deadline fix has not run.
     - Asynchronous submits (APPLE_G4P_SUBMIT_ASYNC): a job could inherit the deadline of an earlier one and be ended after a
       few ms (g4p_ioctl_submit arms the timeout only when none is pending); fixed in the test module only (g4p_arm_timeout
       when the job is the only one in flight). Kicking a job and its write-back job together gains nothing (vertex_ordering
