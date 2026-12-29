@@ -9,10 +9,13 @@ free=$(bin/ph "df -m /data | tail -1 | awk '{print \$4}'" 10 | tr -dc 0-9)
 [ "${free:-0}" -ge 40 ] || { echo "phone /data: ${free:-?} MB free, 40 needed: run tools/cts/phone-clean.sh"; exit 3; }
 # work the driver left out (pvr_g4p_not_done()), by kind; the numbers in the messages folded
 nd=/tmp/notdone.log
+rm -f "$top/var/cts-results/notdone-$T.txt"
 r() {
-	echo "== $1 $(date +%H:%M), $(rec)"; shift; bin/ph "rm -f $nd" 10 >/dev/null
+	L=$1; echo "== $1 $(date +%H:%M), $(rec)"; shift; bin/ph "rm -f $nd" 10 >/dev/null
 	"$@" G4P_NOTDONELOG=$nd </dev/null 2>&1 | tail -2
-	bin/ph "[ -s $nd ] && sed 's/0x[0-9a-f]*/N/g; s/[0-9][0-9]*/N/g' $nd | sort | uniq -c | sed 's/^/   not done:/'; rm -f $nd" 20
+	# kept in var/cts-results/notdone-TAG.txt too: a caller's tail cut them off (cka 12-29)
+	bin/ph "[ -s $nd ] && sed 's/0x[0-9a-f]*/N/g; s/[0-9][0-9]*/N/g' $nd | sort | uniq -c | sed 's/^/   not done:/'; rm -f $nd" 20 |
+		sed "s/^/$L /" | tee -a "$top/var/cts-results/notdone-$T.txt" | sed "s/^$L //"
 }
 r vk zsh tools/cts/vkrun.sh - var/cts-lists/vkf76.txt vkf-76-$T
 r sd zsh tools/cts/vkrun.sh - var/cts-lists/selfdep.txt sd-$T
