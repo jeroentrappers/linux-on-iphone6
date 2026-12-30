@@ -18,3 +18,5 @@ bin/ph "echo 900000 > /sys/class/power_supply/sn2400-charger/input_current_limit
    dri_gbm.so g4pgl g4pglkms g4pvk libvulkan.so.1 libdrm.so.2 libz.so.1 libexpat.so.1 libstdc++.so.6 libgcc_s.so.1; do wget -q -O \$f $U/\$f || echo FAIL \$f; done; chmod +x g4pgl g4pglkms g4pvk; \
  cd /tmp && wget -q -O fbgrab $U/fbgrab && chmod +x fbgrab && wget -q -O bench.tgz $U/bench.tgz && rm -rf bench && \
  mkdir bench && tar -C bench -xzf bench.tgz && echo SETUP_OK; ls /dev/dri" 240
+# 2026-12-30: the module must be the current build (var/batch/apple-g4p.ko; the 12-21 one has no bo_chunks)
+bin/ph '[ -f /sys/module/apple_g4p/parameters/bo_chunks ] && echo MODULE_OK || echo "MODULE_OLD: no bo_chunks"' 10

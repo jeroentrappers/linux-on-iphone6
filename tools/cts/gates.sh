@@ -7,6 +7,15 @@ rec() { bin/ph 'grep -oE "[0-9]+ recoveries" /sys/kernel/debug/apple-g4p*/status
 # a full /data cuts the results off (cfh 2026-12-26: 326 of 1048 cases): fetched runs' folders and lists can go
 free=$(bin/ph "df -m /data | tail -1 | awk '{print \$4}'" 10 | tr -dc 0-9)
 [ "${free:-0}" -ge 40 ] || { echo "phone /data: ${free:-?} MB free, 40 needed: run tools/cts/phone-clean.sh"; exit 3; }
+# 2026-12-30: the current module (a fresh boot installed the 12-21 one, without buffers from pieces: GLES31 OOM skips)
+bin/ph 'cat /sys/module/apple_g4p/parameters/bo_chunks' 10 | grep -q '^[12]' ||
+	{ echo "gates.sh: the phone's apple-g4p has no bo_chunks: install var/batch/apple-g4p.ko (tools/cts/swap-ko.sh)"; exit 5; }
+# freeze evidence (netconsole, kmsg, 30 s poll: tools/cts/phone-watch.sh) unless a caller runs it already
+own=
+if ! { [ -f var/watch/.poll.pid ] && kill -0 "$(cat var/watch/.poll.pid)" 2>/dev/null; }; then
+	tools/cts/phone-watch.sh start gates-$T >/dev/null && own=1
+fi
+trap '[ -n "$own" ] && tools/cts/phone-watch.sh stop' EXIT
 # work the driver left out (pvr_g4p_not_done()), by kind; the numbers in the messages folded
 nd=/tmp/notdone.log
 rm -f "$top/var/cts-results/notdone-$T.txt"
