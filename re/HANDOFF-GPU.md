@@ -74,8 +74,11 @@ gles3 (4390 / 23 / 2 Warn, no freeze this time) as baseline; 0 recoveries all da
 viewclass_128_bits_mixed rgba32f <-> astc texture3d flakes + 2 more Skips (draw_indirect.compute_interop.large
 combined_500x500 / separate_1200x1200): GL_OUT_OF_MEMORY, "bo create of 0x2496000 bytes failed" (a 36 MB contiguous
 CMA bo: 129x129x17 rgba32f padded to powers of two). NOT the new code: the old cko driver in the same boot gave the
-same 2 Skips + 1 astc Flake (gles31-cko-b); solo and 22-case head runs pass on both. A boot-state CMA fragmentation
-effect (CmaFree 255 of 262 MB idle, no leak): gates-check baseline kept. Lists: GPL view index 6/6, null set layouts
+same 2 Skips + 1 astc Flake (gles31-cko-b); solo and 22-case head runs pass on both. Cause found: the fresh boot's
+tools/gl/phone-setup.sh installed var/batch/apple-g4p.ko of 12-21, WITHOUT bo_chunks (buffer from pieces, cc7fdf7ead7c)
+and without the no-pause commits; earlier boots ran g4p-nopause.ko swapped in by hand (/tmp/new.ko). var/batch/apple-g4p.ko
+is now g4p-nopause.ko (old one: apple-g4p-1221-default.ko); swapped on the phone (swap-ko.sh), gles31-ckq-c = 3757 / 24,
+the baseline exactly. Check after any fresh boot: /sys/module/apple_g4p/parameters/bo_chunks exists. Lists: GPL view index 6/6, null set layouts
 44/44, 8-set cases 289/289, interface_matching monolithic 1492 Pass / 24 Fail / 152 Skip: the 24 are all float64
 vert_geom_frag / vert_tesc_tese(_geom)_frag component matching, and fail the same before the struct split (pre1bd =
 0f9fda8b28c, imf64-pre1bd): the shim says "152 temps spilled (stage 0)", the GS / tess emulation's vertex program over
