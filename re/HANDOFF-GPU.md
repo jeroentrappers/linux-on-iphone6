@@ -68,6 +68,13 @@ one feedback per program, the discard feeds back a NaN depth; depthFailOp is KEE
 that depth. Plain punch-through does not apply (the pass type is depth feedback); tried, no change. Next: the iOS
 capture (re/IOS-CAPTURE-NEXT.md, stencil with discard and depth output).
 
+**Mutable descriptors 2026-12-30** (ckj, being tested): VK_EXT_mutable_descriptor_type, a mutable binding as large as
+any type it holds (pvr_descriptor_size), copies of the smaller stride; 4026 of the 14310 binding_model.mutable cases
+run on the shim (0 crashes). Behind it: **descriptor indexing** (all features off): update-after-bind 3690 and
+"VK_EXT_descriptor_indexing is not supported" 468 of the same list. Update-after-bind may be nearly free (the PDS
+program DMAs the set's memory when the job runs; check that nothing copies descriptors at record time); non-uniform
+indexing needs per-lane descriptor reads.
+
 **Second queue family + maintenance8 2026-12-29** (ckd): 114 Pass, 41 Skip (37 need maintenance9), 1 Fail
 (ds_color_copy r32_sfloat_d32_sfloat_s8_uint level0 to level3), 2 Crash. The crashes: the CTS gives a pipeline a
 vertex shader that reads a fragment-only set (intermediate_barrier_use_all, shaders shared by name prefix): a set
