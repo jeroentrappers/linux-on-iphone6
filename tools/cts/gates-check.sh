@@ -10,8 +10,8 @@ while read -r n pass skip warn; do
 	awk -F, '$2!="Pass"&&$2!="Skip"&&$2!="Warn"{print "   " $2, $1}' "$f"
 done <<L
 vkf-76 1041 7 0
-sd 87 113 0
-sdms 154 246 0
+sd 153 47 0
+sdms 260 140 0
 yc 648 1272 0
 gles31 3757 24 0
 gles3 4390 23 2

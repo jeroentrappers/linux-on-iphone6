@@ -68,7 +68,10 @@ one feedback per program, the discard feeds back a NaN depth; depthFailOp is KEE
 that depth. Plain punch-through does not apply (the pass type is depth feedback); tried, no change. Next: the iOS
 capture (re/IOS-CAPTURE-NEXT.md, stencil with discard and depth output).
 
-**Graphics pipeline library 2026-12-30** (ckn, being tested): VK_EXT_graphics_pipeline_library + KHR_pipeline_library,
+**Graphics pipeline library 2026-12-30** (ckn, pushed 7451fc96da8; gates: sd 153/47, sdms 260/140, new baselines,
+the gain = renderpasses.dynamic_rendering library variants Skip -> Pass; phone 1/200 sample 383/385, the 2 Fail fail
+monolithic too: spec_constant...dvec4 = register pressure, interface_matching...uvec4_in_uvec2..array_of_structures
+unexamined): VK_EXT_graphics_pipeline_library + KHR_pipeline_library,
 compiled at link (graphicsPipelineLibraryFastLinking false: the CTS needs only the extension,
 vkPipelineConstructionUtil.cpp checkPipelineConstructionRequirements). The CTS pipeline group has 131,889
 fast_linked_library + 120,644 pipeline_library cases (mustpass vk-default/pipeline/, a directory: *.txt greps of
