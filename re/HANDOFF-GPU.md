@@ -69,12 +69,22 @@ that depth. Plain punch-through does not apply (the pass type is depth feedback)
 capture (re/IOS-CAPTURE-NEXT.md, stencil with discard and depth output).
 
 **STATE 2026-12-30 06:50: the phone froze** (no ARP reply, USB gadget still enumerated, laptop link bounce did not
-help) during cko's GLES3 gate, which started 06:34; the five lists before it were clean (vk, sd 153/47, sdms 260/140,
-yc, gles31 3757/24), and graphics_library 271/277 on cko. Needs a force restart + DFU boot (var/m1n1-vxd.bin).
-cko differs from ckn (whose GLES3 gate passed an hour earlier) only in GPL link-time guards and the library executable
-switches, so a GPL cause is unlikely but not ruled out: re-run gates.sh cko first. Uncommitted mesa work (cko + ckp:
-GPL guards, per-library view index, G4P_D24) is in var/mesa-wip-ckp/wip.diff and the mesa working tree; next
-sequences var/cko-seq.sh (rerun gates), var/ckp-seq.sh (D24 sample with G4P_D24=1, vifd cases).
+help) during cko's GLES3 gate (started 06:34); the five lists before it were clean (vk, sd 153/47, sdms 260/140, yc,
+gles31 3757/24), graphics_library 271/277 on cko. Needs a force restart + DFU boot (var/m1n1-vxd.bin, cma=256M).
+Not GPL: Zink enables pipeline libraries only with extendedDynamicState2PatchControlPoints (false here) unless
+ZINK_DEBUG=gpl (zink_screen.c ~3257), so no GLES run reaches link-time code; the gate list has the depth_stencil /
+stencil_ops exclusions; the known class of long-GLES3-run freezes (12-11..13, RCU stalls) is the likely cause.
+cpu-thermal read 67-71 C during the runs (soc zones 60-62 C): the 65 C rule was applied to the soc zones.
+Mesa local, NOT pushed (pushed HEAD = 7451fc96da8 still reads ignored GPL fields): 0f9fda8b28c (GPL ignored fields,
+per-library view index, library executables), 1330032f64e (G4P_D24 experiment; its transfer edits are NOT behind
+the switch: the Z32_FLOAT_S8X24 aspect paths GLES depth/stencil uploads use were generalised: a gate difference
+points there). Backup var/mesa-wip-ckp/wip.diff. tools/cts/cool.sh now gives up (exit 2) after 5 unanswered reads;
+gates.sh stops on it.
+After the reboot, in order: pull /data/cts/out-gles3-cko (the group that was running); start a phone-side trace
+(time, zones, recoveries every 30-60 s into /data) and netconsole; gates.sh on 1330032f64e without G4P_D24 (cko/ckp
+package: build.sh ckq); the 6 view-index cases (var/cts-lists/vk-gpl-vifd.txt); one D24 clear + readback case solo
+watching recoveries (iOS never drives a 24-bit depth store on the A8: the hardware's D24 store is unverified); then
+the D24 list (var/cts-lists/vk-d24-run.txt, 1184, G4P_D24=1). Push 0f9fda8b28c when the gates are clean.
 
 **D24_UNORM_S8_UINT 2026-12-30** (G4P_D24=1, experiment; ckp): the top pipeline skip reason (1/40 sample: D24S8 870,
 D16S8 879 of ~4300 skips; ~42,700 CTS cases name d24). Note 9.58 dropped D24 for the D16 reason (its clear went in as

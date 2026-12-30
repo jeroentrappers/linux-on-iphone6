@@ -11,7 +11,7 @@ free=$(bin/ph "df -m /data | tail -1 | awk '{print \$4}'" 10 | tr -dc 0-9)
 nd=/tmp/notdone.log
 rm -f "$top/var/cts-results/notdone-$T.txt"
 r() {
-	tools/cts/cool.sh # the 65 C pause rule (GPU / SoC zones)
+	tools/cts/cool.sh || { echo "gates.sh: stopped, phone unreachable $(date +%H:%M)"; exit 4; } # 65 C rule (soc zones)
 	L=$1; echo "== $1 $(date +%H:%M), $(rec)"; shift; bin/ph "rm -f $nd" 10 >/dev/null
 	"$@" G4P_NOTDONELOG=$nd </dev/null 2>&1 | tail -2
 	# kept in var/cts-results/notdone-TAG.txt too: a caller's tail cut them off (cka 12-29)
