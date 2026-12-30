@@ -95,6 +95,20 @@ gates running):**
   every phone run on record) is not only slow: on the shim RA tries 1.0 s / 2.4 s / 15.9 s (476 rounds) and ends with
   1672 temps spilled, refused; full-software float64 (pvr_fp64.c) inlines ~23k values. Needs a smaller fp64 sequence
   (rsq-based normalize, or calls instead of inlining), not more time.
+- **The 24 float64 interface_matching failures, two causes (12-30):**
+  1. vert_geom_frag (8): (a) the GS's own `for (i < 3) EmitVertex()` stayed a loop in the rast VS (14 loop
+     registers through it, 152 temps spilled, refused): fixed-count top-level loops are now unrolled in vertex rast
+     programs under PVR_POLY_UNROLL_CAP (G4P_NOGSLOOPUNROLL=1: off; not in compute rast programs). (b) then the
+     program ran but the high words of the doubles were 1.0 padding: the rast VS stored 64-bit outputs as a uvec4 of
+     halves, and nir_remove_unused_varyings counts a float64_t input as ONE component, so linking dropped the high
+     halves. Now packed to the GS's own 64-bit variable (G4P_NORAST64=1: off). (c) with the high words live the
+     program spilled 220: the GS doubles its inputs (`* 2.0`), six __fmul64; a 64-bit multiply by +-2.0 is now
+     integer (exponent + 1; bit-exact with IEEE on 200k values incl. denormals / max / inf / NaN; G4P_NOFP64MUL2=1:
+     off): 10 temps spilled. Mesa c4fa7c02c52 + ef151a6703a. Phone: ckt (pending).
+  2. vert_tesc_tese(_geom)_frag (16): the TES-as-VS (3700 instructions, soft-fp64 interpolation by gl_TessCoord,
+     ~31 values + 49 branch registers live against 25 temps) and the compute rast programs: over the homes. The
+     same class as the vertex spill form (iOS capture), or smaller soft fp64 (fma-free dmul).
+- Shim lesson: `VAR= cmd` (empty) counts as set for g4p_opt; unset the variable for the default.
 - Nested command buffers (VK_EXT_nested_command_buffer, 574 conditional-rendering cases and more): a secondary joins
   through a VDM link with return; nesting needs a second call level (unknown on the A8: measure with one case) or a
   copy of the inner stream with its draw patches relocated (pvr_arch_csb_copy copies only deferred host streams).
