@@ -73,30 +73,31 @@ help) during cko's GLES3 gate (started 06:34); the five lists before it were cle
 gles31 3757/24), graphics_library 271/277 on cko. Needs a force restart + DFU boot (var/m1n1-vxd.bin, cma=256M).
 Not GPL: Zink enables pipeline libraries only with extendedDynamicState2PatchControlPoints (false here) unless
 ZINK_DEBUG=gpl (zink_screen.c ~3257), so no GLES run reaches link-time code; the gate list has the depth_stencil /
-stencil_ops exclusions; the known class of long-GLES3-run freezes (12-11..13, RCU stalls) is the likely cause.
+stencil_ops exclusions; the known class of long-GLES3-run freezes (12-11..13) is the likely cause.
 cpu-thermal read 67-71 C during the runs (soc zones 60-62 C): the 65 C rule was applied to the soc zones.
-Mesa local, NOT pushed (pushed HEAD = 7451fc96da8 still reads ignored GPL fields): 0f9fda8b28c (GPL ignored fields,
-per-library view index, library executables), 1330032f64e (G4P_D24 experiment; its transfer edits are NOT behind
-the switch: the Z32_FLOAT_S8X24 aspect paths GLES depth/stencil uploads use were generalised: a gate difference
-points there). Backup var/mesa-wip-ckp/wip.diff. tools/cts/cool.sh now gives up (exit 2) after 5 unanswered reads;
-gates.sh stops on it.
-After the reboot, in order: pull /data/cts/out-gles3-cko (the group that was running); start a phone-side trace
-(time, zones, recoveries every 30-60 s into /data) and netconsole; gates.sh on 1330032f64e without G4P_D24 (cko/ckp
-package: build.sh ckq); the 6 view-index cases (var/cts-lists/vk-gpl-vifd.txt); one D24 clear + readback case solo
-watching recoveries (iOS never drives a 24-bit depth store on the A8: the hardware's D24 store is unverified); then
-the D24 list (var/cts-lists/vk-d24-run.txt, 1184, G4P_D24=1); vk-im-mono.txt (struct arrays, 674654eb516); vk-sets8.txt (8 bound sets, see below). Push
-0f9fda8b28c, 674654eb516 and the sets commit when the gates are clean.
+Mesa g4p-pending, LOCAL ONLY, reordered so the experiment is last (old order kept as branch g4p-pending-old):
+0f9fda8b28c GPL ignored fields / per-library view index / library executables; 1bd684dac3e struct-array varyings;
+b0983e87a94 eight descriptor sets (+ Zink compact on powervr); fe5e135cb2b G4P_D24 (its transfer edits are NOT behind
+the switch: the Z32_FLOAT_S8X24 aspect paths were generalised). Pushed HEAD = 7451fc96da8 still reads ignored GPL
+fields. Packages built: ckq (tip), ckq0 (b0983e87a94, no D24: the bisect fallback). cool.sh gives up after 5
+unanswered reads; gates.sh stops on it.
+After the reboot: bash var/ckq-seq.sh > var/ckq-run.log (pulls what out-gles3-cko left, starts tools/cts/phone-watch.sh
+= netconsole + kmsg + a 30 s laptop-side poll of zones / recoveries / caselist, installs ckq, checks vulkaninfo
+maxBoundDescriptorSets = 8, gates, the view-index / 8-set / interface lists, two solo D24 cases with G4P_D24=1 that
+stop the D24 list if recoveries rise, then the 1184-case D24 list). Push 0f9fda8b28c..b0983e87a94 when the gates
+are clean; D24 only after its own results.
 
-**maxBoundDescriptorSets 4 -> 8 2026-12-30 (mesa local, after 674654eb516):** the PDS program's list holds 8; the
+**maxBoundDescriptorSets 4 -> 8 2026-12-30 (mesa b0983e87a94, local):** the PDS program's list holds 8; the
 image-copy PDS budget counts the layout's sets (min 4: unchanged code up to 4 sets); Zink kept in compact mode on
 powervr (else it moves to 6 sets and every GLES descriptor layout changes). samecode byte-identical incl. GLES.
 Shim: of 1207 sampled set-count skips, 289 run, 0 crashes (independent-sets libraries 240, descriptor_copy 31,
-descriptorset_random 18); 603 want 32 sets. Phone: var/cts-lists/vk-sets8.txt.
+descriptorset_random 18); 603 want 32 sets. Largest descriptor PDS program over the 289: 123 of 128 data dwords
+(none refused); programs with 6 and 8 sets seen. Info list: unchanged. Phone: var/cts-lists/vk-sets8-run.txt.
 Vertex-stage register pressure (interface_matching float64 x2 via the GS emulation's rast VS, 152 temps;
 spec_constant dvec4, softfp): memory homes are compute-only because the spill slot is addressed by group ID and
 local index; a vertex instance has no unique slot index known to us. Needs an iOS capture of a spilling Metal VS.
 
-**interface_matching member_of_array_of_structures (8 Fail, mono + GPL) 2026-12-30, mesa 674654eb516 (local):**
+**interface_matching member_of_array_of_structures (5 Fail, mono + GPL) 2026-12-30, mesa 1bd684dac3e (local):**
 every Fail was an integer (flat) member of a struct ARRAY read by the FS; the "passing" single-struct twins only pass
 because the constant folds across stages. apple_split_io_structs split plain structs only, so a struct[3] varying
 stayed whole and its ints skipped apple_split_int_flat (raw bits through the float iterator). Now arrays of structs
@@ -108,7 +109,8 @@ var/cts-lists/vk-im-mono.txt, 1668: 0 crashes on the shim).
 program samples 48 distinct image states (mutable arrays); the sample's state field reaches sh0..sh124 (32 four-dword
 slots incl. sampler slots, pco_data.h apple_img[31]), so the rest are loaded into temps and `smp (40)` is refused
 (pco_apple_tex.c ~366, tex not shared). Not refusable by layout support: the layout (< maxPerSetDescriptors 1024) is
-guaranteed supported, and mutable descriptors do not count against the per-type per-stage limits. Same root as the
+guaranteed supported, and (UNVERIFIED: the VkPipelineLayoutCreateInfo per-stage VUs list concrete types, not
+MUTABLE_EXT; not read yet) mutable descriptors seem not to count against the per-type per-stage limits. Same root as the
 descriptorset_random ialimitlow refusals (full-suite triage note): needs the A8 sample form with the texture state in
 temporaries (iOS capture: a Metal shader sampling more textures than fit in shareds; Metal caps a stage at 31
 textures, so argument buffers are the likely way to make iOS emit it). Phone/iOS work, not shim.
