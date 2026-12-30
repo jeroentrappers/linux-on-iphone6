@@ -77,14 +77,16 @@ stencil_ops exclusions; the known class of long-GLES3-run freezes (12-11..13) is
 cpu-thermal read 67-71 C during the runs (soc zones 60-62 C): the 65 C rule was applied to the soc zones.
 Mesa g4p-pending, LOCAL ONLY, reordered so the experiment is last (old order kept as branch g4p-pending-old):
 0f9fda8b28c GPL ignored fields / per-library view index / library executables; 1bd684dac3e struct-array varyings;
-b0983e87a94 eight descriptor sets (+ Zink compact on powervr); fe5e135cb2b G4P_D24 (its transfer edits are NOT behind
-the switch: the Z32_FLOAT_S8X24 aspect paths were generalised). Pushed HEAD = 7451fc96da8 still reads ignored GPL
-fields. Packages built: ckq (tip), ckq0 (b0983e87a94, no D24: the bisect fallback). cool.sh gives up after 5
+b0983e87a94 eight descriptor sets (+ Zink compact on powervr); 52eca9a546f null set layouts (GPL independent sets:
+always_null_set_layout crashed, found by the ryzen census of the tip: binding_model 1/20 + pipeline_library 1/60, 9526
+cases, that 1 crash, now 0); 1b9c024cea3 G4P_D24 (its transfer edits are NOT behind the switch: the Z32_FLOAT_S8X24
+aspect paths were generalised). Pushed HEAD = 7451fc96da8 still reads ignored GPL fields. Packages built: ckq (tip),
+ckq0 (52eca9a546f, no D24: the bisect fallback). cool.sh gives up after 5
 unanswered reads; gates.sh stops on it.
 After the reboot: bash var/ckq-seq.sh > var/ckq-run.log (pulls what out-gles3-cko left, starts tools/cts/phone-watch.sh
 = netconsole + kmsg + a 30 s laptop-side poll of zones / recoveries / caselist, installs ckq, checks vulkaninfo
 maxBoundDescriptorSets = 8, gates, the view-index / 8-set / interface lists, two solo D24 cases with G4P_D24=1 that
-stop the D24 list if recoveries rise, then the 1184-case D24 list). Push 0f9fda8b28c..b0983e87a94 when the gates
+stop the D24 list if recoveries rise, then the 1184-case D24 list). Push 0f9fda8b28c..52eca9a546f when the gates
 are clean; D24 only after its own results.
 
 **maxBoundDescriptorSets 4 -> 8 2026-12-30 (mesa b0983e87a94, local):** the PDS program's list holds 8; the
