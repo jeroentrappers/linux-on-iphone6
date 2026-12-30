@@ -68,6 +68,24 @@ one feedback per program, the discard feeds back a NaN depth; depthFailOp is KEE
 that depth. Plain punch-through does not apply (the pass type is depth feedback); tried, no change. Next: the iOS
 capture (re/IOS-CAPTURE-NEXT.md, stencil with discard and depth output).
 
+**STATE 2026-12-30 13:50: ckq verified on the phone, mesa g4p-pending pushed to 1b9c024cea3** (the tip, as gated;
+G4P_D24 stays off by default). Run log var/ckq-run.log (fresh DFU boot 10:12, var/m1n1-vxd.bin): vkf-76, sd, sdms, yc,
+gles3 (4390 / 23 / 2 Warn, no freeze this time) as baseline; 0 recoveries all day. gles31 3752-3754 + 1-3 copy_image
+viewclass_128_bits_mixed rgba32f <-> astc texture3d flakes + 2 more Skips (draw_indirect.compute_interop.large
+combined_500x500 / separate_1200x1200): GL_OUT_OF_MEMORY, "bo create of 0x2496000 bytes failed" (a 36 MB contiguous
+CMA bo: 129x129x17 rgba32f padded to powers of two). NOT the new code: the old cko driver in the same boot gave the
+same 2 Skips + 1 astc Flake (gles31-cko-b); solo and 22-case head runs pass on both. A boot-state CMA fragmentation
+effect (CmaFree 255 of 262 MB idle, no leak): gates-check baseline kept. Lists: GPL view index 6/6, null set layouts
+44/44, 8-set cases 289/289, interface_matching monolithic 1492 Pass / 24 Fail / 152 Skip: the 24 are all float64
+vert_geom_frag / vert_tesc_tese(_geom)_frag component matching, and fail the same before the struct split (pre1bd =
+0f9fda8b28c, imf64-pre1bd): the shim says "152 temps spilled (stage 0)", the GS / tess emulation's vertex program over
+the register file (no vertex spill form yet; the garbage differs per run). D24 (G4P_D24=1): solo cases no recoveries,
+list 1170 / 1184; 3 Fails (depth_stencil_resolve samples_4 d24s8 stencil_samplemask) fail on D32S8 too; the 11
+D24-only: ds_color_copy d24 <-> r32/r8 (5), depth_stencil_msaa_copy S_4_bit (1), depth_bias_control format_inexact
+dynamic_set_2_no_effective_clamp d24 / x8_d24 (2), x8_d24 resolve depth_max / depth_average (3); 6 transfers not done
+on the CPU. D24 stays an experiment until those are fixed. Phone tools: no vulkaninfo on the phone (put.sh's md5 check
+is the driver check); a fresh boot needs tools/gl/phone-setup.sh first (ckq-seq.sh now does it).
+
 **STATE 2026-12-30 06:50: the phone froze** (no ARP reply, USB gadget still enumerated, laptop link bounce did not
 help) during cko's GLES3 gate (started 06:34); the five lists before it were clean (vk, sd 153/47, sdms 260/140, yc,
 gles31 3757/24), graphics_library 271/277 on cko. Needs a force restart + DFU boot (var/m1n1-vxd.bin, cma=256M).
