@@ -84,8 +84,17 @@ After the reboot, in order: pull /data/cts/out-gles3-cko (the group that was run
 (time, zones, recoveries every 30-60 s into /data) and netconsole; gates.sh on 1330032f64e without G4P_D24 (cko/ckp
 package: build.sh ckq); the 6 view-index cases (var/cts-lists/vk-gpl-vifd.txt); one D24 clear + readback case solo
 watching recoveries (iOS never drives a 24-bit depth store on the A8: the hardware's D24 store is unverified); then
-the D24 list (var/cts-lists/vk-d24-run.txt, 1184, G4P_D24=1); vk-im-mono.txt (struct arrays, 674654eb516). Push
-0f9fda8b28c and 674654eb516 when the gates are clean.
+the D24 list (var/cts-lists/vk-d24-run.txt, 1184, G4P_D24=1); vk-im-mono.txt (struct arrays, 674654eb516); vk-sets8.txt (8 bound sets, see below). Push
+0f9fda8b28c, 674654eb516 and the sets commit when the gates are clean.
+
+**maxBoundDescriptorSets 4 -> 8 2026-12-30 (mesa local, after 674654eb516):** the PDS program's list holds 8; the
+image-copy PDS budget counts the layout's sets (min 4: unchanged code up to 4 sets); Zink kept in compact mode on
+powervr (else it moves to 6 sets and every GLES descriptor layout changes). samecode byte-identical incl. GLES.
+Shim: of 1207 sampled set-count skips, 289 run, 0 crashes (independent-sets libraries 240, descriptor_copy 31,
+descriptorset_random 18); 603 want 32 sets. Phone: var/cts-lists/vk-sets8.txt.
+Vertex-stage register pressure (interface_matching float64 x2 via the GS emulation's rast VS, 152 temps;
+spec_constant dvec4, softfp): memory homes are compute-only because the spill slot is addressed by group ID and
+local index; a vertex instance has no unique slot index known to us. Needs an iOS capture of a spilling Metal VS.
 
 **interface_matching member_of_array_of_structures (8 Fail, mono + GPL) 2026-12-30, mesa 674654eb516 (local):**
 every Fail was an integer (flat) member of a struct ARRAY read by the FS; the "passing" single-struct twins only pass
