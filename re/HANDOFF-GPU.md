@@ -71,7 +71,11 @@ robustness2 stays opt-in (G4P_ROBUST2) until those are known. image_robustness (
 features): 258 Pass / 5 Fail / 4 Crash / 6 Timeout / 127 Skip, every failure a sampled_image (texelFetch,
 apple_robust_txf) case, the storage images all pass; the same 15 with G4P_NOFMTLESSALPHA=1 fail alike (not this
 change). The sampled_image compute Crashes and Timeouts cost ~10 GPU recoveries a run (compute jobs not finishing):
-the next robustness item. Gates ckw CLEAN.
+the next robustness item. Gates ckw CLEAN. Bisected on one case (image_robustness bind r32ui dontunroll sampled_image samples_1 2d .comp, one-vk.sh,
+DEVICE_LOST, "compute job did not finish"): still hangs with G4P_NOMEMHOMES=1, G4P_CSBANK1=0, G4P_CSTIMEOUT=10000
+(so not a long job) and G4P_NOROBUSTTXF=1 (the bound not the cause). The hanging cases are compute, mostly integer
+formats or 3D; rgba32f 2d / cube and the fragment forms pass. Next: G4P_CODEDUMP on the phone, against the passing
+push rg32ui unroll 2d .comp.
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
