@@ -104,10 +104,12 @@ gates running):**
      halves. Now packed to the GS's own 64-bit variable (G4P_NORAST64=1: off). (c) with the high words live the
      program spilled 220: the GS doubles its inputs (`* 2.0`), six __fmul64; a 64-bit multiply by +-2.0 is now
      integer (exponent + 1; bit-exact with IEEE on 200k values incl. denormals / max / inf / NaN; G4P_NOFP64MUL2=1:
-     off): 10 temps spilled. Mesa c4fa7c02c52 + ef151a6703a. Phone: ckt (pending).
-  2. vert_tesc_tese(_geom)_frag (16): the TES-as-VS (3700 instructions, soft-fp64 interpolation by gl_TessCoord,
-     ~31 values + 49 branch registers live against 25 temps) and the compute rast programs: over the homes. The
-     same class as the vertex spill form (iOS capture), or smaller soft fp64 (fma-free dmul).
+     off): 10 temps spilled. (d) arrays (multiple_locations, float64_t o0[3], an element a slot): the same, stored
+     to the array element (4f2d46c7f2c). Phone: cks 0 / 24, ckt 12 / 24 (single_location), **cku 24 / 24**; the
+     sample's 189 geometry cases 80 Pass / 109 Skip, the 46 float64 cases 16 Pass / 29 Skip / 1 Timeout, unchanged.
+  2. vert_tesc_tese(_geom)_frag (16): the same lost high words (tessellation goes through the rast VS too); fixed
+     by (b) and (d). The shim refuses them (3700-instruction TES-as-VS) but the phone compiles them: the shim's
+     refusals for these do not carry over.
 - Shim lesson: `VAR= cmd` (empty) counts as set for g4p_opt; unset the variable for the default.
 - Nested command buffers (VK_EXT_nested_command_buffer, 574 conditional-rendering cases and more): a secondary joins
   through a VDM link with return; nesting needs a second call level (unknown on the A8: measure with one case) or a
