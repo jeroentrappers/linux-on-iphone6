@@ -68,12 +68,34 @@ one feedback per program, the discard feeds back a NaN depth; depthFailOp is KEE
 that depth. Plain punch-through does not apply (the pass type is depth feedback); tried, no change. Next: the iOS
 capture (re/IOS-CAPTURE-NEXT.md, stencil with discard and depth output).
 
-**Mutable descriptors 2026-12-30** (ckj, being tested): VK_EXT_mutable_descriptor_type, a mutable binding as large as
+**Mutable descriptors 2026-12-30** (ckj, ckk): VK_EXT_mutable_descriptor_type, a mutable binding as large as
 any type it holds (pvr_descriptor_size), copies of the smaller stride; 4026 of the 14310 binding_model.mutable cases
-run on the shim (0 crashes). Behind it: **descriptor indexing** (all features off): update-after-bind 3690 and
-"VK_EXT_descriptor_indexing is not supported" 468 of the same list. Update-after-bind may be nearly free (the PDS
-program DMAs the set's memory when the job runs; check that nothing copies descriptors at record time); non-uniform
-indexing needs per-lane descriptor reads.
+run. ckj: 3858 Pass, 15 Fail, 153 Crash (306 recoveries; gates clean after them). Every crash was a mutable list
+holding a combined image sampler: its sampler place and the A8 texture state upload follow the layout's binding type
+(is_img_smp, apple_smp/apple_img), unknown for a mutable binding until written. ckk refuses such layouts in
+vkGetDescriptorSetLayoutSupport (the CTS skips them; allowed by the spec): 3228 Pass, 15 Fail, 783 Skip, 0 Crash,
+no recoveries (pushed c4d66d372f1). To support them: carry the type the shader
+declares (sampler2D vs texture2D) into is_img_smp per access, and size the texture state upload from the written
+descriptor. The 15 Fail (multiple_arrays_mixed.constant_size.noaliasing.*.index_constant.comp) are register pressure:
+543 temps spilled, refused (INITIALIZATION_FAILED): open compiler work ("smp (40) not encodable yet", a sample
+register above r31 and spills past r127), not a hardware limit; they skipped before the extension and now fail.
+Mutable mandatory set (CTS getMandatoryMutableTypes): sampled/storage image, both texel buffers, UBO, SSBO; combined
+image sampler and sampler are outside it, so refusing them is conformant. Behind it: **descriptor indexing** (all features off): update-after-bind 3690 and
+"VK_EXT_descriptor_indexing is not supported" 468 of the same list. Checked 12-30: image and sampler state are DMA'd from
+the set when the job runs (pvr_arch_pipeline.c apple_img dma, APPLE_SMP/APPLE_SETADDR addresses), but APPLE_UBO
+(pvr_arch_cmd_buffer.c ~6676) copies a uniform buffer's address out of set->mapping at record time, so UBO
+update-after-bind needs that moved to submit (or a PDS DMA of the address). The extension itself (and the
+descriptorIndexing aggregate) needs the whole bundle: non-uniform indexing of sampled images, storage buffers and
+texel buffers, UAB of all but UBOs, partially bound, runtime arrays, non-zero UAB limits. Non-uniform indexing is
+the costly part (apple_img/apple_smp hold one constant element each; a non-uniform index needs per-lane descriptor
+reads, nir_lower_non_uniform_access loops). Decide that first; without it only the single UAB features can go on. Found 12-30: a dynamic index is already an
+if-ladder over the elements, each at a constant index (pco_nir.c apple_lower_dyn_desc for fragment descriptors,
+apple_lower_dyn_deref for images, apple_lower_dyn_smp for textures), and a ladder on index == k is right per lane,
+so non-uniform indexing of sized arrays is mostly there where the ladder runs. Gaps: buffer descriptors outside the
+fragment stage use pco_dynidx (sh<n>[idx0], one index for the whole group: wrong for a non-uniform index; ladder
+them too when the access is ACCESS_NON_UNIFORM), and runtime-sized arrays (runtimeDescriptorArray, part of the
+bundle) have no length to ladder over (a memory read of the descriptor per lane: apple_desc_ref's set-in-memory
+path, which fragment programs cannot use because they get nothing back from memory loads).
 
 **Second queue family + maintenance8 2026-12-29** (ckd): 114 Pass, 41 Skip (37 need maintenance9), 1 Fail
 (ds_color_copy r32_sfloat_d32_sfloat_s8_uint level0 to level3), 2 Crash. The crashes: the CTS gives a pipeline a
