@@ -60,6 +60,18 @@ Skip** (ckd 64 / 65), 54 Fail -> Pass, none lost; 2 recoveries (compute jobs not
 image / texel buffer cases (rgba32 1d / 2d / cube_array / 3d), 2 uniform_buffer frag (len_4 / len_31: the constant
 UBO offsets read from shareds are not checked, pco_nir robustness_filter), 1 sampled_image, the Crash (push
 uniform_texel_buffer len_41 .comp) and 4 Timeouts (sampled_image 3d / cube_array / 2d_array).
+**ckw (mesa 4aab4e1b83a):** (1) robustness2 constant UBO offsets (read from shareds, unchecked) get the zero select
+too; (2) a formatless image load out of bounds gave nir_lower_robust_access's (0, 0, 0, 1) of PIPE_FORMAT_NONE, but a
+view with alpha needs (0, 0, 0, 0): apple_fmtless_oob_alpha matches its if / phi and takes alpha from the view's
+channel count (image_deref_format, lowered to the meta PCK_INFO formatless info; G4P_NOFMTLESSALPHA=1: off). vk-rob2:
+**128 Pass / 1 Fail / 1 Crash / 4 Timeout / 15 Skip** (ckv 118), 10 Fail -> Pass, none lost. Left: Fail push
+rgba32ui sampled_image 1d .frag (apple_robust_txf gives zero, right for rgba; cause open), the Crash (DEVICE_LOST,
+push rg32i uniform_texel_buffer len_41 .comp) and the 4 sampled_image Timeouts; 2 recoveries per run (compute jobs).
+robustness2 stays opt-in (G4P_ROBUST2) until those are known. image_robustness (img-robust400, robustImageAccess, default
+features): 258 Pass / 5 Fail / 4 Crash / 6 Timeout / 127 Skip, every failure a sampled_image (texelFetch,
+apple_robust_txf) case, the storage images all pass; the same 15 with G4P_NOFMTLESSALPHA=1 fail alike (not this
+change). The sampled_image compute Crashes and Timeouts cost ~10 GPU recoveries a run (compute jobs not finishing):
+the next robustness item. Gates ckw CLEAN.
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
