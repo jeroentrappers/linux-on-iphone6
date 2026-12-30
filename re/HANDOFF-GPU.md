@@ -74,8 +74,13 @@ change). The sampled_image compute Crashes and Timeouts cost ~10 GPU recoveries 
 the next robustness item. Gates ckw CLEAN. Bisected on one case (image_robustness bind r32ui dontunroll sampled_image samples_1 2d .comp, one-vk.sh,
 DEVICE_LOST, "compute job did not finish"): still hangs with G4P_NOMEMHOMES=1, G4P_CSBANK1=0, G4P_CSTIMEOUT=10000
 (so not a long job) and G4P_NOROBUSTTXF=1 (the bound not the cause). The hanging cases are compute, mostly integer
-formats or 3D; rgba32f 2d / cube and the fragment forms pass. Next: G4P_CODEDUMP on the phone, against the passing
-push rg32ui unroll 2d .comp.
+formats or 3D; rgba32f 2d / cube and the fragment forms pass. One parameter at a time (phone, alone): r32f dontunroll
+2d .comp Pass, r32ui unroll 2d .comp Pass, r32ui dontunroll 2d .frag Pass, push r32ui dontunroll 2d .comp hang: so an
+integer format + a kept loop (2101 iterations, [[dont_unroll]]) + compute. The phone program (PCO_DEBUG_PRINT=cs) has
+the same allocation shape as the passing r32f one (counter r7, the six texelFetch smp to r3..6, no memory homes, 45
+temps); the integer one differs in the software texture() of integer formats (48 pck.roundzero.u32, fadd.sat) and
+smp without fcnorm. Not yet found; next: cut the loop body (a deqp-free probe program with tools/shim) to the
+smallest hanging form.
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
