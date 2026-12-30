@@ -83,7 +83,7 @@ cases, that 1 crash, now 0); 1b9c024cea3 G4P_D24 (its transfer edits are NOT beh
 aspect paths were generalised). Pushed HEAD = 7451fc96da8 still reads ignored GPL fields. Packages built: ckq (tip),
 ckq0 (52eca9a546f, no D24: the bisect fallback). cool.sh gives up after 5
 unanswered reads; gates.sh stops on it.
-After the reboot: bash var/ckq-seq.sh > var/ckq-run.log (pulls what out-gles3-cko left, starts tools/cts/phone-watch.sh
+After the reboot (var/ckq-wait.sh waits for the phone, checks CmaTotal >= 200 MB, then runs it): bash var/ckq-seq.sh > var/ckq-run.log (pulls what out-gles3-cko left, starts tools/cts/phone-watch.sh
 = netconsole + kmsg + a 30 s laptop-side poll of zones / recoveries / caselist, installs ckq, checks vulkaninfo
 maxBoundDescriptorSets = 8, gates, the view-index / 8-set / interface lists, two solo D24 cases with G4P_D24=1 that
 stop the D24 list if recoveries rise, then the 1184-case D24 list). Push 0f9fda8b28c..52eca9a546f when the gates
