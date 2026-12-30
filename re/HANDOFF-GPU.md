@@ -91,6 +91,15 @@ gates running):**
   sub-dword stores, atomics for the read-modify-write), maintenance9 (46), stencil resolve modes (55: blocked on the
   discard stencil cause), vertex input dynamic state, shader object.
 - The phone ran the 12-21 apple-g4p.ko after the fresh boot (no bo_chunks): fixed in var/batch (see below).
+- Full Vulkan sample vks-ckr4: 2478 / 2481 of supported (table). The Timeout (precision_double.normalize.compute.vec3,
+  every phone run on record) is not only slow: on the shim RA tries 1.0 s / 2.4 s / 15.9 s (476 rounds) and ends with
+  1672 temps spilled, refused; full-software float64 (pvr_fp64.c) inlines ~23k values. Needs a smaller fp64 sequence
+  (rsq-based normalize, or calls instead of inlining), not more time.
+- Nested command buffers (VK_EXT_nested_command_buffer, 574 conditional-rendering cases and more): a secondary joins
+  through a VDM link with return; nesting needs a second call level (unknown on the A8: measure with one case) or a
+  copy of the inner stream with its draw patches relocated (pvr_arch_csb_copy copies only deferred host streams).
+- Vertex input dynamic state (~3,700 full-CTS): the PDS vertex DMA program is built from the pipeline's vertex input;
+  dynamic state means a PDS program per draw state (and the VS's format conversions keyed): days, not hours.
 
 **STATE 2026-12-30 13:50: ckq verified on the phone, mesa g4p-pending pushed to 1b9c024cea3** (the tip, as gated;
 G4P_D24 stays off by default). Run log var/ckq-run.log (fresh DFU boot 10:12, var/m1n1-vxd.bin): vkf-76, sd, sdms, yc,
