@@ -74,6 +74,9 @@ gles31 3757/24), graphics_library 271/277 on cko. Needs a force restart + DFU bo
 Not GPL: Zink enables pipeline libraries only with extendedDynamicState2PatchControlPoints (false here) unless
 ZINK_DEBUG=gpl (zink_screen.c ~3257), so no GLES run reaches link-time code; the gate list has the depth_stencil /
 stencil_ops exclusions; the known class of long-GLES3-run freezes (12-11..13) is the likely cause.
+What it left (var/cko-frozen-leftover.keep.txt): out-gles3-cko holds only empty dEQP-GLES3.info.qpa, c0.r1.caselist.txt
+and c0.r1.qpa (05:34-05:35 phone clock = 06:34-06:35): it froze within a minute of the first GLES3 chunk.
+Force restart + DFU 2026-12-30 10:12; ckq-seq started 10:17.
 cpu-thermal read 67-71 C during the runs (soc zones 60-62 C): the 65 C rule was applied to the soc zones.
 Mesa g4p-pending, LOCAL ONLY, reordered so the experiment is last (old order kept as branch g4p-pending-old):
 0f9fda8b28c GPL ignored fields / per-library view index / library executables; 1bd684dac3e struct-array varyings;
@@ -84,8 +87,8 @@ aspect paths were generalised). Pushed HEAD = 7451fc96da8 still reads ignored GP
 ckq0 (52eca9a546f, no D24: the bisect fallback). cool.sh gives up after 5
 unanswered reads; gates.sh stops on it.
 After the reboot (var/ckq-wait.sh waits for the phone, checks CmaTotal >= 200 MB, then runs it): bash var/ckq-seq.sh > var/ckq-run.log (pulls what out-gles3-cko left, starts tools/cts/phone-watch.sh
-= netconsole + kmsg + a 30 s laptop-side poll of zones / recoveries / caselist, installs ckq, checks vulkaninfo
-maxBoundDescriptorSets = 8, gates, the view-index / 8-set / interface lists, two solo D24 cases with G4P_D24=1 that
+= netconsole + kmsg + a 30 s laptop-side poll of zones / recoveries / caselist, runs tools/gl/phone-setup.sh on a
+fresh boot, installs ckq (put.sh's md5 check is the driver check: the phone has no vulkaninfo), gates, the view-index / 8-set / interface lists, two solo D24 cases with G4P_D24=1 that
 stop the D24 list if recoveries rise, then the 1184-case D24 list). Push 0f9fda8b28c..52eca9a546f when the gates
 are clean; D24 only after its own results.
 
