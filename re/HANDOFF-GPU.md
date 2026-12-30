@@ -47,10 +47,31 @@ from internal shaders (cka), but the 515-case copy_image viewclass_24/32 group s
 the hang is at run time in the transfer path. Next: a solo loop of the group with G4P_NOTDONELOG + dmesg kept per case
 (phone-run.sh deletes per-case logs of earlier runs).
 
-**robustBufferAccess2 / robustImageAccess2 2026-12-29** (G4P_ROBUST2=1, off by default): not ready. The 149 sample
-cases that skipped for it: after 75 of them 16 Pass, 43 Fail, 7 Crash and 14 GPU recoveries ("compute job did not
-finish", BIF fault 0x1001): some accesses escape the bounds checks of pco_nir.c robustness_filter with the exact
-ranges. Stopped by hand (rob2-ckc). Next: the shim with G4P_CODEDUMP on one faulting case, which load is unguarded.
+**robustBufferAccess2 / robustImageAccess2 2026-12-29** (G4P_ROBUST2=1, off by default): not ready. First run
+(ckc): 14 GPU recoveries with BIF faults: robustness2's features turned on no bounds checks at all (pvr_arch_pipeline.c
+pvr_robust_buffers, fixed in ckd). ckd: of the 149 sample cases 64 Pass, 65 Fail, 1 Crash, 4 Timeout, 2 recoveries.
+The failures are mostly `len` cases of storage buffers: robustness2 wants zero for an out-of-range read against the
+exact range (rounded to robustStorageBufferAccessSizeAlignment), robustness1 lets the checks return any in-buffer value.
+
+**D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
+depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
+bit 20 is the A8's integer depth bias (Rogue dbias_is_int, G4P_DBIASINT=N: bias / 2^N): the 30 pass, but core
+depth_bias.d16_unorm{,_constant_one,_less,_greater} fail for every N from 0 to 17 and with the register holding
+round(bias * 2^k) as an integer (k 0 .. 16). Next: read those cases' depth dumps (amber ddump1..3) with the bit set.
+
+**Depth / stencil resolve 2026-12-29/30** (mesa e7e28d0c7dd): depth average / min / max on the CPU
+(apple_resolve_zs_texel: D32F, D16) and the resolve that clears the other aspect (DSMERGE + FILL). Stencil stays
+sample zero. 161 stencil cases fail in every mode: a program that **writes depth and discards per sample** (the test:
+minSampleShading 1, `if (gl_SampleID != id) discard; gl_FragDepth = 0.5`, REPLACE with 1 then 255) still has its
+stencil op applied to the discarded samples: one-vk.sh read sample 0 = 255, expected 1. pco_nir_pvfio.c: the A8 takes
+one feedback per program, the discard feeds back a NaN depth; depthFailOp is KEEP here, so the stencil op runs before
+that depth. Plain punch-through does not apply (the pass type is depth feedback); tried, no change. Next: the iOS
+capture (re/IOS-CAPTURE-NEXT.md, stencil with discard and depth output).
+
+**Second queue family + maintenance8 2026-12-29** (ckd): 114 Pass, 41 Skip (37 need maintenance9), 1 Fail
+(ds_color_copy r32_sfloat_d32_sfloat_s8_uint level0 to level3), 2 Crash. The crashes: the CTS gives a pipeline a
+vertex shader that reads a fragment-only set (intermediate_barrier_use_all, shaders shared by name prefix): a set
+the shader uses now counts as its stage's (pvr_set_for_stage), 0 crashes on the shim.
 
 **Vulkan skip census 2026-12-29** (tools/shim/skip-reasons.sh LIST OUT: every case of LIST on the laptop shim, reasons
 ranked; NotSupported reasons are real there). Sample vks-cjv's 6382 skips: var/skips/vk-cjv.sum / .tsv. By design (no GPU of

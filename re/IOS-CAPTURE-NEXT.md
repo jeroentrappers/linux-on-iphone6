@@ -249,3 +249,13 @@ more, every multisample group's 2x variant). Capture, as re/MSAA-A8.md did for 4
 (RGBA8 colour + D32F depth, a clear and a triangle, then a resolve), and the same in GLES (iOS's 2x renderbuffer). The
 words to diff against the 4x capture: ISP control / sample pattern, the PBE resolve, the tile-size words, the fragment
 program's sample-rate form.
+
+## Stencil with discard and depth output (added 2026-12-30)
+
+A Metal render, 4x MSAA, D32F+S8 (and S8 alone): a fragment function that writes depth ([[depth(any)]]) and
+discards unless [[sample_id]] matches a constant, run at sample rate; stencil compare ALWAYS, pass op REPLACE, the
+reference 1 then 255 in two draws for two different samples. Read back the stencil per sample (a resolve with
+sample 0, and a shader read of the multisampled texture). On Linux the discarded samples get the stencil op too
+(depth_stencil_resolve *_testing_stencil, 161 cases). Compare ISP words A / B (pass type, stencil ops), ISP_CTL and
+the feedback instruction(s) the program ends with: does Apple use two feedbacks, a sample mask form, or a
+different pass type.
