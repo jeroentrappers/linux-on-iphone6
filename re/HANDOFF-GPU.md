@@ -52,6 +52,14 @@ the hang is at run time in the transfer path. Next: a solo loop of the group wit
 pvr_robust_buffers, fixed in ckd). ckd: of the 149 sample cases 64 Pass, 65 Fail, 1 Crash, 4 Timeout, 2 recoveries.
 The failures are mostly `len` cases of storage buffers: robustness2 wants zero for an out-of-range read against the
 exact range (rounded to robustStorageBufferAccessSizeAlignment), robustness1 lets the checks return any in-buffer value.
+**ckv 2026-12-30 (mesa 84dbbc2f9f1):** the cause was nir_lower_robust_access: it moves an out-of-range access to offset
+0, so the load read element 0 (robustness1's behaviour). With robustBufferAccess2 (device feature or the pipeline's
+ROBUST_BUFFER_ACCESS_2) the checked SSBO / UBO loads now select zero when any byte is past the size
+(apple_robust2_zero_loads, G4P_NOROBUST2ZERO=1: off). vk-rob2 (149): **118 Pass / 11 Fail / 1 Crash / 4 Timeout / 15
+Skip** (ckd 64 / 65), 54 Fail -> Pass, none lost; 2 recoveries (compute jobs not finishing, as ckd). Left: 7 storage
+image / texel buffer cases (rgba32 1d / 2d / cube_array / 3d), 2 uniform_buffer frag (len_4 / len_31: the constant
+UBO offsets read from shareds are not checked, pco_nir robustness_filter), 1 sampled_image, the Crash (push
+uniform_texel_buffer len_41 .comp) and 4 Timeouts (sampled_image 3d / cube_array / 2d_array).
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
