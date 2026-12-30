@@ -84,7 +84,25 @@ After the reboot, in order: pull /data/cts/out-gles3-cko (the group that was run
 (time, zones, recoveries every 30-60 s into /data) and netconsole; gates.sh on 1330032f64e without G4P_D24 (cko/ckp
 package: build.sh ckq); the 6 view-index cases (var/cts-lists/vk-gpl-vifd.txt); one D24 clear + readback case solo
 watching recoveries (iOS never drives a 24-bit depth store on the A8: the hardware's D24 store is unverified); then
-the D24 list (var/cts-lists/vk-d24-run.txt, 1184, G4P_D24=1). Push 0f9fda8b28c when the gates are clean.
+the D24 list (var/cts-lists/vk-d24-run.txt, 1184, G4P_D24=1); vk-im-mono.txt (struct arrays, 674654eb516). Push
+0f9fda8b28c and 674654eb516 when the gates are clean.
+
+**interface_matching member_of_array_of_structures (8 Fail, mono + GPL) 2026-12-30, mesa 674654eb516 (local):**
+every Fail was an integer (flat) member of a struct ARRAY read by the FS; the "passing" single-struct twins only pass
+because the constant folds across stages. apple_split_io_structs split plain structs only, so a struct[3] varying
+stayed whole and its ints skipped apple_split_int_flat (raw bits through the float iterator). Now arrays of structs
+at constant indices split per element + member. samecode: 31k compiles of the corpus byte-identical. Shim: the GS /
+tess / VS variants' FS fold to the constant program like the twins. Phone verdict pending (list:
+var/cts-lists/vk-im-mono.txt, 1668: 0 crashes on the shim).
+
+**Mutable 15 Fail (ckk) analysed 2026-12-30 (shim):** multiple_arrays_mixed.*.index_constant.comp: one compute
+program samples 48 distinct image states (mutable arrays); the sample's state field reaches sh0..sh124 (32 four-dword
+slots incl. sampler slots, pco_data.h apple_img[31]), so the rest are loaded into temps and `smp (40)` is refused
+(pco_apple_tex.c ~366, tex not shared). Not refusable by layout support: the layout (< maxPerSetDescriptors 1024) is
+guaranteed supported, and mutable descriptors do not count against the per-type per-stage limits. Same root as the
+descriptorset_random ialimitlow refusals (full-suite triage note): needs the A8 sample form with the texture state in
+temporaries (iOS capture: a Metal shader sampling more textures than fit in shareds; Metal caps a stage at 31
+textures, so argument buffers are the likely way to make iOS emit it). Phone/iOS work, not shim.
 
 **D24_UNORM_S8_UINT 2026-12-30** (G4P_D24=1, experiment; ckp): the top pipeline skip reason (1/40 sample: D24S8 870,
 D16S8 879 of ~4300 skips; ~42,700 CTS cases name d24). Note 9.58 dropped D24 for the D16 reason (its clear went in as
