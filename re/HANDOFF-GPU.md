@@ -70,17 +70,17 @@ push rg32i uniform_texel_buffer len_41 .comp) and the 4 sampled_image Timeouts; 
 robustness2 stays opt-in (G4P_ROBUST2) until those are known. image_robustness (img-robust400, robustImageAccess, default
 features): 258 Pass / 5 Fail / 4 Crash / 6 Timeout / 127 Skip, every failure a sampled_image (texelFetch,
 apple_robust_txf) case, the storage images all pass; the same 15 with G4P_NOFMTLESSALPHA=1 fail alike (not this
-change). The sampled_image compute Crashes and Timeouts cost ~10 GPU recoveries a run (compute jobs not finishing):
-the next robustness item. Gates ckw CLEAN. Bisected on one case (image_robustness bind r32ui dontunroll sampled_image samples_1 2d .comp, one-vk.sh,
-DEVICE_LOST, "compute job did not finish"): still hangs with G4P_NOMEMHOMES=1, G4P_CSBANK1=0, G4P_CSTIMEOUT=10000
-(so not a long job) and G4P_NOROBUSTTXF=1 (the bound not the cause). The hanging cases are compute, mostly integer
-formats or 3D; rgba32f 2d / cube and the fragment forms pass. One parameter at a time (phone, alone): r32f dontunroll
-2d .comp Pass, r32ui unroll 2d .comp Pass, r32ui dontunroll 2d .frag Pass, push r32ui dontunroll 2d .comp hang: so an
-integer format + a kept loop (2101 iterations, [[dont_unroll]]) + compute. The phone program (PCO_DEBUG_PRINT=cs) has
-the same allocation shape as the passing r32f one (counter r7, the six texelFetch smp to r3..6, no memory homes, 45
-temps); the integer one differs in the software texture() of integer formats (48 pck.roundzero.u32, fadd.sat) and
-smp without fcnorm. Not yet found; next: cut the loop body (a deqp-free probe program with tools/shim) to the
-smallest hanging form.
+change). **Not a hang (ckz, 2026-12-30): a long job.** G4P_DEBUG=cdm prints each compute job's time: the passing r32f
+dontunroll 2d .comp takes 8.4 s (66 workgroups of one invocation, a 2101-iteration loop, spills in memory), the r32ui
+one ran into the 10 s cap (kernel g4p_boot.c and mesa apple_long_job). Kernel cap raised to 60 s (hoolock-linux
+81496408475e, local commit, not pushed; var/batch/apple-g4p.ko is that build, the 10 s one apple-g4p-1230-10s.ko),
+mesa 8c3a19e92bb gives memory-spill jobs 60 s: r32ui passes in 14.2 s. The 15 ckw failures again (imgrob-bad-ckz):
+4 Pass (both earlier Crashes among them), 1 Flake, 5 Fail, 5 Timeout, **0 GPU recoveries** (ckw: ~10). The
+Timeouts are the runner's 90 s per case (compiles of unrolled 10000-instruction programs plus the run). The 5 Fails
+are all integer multisampled (samples_4: r32ui / rgba32ui 2d .comp, r32i 2d_array .vert; float samples_4 pass): the
+shader ignores out-of-range sample indices, so the in-range samples or coordinates read wrong; next: G4P_NOROBUSTTXF=1
+on one, then the integer MS fill (ClearColorImage format 98). rob2 leftovers unchanged (1 Fail, 1 Crash, 4 Timeout).
+Gates ckz CLEAN. Tools from this hunt: G4P_NOROBUSTTXF, G4P_DBGTEXZERO=mask (compute texture ops give zero).
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
