@@ -68,6 +68,26 @@ one feedback per program, the discard feeds back a NaN depth; depthFailOp is KEE
 that depth. Plain punch-through does not apply (the pass type is depth feedback); tried, no change. Next: the iOS
 capture (re/IOS-CAPTURE-NEXT.md, stencil with discard and depth output).
 
+**STATE 2026-12-30 06:50: the phone froze** (no ARP reply, USB gadget still enumerated, laptop link bounce did not
+help) during cko's GLES3 gate, which started 06:34; the five lists before it were clean (vk, sd 153/47, sdms 260/140,
+yc, gles31 3757/24), and graphics_library 271/277 on cko. Needs a force restart + DFU boot (var/m1n1-vxd.bin).
+cko differs from ckn (whose GLES3 gate passed an hour earlier) only in GPL link-time guards and the library executable
+switches, so a GPL cause is unlikely but not ruled out: re-run gates.sh cko first. Uncommitted mesa work (cko + ckp:
+GPL guards, per-library view index, G4P_D24) is in var/mesa-wip-ckp/wip.diff and the mesa working tree; next
+sequences var/cko-seq.sh (rerun gates), var/ckp-seq.sh (D24 sample with G4P_D24=1, vifd cases).
+
+**D24_UNORM_S8_UINT 2026-12-30** (G4P_D24=1, experiment; ckp): the top pipeline skip reason (1/40 sample: D24S8 870,
+D16S8 879 of ~4300 skips; ~42,700 CTS cases name d24). Note 9.58 dropped D24 for the D16 reason (its clear went in as
+unorm 0xffffff, which the A8 reads as a float), fixed for D16 on 12-26. Now: Rogue's own D24S8 (24-bit integer ZLS,
+4 bytes) with a float clear (pvr_arch_job_render.c 24BITINT), depth bias by the upstream float-equation path (x2 and
+a nudge); the CPU transfers learnt Z24_UNORM_S8_UINT aspects (pvr_arch_job_transfer.c: depth bytes 0..2, stencil
+byte 3; fills, aspect copies, merges, resolve of unorm24). Shim 1/20 sample: 1184 of 2134 run, 0 crashes, refused
+transfers 2300 -> 3 (D24S8 into colour formats). Phone verdict pending (d24-ckp). D16_UNORM_S8_UINT: no Rogue entry.
+Thermal 12-30: tools/cts/cool.sh waits while soc0/soc1 > 65 C (gates.sh before each list, seq scripts); cpu-thermal
+runs 70-75 C under load (kernel throttles the CPU at 70) and is not the 65 C rule's zone.
+GPL view_index_from_device_index (graphics_library.misc.other, 6 Fail on cko): a library's
+VIEW_INDEX_FROM_DEVICE_INDEX applies to its own stages only; per-stage flags at link (pvr_gpl_stage_flags), ckp.
+
 **Graphics pipeline library 2026-12-30** (ckn, pushed 7451fc96da8; gates: sd 153/47, sdms 260/140, new baselines,
 the gain = renderpasses.dynamic_rendering library variants Skip -> Pass; phone 1/200 sample 383/385, the 2 Fail fail
 monolithic too: spec_constant...dvec4 = register pressure, interface_matching...uvec4_in_uvec2..array_of_structures
