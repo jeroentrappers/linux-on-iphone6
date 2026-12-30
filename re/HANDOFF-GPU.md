@@ -68,6 +68,21 @@ one feedback per program, the discard feeds back a NaN depth; depthFailOp is KEE
 that depth. Plain punch-through does not apply (the pass type is depth feedback); tried, no change. Next: the iOS
 capture (re/IOS-CAPTURE-NEXT.md, stencil with discard and depth output).
 
+**Graphics pipeline library 2026-12-30** (ckn, being tested): VK_EXT_graphics_pipeline_library + KHR_pipeline_library,
+compiled at link (graphicsPipelineLibraryFastLinking false: the CTS needs only the extension,
+vkPipelineConstructionUtil.cpp checkPipelineConstructionRequirements). The CTS pipeline group has 131,889
+fast_linked_library + 120,644 pipeline_library cases (mustpass vk-default/pipeline/, a directory: *.txt greps of
+vk-default miss it), next to the monolithic ones. A library (PVR_PIPELINE_TYPE_GRAPHICS_LIB, pvr_arch_pipeline.c
+pvr_graphics_lib_create) keeps copies of what the monolithic path reads raw from the create info: stages (SPIR-V into a
+chained VkShaderModuleCreateInfo, entry, specialization, robustness and subgroup-size pNext), vertex input (+divisors),
+render pass + subpass or VkPipelineRenderingCreateInfo, robustness, a merged layout (independent sets), and its
+vk_graphics_pipeline_state (merge of its libraries + its own fill, then vk_graphics_pipeline_state_copy). The link
+(pvr_gpl_link_init) builds a create info of its own with all of that and runs the monolithic create
+(pvr_graphics_pipeline_init merges the libraries' state before its fill). Fields a create info does not own are
+ignored by the spec (may be garbage): renderPass / pVertexInputState are only read for the parts it has. Shim 1/200
+sample (vk-gpl-s200.txt): 1248 cases, 385 run, 0 crashes; on the phone with their monolithic twins (vk-gpl-mono.txt).
+Not done: executables / statistics of a library (none), module identifiers (not offered).
+
 **Mutable descriptors 2026-12-30** (ckj, ckk): VK_EXT_mutable_descriptor_type, a mutable binding as large as
 any type it holds (pvr_descriptor_size), copies of the smaller stride; 4026 of the 14310 binding_model.mutable cases
 run. ckj: 3858 Pass, 15 Fail, 153 Crash (306 recoveries; gates clean after them). Every crash was a mutable list
@@ -95,7 +110,15 @@ so non-uniform indexing of sized arrays is mostly there where the ladder runs. G
 fragment stage use pco_dynidx (sh<n>[idx0], one index for the whole group: wrong for a non-uniform index; ladder
 them too when the access is ACCESS_NON_UNIFORM), and runtime-sized arrays (runtimeDescriptorArray, part of the
 bundle) have no length to ladder over (a memory read of the descriptor per lane: apple_desc_ref's set-in-memory
-path, which fragment programs cannot use because they get nothing back from memory loads).
+path, which fragment programs cannot use because they get nothing back from memory loads). **Decision 12-30: the extension
+is no-go for now.** descriptorIndexing requires update-after-bind limits of 500000 per stage (CTS
+vktApiFeatureInfo.cpp ~1041: samplers, sampled/storage images, buffers, InAllPools), fully bindless; the A8's
+texture state reaches a fragment program through the 256 shareds (apple_img/apple_smp low copies), so it first
+needs texture state read from memory per lane. ckm turns on the single features instead (UAB of all but UBOs,
+update unused while pending, partially bound; UAB limits = the plain ones): 2243 more cases run (vk-uab-run.txt).
+Left: UBO update-after-bind (move the APPLE_UBO address read to submit: a fixup list per command buffer,
+secondaries included), variable descriptor count (the PDS DMAs the layout's full range: a set allocated short would
+read past it, past the BO's end at worst; gates few cases).
 
 **Second queue family + maintenance8 2026-12-29** (ckd): 114 Pass, 41 Skip (37 need maintenance9), 1 Fail
 (ds_color_copy r32_sfloat_d32_sfloat_s8_uint level0 to level3), 2 Crash. The crashes: the CTS gives a pipeline a
