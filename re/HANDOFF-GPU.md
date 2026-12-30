@@ -68,6 +68,30 @@ one feedback per program, the discard feeds back a NaN depth; depthFailOp is KEE
 that depth. Plain punch-through does not apply (the pass type is depth feedback); tried, no change. Next: the iOS
 capture (re/IOS-CAPTURE-NEXT.md, stencil with discard and depth output).
 
+**2026-12-30 afternoon (mesa 0b7f1e536df, d61ddde0c9a, a4da1af412f pushed; 4266e4caa55 + 5102f97c395 local, ckr4
+gates running):**
+- Depth / stencil <-> colour copies of one aspect of a combined image (0b7f1e536df): CmdCopyImage gave a combined
+  destination the colour source's format; the CPU aspect path knew only Z32_FLOAT / X8_D24 / S8 on the other side.
+  api.ds_color_copy shim 114 / 68 Fail -> 182 / 0 (G4P_D24=1: 280 / 0); phone vk-dscc-ckr 182 / 0, vk-dscc-d24-ckr 280 / 0.
+- X8_D24 resolves by mode (d61ddde0c9a) and every sample in multisampled aspect copies (a4da1af412f): phone
+  vk-dsmsaa (864, G4P_D24=1) ckr 48 Pass / 48 Fail -> ckr3 96 / 0 (D32S8 too); D24 resolve sample (922): every x8_d24
+  case passes; left 23 *_testing_stencil (the discard-per-sample stencil cause, as D32S8). D24's open items: those and
+  depth_bias_control format_inexact constant_depth_0_625 (the A8's float bias equation with Mesa's x2 gives 2r at
+  depths >= 0.5: biased depth past 1.0; needs the integer-bias bit, as D16). ckr / ckr3 gates clean.
+- copy_and_blit 1/20 on the ryzen shim: 1198 Fail, but the phone's 1/60 sample (3320) is 1501 Pass / 0 Fail: the shim's
+  copy_and_blit Fails are shim artifacts (GPU-side paths), not a work list.
+- VK_EXT_conditional_rendering (4266e4caa55) + inherited (5102f97c395): draws / indirect dispatches in a block are
+  patched at submission (pvr_apple_draw_patch / pvr_apple_indirect_patch ->cond, linked over when the predicate fails;
+  direct ones uploaded as indirect parameters), clears / based dispatches / unpatchable draws read it at record time;
+  secondaries with conditionalRenderingEnable get the primary's predicate at vkCmdExecuteCommands. Phone
+  vk-condrend-ckr4: 409 Pass / 0 Fail / 621 Skip of 1030 (574 of the skips need VK_EXT_nested_command_buffer; next).
+  G4P_NOCONDREND=1: off.
+- Vulkan sample skip census at the tip (var/skips/vks-tip1230.sum): 5985 NotSupported of 8468; feasible next: nested
+  command buffers, shaderInt16 (G4P_INT16: 11 of the 71 int16 cases run with it alone, the rest need 16-bit storage =
+  sub-dword stores, atomics for the read-modify-write), maintenance9 (46), stencil resolve modes (55: blocked on the
+  discard stencil cause), vertex input dynamic state, shader object.
+- The phone ran the 12-21 apple-g4p.ko after the fresh boot (no bo_chunks): fixed in var/batch (see below).
+
 **STATE 2026-12-30 13:50: ckq verified on the phone, mesa g4p-pending pushed to 1b9c024cea3** (the tip, as gated;
 G4P_D24 stays off by default). Run log var/ckq-run.log (fresh DFU boot 10:12, var/m1n1-vxd.bin): vkf-76, sd, sdms, yc,
 gles3 (4390 / 23 / 2 Warn, no freeze this time) as baseline; 0 recoveries all day. gles31 3752-3754 + 1-3 copy_image
