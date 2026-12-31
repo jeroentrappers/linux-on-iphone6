@@ -81,6 +81,21 @@ are all integer multisampled (samples_4: r32ui / rgba32ui 2d .comp, r32i 2d_arra
 shader ignores out-of-range sample indices, so the in-range samples or coordinates read wrong; next: G4P_NOROBUSTTXF=1
 on one, then the integer MS fill (ClearColorImage format 98). rob2 leftovers unchanged (1 Fail, 1 Crash, 4 Timeout).
 Gates ckz CLEAN. Tools from this hunt: G4P_NOROBUSTTXF, G4P_DBGTEXZERO=mask (compute texture ops give zero).
+**cla / clb (mesa 4dd7422f65b, 2026-12-31):** (1) compute programs with a loop get the longest deadline too
+(apple_has_loop; the samples_4 2d .comp ran 1.7 s with no memory spills, lost the device at the 1 s size-based
+deadline; G4P_NOLOOPLONGJOB=1: off); (2) an [[unroll]] hint unrolled whatever the size: past NIR cost x trip count
+6144 the hint is dropped (G4P_UNROLLCAP / G4P_NOUNROLLCAP; image_robustness *unroll* 3d / 2d_array went to 111416
+values, 300 s of compiles on the laptop, now 4 s). img-robust400 cla: **262 Pass / 5 Fail / 0 Crash / 6 Timeout**,
+0 recoveries (ckw 258 / 5 / 4 / 6, ~10 recoveries); clb on the 11 left: the 5 unroll Timeouts Pass, so 267 / 400
+expected. rob2 cla: **129 Pass / 1 Fail / 0 Crash / 4 Timeout**, 0 recoveries; clb: the unroll Timeouts now run (25..84
+s) and Fail: robustness2 wants (0, 0, 0, 1) from an out-of-range texelFetch of a format without alpha (r32i), the
+shader compares with zzzo; apple_robust_txf returns zero. Needs the view's channel count in the tex lowering (the
+meta PCK_INFO formatless info is in every Apple tex state, pvr_arch_tex_state.c). Left in both: the cube_array
+dontunroll .frag Timeouts (a render, 2 s / 10 s render deadline). Gates cla, clb CLEAN.
+**Multisample fetches in compute (mesa 921d4f42b2c):** the fragment form (018d) read the wrong sample in compute;
+G4P_CSMSVTX=1 (the vertex form 05ad): 4 / 5 of the image_robustness samples_4 Fails pass (the one left is the vertex
+2D MS array form, no sample word, re/A8-GPU-MODEL.md [M]). Default since 921d4f42b2c (G4P_NOCSMSVTX=1: old); checked
+by var/clc-seq.sh.
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
