@@ -108,6 +108,12 @@ next: one alone with G4P_WSIDBG for the not-done notes. Gates cld CLEAN.
 word after the address (G4P_MSARRSNO probe: image_robustness r32i samples_4 2d_array .vert Fail -> Pass, 2 / 2 each
 way); default (G4P_NOMSARRSNO=1: old). Vertex MS list (vk-ms-vert, 88): 72 Pass / 16 Skip. (KHR runs need /tmp/khr
 on the phone, tools/cts/khr-run.sh waits forever without it.)
+**Robust texelFetch level (mesa, clg):** under robust image access a texelFetch level past the image's levels (or
+negative) is out of bounds; the A8 clamps the level and returned texels. Checked with a query_levels of the same
+texture (G4P_NOROBUSTLOD=1: unchecked). clg: img-robust400 272 Pass / 127 Skip / 1 Timeout, 0 Fail (cla: 262 / 5
+Fail / 6 Timeout); rob2 131 Pass / 2 Fail / 1 Timeout (the 2 Fails: bind r32i / rgba32f 3d .frag, the border
+emulation dropped to fit the registers; the Timeout: rg32f dontunroll cube_array .frag, fragment program refused
+past 96 homes). Gates clg CLEAN, 0 new recoveries.
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
