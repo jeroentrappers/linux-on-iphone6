@@ -178,12 +178,18 @@ G4P_DEBUG=cdm dump showed a compute control stream overwritten with the test's 0
   new refusals in 40 image store cases and 24 storage_image null_descriptor frag (9 / 9), spill rounds +11%. Cost: the
   vkf-76 gate case robustness2.bind.template.rgba32f.unroll.volatile.storage_image.no_fmt_qual.null_descriptor.
   samples_1.3d.frag takes 96 s alone (68 s without), past the gate's 90 s: not pushed until cheaper.
-- vaf60: clr 24 Pass / 9 Fail / 14 Crash; clu (ab03ef34a42) 38 / 0 / 9; clx (+ guard) 42 / 0 / 5.
-- Open: rgba32{f,i,ui}.dontunroll.len_256 / len_260 *.vert hang the TA alone (the unroll ones and rg32 pass): the
-  vertex program spills (21, homes to r50, 53 registers) inside the [[dont_unroll]] c = 1050..-1050 loop; len_32
-  does not spill and passes. The IR's loop counter looks right; a8diff's IR side hit its loop limit (inconclusive).
-Before robustness2 can be default: vertex memory homes (null_descriptor .vert compile time), the rgba32 dontunroll
-vertex hang, the store guard's cost.
+- vaf60: clr 24 Pass / 9 Fail / 14 Crash; clu (ab03ef34a42) 38 / 0 / 9; clx (+ guard) 42 / 0 / 5; cma 47 / 0 / 0.
+- rgba32{f,i,ui}.dontunroll.len_256 / len_260 *.vert ("TA did not finish") were not hangs: the render takes 2.46 s
+  (G4P_RENDER_TIMEOUT=10000: Pass), past the kernel's 2 s default. ee7ed03023c: a render that drew a vertex /
+  fragment program with a loop asks for the 10 s deadline (as compute loops do; G4P_NOLOOPLONGJOB=1 off).
+  **Performance lead:** the same test at len_32 (no spill, 30 registers) renders in 4.6 ms, len_256 (21 values
+  spilled to homes r34..r50, 53 registers) in 2.46 s: ~500x for one vertex program with homes inside a 2101-iteration
+  loop. Suspect occupancy (the unified vertex window = registers per vertex) or the home moves; worth an iOS
+  comparison of a vertex program at 50+ registers.
+- cma (all of the above + guard): vaf-rgba 20/20 Pass, vaf60 47 Pass / 0 / 0 Crash / 13 Skip, 0 new recoveries;
+  robust vertex_access 82 Pass / 12 Skip; gates clean (with G4P_NOSTOREGUARD=1, as pushed).
+Before robustness2 can be default: vertex memory homes (null_descriptor .vert compile time), the store guard's cost
+(or a cheaper byte-range guard: the image meta has no total size yet), a fresh 1000-case sample.
 **KHR texture_storage_multisample (var/cts-lists/khr/tsm.txt), rerun for real 2026-12-31 on clz:** 57 Pass / 2 Skip
 of 59 (the earlier 57/57 came from a stale results file). khr-run.sh waited forever: the runner logs to
 /data/cts/run-khr.log, the wrapper polled /tmp (fixed).
