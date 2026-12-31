@@ -95,7 +95,19 @@ dontunroll .frag Timeouts (a render, 2 s / 10 s render deadline). Gates cla, clb
 **Multisample fetches in compute (mesa 921d4f42b2c):** the fragment form (018d) read the wrong sample in compute;
 G4P_CSMSVTX=1 (the vertex form 05ad): 4 / 5 of the image_robustness samples_4 Fails pass (the one left is the vertex
 2D MS array form, no sample word, re/A8-GPU-MODEL.md [M]). Default since 921d4f42b2c (G4P_NOCSMSVTX=1: old); checked
-by var/clc-seq.sh.
+by var/clc-seq.sh: compute MS list (vk-ms-comp, 88) 70 Pass / 2 Fail / 16 Skip, the 2 Fails (samples_4 2d_array
+.comp) pass alone 3 / 3 both ways (a batch flake, not this change; their fetch is the address-override form, which
+the change does not touch); rob2 null_descriptor MS compute sample 36 / 36; gates clc CLEAN.
+**robustness2 texelFetch alpha (mesa 78dfd099584):** an out-of-bounds texelFetch under robustImageAccess2 gives
+(0, 0, 0, 1) for a view without alpha (a texture_samples query with APPLE_TXSFMT returns the view's formatless info;
+G4P_NOROBUST2ALPHA=1: zero). rob2 cld 129 Pass / 4 Fail / 1 Timeout: no change in the count; the 4 Fails are large
+sampled_image programs (r32i 3d / 2d_array, rgba32f 3d, rgba32ui 1d) that also check texture() out of range against
+the border colour, probably lost when the border emulation is dropped to fit the registers (pvr_apple_drop_extra);
+next: one alone with G4P_WSIDBG for the not-done notes. Gates cld CLEAN.
+**2D multisample arrays in vertex programs (mesa, clf):** the vertex form with an address override takes the sample
+word after the address (G4P_MSARRSNO probe: image_robustness r32i samples_4 2d_array .vert Fail -> Pass, 2 / 2 each
+way); default (G4P_NOMSARRSNO=1: old). Vertex MS list (vk-ms-vert, 88): 72 Pass / 16 Skip. (KHR runs need /tmp/khr
+on the phone, tools/cts/khr-run.sh waits forever without it.)
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
