@@ -183,10 +183,11 @@ G4P_DEBUG=cdm dump showed a compute control stream overwritten with the test's 0
 - rgba32{f,i,ui}.dontunroll.len_256 / len_260 *.vert ("TA did not finish") were not hangs: the render takes 2.46 s
   (G4P_RENDER_TIMEOUT=10000: Pass), past the kernel's 2 s default. ee7ed03023c: a render that drew a vertex /
   fragment program with a loop asks for the 10 s deadline (as compute loops do; G4P_NOLOOPLONGJOB=1 off).
-  **Performance lead:** the same test at len_32 (no spill, 30 registers) renders in 4.6 ms, len_256 (21 values
-  spilled to homes r34..r50, 53 registers) in 2.46 s: ~500x for one vertex program with homes inside a 2101-iteration
-  loop. Suspect occupancy (the unified vertex window = registers per vertex) or the home moves; worth an iOS
-  comparison of a vertex program at 50+ registers.
+  Not a homes slowdown, as first noted: len_32 renders in 4.6 ms, len_256 in 2.46 s, but len_32's loop body folds
+  to 18 instructions, len_256's is 1147 (21 values spilled to homes r34..r50, 53 registers): ~64x the work, ~8x per
+  instruction left (homes moves / fewer vertices in flight: unmeasured). vs_max_instances is not it (experiment
+  switch, not kept: default 4.6 ms / 2.46 s; 16: 5.4 ms / 4.4 s; 8: 7.1 ms / 4.1 s; 4: 10.6 ms / 8.3 s; 1: 32 ms /
+  device lost).
 - cma (all of the above + guard): vaf-rgba 20/20 Pass, vaf60 47 Pass / 0 / 0 Crash / 13 Skip, 0 new recoveries;
   robust vertex_access 82 Pass / 12 Skip; gates clean (with G4P_NOSTOREGUARD=1, as pushed).
 **robustness2 on by default since 2026-12-31 (mesa 55d8c060cd0; G4P_NOROBUST2=1 off),** pushed with the store guard
@@ -196,7 +197,7 @@ as pushed. Same 1000 cases on cmf, off vs on: 282 not supported -> Pass, 1 not s
 (off: 118 Pass / 879 Skip / 3 Timeout; on: 400 / 596 / 4). So ~12% of robustness2 (null_descriptor and others) was
 supported before, not 0%; the flip adds ~28% (~23,700 of 84123). Zink is unaffected: with VK_EXT_pipeline_robustness
 it turns the device-wide robustness features off and asks per pipeline (none for non-robust contexts).
-Left: 4 per 1000 time out (unroll / null_descriptor compiles past 90 s), the vertex homes speed (500x lead above),
+Left: 4 per 1000 time out (unroll / null_descriptor compiles past 90 s),
 vertex memory homes. Unverified: whether the Vulkan spec makes an out-of-range storage image write "no effect"
 without robustness (the guard is on regardless).
 **KHR texture_storage_multisample (var/cts-lists/khr/tsm.txt), rerun for real 2026-12-31 on clz:** 57 Pass / 2 Skip
