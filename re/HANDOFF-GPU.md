@@ -184,6 +184,9 @@ G4P_DEBUG=cdm dump showed a compute control stream overwritten with the test's 0
   does not spill and passes. The IR's loop counter looks right; a8diff's IR side hit its loop limit (inconclusive).
 Before robustness2 can be default: vertex memory homes (null_descriptor .vert compile time), the rgba32 dontunroll
 vertex hang, the store guard's cost.
+**KHR texture_storage_multisample (var/cts-lists/khr/tsm.txt), rerun for real 2026-12-31 on clz:** 57 Pass / 2 Skip
+of 59 (the earlier 57/57 came from a stale results file). khr-run.sh waited forever: the runner logs to
+/data/cts/run-khr.log, the wrapper polled /tmp (fixed).
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)

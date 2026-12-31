@@ -1,15 +1,16 @@
 #!/bin/bash
 # LISTS="name .." khr-run.sh: KHR-GLES lists (var/cts-lists/khr/NAME.txt) on the phone, results var/cts-results/khr-NAME
 top=$(cd "$(dirname "$0")/../.." && pwd); cd "$top" || exit 1
+# the runner (run-gles.sh rewritten by khr-setup.sh) logs to /data/cts/run-khr.log, its last line "exit N"
 
 # the harness lives in the phone's RAM (var/batch/khr-setup.sh): gone after a reboot
 bin/ph 'test -f /tmp/khr/run-khr.sh -a -x /tmp/khr/glcts && echo KHR-OK' 20 | grep -q KHR-OK || { echo "no /tmp/khr on the phone: wget -O /tmp/k.sh http://172.16.43.2:8642/khr-setup.sh; sh /tmp/k.sh"; exit 2; }
 for l in ${LISTS:-gles32-khr-glesext}; do
  cp var/cts-lists/khr/$l.txt var/batch/khr-list.txt; echo "== $l $(date +%H:%M)"
- bin/ph "pidof deqp-runner && echo BUSY; rm -rf /tmp/khr/out /tmp/run-khr.log; wget -q -O /tmp/khr/list.txt http://172.16.43.2:8642/khr-list.txt; setsid sh /tmp/khr/run-khr.sh khr /tmp/khr/list.txt /tmp/khr/out >/dev/null 2>&1 < /dev/null & sleep 2; echo started" 40 | tail -1
+ bin/ph "pidof deqp-runner && echo BUSY; rm -rf /tmp/khr/out /data/cts/run-khr.log; wget -q -O /tmp/khr/list.txt http://172.16.43.2:8642/khr-list.txt; setsid sh /tmp/khr/run-khr.sh khr /tmp/khr/list.txt /tmp/khr/out >/dev/null 2>&1 < /dev/null & sleep 2; echo started" 40 | tail -1
  miss=0
  while :; do sleep 30
-  r=$(bin/ph "grep '^exit' /tmp/run-khr.log; echo T\$(cat /sys/class/power_supply/battery/temp)" 20 2>/dev/null)
+  r=$(bin/ph "grep '^exit' /data/cts/run-khr.log; echo T\$(cat /sys/class/power_supply/battery/temp)" 20 2>/dev/null)
   echo "$r" | grep -q '^exit' && break
   t=$(echo "$r" | sed -n 's/^T\([0-9]*\).*/\1/p'); if [ -z "$t" ]; then miss=$((miss+1)); [ $miss -gt 40 ] && { echo PHONE-GONE; exit 1; }; else miss=0; fi
   [ -n "$t" ] && [ "$t" -gt 400 ] && { bin/ph 'killall run-khr.sh deqp-runner; sleep 1; killall glcts' 20; echo "hot $t"; exit 1; }
