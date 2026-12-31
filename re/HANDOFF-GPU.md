@@ -142,7 +142,12 @@ whether it can overlap a covered fragment of that pixel from another primitive i
 covered fragments only). Phone: rob2 bind r32i / rgba32f unroll 3d .frag Pass (were Fail: border emulation dropped
 for registers); rob2 133 Pass / 0 Fail / 1 Timeout (was 131 / 2 / 1); img-robust400 272 / 127 Skip / 1 Timeout
 (unchanged); 0 new recoveries. The cube_array dontunroll .frag Timeouts stay: their group scratch is r35 (past
-the address field), the retries take past 120 s on the arm build.
+the address field), the retries take past 120 s on the arm build. Cap (mesa 665a19a957a): at most 96 + 256 live homes
+(a 1 KiB frame a pixel, 64 MiB at 256 x 256) and the 160-round cap, as other graphics programs; without it
+float_controls2 fp64 fragment programs spilled 1900 values over minutes. Fragment RA refusal list from the census
+(var/cts-lists/vk-ra-frag.txt, 36): on 22 Pass / 2 Fail / 12 Timeout, off 16 / 2 / 18: +6 (robustness2
+null_descriptor dontunroll 3d .frag), nothing lost. The 12 Timeouts: soft-fp64 spec_constant dmat*, float_controls2
+fp64 refract, rob2 null_descriptor unroll cube: compile time (retry strategies x long allocations).
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
