@@ -161,15 +161,29 @@ record time. Needed: how Apple addresses a vertex program's spill words (an iOS 
 spills, as c30-a7-spill-* for compute).
 **robustness2 random 1000 (clq/cls, G4P_ROBUST2=1, TIMEOUT=40; var/cts-lists/vk-rob2-r1000.txt):** robustness2 is
 84123 cases in the mustpass (all not supported while G4P_ROBUST2 is off). clo: 375 Pass / 17 Fail / 2 Crash / 10
-Timeout / 596 Skip (144 rgen, long_vector), 4 recoveries (compute jobs not finishing). 16 of the 29 bad cases were
-null_descriptor sampled_image reads: a null descriptor has no format info (0), the robustness2 out-of-bounds alpha
-(78dfd099584) read it as a one-channel view and returned alpha 1, the CTS wants zzzz; fixed (mesa, clr: alpha 0
-when the info is 0, also in the formatless storage image load path). The 29 again on clr: 16 Pass + 1 Flake, 2
-Fail + 1 Crash (vertex_attribute_fetch len_8 / len_20 / null_descriptor: robustness2 wants zero for vertex reads
-past the buffer, the A8 has no DDMADT bounds check, the PDS DMA reads on), 9 Timeout (unroll / null_descriptor
-compile time, vertex programs past 96 homes). So ~391 / 404 supported pass (96.8%). rob2 149 on clr 133 / 0 / 1.
-Before robustness2 can be default: vertex memory homes (the null_descriptor .vert), the compute "did not finish"
-recoveries, vertex attribute bounds.
+Timeout / 596 Skip (144 rgen, long_vector). 16 of the 29 bad cases were null_descriptor sampled_image reads (alpha 1
+for a null descriptor; fixed, f4d22814ad5). The 10 Timeouts alone at 120 s (clt): 6 pass in 46-75 s, 4 still compile
+past 120 s (unroll / null_descriptor; vertex ones past 96 homes). The recoveries were *not* killed test cases: a
+G4P_DEBUG=cdm dump showed a compute control stream overwritten with the test's 0/1 output (below).
+**Vertex attribute fetch (419 robustness2 cases; var/cts-lists/vk-rob2-vaf60.txt, 60 random):**
+- ab03ef34a42: past the last whole attribute the PDS DMA reads the robustness buffer (it fetched element 0: the A8 has
+  no DDMADT, the program sets the index to 0); a null vertex buffer no longer crashes CmdBindVertexBuffers2.
+- fb4db3d50be: VkPipelineRobustnessCreateInfo::vertexInputs honoured; stride 0 max index UINT32_MAX (0 sent every
+  index above 0 to the robustness buffer after ab03ef34a42); robustness-address constant reserved first (fits the
+  three dwords each DMA row leaves; the data segment is at most 63 x 16 bytes).
+- bfd85a76520 (local, not pushed): storage image stores / atomics bound-checked always (G4P_NOSTOREGUARD=1 off).
+  pipeline_robustness.robustness2 *.vert draw 1000 points into an 8x8 storage image with image robustness disabled
+  (undefined in Vulkan, harmless on GPUs whose image stores are checked); here the stores past it overwrote the next
+  allocation (a compute control stream: TA / compute hangs, always the 2nd such case of a deqp-vk process). Shim: 0
+  new refusals in 40 image store cases and 24 storage_image null_descriptor frag (9 / 9), spill rounds +11%. Cost: the
+  vkf-76 gate case robustness2.bind.template.rgba32f.unroll.volatile.storage_image.no_fmt_qual.null_descriptor.
+  samples_1.3d.frag takes 96 s alone (68 s without), past the gate's 90 s: not pushed until cheaper.
+- vaf60: clr 24 Pass / 9 Fail / 14 Crash; clu (ab03ef34a42) 38 / 0 / 9; clx (+ guard) 42 / 0 / 5.
+- Open: rgba32{f,i,ui}.dontunroll.len_256 / len_260 *.vert hang the TA alone (the unroll ones and rg32 pass): the
+  vertex program spills (21, homes to r50, 53 registers) inside the [[dont_unroll]] c = 1050..-1050 loop; len_32
+  does not spill and passes. The IR's loop counter looks right; a8diff's IR side hit its loop limit (inconclusive).
+Before robustness2 can be default: vertex memory homes (null_descriptor .vert compile time), the rgba32 dontunroll
+vertex hang, the store guard's cost.
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
