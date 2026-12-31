@@ -149,7 +149,16 @@ float_controls2 fp64 fragment programs spilled 1900 values over minutes. Fragmen
 null_descriptor dontunroll 3d .frag), nothing lost. The 12 Timeouts: soft-fp64 spec_constant dmat*, float_controls2
 fp64 refract, rob2 null_descriptor unroll cube: compile time (retry strategies x long allocations). With TIMEOUT=900 (clp) 11 of
 them end as Fail (VK_ERROR_INITIALIZATION_FAILED: the pipeline refused after the allocation gives up, G4P_REFUSEPIPE),
-not passes: register pressure work (soft-fp64 dmat / refract fragment programs), not timeouts to wait out.
+not passes: register pressure work (soft-fp64 dmat / refract fragment programs), not timeouts to wait out. On the shim
+the dmat2 program fails with "register allocation failed (nothing left to spill)" in its first four tries (1364
+temps spilled), then the 300-round cap of "one spill a round": a larger fragment memory cap (tried 1024) changes
+nothing; the wall is colouring (fp64 pairs / vectors), not memory.
+**Vertex memory homes (needs the user: an iOS capture):** the robustness2 random sample (var/cts-lists/
+vk-rob2-r1000.txt) shows the null_descriptor *.vert programs as the main block for turning robustness2 on by default
+(refused past 96 homes, slow). Keying vertex frames on the vertex index is unsafe: overlapping draws share indices,
+a re-shaded vertex in a loop overwrites another invocation's slot, an indexed draw's index range is unknown at
+record time. Needed: how Apple addresses a vertex program's spill words (an iOS capture of a vertex shader that
+spills, as c30-a7-spill-* for compute).
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
