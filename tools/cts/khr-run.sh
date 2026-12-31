@@ -2,6 +2,8 @@
 # LISTS="name .." khr-run.sh: KHR-GLES lists (var/cts-lists/khr/NAME.txt) on the phone, results var/cts-results/khr-NAME
 top=$(cd "$(dirname "$0")/../.." && pwd); cd "$top" || exit 1
 
+# the harness lives in the phone's RAM (var/batch/khr-setup.sh): gone after a reboot
+bin/ph 'test -x /tmp/khr/run-khr.sh && echo KHR-OK' 20 | grep -q KHR-OK || { echo "no /tmp/khr on the phone: wget -O /tmp/k.sh http://172.16.43.2:8642/khr-setup.sh; sh /tmp/k.sh"; exit 2; }
 for l in ${LISTS:-gles32-khr-glesext}; do
  cp var/cts-lists/khr/$l.txt var/batch/khr-list.txt; echo "== $l $(date +%H:%M)"
  bin/ph "pidof deqp-runner && echo BUSY; rm -rf /tmp/khr/out /tmp/run-khr.log; wget -q -O /tmp/khr/list.txt http://172.16.43.2:8642/khr-list.txt; setsid sh /tmp/khr/run-khr.sh khr /tmp/khr/list.txt /tmp/khr/out >/dev/null 2>&1 < /dev/null & sleep 2; echo started" 40 | tail -1
