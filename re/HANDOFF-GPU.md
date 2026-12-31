@@ -126,6 +126,23 @@ pixel's word, spins, reads it back with an atomic add of 0 (a plain load is forw
 volatile): 0 mismatches of 131072 fragments, blended or not, the last layer's value always left. Control
 (VA_SHARE=n pixels per word): 3072 / 4096 mismatches at n = 4, 4032 at n = 64 (lanes do run at once). So a
 fragment's homes can be keyed on its pixel (+ sample): buffer render width x height x samples x slots x 4.
+**Fragment memory homes (mesa, cll..cln; default on, G4P_NOFSMEMHOMES=1: refused as before):** a fragment program
+past the home registers keeps the rest in memory, one frame per pixel. Prologue (pco_apple.c, after the position /
+coverage reads, before the tile load): `211c 6800` (raw 16 x / 16 y + the sample's offset in r0 / r1), & ~15,
+x * frame / 16, y * row / 16 (spill info word 2), + base (spill info 0 / 1), into the two address homes. The frame
+is rounded to 16 bytes (slots to a multiple of 4: no shift in the encoder's ALU set). Moves (pco_apple_homes.c):
+the bank-1 load / store forms (`2110 (0100 | 2 d) (0100 | 2 a) 0020`, store `2110 (0100 | 2 d) (8100 | 2 a)
+4020`) through three of the group's six scratch registers (the upper three when the move's register is among the
+lower ones); refused when the scratch is past r29 (the address field), then compiled again with fewer temporaries.
+Command buffer (pvr_arch_cmd_buffer.c SPILL_INFO): (width + 2) x (height + 2) frames of the render
+(render_pass_info.rstate; 4096 x 4096 when unknown), reused by later draws of the command buffer that need no more
+(apple_fs_spill); 64 MiB cap. pco_ra: fragment programs with memory homes no longer stop at 96 live homes. Not
+with sample shading (samples of one pixel would share a frame). Open risk: a helper lane writes its pixel's frame;
+whether it can overlap a covered fragment of that pixel from another primitive is unmeasured (g4pvsat race used
+covered fragments only). Phone: rob2 bind r32i / rgba32f unroll 3d .frag Pass (were Fail: border emulation dropped
+for registers); rob2 133 Pass / 0 Fail / 1 Timeout (was 131 / 2 / 1); img-robust400 272 / 127 Skip / 1 Timeout
+(unchanged); 0 new recoveries. The cube_array dontunroll .frag Timeouts stay: their group scratch is r35 (past
+the address field), the retries take past 120 s on the arm build.
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
