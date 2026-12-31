@@ -109,6 +109,56 @@ int main(void)
 		(void)init;
 		return 0;
 	}
+	if (getenv("VA_FS") && !strcmp(getenv("VA_FS"), "race")) {
+		/*
+		 * VA_FS=race (2026-12-31, fragment memory homes): can two fragments of one pixel be in flight at once? VA_K
+		 * instanced full quads (default 8) over VA_W x VA_W (default 64), blended (no hidden-surface removal). Each
+		 * fragment stores a value unique to (layer, pixel) to its pixel's word, works VA_SPIN iterations (default
+		 * 200), reads the word back (an atomic add of 0: a plain load is forwarded from the store, volatile or not):
+		 * a different value means another fragment of the pixel wrote in between.
+		 * n[0]: mismatches, n[1]: fragments run, n[2..]: the pixel words.
+		 */
+		const int w = getenv("VA_W") ? atoi(getenv("VA_W")) : 64, k = getenv("VA_K") ? atoi(getenv("VA_K")) : 8;
+		const int spin = getenv("VA_SPIN") ? atoi(getenv("VA_SPIN")) : 200;
+		/* VA_SHARE=n: n neighbouring pixels share a word (a control: different pixels run at once); VA_NOBLEND=1 */
+		const int share = getenv("VA_SHARE") ? atoi(getenv("VA_SHARE")) : 1;
+		char fs[1024];
+		snprintf(fs, sizeof(fs),
+			 "#version 310 es\nprecision highp float;\nlayout(std430, binding = 0) coherent volatile buffer B { uint n[]; };\n"
+			 "flat in highp int layer;\nlayout(location = 0) out highp vec4 o;\n"
+			 "void main() {\n  uint pix = uint(gl_FragCoord.y) * %du + uint(gl_FragCoord.x), px = pix / %du;\n"
+			 "  uint v = uint(layer) * 65536u + pix + 1u;\n  n[2u + px] = v;\n"
+			 "  float a = float(v);\n  for (int i = 0; i < %d; i++) a = fract(a * 1.0001 + 0.37);\n"
+			 "  uint r = atomicAdd(n[2u + px], 0u);\n  if (r != v) atomicAdd(n[0], 1u);\n  atomicAdd(n[1], 1u);\n"
+			 "  o = vec4(a, 0.0, 0.0, 0.1);\n}\n", w, share, spin);
+		GLuint fp = prog("#version 310 es\nflat out highp int layer;\nvoid main() {\n"
+				 "  vec2 q[4] = vec2[4](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0));\n"
+				 "  layer = gl_InstanceID;\n  gl_Position = vec4(q[gl_VertexID], 0.0, 1.0);\n}\n", fs);
+		GLuint vao, sb;
+		const size_t sz = (2 + (size_t)w * w) * 4;
+		unsigned *z = calloc(1, sz);
+		glGenBuffers(1, &sb);
+		glBindBuffer(GL_SHADER_STORAGE_BUFFER, sb);
+		glBufferData(GL_SHADER_STORAGE_BUFFER, sz, z, GL_DYNAMIC_COPY);
+		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, sb);
+		glGenVertexArrays(1, &vao);
+		glBindVertexArray(vao);
+		glViewport(0, 0, w, w);
+		if (!getenv("VA_NOBLEND"))
+			glEnable(GL_BLEND);
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		glUseProgram(fp);
+		glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, k);
+		glMemoryBarrier(GL_ALL_BARRIER_BITS);
+		const unsigned *v = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, sz, GL_MAP_READ_BIT);
+		unsigned last = 0;
+		for (int i = 0; v && i < w * w / share; i++)
+			last += v[2 + i] >> 16 == (unsigned)(k - 1);
+		printf("fs race %dx%d k %d spin %d: mismatches %u, fragments %u (expected %d), words from the last layer %u "
+		       "of %d, error 0x%x\n", w, w, k, spin, v ? v[0] : ~0u, v ? v[1] : ~0u, w * w * k, last, w * w,
+		       glGetError());
+		return 0;
+	}
 	if (getenv("VA_FS") && !strcmp(getenv("VA_FS"), "ssbo")) {
 		/* VA_FS=ssbo: atomicAdd on an SSBO word once per fragment; VA_FSST=1: a plain store of 7 instead */
 		const int w = getenv("VA_W") ? atoi(getenv("VA_W")) : 16;

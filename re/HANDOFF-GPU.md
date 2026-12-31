@@ -114,6 +114,18 @@ texture (G4P_NOROBUSTLOD=1: unchecked). clg: img-robust400 272 Pass / 127 Skip /
 Fail / 6 Timeout); rob2 131 Pass / 2 Fail / 1 Timeout (the 2 Fails: bind r32i / rgba32f 3d .frag, the border
 emulation dropped to fit the registers; the Timeout: rg32f dontunroll cube_array .frag, fragment program refused
 past 96 homes). Gates clg CLEAN, 0 new recoveries.
+**Batch-only 2d_array MS compute Fails:** push r32i / rgba32f dontunroll samples_4 2d_array .comp fail in the full
+vk-ms-comp batch every time (clc, clg, and with G4P_NOPIPECACHE=1: not the compile cache), pass alone (6 / 6) and
+in batches of only their own kind (18 / 18 x 4, both MS forms). Bisected sub-lists fail other dontunroll 2d_array
+.comp cases instead: it depends on what ran before in the process (singleton device). The kernel zeroes every BO
+(dma_alloc_coherent), so the likely cause is a read past the image into a neighbouring live allocation, unguarded
+by the robust checks. Open.
+**Fragment memory homes, race question answered (2026-12-31, tools/gl/g4pvsat VA_FS=race):** fragments of one
+pixel never overlap on the A8. 2..32 instanced full quads, each fragment stores a per-(layer, pixel) value to its
+pixel's word, spins, reads it back with an atomic add of 0 (a plain load is forwarded from the store even when
+volatile): 0 mismatches of 131072 fragments, blended or not, the last layer's value always left. Control
+(VA_SHARE=n pixels per word): 3072 / 4096 mismatches at n = 4, 4032 at n = 64 (lanes do run at once). So a
+fragment's homes can be keyed on its pixel (+ sample): buffer render width x height x samples x slots x 4.
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
