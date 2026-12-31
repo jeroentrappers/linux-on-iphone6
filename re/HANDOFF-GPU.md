@@ -145,7 +145,7 @@ for registers); rob2 133 Pass / 0 Fail / 1 Timeout (was 131 / 2 / 1); img-robust
 the address field), the retries take past 120 s on the arm build. Cap (mesa 665a19a957a): at most 96 + 256 live homes
 (a 1 KiB frame a pixel, 64 MiB at 256 x 256) and the 160-round cap, as other graphics programs; without it
 float_controls2 fp64 fragment programs spilled 1900 values over minutes. Fragment RA refusal list from the census
-(var/cts-lists/vk-ra-frag.txt, 36): on 22 Pass / 2 Fail / 12 Timeout, off 16 / 2 / 18: +6 (robustness2
+(var/cts-lists/vk-ra-frag.txt, 36; gates clo CLEAN, pushed): on 22 Pass / 2 Fail / 12 Timeout, off 16 / 2 / 18: +6 (robustness2
 null_descriptor dontunroll 3d .frag), nothing lost. The 12 Timeouts: soft-fp64 spec_constant dmat*, float_controls2
 fp64 refract, rob2 null_descriptor unroll cube: compile time (retry strategies x long allocations).
 
