@@ -160,7 +160,7 @@ a re-shaded vertex in a loop overwrites another invocation's slot, an indexed dr
 record time. Needed: how Apple addresses a vertex program's spill words (an iOS capture of a vertex shader that
 spills, as c30-a7-spill-* for compute).
 **robustness2 random 1000 (clq/cls, G4P_ROBUST2=1, TIMEOUT=40; var/cts-lists/vk-rob2-r1000.txt):** robustness2 is
-84123 cases in the mustpass (all not supported while G4P_ROBUST2 is off). clo: 375 Pass / 17 Fail / 2 Crash / 10
+84123 cases in the mustpass (~12% supported while robustness2 was off: null_descriptor and others). clo: 375 Pass / 17 Fail / 2 Crash / 10
 Timeout / 596 Skip (144 rgen, long_vector). 16 of the 29 bad cases were null_descriptor sampled_image reads (alpha 1
 for a null descriptor; fixed, f4d22814ad5). The 10 Timeouts alone at 120 s (clt): 6 pass in 46-75 s, 4 still compile
 past 120 s (unroll / null_descriptor; vertex ones past 96 homes). The recoveries were *not* killed test cases: a
@@ -171,13 +171,14 @@ G4P_DEBUG=cdm dump showed a compute control stream overwritten with the test's 0
 - fb4db3d50be: VkPipelineRobustnessCreateInfo::vertexInputs honoured; stride 0 max index UINT32_MAX (0 sent every
   index above 0 to the robustness buffer after ab03ef34a42); robustness-address constant reserved first (fits the
   three dwords each DMA row leaves; the data segment is at most 63 x 16 bytes).
-- bfd85a76520 (local, not pushed): storage image stores / atomics bound-checked always (G4P_NOSTOREGUARD=1 off).
+- f312840307a (pushed 12-31 with the robustness2 flip): storage image stores / atomics bound-checked always
+  (G4P_NOSTOREGUARD=1 off).
   pipeline_robustness.robustness2 *.vert draw 1000 points into an 8x8 storage image with image robustness disabled
   (undefined in Vulkan, harmless on GPUs whose image stores are checked); here the stores past it overwrote the next
   allocation (a compute control stream: TA / compute hangs, always the 2nd such case of a deqp-vk process). Shim: 0
   new refusals in 40 image store cases and 24 storage_image null_descriptor frag (9 / 9), spill rounds +11%. Cost: the
   vkf-76 gate case robustness2.bind.template.rgba32f.unroll.volatile.storage_image.no_fmt_qual.null_descriptor.
-  samples_1.3d.frag takes 96 s alone (68 s without), past the gate's 90 s: not pushed until cheaper.
+  samples_1.3d.frag took 96 s alone (68 s without), past the gate's 90 s; 9a22ec81bd6 brought it to 68 s.
 - vaf60: clr 24 Pass / 9 Fail / 14 Crash; clu (ab03ef34a42) 38 / 0 / 9; clx (+ guard) 42 / 0 / 5; cma 47 / 0 / 0.
 - rgba32{f,i,ui}.dontunroll.len_256 / len_260 *.vert ("TA did not finish") were not hangs: the render takes 2.46 s
   (G4P_RENDER_TIMEOUT=10000: Pass), past the kernel's 2 s default. ee7ed03023c: a render that drew a vertex /
@@ -188,8 +189,16 @@ G4P_DEBUG=cdm dump showed a compute control stream overwritten with the test's 0
   comparison of a vertex program at 50+ registers.
 - cma (all of the above + guard): vaf-rgba 20/20 Pass, vaf60 47 Pass / 0 / 0 Crash / 13 Skip, 0 new recoveries;
   robust vertex_access 82 Pass / 12 Skip; gates clean (with G4P_NOSTOREGUARD=1, as pushed).
-Before robustness2 can be default: vertex memory homes (null_descriptor .vert compile time), the store guard's cost
-(or a cheaper byte-range guard: the image meta has no total size yet), a fresh 1000-case sample.
+**robustness2 on by default since 2026-12-31 (mesa 55d8c060cd0; G4P_NOROBUST2=1 off),** pushed with the store guard
+(f312840307a) and 9a22ec81bd6 (the descriptor-word retry starts 4 temporaries below after > 4 x 96 spilled: the
+vkf-76 gate case 94 s -> 68 s; the retry from the full budget reproduced the refused allocation). Gates clean on cmf
+as pushed. Same 1000 cases on cmf, off vs on: 282 not supported -> Pass, 1 not supported -> Timeout, 0 Pass lost
+(off: 118 Pass / 879 Skip / 3 Timeout; on: 400 / 596 / 4). So ~12% of robustness2 (null_descriptor and others) was
+supported before, not 0%; the flip adds ~28% (~23,700 of 84123). Zink is unaffected: with VK_EXT_pipeline_robustness
+it turns the device-wide robustness features off and asks per pipeline (none for non-robust contexts).
+Left: 4 per 1000 time out (unroll / null_descriptor compiles past 90 s), the vertex homes speed (500x lead above),
+vertex memory homes. Unverified: whether the Vulkan spec makes an out-of-range storage image write "no effect"
+without robustness (the guard is on regardless).
 **KHR texture_storage_multisample (var/cts-lists/khr/tsm.txt), rerun for real 2026-12-31 on clz:** 57 Pass / 2 Skip
 of 59 (the earlier 57/57 came from a stale results file). khr-run.sh waited forever: the runner logs to
 /data/cts/run-khr.log, the wrapper polled /tmp (fixed).
