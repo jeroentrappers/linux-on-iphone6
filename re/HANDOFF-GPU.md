@@ -159,6 +159,17 @@ vk-rob2-r1000.txt) shows the null_descriptor *.vert programs as the main block f
 a re-shaded vertex in a loop overwrites another invocation's slot, an indexed draw's index range is unknown at
 record time. Needed: how Apple addresses a vertex program's spill words (an iOS capture of a vertex shader that
 spills, as c30-a7-spill-* for compute).
+**robustness2 random 1000 (clq/cls, G4P_ROBUST2=1, TIMEOUT=40; var/cts-lists/vk-rob2-r1000.txt):** robustness2 is
+84123 cases in the mustpass (all not supported while G4P_ROBUST2 is off). clo: 375 Pass / 17 Fail / 2 Crash / 10
+Timeout / 596 Skip (144 rgen, long_vector), 4 recoveries (compute jobs not finishing). 16 of the 29 bad cases were
+null_descriptor sampled_image reads: a null descriptor has no format info (0), the robustness2 out-of-bounds alpha
+(78dfd099584) read it as a one-channel view and returned alpha 1, the CTS wants zzzz; fixed (mesa, clr: alpha 0
+when the info is 0, also in the formatless storage image load path). The 29 again on clr: 16 Pass + 1 Flake, 2
+Fail + 1 Crash (vertex_attribute_fetch len_8 / len_20 / null_descriptor: robustness2 wants zero for vertex reads
+past the buffer, the A8 has no DDMADT bounds check, the PDS DMA reads on), 9 Timeout (unroll / null_descriptor
+compile time, vertex programs past 96 homes). So ~391 / 404 supported pass (96.8%). rob2 149 on clr 133 / 0 / 1.
+Before robustness2 can be default: vertex memory homes (the null_descriptor .vert), the compute "did not finish"
+recoveries, vertex attribute bounds.
 
 **D16 depth bias 2026-12-29/30**: the A8 uses the float equation, r = 2^(e-23), so Mesa's x512 is exact only for
 depths in [0.25, 0.5) (depth_bias_control d16 constant_depth_0_625: 30 Fail, default). ISP_CTL (3D command +0x3c8)
