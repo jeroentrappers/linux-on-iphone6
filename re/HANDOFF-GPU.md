@@ -2565,7 +2565,7 @@ overhead at small sizes.
   allocation dominates (gdb samples: ra_add_new_node_interference / ra_simplify), ~10 s on the shim vs the
   descriptor path's fraction, the many live 2x32 addresses. Next: keep one base address per pointer and 32-bit
   offsets (or the load's own offset) instead of a 64-bit add per access. Default on since ea62ffa110b
-  (G4P_NOBDA=1 off) once the cnl gates are clean.
+  (G4P_NOBDA=1 off): cnl gates clean, pushed.
 - maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
   queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
   input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,
