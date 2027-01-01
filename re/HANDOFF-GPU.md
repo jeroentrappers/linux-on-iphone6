@@ -2506,17 +2506,33 @@ Order of work this sets: compute (the hang, then code quality: ~6x behind), blit
 as Orchard's A9), power under load (fence waits on interrupts, DVFM policy instead of a fixed top state), per-draw
 overhead at small sizes.
 
-**2027-01-01, in flight (mesa local commits 7e5e15d9ce6 .. 5c0912dfeec, phone build cnb, var/cnb-seq.sh -> var/cnb-run.log):**
-NEON filter for 4-byte texels in the CPU linear blit (G4P_NOBLITNEON=1 off; bit-identity checked with
-tools/gl/g4pglblit hashes on the phone); VK_EXT_nested_command_buffer (G4P_NONESTED=1 off; the winsys now also records
-the calls it flattened, so a nested callee walked again returns to its own caller; shim: 140 nested cases match their
-plain twins); VK_KHR_maintenance9 (G4P_NOMAINT9=1 off; unbound vertex inputs read 0); 8 / 16-bit integers zero / sign
-extended when widened (was a move: the G4P_INT16 experiment was wrong on overflow; G4P_NOSMALLEXT=1 old) and the
-G4P_SMALLSTORE=1 experiment (8 / 16-bit storage + shaderInt8 / 16; shim: all of var/cts-lists/vk-smallstore.txt
-compile but float_controls.fp64.input_args.conv_from_fp16_* (an unhandled NIR instruction type in trans_instr)).
-Open from the same day: GLES31 copy_image viewclass_128_bits_mixed srgb8_alpha8_astc_10x5 <-> rgba32i / rgba32ui
-texture2d_array_to_texture2d_array fail with G4P_ZINKASTC=1 (reproduced alone, var/cts-results/g31odd-cna; rgba32f
-passes; opt-in path only), besides the 91 3D sources and the cube-compatible defect.
+**2027-01-01, nested command buffers, maintenance9, small integers (mesa local 7e5e15d9ce6 .. 7458094aa83):**
+- Phone cnb (.. 5c0912dfeec, var/cnb-run.log): GATES CLEAN, 0 new recoveries (392). vsec-cnb (old secondary cases,
+  TPG=50, the winsys's new flattened-call records) 442 / 442; vnest-cnb 379 / 383 (the 4:
+  conditional_rendering.clear_attachments *nested_inherited_expect_noop, fixed in 7458094aa83, below); vm9-cnb
+  (maintenance9) 299 / 299; vss-cnb (G4P_SMALLSTORE=1) 492 Pass / 2 Fail / 49 Skip of 543 (the 2: 16bit_storage
+  uniform_float_16_to_32 const_idx_4_vert and uniform_float_32_to_16 unspecified_rnd_mode_vert).
+- VK_EXT_nested_command_buffer (G4P_NONESTED=1 off): a secondary executed in a secondary is linked (or its
+  sub-commands copied) as into a primary; its depth bias / scissor patches move to the outer one's list; inherited
+  conditional rendering stays inherited through an outer secondary that inherits it; the winsys records the calls it
+  flattened so that a nested callee walked again returns to its own caller (also gated by NONESTED). Made all 60
+  conditional_rendering.clear_attachments runnable: a clear in a secondary inheriting the predicate ran whatever it was;
+  now kept for the executing buffer like a dynamic-rendering secondary's first clear (G4P_NOCONDCLEAR=1 off).
+- VK_KHR_maintenance9 (G4P_NOMAINT9=1 off): unbound vertex inputs read (0, 0, 0, 0) (lower_pvi asserted), query
+  pools created reset, one queue family ownership for all; asymmetric events needed nothing. ~15k full-CTS
+  synchronization cases and 3152 maint9_vectorization need it.
+- 8 / 16-bit integers: widening conversions now zero / sign extend (were moves: the G4P_INT16 experiment was wrong on
+  overflow; G4P_NOSMALLEXT=1 old); f2i8/16, byte / word extract lowering, the ALU widening again after the memory
+  access lowering. G4P_SMALLSTORE=1 (experiment): 8 / 16-bit storage + shaderInt8 / 16 (words and word atomics).
+  Not default yet: needs the gates with it on, and the two vertex fp16 cases; the shim's one crash,
+  float_controls.fp64.input_args.conv_from_fp16_*, is an unhandled NIR instruction type in trans_instr.
+- CPU blit: the NEON filter (7e5e15d9ce6) gave the same bytes but no speed (reverted: the compiler already vectorizes
+  the scalar loop); each destination column's twiddled offset once per blit instead of per pixel (b9b82b92e8b; shim
+  1000x777 -> 613x411 164 -> 251 blits/s, same hashes; tools/gl/g4pglblit). Phone g4pglblit on cnb: 85 / 131 / 213 /
+  285 / 113 / 3118 blits/s for its six sizes. G4P_BLITDBG=1 logs the fast path's conditions.
+- Open from the same day: GLES31 copy_image viewclass_128_bits_mixed srgb8_alpha8_astc_10x5 <-> rgba32i / rgba32ui
+  texture2d_array_to_texture2d_array fail with G4P_ZINKASTC=1 (reproduced alone, var/cts-results/g31odd-cna; rgba32f
+  passes; opt-in path only), besides the 91 3D sources and the cube-compatible defect.
 
 **2027-01-01, the same glperf on mesa 673b9ebdaa6 (phone cna; medians of 2, var/glperf-cna-20270101.txt) against the
 12-06 iOS column above (iOS not measured again):** draws 1024² / 512² 7374 / 15472 /s (iOS best 3612 / 8272: 2.0x /
