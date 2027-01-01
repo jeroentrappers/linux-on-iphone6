@@ -2506,6 +2506,14 @@ Order of work this sets: compute (the hang, then code quality: ~6x behind), blit
 as Orchard's A9), power under load (fence waits on interrupts, DVFM policy instead of a fixed top state), per-draw
 overhead at small sizes.
 
+**2027-01-01, the same glperf on mesa 673b9ebdaa6 (phone cna; medians of 2, var/glperf-cna-20270101.txt) against the
+12-06 iOS column above (iOS not measured again):** draws 1024² / 512² 7374 / 15472 /s (iOS best 3612 / 8272: 2.0x /
+1.9x); upload 1055 / 635 MB/s (1061 / 545: 0.99x / 1.2x); readback 656 / 458 MB/s (360 / 278: 1.8x / 1.6x); blit
+1024²->512² / 512²->256² 890 / 1963 /s (544 / 788: 1.6x / 2.5x); glCopyTexSubImage2D 333 / 1194 /s (107 / 470: 3.1x /
+2.5x); compute 96.2 GFLOPS (Metal 87.9: 1.09x). Every glperf row is at or above iOS except the 1024² upload (level).
+Not compared yet: power under load (needs the user; 12-06: Linux ~2.4 W above idle, iOS little), and workloads
+beyond glperf (glmark-like scenes: tools/gl/glmark-scene.sh).
+
 ## Performance baseline (2026-12-03, tools/glperf, from the 6s track; GPU fixed at perf state 1, 365 MHz)
 
 | test | iPhone 6 Linux | 6s Linux (A9, 340 MHz) | 6s iOS 15 |
