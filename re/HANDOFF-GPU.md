@@ -2594,6 +2594,11 @@ overhead at small sizes.
   cases name it (~10k copy_and_blit / clears). Shim fiftieth var/cts-lists/vk-r4g4-s50.txt: 209 cases, 81 Pass / 37
   Fail / 0 crash; the Fails are GPU-side copies the shim cannot judge (r8_unorm 1d copies fail there the same).
   Phone: vk-r4g4-s50 on cnp.
+- 4444 (A4R4G4B4 / A4B4G4R4_UNORM_PACK16) and single-plane R10X6 / R12X4 packs transfer-only (mesa, build cnq = cnp +
+  it): extension-range enums, same as the maintenance5 two. Shim: the 599 sample format skips
+  (var/cts-lists/vk-fmtskip-sample.txt) 21 NotSupported -> Pass (CPU blits, judged on the shim), 0 crash. What stays
+  "format not supported" there is mostly multi-planar YCbCr (g10x6_b10x6_r10x6_3plane..., needs sampler YCbCr
+  conversion) and b5g6r5 / filter_cubic. The full case list is var/cts-lists/allvk.txt(.gz), local only (411 MB).
 - maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
   queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
   input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,
