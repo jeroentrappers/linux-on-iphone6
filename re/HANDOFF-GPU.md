@@ -2577,13 +2577,17 @@ overhead at small sizes.
   IPv6 link-local; the laptop interface came back as enx1227fdd8cf94 (was enxdead8dcbc47e). Needs a power-off / DFU
   boot (BLOB=var/m1n1-vxd.bin). Not pushed yet: mesa c20420fa093 (maintenance5 transfer formats, 169 / 169) and
   a504c029c70 (compute-only / transfer-only queue families, G4P_NOXQUEUES; shim clean on the 116 sample cases,
-  var/cts-lists/vk-xqueue-sample.txt, phone build var/batch/phone-cnn.so). Next after the boot: the GLES3 gate on cnm
+  var/cts-lists/vk-xqueue-sample.txt, phone build cnn; cno = cnn + the address folding below). Next after the boot: the GLES3 gate on cnm
   again (a freeze there is new: compare with the flaky cases of earlier gles3 runs), then cnn.
-- BDA compile time (ssbo.phys large row-major layouts, 9 timeouts): shim, ssbo.phys.layout.3_level_unsized_array.
-  std430.row_major_mat3x4 spills 1132-1348 temps (stage 5) where the non-phys twin needs 20. In the final NIR the
-  288 load_global_2x32 have their address components only ~65 lines before them (p90 82), so the pressure is made
-  after NIR, inside pco (look at the pco IR around trans of load_global_2x32 / the carry chains next). Sinking
-  load_global_2x32 in apple_sink_buffer_loads was tried: no change in spills, slower; reverted.
+- BDA compile time (ssbo.phys large row-major layouts, 9 timeouts in vbda10-cnk), mesa 28e14cb6f97 (not pushed, in
+  build cno): nir_lower_explicit_io's 2x32bit_global deref chain leaves each address's high word chained carry by
+  carry through every earlier address (the low words fold to root + constant), and CSE shares the addresses between
+  a load and the store to the same place: all 288 stayed live top to bottom (1132-1348 spills, ~20 s on the shim).
+  apple_addr_remat (postprocess, after the last CSE) rebuilds each as root + constant with one carry when the high
+  word is root + carries only and (root lo, root hi) are one value's x / y or push-constant dwords o / o+1 (dwords
+  after pco's lowering). ssbo.phys.layout.3_level_unsized_array.std430.row_major_mat3x4: allocation in 0.3 s, 282
+  compute memory homes (compute is capped at 22 temps: hardware hang past it), not refused. Shim vk-bda-s10: no
+  crash, no case lost. Phone: run the 9 (var/cts-results/vbda10-cnk Timeouts) and the BDA tenth on cno.
 - maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
   queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
   input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,
