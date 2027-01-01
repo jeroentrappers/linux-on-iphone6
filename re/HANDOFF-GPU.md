@@ -2540,6 +2540,15 @@ overhead at small sizes.
   1 and 2: the library's converters take floats, a float16_t argument was left as a variable; shim: all 47 crashes
   compile); f2f16 / f2f32 as the pair form pack_half_2x16 uses (G4P_NOF16PAIR=1 old; a guess from the fp16-only
   failures, to be shown on the phone).
+- maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
+  queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
+  input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,
+  vm9g-cnc): 87 Pass / 1 Fail / 178 Skip: occlusion_query 40 / 40, unbound_input 4 / 4, no_queues 6, concurrent_copy 24,
+  2d_array_compatible 3. The Fail is not maintenance9's (it runs and fails with NOMAINT9 too):
+  renderpass1.suballocation.multisample_resolve.resolve_into_3d_image.cmd_resolve_image_1_0_8_7 asks for a 4096 x 4096
+  x 1 RGBA8 3D image with 8 levels: 358 MB here (pvr_image_plane_setup_mip_levels pads a 3D level's depth to 4 as the
+  texture unit steps them; 89 MB unpadded) against 256 MB of CMA: VK_ERROR_OUT_OF_DEVICE_MEMORY (ResourceError).
+  Left: an impractical case under this memory (unsupported-cases note), not a wrong result.
 - CPU blit: the NEON filter (7e5e15d9ce6) gave the same bytes but no speed (reverted: the compiler already vectorizes
   the scalar loop); each destination column's twiddled offset once per blit instead of per pixel (b9b82b92e8b; shim
   1000x777 -> 613x411 164 -> 251 blits/s, same hashes; tools/gl/g4pglblit). Phone g4pglblit on cnb: 85 / 131 / 213 /
