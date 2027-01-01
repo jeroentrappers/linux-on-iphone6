@@ -2572,6 +2572,13 @@ overhead at small sizes.
   (sampling them still needs a texture format: the pipeline.*.sampler / image cases stay skipped). Not done:
   R4G4_UNORM_PACK8 (no util_format for it: a pack / unpack of its own in the CPU transfers), D16_UNORM_S8_UINT (no
   such depth path), sample counts > 4.
+- 2027-01-01 ~19:10: the phone stopped answering during the cnm GLES3 gate (gate-gles3.txt, after vk / sd / sdms / yc /
+  gles31 matched their baselines): the gadget stays enumerated (05ac:4142) but nothing answers on the link, not even
+  IPv6 link-local; the laptop interface came back as enx1227fdd8cf94 (was enxdead8dcbc47e). Needs a power-off / DFU
+  boot (BLOB=var/m1n1-vxd.bin). Not pushed yet: mesa c20420fa093 (maintenance5 transfer formats, 169 / 169) and
+  a504c029c70 (compute-only / transfer-only queue families, G4P_NOXQUEUES; shim clean on the 116 sample cases,
+  var/cts-lists/vk-xqueue-sample.txt, phone build var/batch/phone-cnn.so). Next after the boot: the GLES3 gate on cnm
+  again (a freeze there is new: compare with the flaky cases of earlier gles3 runs), then cnn.
 - maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
   queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
   input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,
