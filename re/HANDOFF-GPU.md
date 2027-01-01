@@ -68,7 +68,10 @@ layers cube-compatible; fixing it needs the face-layer cube path chosen per view
 are compiled native-only). GLES31 copy_image ASTC cases under G4P_ZINKASTC=1: 170 Fail / Crash (45 Crash, 86-90 GPU
 recoveries a run) -> 78 Pass, 0 Crash, 0 recoveries; the 91 left have 3D sources (no 3D compressed images).
 Vulkan ASTC list var/cts-lists/vk-astc-wide.txt (2782: every texture.compressed ASTC, api.info / format_features /
-buffer_view / device_init, 1-in-8 swizzle, a layered / cube copy sample): 1503 Pass / 0 Fail / 1279 Skip. texture.compressed.astc 2d pot / npot / mip1 / voidextent 168 / 168; a 1-in-10 sample
+buffer_view / device_init, 1-in-8 swizzle, a layered / cube copy sample): 1503 Pass / 0 Fail / 1279 Skip. Phone cmy
+(= 16eb8367973, ASTC by default): gates clean (vkf-76 1041 / 7, sd 153 / 47, sdms 260 / 140, yc 648 / 1272, gles31 3757 /
+24, gles3 4390 / 23 / 2), 0 new recoveries; astc-wide 1503 / 0; compressed blits s40 235 / 0 / 264; ASTC 1-in-10
+sample 1278 Pass / 0 Fail / 1527 Skip. texture.compressed.astc 2d pot / npot / mip1 / voidextent 168 / 168; a 1-in-10 sample
 of the mustpass's 30518 ASTC cases: 646 Pass / 7 Fail (the npot ones, fixed) / 2152 Skip, 0 recoveries; most skips
 were blits from compressed sources, now decoded on the CPU (c258564e084: ETC2 / EAC / ASTC sources, Mesa's
 decoders into a float surface; G4P_NOBLITDECODE=1 off; 19956 mustpass cases have a compressed blit source). Left:
