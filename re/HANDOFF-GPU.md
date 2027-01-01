@@ -2526,8 +2526,13 @@ overhead at small sizes.
 - 8 / 16-bit integers: widening conversions now zero / sign extend (were moves: the G4P_INT16 experiment was wrong on
   overflow; G4P_NOSMALLEXT=1 old); f2i8/16, byte / word extract lowering, the ALU widening again after the memory
   access lowering. G4P_SMALLSTORE=1 (experiment): 8 / 16-bit storage + shaderInt8 / 16 (words and word atomics).
-  Not default yet: needs the gates with it on, and the two vertex fp16 cases; the shim's one crash,
-  float_controls.fp64.input_args.conv_from_fp16_*, is an unhandled NIR instruction type in trans_instr.
+  Not default: a sixth of the full CTS's 8 / 16-bit storage groups (var/cts-lists/vk-storage-s6.txt, 568 of 3409,
+  vst6-cnc, G4P_SMALLSTORE=1) gave 202 Pass / 38 Fail / 47 Crash / 281 Skip, 0 recoveries (the crashes are compiler
+  asserts, reproducible on the shim): (1) fp16 -> fp64 (uniform_float_16_to_64, float_controls conv_from_fp16): an
+  unhandled NIR instruction type at trans_instr; (2) fp64 -> fp16 / 64 -> 16 (uniform_float_64_to_16, uniform_64_to_16):
+  pack_64_2x32_split left for trans_alu; (3) 8 / 16-bit push constants in geometry / tessellation stages (poly's push
+  constant block): trans_load_common_store offset < range->count; Fails mostly uniform_float_32_to_16 /
+  uniform_float_16_to_32 (fp16 conversions) in all stages.
 - CPU blit: the NEON filter (7e5e15d9ce6) gave the same bytes but no speed (reverted: the compiler already vectorizes
   the scalar loop); each destination column's twiddled offset once per blit instead of per pixel (b9b82b92e8b; shim
   1000x777 -> 613x411 164 -> 251 blits/s, same hashes; tools/gl/g4pglblit). Phone g4pglblit on cnb: 85 / 131 / 213 /
