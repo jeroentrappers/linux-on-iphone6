@@ -2588,6 +2588,12 @@ overhead at small sizes.
   after pco's lowering). ssbo.phys.layout.3_level_unsized_array.std430.row_major_mat3x4: allocation in 0.3 s, 282
   compute memory homes (compute is capped at 22 temps: hardware hang past it), not refused. Shim vk-bda-s10: no
   crash, no case lost. Phone: run the 9 (var/cts-results/vbda10-cnk Timeouts) and the BDA tenth on cno.
+- R4G4_UNORM_PACK8 transfer-only (mesa, build cnp = cno + it): no util_format, so the CPU transfers use A4R4_UNORM
+  with the low nibble moved alpha <-> green (pvr_arch_job_transfer.c apple_xfer_pf / apple_unpack_rgba /
+  apple_pack_rgba); vk_format_get_blocksize(R4G4) = NONE's 1 byte, right by luck (common code untouched). 21215
+  cases name it (~10k copy_and_blit / clears). Shim fiftieth var/cts-lists/vk-r4g4-s50.txt: 209 cases, 81 Pass / 37
+  Fail / 0 crash; the Fails are GPU-side copies the shim cannot judge (r8_unorm 1d copies fail there the same).
+  Phone: vk-r4g4-s50 on cnp.
 - maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
   queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
   input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,
