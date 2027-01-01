@@ -2566,6 +2566,12 @@ overhead at small sizes.
   descriptor path's fraction, the many live 2x32 addresses. Next: keep one base address per pointer and 32-bit
   offsets (or the load's own offset) instead of a 64-bit add per access. Default on since ea62ffa110b
   (G4P_NOBDA=1 off): cnl gates clean, pushed.
+- maintenance5 formats A8_UNORM / A1B5G5R5_UNORM_PACK16 (mesa c20420fa093): transfer-only like the other util_format
+  packs (their extension enums were past pvr_apple_xfer_only_format's range). 21301 cases name them, the transfer
+  ones (copy_and_blit / image_clearing / ycbcr.copy) a twentieth on the phone, vm5f-cnm: 169 Pass / 0 Fail / 195 Skip
+  (sampling them still needs a texture format: the pipeline.*.sampler / image cases stay skipped). Not done:
+  R4G4_UNORM_PACK8 (no util_format for it: a pack / unpack of its own in the CPU transfers), D16_UNORM_S8_UINT (no
+  such depth path), sample counts > 4.
 - maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
   queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
   input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,
