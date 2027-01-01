@@ -2506,7 +2506,9 @@ Order of work this sets: compute (the hang, then code quality: ~6x behind), blit
 as Orchard's A9), power under load (fence waits on interrupts, DVFM policy instead of a fixed top state), per-draw
 overhead at small sizes.
 
-**2027-01-01, nested command buffers, maintenance9, small integers (mesa local 7e5e15d9ce6 .. 7458094aa83):**
+**2027-01-01, nested command buffers, maintenance9, small integers (mesa g4p-pending 7e5e15d9ce6 .. 7458094aa83, pushed):**
+- Phone cnc (= the pushed tip, var/cnc-run.log): GATES CLEAN, 0 new recoveries; vcc-cnc conditional clears 60 / 60,
+  vnest-cnc 383 / 383; g4pglblit same hashes as cnb, 97 / 148 / 228 / 311 / 124 / 3464 blits/s (+10-13 %).
 - Phone cnb (.. 5c0912dfeec, var/cnb-run.log): GATES CLEAN, 0 new recoveries (392). vsec-cnb (old secondary cases,
   TPG=50, the winsys's new flattened-call records) 442 / 442; vnest-cnb 379 / 383 (the 4:
   conditional_rendering.clear_attachments *nested_inherited_expect_noop, fixed in 7458094aa83, below); vm9-cnb
