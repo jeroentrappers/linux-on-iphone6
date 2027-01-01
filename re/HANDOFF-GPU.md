@@ -29,6 +29,16 @@ Where it stands (last complete runs):
 | Vulkan sample (full, 8468) | 2617 / 2620 (99.89% of supported: 2610 Pass + 7 Flake) | 1 | 0 (2 timeout: pass alone in 151 / 171 s) | 5848 | vks-cmf, 2026-12-31, mesa 9a22ec81bd6 (robustness2 default): 134 Skip -> Pass over vks-ckr4, 0 lost, 0 recoveries. Fail: dynamic_rendering complete_secondary depth_stencil_resolve d32s8 (as ckr4). Flakes 1 -> 7: OOM kills of the test process (570 MB anon): the CTS process itself grows over a 25-case group, not a driver leak: the batch of one process past 300 MB (tools/cts/hog-watch.sh) steps by the same amounts on lavapipe as on ours at the same cases (prefixes 1 / 3 / 4 / 5 / 25 of it: lavapipe 242 / 243 / 319 / 532 / 584 MB, ours 142 / 143 / 220 / 437 / 464 MB; +76 / +213 at cases 4 and 5, spirv_assembly vec3.i8 tessc and vec4.i64.rem_vert), the same with robustness2 off and with eager malloc trimming. The OOM itself did not recur in a rerun of the back third. Run the full sample with TPG=10 |
 | Vulkan sample (filtered) | 1606 / 1709 (94.0% of supported) | 94 | 2 (+7 timeout) | the vk-filter skips | vkf-20, 2026-12-04, geometry shaders on, filter regenerated (vk-sample200.run-gs.txt); vkf-18 without them: 1310 / 1429 |
 
+**Known shipped defect (2027-01-01, ASTC by default):** a 2D, 2D-array or cube-array view of a *mipmapped,
+cube-compatible* image of a rectangular-block ASTC format (5x4 6x5 8x5 8x6 10x5 10x6 10x8 12x10) reads levels 1+
+wrong: the A8's native cube state steps levels by a square block grid, its 2D-array state by the rectangular one, and
+the image is laid out for the cube (pvr_image.c). Cube views, level 0, square blocks, ETC2 and images that are not
+cube-compatible are right. Refusing cube-compatible images of those formats fails 16 api.info image_format_properties
+cases (the spec requires them once textureCompressionASTC_LDR is offered). Test: tools/gl/g4pglastc.c header
+(ASTC_LEVEL=1 ./g4pglastc 10 5 150 6 with G4P_ZINKASTC=1: 720 of 720 blocks wrong). A fix needs one of: a runtime
+cube / face-layer switch in fragment and vertex programs (as compute has, apple_split_native_cs), or a cube state that
+a 2D-array view can use.
+
 Full unfiltered Vulkan run vk-5 (2026-11-26): 520 pass / 361 fail / 102 crash / 7483 not supported; the filtered
 run that followed (secondary command buffers fixed) is the row above.
 
@@ -54,10 +64,12 @@ the hang is at run time in the transfer path. Next: a solo loop of the group wit
   its new __thread counter moved the 16 KiB thread buffers the blit went through off their cache-line alignment (the
   library's TLS block is 8-byte aligned; musl places a dlopened library's block by its size). 64-byte aligned: 640;
   one pass straight between the mappings, no buffers: **968 blits/s**. A NEON copy instead of memcpy for the staged
-  transfers measured the same (memcpy is not slow on the uncached mappings) and was dropped. Readback stays 650 MB/s:
+  transfers measured the same in glperf and was dropped (not checked that glperf's tests reach those three staging
+  copies at all: the 2x blit no longer does). Readback stays 650 MB/s:
   Zink's memcpy out of our uncached memory; a host-cached memory type would need cache maintenance in the kernel.
 - The store guard (f312840307a) and robustness2 (55d8c060cd0) cost nothing measurable in glperf: 8 alternated runs
-  each, every column within 2 % (var/glperf-cmz-guard-ab-20270101.txt; tools/cts/glperf-ab.sh OUT N ENV_A ENV_B).
+  each, every column within 2 % (var/glperf-cmz-guard-ab-20270101.txt; tools/cts/glperf-ab.sh OUT N ENV_A ENV_B). But
+  glperf has no image store or atomic workload, so the guard itself is not exercised there: its cost is unmeasured.
 - Compute programs from 12000 values fill spill rounds from round 32 (they waited for 30000): robustness2 unroll
   null_descriptor .comp 156 -> 67 rounds (6.2 -> 2.7 s on the laptop), 117 -> 63, 153 -> 69; no other allocation
   of vk-ra-quick + vk-ra-heavy (1961 cases) changed; every stage from 12000 cost 25000-value vertex programs 69 -> 325
@@ -102,7 +114,7 @@ of the mustpass's 30518 ASTC cases: 646 Pass / 7 Fail (the npot ones, fixed) / 2
 were blits from compressed sources, now decoded on the CPU (c258564e084: ETC2 / EAC / ASTC sources, Mesa's
 decoders into a float surface; G4P_NOBLITDECODE=1 off; 19956 mustpass cases have a compressed blit source). Left:
 compressed 3D images (not offered, also ETC2; the reason Zink does not get native ASTC), the 2D-array view of a
-cube-compatible rectangular-block image (above), cubic blits
+cube-compatible rectangular-block image (the known shipped defect at the top), cubic blits
 (VK_EXT_filter_cubic), FILTER_LINEAR on linear-tiled compressed images, blits from linear-tiled compressed images (their
 row pitch: 11 / 11 failed, withdrawn). ASTC -> 10-bit snorm linear blits failed from the 8-bit decode: FP16 decode now
 (mesa util _mesa_unpack_astc_block_f16), 10 / 10 pass. With G4P_ASTC=1 (cmu / cmv): ASTC 1-in-10 sample 1269 Pass / 9 Fail

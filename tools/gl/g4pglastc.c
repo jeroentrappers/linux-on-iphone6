@@ -7,6 +7,13 @@
  * ASTC_LEVEL=L: every block of every level its own colour, level L checked block by block (one pixel per block).
  * ASTC_CUBE=1 (with ASTC_LEVEL): a cube map (6 faces as the layers, square SIZE) sampled through a samplerCube.
  * Prints one line per level / layer: the expected colour, the two read back, ok / BAD; then "bad N".
+ * Build (from linux-on-iphone6): clang --target=aarch64-linux-musl --sysroot=var/mesa-sysroot -fuse-ld=lld -O1 -Wall
+ *   -I../mesa/include -o tools/gl/g4pglastc tools/gl/g4pglastc.c ../mesa-arm-zink/src/egl/libEGL.so.1
+ *   ../mesa-arm-zink/src/mesa/glapi/es2api/libGLESv2.so.2
+ * Run on the phone with one.sh's environment (HOME, VK_DRIVER_FILES, LD_LIBRARY_PATH=/tmp/vk, zink, surfaceless).
+ * Regression (the square cube chain's known defect, re/HANDOFF-GPU.md): ASTC_LEVEL=1 ./g4pglastc 10 5 150 6 reads
+ * wrong blocks (Zink makes square arrays of 6+ layers cube-compatible); ASTC_CUBE=1 ASTC_LEVEL=1 ./g4pglastc 10 5 150
+ * reads right.
  */
 #include <stdio.h>
 #include <stdlib.h>

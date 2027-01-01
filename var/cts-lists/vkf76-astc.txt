@@ -1,0 +1,2 @@
+dEQP-VK.api.info.sparse_image_format_properties2.3d.linear.astc_10x10_srgb_block
+dEQP-VK.api.info.sparse_image_format_properties2.3d.optimal.astc_5x4_unorm_block
