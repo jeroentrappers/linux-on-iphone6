@@ -2532,7 +2532,14 @@ overhead at small sizes.
   unhandled NIR instruction type at trans_instr; (2) fp64 -> fp16 / 64 -> 16 (uniform_float_64_to_16, uniform_64_to_16):
   pack_64_2x32_split left for trans_alu; (3) 8 / 16-bit push constants in geometry / tessellation stages (poly's push
   constant block): trans_load_common_store offset < range->count; Fails mostly uniform_float_32_to_16 /
-  uniform_float_16_to_32 (fp16 conversions) in all stages.
+  uniform_float_16_to_32 (fp16 conversions) in all stages. By test kind: every integer kind passes (8 / 16 / 32 bit,
+  structs, push constants, chain access 72 / 72); the Fails are float16 conversions (uniform_float_32_to_16 0 / 15,
+  _16_to_32 6 / 15, push_constant_float_16_to_32 4 / 9).
+  Fixes (mesa 158276a4fb8, 102a57bf7a0; phone build cnd, var/cnd-seq.sh -> var/cnd-run.log): the push constant range
+  covers constant reads past a dynamic one (crash 3); fp16 <-> fp64 through fp32 before the double lowering (crashes
+  1 and 2: the library's converters take floats, a float16_t argument was left as a variable; shim: all 47 crashes
+  compile); f2f16 / f2f32 as the pair form pack_half_2x16 uses (G4P_NOF16PAIR=1 old; a guess from the fp16-only
+  failures, to be shown on the phone).
 - CPU blit: the NEON filter (7e5e15d9ce6) gave the same bytes but no speed (reverted: the compiler already vectorizes
   the scalar loop); each destination column's twiddled offset once per blit instead of per pixel (b9b82b92e8b; shim
   1000x777 -> 613x411 164 -> 251 blits/s, same hashes; tools/gl/g4pglblit). Phone g4pglblit on cnb: 85 / 131 / 213 /
