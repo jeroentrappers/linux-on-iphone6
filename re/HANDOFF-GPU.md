@@ -2550,6 +2550,11 @@ overhead at small sizes.
   round-to-nearest pack models. G4P_NOF16RTZ=1: the old forms. Still G4P_SMALLSTORE-only: the other 5/6 of the
   storage groups are not run yet (next: all of 16bit_storage / 8bit_storage with SMALLSTORE, then decide on making it
   default); two tessc vector / matrix _rte shaders sit near the register limit on the shim.
+  Then (cnh, vstr-cnh): the other 2837 storage cases 1432 Pass / 0 Fail / 1405 Skip (all 8bit_storage /
+  16bit_storage: 1719 / 0); the 181 sample cases skipped for 8 / 16-bit features (var/cts-lists/vk-smallint-sample.txt,
+  vsis-cnh): 112 Pass / 0 Fail / 69 Skip (other features). ON BY DEFAULT since mesa f59b3b3c842 (KHR_8bit_storage,
+  KHR_16bit_storage, shaderInt8, shaderInt16; G4P_NOSMALLSTORE=1 off): gates clean on cni; full sample vks-cni
+  running (var/cni-seq.sh -> var/cni-run.log).
 - maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
   queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
   input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,
