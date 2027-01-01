@@ -47,6 +47,26 @@ from internal shaders (cka), but the 515-case copy_image viewclass_24/32 group s
 the hang is at run time in the transfer path. Next: a solo loop of the group with G4P_NOTDONELOG + dmesg kept per case
 (phone-run.sh deletes per-case logs of earlier runs).
 
+**ASTC LDR 2027-01-01** (mesa 2bf5d5cb7da .. ; default for Vulkan, G4P_NOASTC=1 off; not offered to Zink,
+G4P_ZINKASTC=1 offers it). The A8 does not use Rogue's compressed codes 0-13 for ASTC (they read as U8: red-only
+results). iOS's capture B-tex-astc4x4 (var/gpu-cap/gfx-20261122, tools/g4pisa/texstatecap.py) has texformat 115; a
+sweep of all 128 codes on the A8 (var/astc-probe.sh, one case per code, 76 recoveries, all recovered) passed 8x8 only
+at 124 and 12x12 only at 78. **Codes by texels per block: 4x4 115, 5x4 116, 5x5 117, 6x5 118, 6x6 119, 8x5 120, 8x6
+121, 10x5 122, 10x6 123, 8x8 124, 10x8 125, 10x10 126, 12x10 127, 12x12 78** (ETC2 / EAC keep Rogue's 68-74).
+Layout: blocks other than 4x4 in a twiddled image need each level's block grid padded to a power of two per side,
+pow2(ceil(level texels / block)), from the image's own extent (not the pow2 physical extent: npot levels read
+ASTC's magenta error colour). texture.compressed.astc 2d pot / npot / mip1 / voidextent 168 / 168; a 1-in-10 sample
+of the mustpass's 30518 ASTC cases: 646 Pass / 7 Fail (the npot ones, fixed) / 2152 Skip, 0 recoveries; most skips
+were blits from compressed sources, now decoded on the CPU (c258564e084: ETC2 / EAC / ASTC sources, Mesa's
+decoders into a float surface; G4P_NOBLITDECODE=1 off; 19956 mustpass cases have a compressed blit source). Left:
+compressed 3D images (not offered, also ETC2), Zink on native ASTC (GLES31 copy_image viewclass_astc / 128_bits_mixed
+with 3D / cube / array targets: 125 Fail, 45 Crash, 90 recoveries; Zink's own decoding passes them), cubic blits
+(VK_EXT_filter_cubic), FILTER_LINEAR on linear-tiled compressed images, blits from linear-tiled compressed images (their
+row pitch: 11 / 11 failed, withdrawn), ASTC 5x5 -> a2r10g10b10_snorm linear-filtered blit (the 2-bit alpha's rounding?).
+Phone (cms, pushed with the linear-tiling withdrawal): gates clean, 0 new recoveries; astc-2d 168 / 168; a 1-in-40
+sample of the 19956 compressed-source blits 234 Pass / 12 Fail (11 linear-tiled, withdrawn) / 253 Skip (cubic,
+destination formats not offered, linear-tiled sources).
+
 **robustBufferAccess2 / robustImageAccess2 2026-12-29** (G4P_ROBUST2=1, off by default): not ready. First run
 (ckc): 14 GPU recoveries with BIF faults: robustness2's features turned on no bounds checks at all (pvr_arch_pipeline.c
 pvr_robust_buffers, fixed in ckd). ckd: of the 149 sample cases 64 Pass, 65 Fail, 1 Crash, 4 Timeout, 2 recoveries.
