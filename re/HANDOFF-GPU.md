@@ -47,6 +47,32 @@ from internal shaders (cka), but the 515-case copy_image viewclass_24/32 group s
 the hang is at run time in the transfer path. Next: a solo loop of the group with G4P_NOTDONELOG + dmesg kept per case
 (phone-run.sh deletes per-case logs of earlier runs).
 
+**Blits and compile time 2027-01-01** (mesa 76982b5b48f, 673b9ebdaa6; phone cna):
+- glperf's 1024 -> 512 linear blit (the CPU's exact-2x path, apple_half4) lost 11 % on 2026-12-27 (650 -> 578
+  blits/s). Bisected on the phone with old builds' drivers on one Zink library (tools/cts/blit-bisect.sh TAG..., cdx as the
+  control in every run: the rates drift down a few % as the phone warms) to 8f36b17dd6d, a register allocation check:
+  its new __thread counter moved the 16 KiB thread buffers the blit went through off their cache-line alignment (the
+  library's TLS block is 8-byte aligned; musl places a dlopened library's block by its size). 64-byte aligned: 640;
+  one pass straight between the mappings, no buffers: **968 blits/s**. A NEON copy instead of memcpy for the staged
+  transfers measured the same (memcpy is not slow on the uncached mappings) and was dropped. Readback stays 650 MB/s:
+  Zink's memcpy out of our uncached memory; a host-cached memory type would need cache maintenance in the kernel.
+- The store guard (f312840307a) and robustness2 (55d8c060cd0) cost nothing measurable in glperf: 8 alternated runs
+  each, every column within 2 % (var/glperf-cmz-guard-ab-20270101.txt; tools/cts/glperf-ab.sh OUT N ENV_A ENV_B).
+- Compute programs from 12000 values fill spill rounds from round 32 (they waited for 30000): robustness2 unroll
+  null_descriptor .comp 156 -> 67 rounds (6.2 -> 2.7 s on the laptop), 117 -> 63, 153 -> 69; no other allocation
+  of vk-ra-quick + vk-ra-heavy (1961 cases) changed; every stage from 12000 cost 25000-value vertex programs 69 -> 325
+  spills, so compute only (G4P_FILLSIZE=n).
+- Phone cna (= 673b9ebdaa6): gates clean (vkf-76 1041 / 7, sd 153 / 47, sdms 260 / 140, yc 648 / 1272, gles31 3757 / 24,
+  gles3 4390 / 23 / 2), 0 new recoveries; GLES3 fbo.blit (all 610) 598 Pass / 12 Skip; Vulkan 8-bit blits 1-in-4
+  (vk-blit8-s4.txt) 214 / 0 / 61; glperf 890 blits/s at 1024, 1963 at 512 (G4P_NOBLITHALF=1: 70 / 342). The 12 timeouts
+  of the samples (vk-rob-timeouts.txt, 90 s a case): 6 pass (30-77 s: two cube_array .comp, 3d .comp, and three vert /
+  frag the fill does not touch, near the limit before); left: robustness2 2d .comp and 1d_array .comp (several
+  pipelines a case), 3d / cube_array .frag, 2d_array .vert, precision_double normalize.compute.vec3.
+- Skip groups looked at: primitives_generated_query (279 of the sample) all need XFB streams > 0: geometry shaders
+  run through poly, whose transform feedback counts stream 0 on the CPU (pvr_poly.c): per-stream writes and counts in
+  poly, a large item. descriptorset_random (165): mesh shaders / ray tracing, and more than the 8 sets the PDS set list
+  holds.
+
 **ASTC LDR 2027-01-01** (mesa 2bf5d5cb7da .. 16eb8367973; default for Vulkan, G4P_NOASTC=1 off; opt-in for a few hours
 of the day (a91bea0a8cb) while non-4x4 arrays and cubes read wrong levels, measured and fixed in 16eb8367973; never
 offered to Zink unless G4P_ZINKASTC=1). The A8 does not use Rogue's compressed codes 0-13 for ASTC (they read as U8: red-only

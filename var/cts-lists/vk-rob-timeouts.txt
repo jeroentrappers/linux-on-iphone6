@@ -1,0 +1,12 @@
+dEQP-VK.glsl.builtin.precision_double.normalize.compute.vec3
+dEQP-VK.robustness.robustness2.bind.notemplate.r32ui.unroll.nonvolatile.sampled_image.no_fmt_qual.img.samples_1.1d_array.comp
+dEQP-VK.robustness.robustness2.bind.notemplate.r32ui.unroll.nonvolatile.sampled_image.no_fmt_qual.img.samples_1.2d.vert
+dEQP-VK.robustness.robustness2.bind.notemplate.r32ui.unroll.nonvolatile.sampled_image.no_fmt_qual.null_descriptor.samples_1.3d.frag
+dEQP-VK.robustness.robustness2.bind.notemplate.r32ui.unroll.volatile.storage_image.no_fmt_qual.img.samples_1.cube_array.comp
+dEQP-VK.robustness.robustness2.bind.notemplate.rg32f.dontunroll.nonvolatile.sampled_image.no_fmt_qual.img.samples_1.cube_array.frag
+dEQP-VK.robustness.robustness2.push.notemplate.rg32i.unroll.nonvolatile.sampled_image.no_fmt_qual.img.samples_1.cube_array.comp
+dEQP-VK.robustness.robustness2.push.notemplate.rg32i.unroll.nonvolatile.sampled_image.no_fmt_qual.img.samples_1.cube_array.frag
+dEQP-VK.robustness.robustness2.push.template.r32i.unroll.nonvolatile.sampled_image.no_fmt_qual.null_descriptor.samples_1.1d_array.vert
+dEQP-VK.robustness.robustness2.push.template.r32i.unroll.nonvolatile.sampled_image.no_fmt_qual.null_descriptor.samples_1.2d.comp
+dEQP-VK.robustness.robustness2.push.template.r32ui.dontunroll.nonvolatile.sampled_image.no_fmt_qual.null_descriptor.samples_1.2d_array.vert
+dEQP-VK.robustness.robustness2.push.template.r32ui.dontunroll.nonvolatile.sampled_image.no_fmt_qual.null_descriptor.samples_1.3d.comp
