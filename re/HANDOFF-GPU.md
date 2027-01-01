@@ -47,23 +47,33 @@ from internal shaders (cka), but the 515-case copy_image viewclass_24/32 group s
 the hang is at run time in the transfer path. Next: a solo loop of the group with G4P_NOTDONELOG + dmesg kept per case
 (phone-run.sh deletes per-case logs of earlier runs).
 
-**ASTC LDR 2027-01-01** (mesa 2bf5d5cb7da .. a91bea0a8cb; **opt-in, G4P_ASTC=1**: on by default for a few hours, taken
-back because mipmapped non-4x4 ASTC 2D arrays read wrong deep levels when sampled (GLES31 copy_image
-viewclass_128_bits_mixed astc_5x4 texture2d_array with G4P_ZINKASTC=1: level 0 passes, level 4 fails) and no Vulkan CTS
-case samples those levels; a driver defect reachable from Vulkan, not only Zink's use. Never offered to Zink unless
-G4P_ZINKASTC=1). The A8 does not use Rogue's compressed codes 0-13 for ASTC (they read as U8: red-only
+**ASTC LDR 2027-01-01** (mesa 2bf5d5cb7da .. 16eb8367973; default for Vulkan, G4P_NOASTC=1 off; opt-in for a few hours
+of the day (a91bea0a8cb) while non-4x4 arrays and cubes read wrong levels, measured and fixed in 16eb8367973; never
+offered to Zink unless G4P_ZINKASTC=1). The A8 does not use Rogue's compressed codes 0-13 for ASTC (they read as U8: red-only
 results). iOS's capture B-tex-astc4x4 (var/gpu-cap/gfx-20261122, tools/g4pisa/texstatecap.py) has texformat 115; a
 sweep of all 128 codes on the A8 (var/astc-probe.sh, one case per code, 76 recoveries, all recovered) passed 8x8 only
 at 124 and 12x12 only at 78. **Codes by texels per block: 4x4 115, 5x4 116, 5x5 117, 6x5 118, 6x6 119, 8x5 120, 8x6
 121, 10x5 122, 10x6 123, 8x8 124, 10x8 125, 10x10 126, 12x10 127, 12x12 78** (ETC2 / EAC keep Rogue's 68-74).
-Layout: blocks other than 4x4 in a twiddled image need each level's block grid padded to a power of two per side,
-pow2(ceil(level texels / block)), from the image's own extent (not the pow2 physical extent: npot levels read
-ASTC's magenta error colour). texture.compressed.astc 2d pot / npot / mip1 / voidextent 168 / 168; a 1-in-10 sample
+Layout (tools/gl/g4pglastc.c: each block of each level / layer its own void-extent colour, read back block by block
+through textureLod; ASTC_LEVEL=L, ASTC_CUBE=1): blocks other than 4x4 in a twiddled image have a power-of-two block grid
+per side; **level l's is level 0's halved, max(1, pow2(ceil(w / bw)) >> l)**, from the image's own extent (not the pow2
+physical extent: npot levels read ASTC's magenta error colour), not the pow2 of each level's own grid (ASTC 5x4
+130 x 132: level 3 is 4 x 8 blocks; with 4 x 4 levels 4+ read magenta). **A native cube state steps levels and faces by
+a square grid, max(gw, gh) >> l a side, but addresses inside a level by the rectangular one** (ASTC 10x5 150 x 150,
+grid 16 x 32: level 1 read at block 1024, level 2 at 1280, level 3 at 1344, face 1 at 1536 = the 1367-block square
+chain page-aligned); a 2D-array state steps by the rectangular chain. So cube-compatible images with rectangular
+blocks (5x4 6x5 8x5 8x6 10x5 10x6 10x8 12x10) take the square chain, and a mipmapped 2D-array view of one reads wrong
+levels (GLES31 copy_image astc_10x5 texture2d_array_to_cubemap with G4P_ZINKASTC=1: Zink makes square arrays of 6+
+layers cube-compatible; fixing it needs the face-layer cube path chosen per view, and fragment / vertex cube samples
+are compiled native-only). GLES31 copy_image ASTC cases under G4P_ZINKASTC=1: 170 Fail / Crash (45 Crash, 86-90 GPU
+recoveries a run) -> 78 Pass, 0 Crash, 0 recoveries; the 91 left have 3D sources (no 3D compressed images).
+Vulkan ASTC list var/cts-lists/vk-astc-wide.txt (2782: every texture.compressed ASTC, api.info / format_features /
+buffer_view / device_init, 1-in-8 swizzle, a layered / cube copy sample): 1503 Pass / 0 Fail / 1279 Skip. texture.compressed.astc 2d pot / npot / mip1 / voidextent 168 / 168; a 1-in-10 sample
 of the mustpass's 30518 ASTC cases: 646 Pass / 7 Fail (the npot ones, fixed) / 2152 Skip, 0 recoveries; most skips
 were blits from compressed sources, now decoded on the CPU (c258564e084: ETC2 / EAC / ASTC sources, Mesa's
 decoders into a float surface; G4P_NOBLITDECODE=1 off; 19956 mustpass cases have a compressed blit source). Left:
-compressed 3D images (not offered, also ETC2), Zink on native ASTC (GLES31 copy_image viewclass_astc / 128_bits_mixed
-with 3D / cube / array targets: 125 Fail, 45 Crash, 90 recoveries; Zink's own decoding passes them), cubic blits
+compressed 3D images (not offered, also ETC2; the reason Zink does not get native ASTC), the 2D-array view of a
+cube-compatible rectangular-block image (above), cubic blits
 (VK_EXT_filter_cubic), FILTER_LINEAR on linear-tiled compressed images, blits from linear-tiled compressed images (their
 row pitch: 11 / 11 failed, withdrawn). ASTC -> 10-bit snorm linear blits failed from the 8-bit decode: FP16 decode now
 (mesa util _mesa_unpack_astc_block_f16), 10 / 10 pass. With G4P_ASTC=1 (cmu / cmv): ASTC 1-in-10 sample 1269 Pass / 9 Fail
