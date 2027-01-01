@@ -2539,7 +2539,17 @@ overhead at small sizes.
   covers constant reads past a dynamic one (crash 3); fp16 <-> fp64 through fp32 before the double lowering (crashes
   1 and 2: the library's converters take floats, a float16_t argument was left as a variable; shim: all 47 crashes
   compile); f2f16 / f2f32 as the pair form pack_half_2x16 uses (G4P_NOF16PAIR=1 old; a guess from the fp16-only
-  failures, to be shown on the phone).
+  failures, to be shown on the phone). That guess was wrong and is reverted (30380b775b4).
+  Result (cnh, mesa 4504919d333, pushed; vst6-cnh): 287 Pass / 0 Fail / 281 Skip (was 202 / 38 / 47 crashes), no
+  Pass lost at any step (cne, cnf, cng, cnh diffs), gates clean on cnd, cng and cnh. The A8's float16 pack
+  (pack_half_2x16) TRUNCATES: overflow saturates to 0x7bff, round-to-nearest results were one half low
+  (0x38811000 -> 0x407); its unpack gives +-inf for NaN. pco_nir.c apple_lower_f16_conv now lowers 32-bit f2f16 per
+  component around the pack (_rtz: step down where it rounded up, +-inf kept; _rtne: the nearer of that and the next
+  half up, ties to even, +-inf from 65520; unspecified: the pack), NaN by its bits -> 0x7e00, the sign from the input;
+  f2f32 of a half keeps NaN and the sign. Checked on the CPU against exact IEEE rounding with truncating and
+  round-to-nearest pack models. G4P_NOF16RTZ=1: the old forms. Still G4P_SMALLSTORE-only: the other 5/6 of the
+  storage groups are not run yet (next: all of 16bit_storage / 8bit_storage with SMALLSTORE, then decide on making it
+  default); two tessc vector / matrix _rte shaders sit near the register limit on the shim.
 - maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
   queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
   input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,
