@@ -2579,6 +2579,11 @@ overhead at small sizes.
   a504c029c70 (compute-only / transfer-only queue families, G4P_NOXQUEUES; shim clean on the 116 sample cases,
   var/cts-lists/vk-xqueue-sample.txt, phone build var/batch/phone-cnn.so). Next after the boot: the GLES3 gate on cnm
   again (a freeze there is new: compare with the flaky cases of earlier gles3 runs), then cnn.
+- BDA compile time (ssbo.phys large row-major layouts, 9 timeouts): shim, ssbo.phys.layout.3_level_unsized_array.
+  std430.row_major_mat3x4 spills 1132-1348 temps (stage 5) where the non-phys twin needs 20. In the final NIR the
+  288 load_global_2x32 have their address components only ~65 lines before them (p90 82), so the pressure is made
+  after NIR, inside pco (look at the pco IR around trans of load_global_2x32 / the carry chains next). Sinking
+  load_global_2x32 in apple_sink_buffer_loads was tried: no change in spills, slower; reverted.
 - maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
   queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
   input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,
