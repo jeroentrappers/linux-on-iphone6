@@ -2555,6 +2555,17 @@ overhead at small sizes.
   vsis-cnh): 112 Pass / 0 Fail / 69 Skip (other features). ON BY DEFAULT since mesa f59b3b3c842 (KHR_8bit_storage,
   KHR_16bit_storage, shaderInt8, shaderInt16; G4P_NOSMALLSTORE=1 off): gates clean on cni; full sample vks-cni
   vks-cni 2859 / 2862, 120 Skip -> Pass, 0 lost (table row).
+- Buffer device address (mesa 2448244b1f9 .. ea62ffa110b): the 2x32-bit global address format and global accesses were
+  in place; pco_nir.c apple_split_global64 splits 64-bit load_global_2x32 / store_global_2x32 into 32-bit ones and
+  8 / 16-bit ones into dword loads + shifts / two atomics (nir_lower_mem_access_bit_sizes skips the 2x32 intrinsics);
+  pvr_capture_store skips a pipeline whose capture a nested pipeline creation ended (segfault). Full list
+  var/cts-lists/vk-bda-all.txt (19869: ssbo.phys 5275, binding_model.buffer_device_address 4718, memory_model
+  physbuffer ~9700); a tenth (vk-bda-s10.txt) on the phone, vbda10-cnk: 922 Pass / 1 Fail / 8 Timeout / 1056 Skip.
+  The 9 are large ssbo.phys row-major matrix layouts (their ssbo.layout twins pass, vsnp-cnk 9 / 9): register
+  allocation dominates (gdb samples: ra_add_new_node_interference / ra_simplify), ~10 s on the shim vs the
+  descriptor path's fraction, the many live 2x32 addresses. Next: keep one base address per pointer and 32-bit
+  offsets (or the load's own offset) instead of a 64-bit add per access. Default on since ea62ffa110b
+  (G4P_NOBDA=1 off) once the cnl gates are clean.
 - maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
   queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
   input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,
