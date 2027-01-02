@@ -2652,6 +2652,14 @@ overhead at small sizes.
   shader_object is the largest feasible block: pvr does not use the common vk_shader framework (nvk, hk, panvk,
   anv, kk do), so it is a port of the pipeline code to vk_device_shader_ops (hk_shader.c the closest model), with
   every state the extension makes dynamic.
+  Yield (advisor's check): 1116 = pipeline.shader_object_* 611 (533 unlinked_spirv), shader_object.rendering 481,
+  compute 18. The 611 pipeline.* map to pipeline.monolithic.* twins (var/cts-lists/vk-so-twins-0102.txt): on the
+  shim 371 run (66 Pass, 282 GPU "Fail", 23 QualityWarning), 240 NotSupported for their own reasons (minmax
+  mapping, feedback loop layout, 3D compressed, depthClamp): ~60 % of the skips would become runs, ~10 % of the
+  CTS. Prerequisites that land and gate on their own first: EDS3 ColorBlendEnable / Equation / WriteMask,
+  LogicOpEnable, PolygonMode (fillModeNonSolid), DepthClampEnable (depthClamp), VK_EXT_vertex_input_dynamic_state;
+  then list every pipeline state the link-time compile reads (decides draw-time variants). Work in a worktree off
+  the pushed branch. GLES 3.2 is largely in (3.2 / GLSL ES 3.20 reported since 12-23, KHR-GLES32 1374 / 27 / 3).
 - maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
   queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
   input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,
