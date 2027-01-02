@@ -2599,6 +2599,34 @@ overhead at small sizes.
   (var/cts-lists/vk-fmtskip-sample.txt) 21 NotSupported -> Pass (CPU blits, judged on the shim), 0 crash. What stays
   "format not supported" there is mostly multi-planar YCbCr (g10x6_b10x6_r10x6_3plane..., needs sampler YCbCr
   conversion) and b5g6r5 / filter_cubic. The full case list is var/cts-lists/allvk.txt(.gz), local only (411 MB).
+- 2027-01-02: DFU boot 10:59 (var/m1n1-vxd.bin) after the freeze. cnm GLES3 gate again: 4390 / 23 / 2, the baseline
+  exactly, 0 GPU errors: the freeze was not cnm's. cnn vk-xqueue-sample 99 Pass / 17 Skip / 0 Fail. cno: the 9 former
+  BDA timeouts (8 in var/cts-lists/vk-bda-timeouts-cnk.txt) all Pass. Queue logs var/queue-cn.log, var/queue-cns.log.
+- 10 / 12-bit YCbCr (mesa 4e3b3a8e460, 513862e3dcf, build cnr = 2-plane only, cns = all below): the 2-plane formats
+  get table entries; the 3-plane ones and G12X4_B12X4R12X4_2PLANE_422 have no pipe format, so pvr_get_format lends
+  them the 16-bit format of the same plane layout (the A8 samples plane by plane, the texture format is not used);
+  the feature query reads the first plane's component size (PIPE_FORMAT_NONE asserted in util). Their planes, and
+  R10X6 / R10X6G10X6 / R12X4 / R12X4G12X4 themselves (d2da8bf8e10, texture-only entries, pvr_apple_int_as_unorm),
+  are sampled as R16 / R16G16 UNORM: v / 1023 read as (v << 6) / 65535, under a 10-bit step but not exact. If the
+  phone's full-range conversion cases fail near white, rescale by 65535 / 65472 (10-bit) or 65535 / 65520 (12-bit)
+  in the lowering.
+- Disjoint images (8452c2d04e3): VK_FORMAT_FEATURE_DISJOINT_BIT on the multi-planar formats; each plane bound on its
+  own mapping (VkBindImagePlaneMemoryInfo, per-plane memory requirements), every address through
+  pvr_image_plane.addr_offset (offset, or the distance from plane 0's memory modulo 2^64). 52479 of the 68159
+  ycbcr cases are disjoint.
+- Shim: copies are judged there only with G4P_CPUXFER=1 (the compute word copies do not run on the no-op shim): the
+  11 ycbcr.copy "Fails" of the 10 / 12-bit samples all Pass with it, and so do the 16-bit counterparts. 10 / 12-bit
+  1% samples (vk-ycbcr1012-s100, vk-ycbcr1012p3-s100) and the disjoint two-hundredth (vk-disjoint-s200): every copy
+  Passes, 0 crash; conversion / format / plane_view / query need the phone.
+- api.info on the shim (all 10490): 7937e0444c7 (cnq) gave R10X6G10X6B10X6A10X6_UNORM_4PACK16 blit bits, which a
+  format needing a YCbCr conversion may not have (no VK_EXT_rgba10x6_formats): removed for both 4-channel packs
+  (7cdadf5fbb8). A8B8G8R8_UINT / SINT_PACK32 had no colour attachment (required): the winsys now takes them as
+  R8G8B8A8 (98f068f55f1, g4p_norm_fmt). Left: image_format_properties.2d.optimal.r32g32b32a32_* want 4x samples
+  (framebufferColorSampleCounts); 4x is offered only up to 64-bit texels (Metal's limit, re/MSAA-A8.md): needs a
+  look at the tile budget for 128-bit 4x, not a flag.
+- Phone next (var/queue-cns.sh): the gates on cnq, then cns: vk-ycbcr-cns (720), vk-api-fmtinfo (2596),
+  vk-abgr8int-s20 (661), then the gates on cns. Push to g4p-pending by hash up to the last clean build (7937e0444c7
+  if cnq is clean).
 - maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
   queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
   input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,
