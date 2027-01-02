@@ -2624,9 +2624,22 @@ overhead at small sizes.
   R8G8B8A8 (98f068f55f1, g4p_norm_fmt). Left: image_format_properties.2d.optimal.r32g32b32a32_* want 4x samples
   (framebufferColorSampleCounts); 4x is offered only up to 64-bit texels (Metal's limit, re/MSAA-A8.md): needs a
   look at the tile budget for 128-bit 4x, not a flag.
-- Phone next (var/queue-cns.sh): the gates on cnq, then cns: vk-ycbcr-cns (720), vk-api-fmtinfo (2596),
-  vk-abgr8int-s20 (661), then the gates on cns. Push to g4p-pending by hash up to the last clean build (7937e0444c7
-  if cnq is clean).
+- cnq gates clean (all six at the baseline): pushed g4p-pending up to 7937e0444c7 (12:31).
+- cns on the phone: fmtinfo 2593 / 3 (the RGBA32 4x three). ycbcr-cns 443 Pass / 23 Fail, all ycbcr.plane_view:
+  (a) views of a subsampled plane (4:2:0 / 4:2:2 plane 1 / 2) had the image's extent: rows read twice the pitch
+  apart, 0 in the lower half; (b) R10X6 / R12X4 views took the X6R10 pipe description's swizzle (red = the second
+  channel) though sampled as R16: red read a constant; (c) memory_alias: a YCbCr image is linear, an OPTIMAL alias
+  was twiddled, and the chroma pitch was align(W, 16) / 2 where an image of the plane's extent has
+  align(W / 2, 16). Fixed in d9bddd79d60 (view extent, 16-bit swizzle) and 8a7d40aa6d6 (plane pitch after the
+  subsampling, VK_IMAGE_CREATE_ALIAS_BIT images linear): build cnt, judged per case against ycbcr-cns's 443.
+  abgr8-cns 247 / 33: the load program's integer conversion lacked A8B8G8R8_*INT_PACK32 (loaded targets stored 0:
+  0be47c5a5f5, cnt); 3 multisample_resolve fails are the integer resolve class (the r8g8b8a8_sint twins fail on and
+  off in earlier runs); 3 cases (2 dedicated_allocation, drm_format_modifiers.export_import a8b8g8r8_sint on queue
+  families 2 and 3) failed bindImageMemory with VK_ERROR_MEMORY_MAP_FAILED = the VM_BIND ioctl (the kernel's
+  range bind refuses silently: -EINVAL for an import bound by another address space, -EBUSY, -ENOMEM); the shim
+  passes them. cnt runs var/cts-lists/vk-drmexp-abgr8.txt (the RGBA8 / BGRA8 siblings): if they fail the same, try
+  NOXQUEUES, then the bind rework; keep the case's stderr (vkrun deletes per-case logs at the next run).
+  98f068f55f1..8a7d40aa6d6 stay unpushed until cnt is clean. Queue: var/queue-cnt.sh (log var/queue-cnt.log).
 - maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
   queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
   input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,
