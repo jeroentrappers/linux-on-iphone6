@@ -2640,6 +2640,18 @@ overhead at small sizes.
   passes them. cnt runs var/cts-lists/vk-drmexp-abgr8.txt (the RGBA8 / BGRA8 siblings): if they fail the same, try
   NOXQUEUES, then the bind rework; keep the case's stderr (vkrun deletes per-case logs at the next run).
   98f068f55f1..8a7d40aa6d6 stay unpushed until cnt is clean. Queue: var/queue-cnt.sh (log var/queue-cnt.log).
+- cns gates: vkf-76, gles31 at the baseline; yc 708 Pass (648 before, 0 Fail); sd 7 Fail, sdms 4 Fail: all newly
+  exposed a8b8g8r8_*int_pack32 self_dep load cases (Skip before), the class 0be47c5a5f5 (cnt) fixes.
+- Skip census 2027-01-02 (shim, cns + cnt fixes, 1 in 500 of allvk minus depth_stencil / stencil_ops:
+  var/cts-lists/vk-census-s500-0102.txt, 6364 cases, var/shim-census-s500-0102.sum): 4502 NotSupported. Top
+  reasons: VK_EXT_shader_object 1116 (17.5 % of the CTS), fragment_shading_rate 228, D24S8 / D16S8 282 (not
+  exposed; D32S8 is), "Format not supported for sampling" 163, acceleration_structure 148, coopmatrix 105,
+  cooperativeVector 93, blend_operation_advanced 67, nonzero-stream primitivesGenerated 67, dualSrcBlend 64, mesh 62,
+  ray tracing 62, filter_cubic 44, barycentric 42, XFB streams 42, pipeline statistics 37, depthBounds 34,
+  shaderFloat16 28, sample_locations 28, disjoint planes 26 (copies whose other side is a single-plane format: legitimate).
+  shader_object is the largest feasible block: pvr does not use the common vk_shader framework (nvk, hk, panvk,
+  anv, kk do), so it is a port of the pipeline code to vk_device_shader_ops (hk_shader.c the closest model), with
+  every state the extension makes dynamic.
 - maintenance9 coverage (2027-01-01): shim G4P_NOMAINT9=1 vs default over 5148 cases (api.info minus the format
   queries, api.device_init, concurrent_copy, no_queues, 2d_array_compatible, occlusion query reset, resolve, unbound
   input): 37 cases NotSupported -> run, no crash; api.* unchanged. Those on the phone (var/cts-lists/vk-maint9-gpu.txt,

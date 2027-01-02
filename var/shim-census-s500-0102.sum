@@ -1,0 +1,358 @@
+  1250  (Fail)
+   630  VK_EXT_shader_object not supported
+   612  (Pass)
+   486  VK_EXT_shader_object is not supported
+   228  VK_KHR_fragment_shading_rate is not supported
+   163  Format not supported for sampling
+   148  VK_KHR_acceleration_structure is not supported
+   142  Unsupported depth/stencil format: VK_FORMAT_D24_UNORM_S8_UINT
+   140  Unsupported depth/stencil format: VK_FORMAT_D16_UNORM_S8_UINT
+   105  VkPhysicalDeviceCooperativeMatrixFeaturesKHR::cooperativeMatrix not supported
+    93  cooperativeVector not supported
+    67  VK_EXT_blend_operation_advanced is not supported
+    67  primitivesGeneratedQueryWithNonZeroStreams not supported
+    64  dualSrcBlend not supported
+    63  VK_KHR_external_semaphore_win32 is not supported
+    62  VK_KHR_ray_tracing_pipeline is not supported
+    62  VK_EXT_mesh_shader is not supported
+    56  VK_EXT_pipeline_protected_access is not supported
+    54  Format not supported
+    44  VK_EXT_filter_cubic is not supported
+    42  longVector not supported
+    42  VK_KHR_fragment_shader_barycentric is not supported
+    42  Required amount of XFB streams not supported
+    37  Pipeline statistics queries are not supported
+    36  VK_EXT_shader_image_atomic_int64 is not supported
+    34  Image format not supported.
+    34  Requested core feature is not supported: depthBounds
+    33  VK_EXT_texture_compression_astc_3d is not supported
+    33  Format not supported.
+    29  Source format not supported
+    29  VK_KHR_ray_query is not supported
+    28  VK_EXT_sample_locations is not supported
+    28  shaderFloat16 not supported
+    27  Variable multisample rate not supported
+    27  transformFeedbackRasterizationStreamSelect property is not supported
+    26  Format doesn&apos;t support disjoint planes
+    25  Requested core feature is not supported: sparseBinding
+    24  Device does not support subgroup partitioned operations
+    23  VK_ARM_data_graph is not supported
+    23  Unsupported render target count: N
+    20  VK_FUCHSIA_external_semaphore is not supported
+    19  VK_EXT_multisampled_render_to_single_sampled is not supported
+    19  VK_EXT_vertex_input_dynamic_state is not supported
+    19  VK_EXT_color_write_enable is not supported
+    19  Subgroup support is not available for test shader stage(s)
+    19  VK_KHR_video_queue is not supported
+    18  VK_KHR_copy_memory_indirect is not supported
+    18  Number of descriptor sets not supported
+    18  VK_EXT_attachment_feedback_loop_layout is not supported
+    17  Operation not supported with this image format
+    17  Sparse residency for image type is not supported
+    15  filterMinmaxImageComponentMapping is not supported (R mapping is not IDENTITY)
+    15  3D compressed or depth format not supported
+    15  shaderStorageImageMultisample not supported
+    13  Device does not support sample count under test
+    13  Device does not support enough image array layers
+    13  VK_NV_raw_access_chains is not supported
+    13  At least following requested feature not supported: ShaderFloat16Int8.shaderFloat16
+    12  meshShader is not supported
+    12  Protected Memory feature not supported by the device
+    12  Image type not supported
+    11  VK_EXT_descriptor_buffer is not supported
+    11  Multiview not supported with tesellation shaders
+    11  Format not supported for storage images
+    11  VK_EXT_shader_tile_image is not supported
+    11  No compatible memory type found
+    10  Number of descriptors not supported
+    10  VK_EXT_fragment_density_map is not supported
+    10  VK_KHR_android_surface is not supported
+    10  VK_EXT_metal_surface is not supported
+    10  VK_KHR_xcb_surface is not supported
+     9  Source format feature sampled image filter linear not supported
+     9  VK_KHR_wayland_surface is not supported
+     9  Missing extension: VK_EXT_shader_atomic_float
+     9  Depth/stencil formats are not supported on compute queue
+     8  Format feature blit source not supported
+     8  VK_EXT_descriptor_heap is not supported
+     8  Requested core feature is not supported: shaderResourceResidency
+     8  Required subgroup size is not supported for shader stage
+     8  Format does not support shadow sampling
+     8  This display type is not available:
+     8  VK_KHR_win32_surface is not supported
+     8  VK_KHR_xlib_surface is not supported
+     7  VK_KHR_maintenance10 is not supported
+     7  Multiview not supported with geometry shaders
+     7  Unsupported format for sampling: VK_FORMAT_A4B4G4R4_UNORM_PACK16
+     7  Unsupported format for sampling: VK_FORMAT_R16G16B16_SFLOAT
+     7  Unsupported format for vertex input: VK_FORMAT_R16G16B16_SFLOAT
+     7  depthBiasExact not supported
+     7  Vulkan N.N required
+     7  Device does not support subgroup quad operations in this shader stage
+     7  shaderTessellationAndGeometryPointSize not supported
+     6  Sparse bindings feature is not supported
+     6  Format feature blit destination not supported
+     6  VK_KHR_extended_flags is not supported
+     6  runtimeDescriptorArray not supported
+     6  workgroupMemoryExplicitLayout8BitAccess not supported
+     6  Required feature: shaderResourceResidency.
+     6  VK_KHR_video_decode_queue is not supported
+     6  Test variant uses memory type which is not supported
+     6  Unsupported depth/stencil format: VK_FORMAT_X8_D24_UNORM_PACK32
+     6  Unsupported depth format
+     6  framebufferColorSampleCounts: sample count not supported
+     6  Image format not supported
+     6  Unsupported format for sampling: VK_FORMAT_R5G5B5A1_UNORM_PACK16
+     6  At least following requested feature is not supported: ShaderFloat16Int8.shaderFloat16
+     6  Unsupported subgroup size
+     6  No displays available
+     6  No DRM primary device.
+     5  Unsupported number of rasterization samples
+     5  Format not renderable
+     5  Mesh shaders not supported
+     5  VK_EXT_device_generated_commands is not supported
+     5  Usage is not supported by any compatible format
+     5  Device does not support subgroup operations for this stage
+     5  Unsupported feature: depthClamp
+     5  VK_EXT_shader_module_identifier is not supported
+     5  Unsupported format for vertex input: VK_FORMAT_R16G16B16_UNORM
+     5  Unsupported format for sampling: VK_FORMAT_B8G8R8_SINT
+     5  Unsupported format for sampling: VK_FORMAT_R4G4B4A4_UNORM_PACK16
+     5  Unsupported format for sampling: VK_FORMAT_B8G8R8_SRGB
+     5  Unsupported format for sampling: VK_FORMAT_R8G8B8_SNORM
+     5  Swizzle results are undefined without depthStencilSwizzleOneSupport
+     5  VK_ARM_tensors is not supported
+     4  Requested 2D src image dimensions not supported
+     4  VK_KHR_maintenance11 is not supported
+     4  VK_ANDROID_external_format_resolve is not supported
+     4  VK_KHR_video_encode_queue is not supported
+     4  Required image array layers not supported.
+     4  Required number of mip levels not supported for format
+     4  VK_FORMAT_R8G8B8A8_UNORM: sample count not supported
+     4  Queue does not support timestamps
+     4  Unsupported format for sampling: VK_FORMAT_B8G8R8_SSCALED
+     4  Unsupported format for sampling: VK_FORMAT_R8G8B8_USCALED
+     4  Unsupported format for sampling: VK_FORMAT_A2R10G10B10_UINT_PACK32
+     4  Unsupported format for sampling: VK_FORMAT_B5G5R5A1_UNORM_PACK16
+     4  Unsupported format for sampling: VK_FORMAT_R8G8_SRGB
+     4  Unsupported format for sampling: VK_FORMAT_R16G16B16_SSCALED
+     4  Unsupported format for sampling: VK_FORMAT_A1B5G5R5_UNORM_PACK16
+     4  VK_AMD_mixed_attachment_samples and VK_NV_framebuffer_mixed_samples with VK_NV_coverage_reduction_mode are not supported
+     4  VK_EXT_dynamic_rendering_unused_attachments is not supported
+     4  MSAA sample count not supported for format
+     4  Requested core feature is not supported: sparseResidencyAliased
+     4  At least following requested feature not supported: 16BitStorage.storageInputOutput16
+     4  VK_KHR_external_memory_win32 is not supported
+     4  Format doesn&apos;t support YCbCr conversions
+     4  Format doesn&apos;t support linear texture filtering
+     3  VK_EXT_shader_viewport_index_layer is not supported
+     3  VK_EXT_descriptor_indexing is not supported
+     3  descriptor set number not supported
+     3  VK_NV_ray_tracing is not supported
+     3  VkPhysicalDeviceCooperativeMatrixFeaturesNV::cooperativeMatrix not supported
+     3  shaderOutputLayer feature not supported
+     3  ShaderResourceMinLod feature not supported.
+     3  Required image mip levels not supported.
+     3  Format not supported for unformatted loads via storage images
+     3  VK_KHR_variable_pointers is not supported
+     3  Maximum available sample count is VK_SAMPLE_COUNT_1_BIT
+     3  VK_QCOM_image_processing is not supported
+     3  shaderSplitBarrier feature not supported
+     3  N-bit integer buffer atomics not supported
+     3  VK_NV_mesh_shader is not supported
+     3  VK_EXT_primitive_restart_index is not supported
+     3  Unsupported format for sampling: VK_FORMAT_A2R10G10B10_SINT_PACK32
+     3  Unsupported format for sampling: VK_FORMAT_R16G16B16_UNORM
+     3  Unsupported format for sampling: VK_FORMAT_R8G8_USCALED
+     3  Unsupported format for sampling: VK_FORMAT_R16G16B16_UINT
+     3  Unsupported format for sampling: VK_FORMAT_R8_SRGB
+     3  Unsupported format for sampling: VK_FORMAT_R8G8B8_SINT
+     3  Unsupported format for sampling: VK_FORMAT_A4R4G4B4_UNORM_PACK16
+     3  Unsupported format for sampling: VK_FORMAT_B8G8R8A8_SINT
+     3  Unsupported format for sampling: VK_FORMAT_A2R10G10B10_UNORM_PACK32
+     3  Unsupported format for sampling: VK_FORMAT_B8G8R8A8_SNORM
+     3  Unsupported format for sampling: VK_FORMAT_R16G16_USCALED
+     3  Unsupported format for sampling: VK_FORMAT_R16G16B16A16_USCALED
+     3  Unsupported format for sampling: VK_FORMAT_R4G4_UNORM_PACK8
+     3  Unsupported format for sampling: VK_FORMAT_B8G8R8A8_SSCALED
+     3  Unsupported format for sampling: VK_FORMAT_R16G16B16_SINT
+     3  Unsupported format for sampling: VK_FORMAT_R8G8B8_UINT
+     3  Unsupported depth/stencil attachment format
+     3  Unsupported format for sampling: VK_FORMAT_A8_UNORM
+     3  customBorderColorWithoutFormat is not supported
+     3  VK_KHR_shader_constant_data is not supported
+     3  At least following requested feature not supported: Float controls properties
+     3  VK_KHR_calibrated_timestamps is not supported
+     3  VK_EXT_ycbcr_image_arrays is not supported
+     2  Format not supported for the target parameters
+     2  VK_EXT_image_compression_control is not supported
+     2  Required descriptor set layout not supported
+     2  Implementation does not support vertexInputDynamicState
+     2  Test exception (NotSupported) thrown on queue family N with description: Requested N-bit floats (halfs) are not supported in shader code
+     2  VK_KHR_compute_shader_derivatives is not supported
+     2  Format unsupported for tiling
+     2  Format not supported for storage texel buffers
+     2  VK_AMD_shader_image_load_store_lod is not supported
+     2  Test exception (NotSupported) thrown on queue family N with description: Test variant uses non-device-local memory, which is not supported
+     2  VK_FORMAT_R16_UNORM does not support blending
+     2  VK_FORMAT_R16G16B16_SNORM does not support blending
+     2  VK_FORMAT_R4G4B4A4_UNORM_PACK16 does not support blending
+     2  VK_FORMAT_R8G8B8_SRGB does not support blending
+     2  VK_NV_fragment_coverage_to_color is not supported
+     2  Unsupported format for sampling: VK_FORMAT_A8B8G8R8_SSCALED_PACK32
+     2  Unsupported format for sampling: VK_FORMAT_R16G16B16A16_SSCALED
+     2  Unsupported format for sampling: VK_FORMAT_A2B10G10R10_USCALED_PACK32
+     2  Unsupported format for sampling: VK_FORMAT_R8_SSCALED
+     2  Unsupported format for sampling: VK_FORMAT_A2B10G10R10_SSCALED_PACK32
+     2  Unsupported format for sampling: VK_FORMAT_B8G8R8_SNORM
+     2  Unsupported format for sampling: VK_FORMAT_R8G8_SSCALED
+     2  Unsupported format for sampling: VK_FORMAT_A2B10G10R10_SINT_PACK32
+     2  Unsupported format for sampling: VK_FORMAT_R8_USCALED
+     2  Unsupported format for sampling: VK_FORMAT_B8G8R8_UINT
+     2  Unsupported format for sampling: VK_FORMAT_R8G8B8A8_USCALED
+     2  Unsupported format for sampling: VK_FORMAT_R8G8B8_SSCALED
+     2  Requested sample count is not supported
+     2  Unsupported format for sampling: VK_FORMAT_B8G8R8_UNORM
+     2  Unsupported format for min/max filtering: VK_FORMAT_R8_SINT
+     2  VK_EXT_sampler_filter_minmax is not supported
+     2  VK_EXT_conservative_rasterization is not supported
+     2  Multisampled storage images are not supported
+     2  maxPerStageResources (N)
+     2  leastRepresentableValueForceUnormRepresentation not supported
+     2  floatRepresentation not supported
+     2  shaderMaximalReconvergence not supported
+     2  customResolve not supported
+     2  Required number of color attachments not supported.
+     2  VK_EXT_shader_long_vector is not supported
+     2  Device does not support the specified format in subgroup operations
+     2  shaderUniformBufferUnsizedArray not supported
+     2  Format doesn&apos;t support different chroma and texture filters
+     2  Requested image dimensions not supported
+     1  maxArrayLayers too small
+     1  Copy memory indirect tests are not supported, no copy memory indirect extension present.
+     1  Format VK_FORMAT_D24_UNORM_S8_UINT does not support required features
+     1  Format not supported for transfer
+     1  Capture/replay of physical storage buffer pointers not supported
+     1  Number of inline uniform blocks not supported
+     1  Descriptor set layout for source set at iteration N not supported
+     1  workgroupMemoryExplicitLayout16BitAccess not supported
+     1  Test exception (NotSupported) thrown on queue family N with description: No compatible memory type found
+     1  descriptor buffer feature for data graph not present
+     1  update after bind feature for data graph not present
+     1  Multisampling with N samples not supported
+     1  VK_AMD_shader_explicit_vertex_parameter is not supported
+     1  VK_FORMAT_B5G5R5A1_UNORM_PACK16 does not support any DRM modifiers
+     1  Could not find a format modifier supporting required transfer features for VK_FORMAT_A2B10G10R10_SINT_PACK32
+     1  Could not find a format modifier supporting required transfer features for VK_FORMAT_R8_USCALED
+     1  VK_NV_scissor_exclusive is not supported
+     1  VK_EXT_fragment_shader_interlock is not supported
+     1  Unsupported limit: maxGeometryShaderInvocations &lt; N
+     1  VkShaderAtomicInt64: N-bit integer atomic operations not supported for buffers
+     1  N-bit floats not supported in shader code
+     1  Derivatives in dynamic control flow tests require VK_SUBGROUP_FEATURE_QUAD_BIT
+     1  Required minTexelGatherOffset and maxTexelGatherOffset limits are not supported
+     1  VK_AMD_texture_gather_bias_lod is not supported
+     1  All formats in group contain tested feature. Test is impossible.
+     1  Format feature host image transfer not supported for linear tiling.
+     1  Format feature host image transfer not supported for optimal tiling.
+     1  Creating storage image with this format is not supported
+     1  Format not supported for unformatted stores via storage images
+     1  Format not supported for unformatted stores via storage buffer
+     1  Required number of layers not supported for format
+     1  VK_EXT_physical_device_drm is not supported
+     1  VK_EXT_memory_priority Not supported
+     1  Device group allocation tests not supported with N physical device
+     1  Test variant uses non-device-local memory, which is not supported
+     1  vulkanMemoryModelAvailabilityVisibilityChains not supported
+     1  VK_NV_shading_rate_image is not supported
+     1  Depth/stencil resolve mode not supported
+     1  VK_FORMAT_R32G32B32A32_UINT: sample count not supported
+     1  Selected format does not support the required features
+     1  VK_FORMAT_A2R10G10B10_UNORM_PACK32 does not support blending
+     1  VK_FORMAT_B5G5R5A1_UNORM_PACK16 does not support blending
+     1  VK_FORMAT_R16G16B16_UNORM does not support blending
+     1  VK_FORMAT_R5G5B5A1_UNORM_PACK16 does not support blending
+     1  VK_FORMAT_R8G8_SNORM does not support blending
+     1  VK_FORMAT_R8G8B8_UNORM does not support blending
+     1  VK_NV_coverage_reduction_mode is not supported
+     1  Unsupported format for sampling: VK_FORMAT_A2B10G10R10_SNORM_PACK32
+     1  Unsupported format for sampling: VK_FORMAT_R16G16B16_SNORM
+     1  Unsupported format for sampling: VK_FORMAT_B8G8R8A8_USCALED
+     1  Unsupported format for sampling: VK_FORMAT_R8G8B8_UNORM
+     1  Unsupported format for sampling: VK_FORMAT_A2R10G10B10_SSCALED_PACK32
+     1  Unsupported format for sampling: VK_FORMAT_B8G8R8A8_UINT
+     1  Unsupported format for sampling: VK_FORMAT_A2R10G10B10_SNORM_PACK32
+     1  Unsupported format for sampling: VK_FORMAT_B5G6R5_UNORM_PACK16
+     1  Unsupported format for sampling: VK_FORMAT_R16_USCALED
+     1  Unsupported format for sampling: VK_FORMAT_R16G16B16_USCALED
+     1  Unsupported format for sampling: VK_FORMAT_R16_SSCALED
+     1  Unsupported format for sampling: VK_FORMAT_BC5_SNORM_BLOCK
+     1  Samples count of N not supported for image
+     1  VK_KHR_pipeline_binary is not supported
+     1  customBorderColorWithoutFormat feature is not supported
+     1  Unsupported format for linear filtering: VK_FORMAT_R32_SFLOAT
+     1  Unsupported format for min/max filtering: VK_FORMAT_R8_UINT
+     1  Unsupported format for sampling: VK_FORMAT_R8G8B8A8_SSCALED
+     1  Unsupported format for sampling: VK_FORMAT_ASTC_10x10_SFLOAT_BLOCK
+     1  Unsupported format for sampling: VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK
+     1  Unsupported format for min/max filtering: VK_FORMAT_R16G16_SINT
+     1  Unsupported format for min/max filtering: VK_FORMAT_R8G8B8A8_SNORM
+     1  Unsupported format for sampling: VK_FORMAT_A2R10G10B10_USCALED_PACK32
+     1  Unsupported format for min/max filtering: VK_FORMAT_ASTC_6x5_UNORM_BLOCK
+     1  Unsupported format for min/max filtering: VK_FORMAT_R32_SINT
+     1  Unsupported format for min/max filtering: VK_FORMAT_ASTC_6x6_SRGB_BLOCK
+     1  Unsupported format for min/max filtering: VK_FORMAT_B8G8R8A8_UNORM
+     1  Unsupported format for min/max filtering: VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK
+     1  Unsupported format for linear filtering: VK_FORMAT_R32G32_SFLOAT
+     1  Unsupported format for min/max filtering: VK_FORMAT_ASTC_12x12_SRGB_BLOCK
+     1  Unsupported format for min/max filtering: VK_FORMAT_R8G8B8A8_UINT
+     1  Unsupported format for min/max filtering: VK_FORMAT_ASTC_10x8_SRGB_BLOCK
+     1  Unsupported format for min/max filtering: VK_FORMAT_R32G32B32_UINT
+     1  Unsupported format for min/max filtering: VK_FORMAT_R8G8_SNORM
+     1  Unsupported format for min/max filtering: VK_FORMAT_R8G8B8A8_SRGB
+     1  Dual-Source blending not supported
+     1  VK_FORMAT_A4R4G4B4_UNORM_PACK16 does not support blending
+     1  VK_FORMAT_R16G16_UNORM does not support blending
+     1  VK_FORMAT_R16G16B16A16_SNORM does not support blending
+     1  VK_FORMAT_R8_SNORM does not support blending
+     1  VK_EXT_depth_range_unrestricted is not supported
+     1  Multiview not supported with tessellation shaders
+     1  Unsupported format for sampling: VK_FORMAT_D24_UNORM_S8_UINT
+     1  Sample count of N not supported for color attachment
+     1  N-bit floats not supported in shaders
+     1  extendedDynamicState3RasterizationStream not supported
+     1  extendedDynamicState3ProvokingVertexMode not supported
+     1  Unsupported depth/stencil format
+     1  d16_unorm_s8_uint not supported
+     1  d24_unorm_s8_uint not supported
+     1  Strict rasterization is not supported
+     1  Requires VkPhysicalDeviceAccelerationStructureFeaturesKHR.accelerationStructure
+     1  VK_EXT_fragment_density_map_offset is not supported
+     1  VariablePointersStorageBuffer SPIR-V capability not supported
+     1  Vulkan higher than or equal to N.N is required for this test to run
+     1  VK_KHR_cooperative_matrix is not supported
+     1  At least following requested feature not supported: VariablePointers.variablePointers
+     1  Descriptor indexing over storage buffer not supported
+     1  Shader stage is required to support subgroup operations!
+     1  Unable to find queue supporting graphics and priority high
+     1  Sparse format not supported: VK_FORMAT_ASTC_6x5_SRGB_BLOCK
+     1  Format not supported: VK_FORMAT_ASTC_8x5_UNORM_BLOCK
+     1  VK_EXT_non_seamless_cube_map is not supported
+     1  Format not supported: VK_FORMAT_A4B4G4R4_UNORM_PACK16
+     1  Sparse format not supported: VK_FORMAT_ASTC_10x6_UNORM_BLOCK
+     1  Sparse format not supported: VK_FORMAT_ASTC_4x4_SRGB_BLOCK
+     1  Sparse format not supported: VK_FORMAT_ASTC_6x5_UNORM_BLOCK
+     1  Format not supported: VK_FORMAT_R16G16B16_SINT
+     1  Sparse format not supported: VK_FORMAT_R16G16B16A16_UINT
+     1  Sparse format not supported: VK_FORMAT_R32G32_UINT
+     1  Format not supported: VK_FORMAT_R4G4_UNORM_PACK8
+     1  Sparse format not supported: VK_FORMAT_R8_UINT
+     1  Format not supported: VK_FORMAT_R8G8B8_SINT
+     1  Sparse format not supported: VK_FORMAT_R16G16_SINT
+     1  Format not supported: VK_FORMAT_R8G8B8_SNORM
+     1  maxGeometryOutputComponents=N is less than required (N)
+     1  maxVertexOutputComponents=N is less than required (N)
+     1  maxTransformFeedbackBufferDataSize=N is less than required (N)
+     1  maxTransformFeedbackBuffers=N, while test requires N
+     1  YCbCr conversion is not supported for format
+     1  Format doesn&apos;t support required features
